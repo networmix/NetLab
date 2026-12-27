@@ -1,28 +1,29 @@
 // The text of the model in its editor. A change that is made by drawing or with a form is one step of Undo there.
-// `onChange` gets the text, and whether the page itself has changed it. `onStep` is asked before each step of Undo or
+// `onChange` gets the new text and the kind of change. `onStep` is asked before each step of Undo or
 // Redo, and returns true when it has done something else instead.
 import { EditorView, Transaction, isolateHistory, redo, undo } from "../../editor-deps.js";
+import { sourceText } from "../../editor-line-endings.js";
 import { createModelEditor } from "../../model-editor.js";
 import { Draft } from "../../editing/draft.js";
 
 export function createSource(host, onChange, onStep, keepChoices) {
-  let own = false, history = false;
-  const editor = createModelEditor(host, { onChange: ({ text }) => onChange(text, own, history), showSyntaxStatus: false }), code = EditorView.findFromDOM(host);
+  let kind = "typing";
+  const editor = createModelEditor(host, { onChange: ({ text }) => onChange(text, kind), showSyntaxStatus: false }), code = EditorView.findFromDOM(host);
   const steps = { undo, redo };
   let read = null;
-  const dispatch = change => { own = true; try { code.dispatch(change); } finally { own = false; } };
+  const dispatch = (change, by = "edit") => { kind = by; try { code.dispatch(change); } finally { kind = "typing"; } };
   const step = name => {
     if (code.state.readOnly || onStep()) return;
     steps[name]({ state: code.state, dispatch(transaction) {
-      const restored = new Draft(transaction.newDoc.toString());
+      const restored = new Draft(sourceText(transaction.state, transaction.newDoc.toString()));
       keepChoices(restored);
-      history = true;
+      kind = name;
       try {
         if (!restored.changes) code.dispatch(transaction);
         else code.dispatch([transaction, transaction.state.update({
           changes: restored.changes, annotations: Transaction.addToHistory.of(false),
         })]);
-      } finally { history = false; }
+      } finally { kind = "typing"; }
     } });
   };
   // The keys of the editor make the same steps as the buttons.
@@ -31,6 +32,13 @@ export function createSource(host, onChange, onStep, keepChoices) {
     event.preventDefault();
     event.stopPropagation();
     step(event.shiftKey || event.key.toLowerCase() === "y" ? "redo" : "undo");
+  }, true);
+
+  host.addEventListener("beforeinput", event => {
+    if (!/^(historyUndo|historyRedo)$/.test(event.inputType) || !code.contentDOM.contains(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    step(event.inputType === "historyUndo" ? "undo" : "redo");
   }, true);
 
   return {
@@ -58,6 +66,12 @@ export function createSource(host, onChange, onStep, keepChoices) {
       draft.changes.iterChanges((a, b, from, end) => { to = Math.max(to, end); });
       const at = Math.min(to, draft.text.length);
       dispatch({ changes: draft.changes, selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }), annotations: isolateHistory.of("full") });
+    },
+    /** Finishes the current edit without creating another step or moving the selection. */
+    amend(draft) {
+      if (!draft.changes || draft.origin !== this.text || !this.can("undo") || this.can("redo")) return;
+      // CodeMirror joins a composition to its preceding change even after a selection change or its normal history delay.
+      dispatch({ changes: draft.changes, userEvent: "input.type.compose", annotations: isolateHistory.of("after") }, "amend");
     },
     /** Puts another text in place of all of it, as one step of Undo. */
     write(text) { dispatch({ changes: { from: 0, to: code.state.doc.length, insert: text }, annotations: isolateHistory.of("full") }); },

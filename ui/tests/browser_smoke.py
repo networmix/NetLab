@@ -830,9 +830,193 @@ study:
             expect(price).to_have_value(re.compile(r"^3,?000$"))
             expect(price).to_be_focused()
     print(
-        "PASS Change opens the optic price after the metric check at both widths",
+        "PASS Change opens the optic price and keeps its focus through the metric check at both widths",
         flush=True,
     )
+
+
+IMMEDIATE_MODEL = """\
+units: {rate: Gb/s}
+network:
+  nodes: {A: {}, B: {}}
+  links: {ab: {ends: [A, B], capacity: $cap}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {flow: {source: A, destination: B, rate: 10}}
+failures:
+  mix:
+    modes:
+      - {weight: 50, failures: [{links: ab}]}
+      - {weight: 50, failures: [{nodes: B}]}
+      - {weight: 25, failures: [{nodes: A}]}
+questions:
+  delivery: {type: placement, demands: flow, failures: mix, iterations: 3, seed: 1}
+components:
+  Spare: {capex: 42, power: 2}
+study:
+  metrics: [delivered]
+  placement: delivery
+  vars:
+    design: {Small: {cap: 100}, Large: {cap: 200}}
+"""
+
+
+def check_model_immediate_edit(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path, action: str
+) -> None:
+    project = root / f"immediate-{action}"
+    project.mkdir()
+    original = "".join(
+        line.replace("\n", "\r\n") if number % 2 == 0 else line
+        for number, line in enumerate(IMMEDIATE_MODEL.splitlines(keepends=True))
+    ).rstrip("\r\n")
+    (project / "model.yaml").write_bytes(original.encode("utf-8"))
+    address = "failures/mix" if action == "kinds" else "components/Spare"
+    pattern = "**/api/v1/preview/metrics"
+
+    def exercise(page: Page, width: int) -> None:
+        page.set_viewport_size({"width": width, "height": 844})
+        status = page.locator("footer.status")
+        expect(status).to_contain_text("No errors")
+        card = page.locator(".model .side")
+        undo, redo = button(page, "Undo"), button(page, "Redo")
+        routes: list[Route] = []
+
+        def source() -> str:
+            return page.evaluate("""async () => {
+                const {EditorView} = await import('/static/editor-deps.js');
+                const {sourceText} = await import('/static/editor-line-endings.js');
+                const state = EditorView.findFromDOM(document.querySelector('.cm-editor')).state;
+                return sourceText(state, state.doc.toString());
+            }""")
+
+        def delete_kind(name: str) -> None:
+            kind = card.locator("fieldset").filter(
+                has=page.locator("legend").filter(has_text=re.compile(rf": {name}$"))
+            )
+            button(kind, "Delete this kind").click()
+
+        def duplicate() -> None:
+            button(card, "Actions").click()
+            page.get_by_role("menuitem", name="Duplicate", exact=True).click()
+
+        def component(name: str) -> None:
+            expect(card.get_by_role("textbox", name="Name", exact=True)).to_have_value(
+                name
+            )
+
+        def wait_checked() -> None:
+            expect(status).not_to_contain_text("Checking")
+            expect(status).not_to_contain_text(re.compile(r"\b[1-9]\d* errors?\b"))
+
+        def release(expected: str) -> None:
+            for _ in range(120):
+                if routes:
+                    break
+                page.wait_for_timeout(50)
+            assert routes, "the metrics request did not reach the server route"
+            route = routes.pop(0)
+            assert route.request.post_data_json["text"] == expected
+            with page.expect_response(re.compile(r"/api/v1/preview/metrics$")) as reply:
+                route.continue_()
+            assert reply.value.ok
+            reply.value.body()
+
+        assert source() == original
+
+        def hold(route: Route) -> None:
+            routes.append(route)
+
+        page.route(pattern, hold)
+        try:
+            with page.expect_request(re.compile(r"/api/v1/preview/metrics$")) as asked:
+                if action == "kinds":
+                    delete_kind("ab")
+                else:
+                    duplicate()
+            first = source()
+            if action == "undo":
+                undo.click()
+                assert source() == original
+                release(asked.value.post_data_json["text"])
+                wait_checked()
+                assert source() == original, (
+                    "the held reply brought back the duplicate after Undo"
+                )
+                assert "Spare-2:" in first
+                expect(undo).to_be_disabled()
+                expect(redo).to_be_enabled()
+                expect(
+                    card.get_by_role("textbox", name="Name", exact=True)
+                ).to_have_count(0)
+                redo.click()
+                assert source() == first
+                release(first)
+                wait_checked()
+                assert source() != first, (
+                    "Redo did not resume the metrics for the duplicate"
+                )
+                undo.click()
+                assert source() == original
+                print(f"PASS pending duplicate undo at {width} px", flush=True)
+                return
+            if action == "kinds":
+                assert "failures: [{links: ab}]" not in first, (
+                    "first deletion is still pending"
+                )
+                assert "failures: [{nodes: B}]" in first
+                delete_kind("B")
+                second = source()
+                assert "failures: [{nodes: B}]" not in second
+                assert "failures: [{nodes: A}]" in second
+                expect(card.locator("fieldset")).to_have_count(1)
+            else:
+                assert "Spare-2:" in first, "first duplicate is still pending"
+                component("Spare-2")
+                page.evaluate(
+                    "location.hash = location.hash.replace('Spare-2', 'Spare')"
+                )
+                component("Spare")
+                duplicate()
+                component("Spare-3")
+                second = source()
+                assert "Spare-2:" in second and "Spare-3:" in second
+
+            release(first)
+            # Keep the second reply past CodeMirror's usual history grouping delay.
+            page.wait_for_timeout(600)
+            release(second)
+            wait_checked()
+            amended = source()
+            assert amended != second, "the test needs a change to the metric bindings"
+            assert amended.partition("\nstudy:")[0] == second.partition("\nstudy:")[0]
+            undo.click()
+            assert source() == first
+            undo.click()
+            assert source() == original
+            expect(undo).to_be_disabled()
+            redo.click()
+            assert source() == first
+            redo.click()
+            assert source() == amended
+            print(
+                f"PASS immediate {action} with exact undo and redo at {width} px",
+                flush=True,
+            )
+        finally:
+            for route in routes:
+                route.continue_()
+            page.unroute(pattern, hold)
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"immediate-{action}-{width}",
+            project,
+            touch=width == 390,
+            address=f"/#/model?file=model.yaml&left=none&select=record:{address}",
+        ) as page:
+            exercise(page, width)
 
 
 def check_model_warning_places(
@@ -4322,6 +4506,11 @@ SECTIONS = {
     "model-words": check_model_words,
     "model-short-cable": check_model_short_cable,
     "model-optic-price": check_model_optic_price,
+    "model-immediate-kinds": lambda *args: check_model_immediate_edit(*args, "kinds"),
+    "model-immediate-duplicates": lambda *args: check_model_immediate_edit(
+        *args, "duplicates"
+    ),
+    "model-immediate-undo": lambda *args: check_model_immediate_edit(*args, "undo"),
     "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
     "model-frame": check_model_frame,
