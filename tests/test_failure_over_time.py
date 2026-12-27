@@ -335,7 +335,7 @@ def test_proposes_missing_spf_and_uses_plain_document_values(monkeypatch):
     assert repeated.exists and repeated.changes == ()
     assert repeated.times[-1].value == 1.5
     check_failure_over_time(edited, repeated)
-    assert observed == [0, 50]
+    assert observed == [0, 50, 50]
 
 
 @pytest.mark.parametrize("routing", ["shortest_paths", "open_r"])
@@ -395,6 +395,12 @@ def test_simulators_refusal_is_returned_by_the_separate_check(defect, message):
     proposal = failure_over_time(model, "fit", causes)
     with pytest.raises(Refused, match=message):
         check_failure_over_time(model, proposal)
+    # The same question in the file is not ready to run either.
+    edited = _apply(model, proposal)
+    repeated = failure_over_time(edited, "fit", causes)
+    assert repeated.exists
+    with pytest.raises(Refused, match=message):
+        check_failure_over_time(edited, repeated)
 
 
 def test_separate_check_still_checks_the_healthy_control():

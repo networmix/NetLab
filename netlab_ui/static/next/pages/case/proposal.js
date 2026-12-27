@@ -21,20 +21,24 @@ const unsettled = ({ changes }) => changes.map(({ path, value }) => {
 });
 
 /**
- * `body` is the question to NetLab with the text of the model, and `first` its answer. `onChange` gets
+ * `body` is the question to NetLab with the text of the model, and `first` its answer. `unsaved` tells that the file has
+ * another text, so that a question which the text already has needs the check too. `onChange` gets
  * { step, answer, next, problem, again }: `next` is the draft that would be saved, and `step` one of
+ *   changed   the person changes a value, and nothing that was checked holds;
  *   needed    a value is missing;
  *   asking    NetLab makes the question with the values;
  *   checking  the simulator checks it;
  *   ready     it can be saved and run;
  *   refused   it cannot, because of `problem`. With `again` the same check can still give another answer.
  */
-export function createProposal({ body, first, request, onChange }) {
+export function createProposal({ body, first, unsaved, request, onChange }) {
   const { text } = body;
   let work = null, state = null;
   const set = next => { state = next; onChange(state); };
   return {
     get state() { return state; },
+    /** Ends what goes on, at the moment when a value changes. */
+    change() { work?.abort(); set({ ...state, step: "changed" }); },
     /** Goes on with a value for each entry of `first.required`, where anything but a number of 0 or more is missing. */
     async fill(values) {
       work?.abort();
@@ -44,7 +48,7 @@ export function createProposal({ body, first, request, onChange }) {
       if (known.length < given.length) { set({ step: "needed", answer: first, next: written(text, { changes: [...known, ...unsettled(first)], study }) }); return; }
       let now = { answer: first, next: written(text, { changes: first.changes, study }) };
       try {
-        const filled = { ...body, text: written(text, { changes: given }).file };
+        const filled = given.length ? { ...body, text: written(text, { changes: given }).file } : body;
         if (given.length) {
           now = { answer: first, next: written(text, { changes: [...given, ...unsettled(first)], study }) };
           set({ step: "asking", ...now });
@@ -52,7 +56,7 @@ export function createProposal({ body, first, request, onChange }) {
           signal.throwIfAborted();
           now = { answer, next: written(text, { changes: [...given, ...answer.changes], study }) };
         }
-        if (!now.answer.exists) {
+        if (!now.answer.exists || unsaved || filled.text !== text) {
           set({ step: "checking", ...now });
           await request("/preview/over-time/check", filled, { signal });
           signal.throwIfAborted();

@@ -44,9 +44,9 @@ async function openModel(app, source, visit) {
 export async function simulate(app, { ask, source }, title, visit) {
   if (!await visit(openModel(app, source, visit))) return;
   const { draft } = app, { id, file, text: before, changed: unsaved } = draft;
-  let body, first;
+  let body, first, inputs;
   try {
-    const inputs = await visit(inputsOf(app, before, id, visit));
+    inputs = await visit(inputsOf(app, before, id, visit));
     body = { id, revision: draft.revision, text: before, ...inputs, name: source.row, ...ask };
     first = await visit.request("/preview/over-time", body);
   } catch (error) {
@@ -56,7 +56,7 @@ export async function simulate(app, { ask, source }, title, visit) {
   }
   let saved = { file, id, revision: draft.revision }, since = 0, clock = null, typing = null;
   const shown = element("div", {}), status = element("p", { class: "note check", role: "status" }), boxes = first.required.map(() => input({ inputmode: "decimal" }));
-  const proposal = createProposal({ body, first, request: app.request, onChange });
+  const proposal = createProposal({ body, first, unsaved, request: app.request, onChange });
   const fill = () => proposal.fill(boxes.map(box => amount(box.value)));
   const sheet = dialog(title, form("simulate", [...first.required.map((one, i) => field(words.required(one.label, one.target), boxes[i], words.unknown, element("span", {}, one.unit))), shown, status],
     words.run, [button(words.cancel, () => sheet.close())], async () => {
@@ -66,7 +66,7 @@ export async function simulate(app, { ask, source }, title, visit) {
       const changed = next.file !== before;
       // The person has agreed, so the rest goes on also when another page is opened.
       try {
-        const inputs = await inputsOf(app, next.file, id, app);
+        // The files that the text names have the versions of the check, or the server refuses the run.
         if (draft.id !== id || draft.text !== before) return words.moved;
         draft.edit(next.file);
         if (draft.changed) saved = await save(app, app);
@@ -81,7 +81,7 @@ export async function simulate(app, { ask, source }, title, visit) {
       return null;
     }), { onClose: end });
   const send = sheet.querySelector("button[type=submit]");
-  for (const box of boxes) box.addEventListener("input", () => { send.disabled = true; clearTimeout(typing); typing = setTimeout(fill, 400); });
+  for (const box of boxes) box.addEventListener("input", () => { proposal.change(); clearTimeout(typing); typing = setTimeout(fill, 400); });
   visit.signal.addEventListener("abort", () => sheet.close(), { once: true });
 
   function end() { clearTimeout(typing); clearInterval(clock); proposal.end(); }

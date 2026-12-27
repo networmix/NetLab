@@ -64,9 +64,9 @@ edits, each run is saved to a new directory, and time questions with
   Tables leads back to the place it was opened from.
 - **Simulate** on the page of a case without a run over time shows the question that
   it adds to the model and asks for an SPF delay that the model leaves out. When
-  NetLab-Sim has checked the question, it saves the model after consent, runs it and
-  opens the failure before, during and after convergence with the forwarding tables.
-  Undo restores the text.
+  NetLab-Sim has checked the question in the text that will be saved, it saves the
+  model after consent, runs it and opens the failure before, during and after
+  convergence with the forwarding tables. Undo restores the text.
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
@@ -181,8 +181,8 @@ edits, each run is saved to a new directory, and time questions with
 
 - `failure_over_time` prepares a time question for one static failure at time
   zero, preserves the placement's written demand selection, and lists the timing
-  facts and any required SPF delay. `check_failure_over_time` checks the new
-  proposal in NetLab-Sim before saving.
+  facts and any required SPF delay. `check_failure_over_time` checks the
+  proposal, new or existing, in NetLab-Sim before an edited model is saved.
   See [time runs](docs/time_runs.md#follow-a-static-failure-over-time).
 
 - **Report of a running study**: the `published` event of `run_jobs` has the `report` of

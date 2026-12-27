@@ -199,7 +199,7 @@ test("a save goes into the file whose text it has, also when another one is open
 const spf = { path: ["domains", "all", "spf_delay"], label: "SPF delay", unit: "s", target: "all" };
 const later = () => { const one = {}; one.promise = new Promise((resolve, reject) => Object.assign(one, { resolve, reject })); return one; };
 /** A proposal whose requests wait for the test, and the steps that it has shown. */
-function proposing(first) {
+function proposing(first, unsaved = false) {
   const asked = [], steps = [];
   const request = (path, body, { signal }) => {
     const reply = later();
@@ -207,7 +207,7 @@ function proposing(first) {
     asked.push({ path, text: body.text, signal, ...reply });
     return reply.promise;
   };
-  const proposal = createProposal({ body: { text: file }, first: { study: false, exists: false, required: [], times: [], ...first }, request, onChange: ({ step }) => steps.push(step) });
+  const proposal = createProposal({ body: { text: file }, unsaved, first: { study: false, exists: false, required: [], times: [], ...first }, request, onChange: ({ step }) => steps.push(step) });
   return { asked, steps, proposal, turn: () => new Promise(done => { setTimeout(done); }) };
 }
 
@@ -253,6 +253,41 @@ test("a value that only the person knows is asked for, and what follows from it 
   const { next, step } = proposal.state;
   assert.deepEqual([step, next.value(["domains", "all", "spf_delay"]), next.value(["questions", "static-over-time", "horizon"])], ["ready", 3, 60]);
   assert.deepEqual(steps.slice(2), ["asking", "asking", "checking", "ready"]);
+});
+
+test("a question that the file has is checked again in a text with other changes", async () => {
+  const { asked, steps, proposal } = proposing({ changes: [], exists: true }, true), work = proposal.fill([]);
+  assert.deepEqual([steps, asked.map(one => one.path)], [["checking"], ["/preview/over-time/check"]]);
+  asked[0].reject(new Error("the demands exceed the capacity"));
+  await work;
+  assert.equal(proposal.state.step, "refused");
+  // The value that a person fills in changes the text as well.
+  const filled = proposing({ changes: [], exists: true, required: [spf] }), both = filled.proposal.fill([1]);
+  filled.asked[0].resolve({ study: false, exists: true, required: [], times: [], changes: [] });
+  await filled.turn();
+  assert.deepEqual(filled.asked.map(one => one.path), ["/preview/over-time", "/preview/over-time/check"]);
+  filled.asked[1].resolve({});
+  await both;
+  assert.equal(filled.proposal.state.step, "ready");
+});
+
+test("a changed value takes back what was checked at once, also when the answer comes later", async () => {
+  const { asked, proposal, turn } = proposing({ changes, required: [spf] }), work = proposal.fill([1]);
+  const answer = { study: false, exists: false, required: [], times: [], changes };
+  asked[0].resolve(answer);
+  await turn();
+  proposal.change();
+  asked[1].resolve({});
+  await work;
+  assert.deepEqual([asked[1].signal.aborted, proposal.state.step], [true, "changed"]);
+  const again = proposal.fill([4]);
+  asked[2].resolve(answer);
+  await turn();
+  asked[3].resolve({});
+  await again;
+  assert.deepEqual([proposal.state.step, proposal.state.next.value(spf.path)], ["ready", 4]);
+  proposal.change();
+  assert.equal(proposal.state.step, "changed");
 });
 
 test("the end of a proposal stops its check", async () => {

@@ -46,8 +46,8 @@ for the YAML section, `address` for the element, optional `field` for a field,
 and `after` for the value. In a grouped section, each group along the address
 contains another section of the same kind.
 
-Call `netlab.check_failure_over_time(model, proposal)` to check a new proposal
-in NetLab-Sim before saving. A provisional check uses zero for a blank
+Call `netlab.check_failure_over_time(model, proposal)` to check a proposal
+in NetLab-Sim before saving an edited model. A provisional check uses zero for a blank
 `spf_delay`. After filling in the delay in the draft, prepare and check the
 proposal again, then save the checked edits and run the named question. An
 existing matching question opens with its own timings and marks any required

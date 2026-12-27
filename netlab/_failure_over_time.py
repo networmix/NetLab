@@ -580,19 +580,18 @@ def failure_over_time(
 
 
 def check_failure_over_time(model: Model, proposal: TimeQuestion) -> None:
-    """Check a new proposal in NetLab-Sim, including transient forwarding.
+    """Check a proposal in NetLab-Sim, including transient forwarding.
 
     Pass the model used to make the proposal. A required SPF delay left
     blank uses zero only during this check. Once the person fills it in,
     prepare and check the proposal against the edited draft before saving.
-    Existing questions are ready to run and need no check here. A simulator
-    refusal is raised as `netlab_model.Refused`. The actual run reports
-    whether forwarding settled within the horizon.
+    An existing question is checked as the model has it, because other edits
+    can make the simulator refuse it. A refusal is raised as
+    `netlab_model.Refused`. The actual run reports whether forwarding settled
+    within the horizon.
     """
     from netlab_model import Refusal, Refused, ask, build_model, model_document
 
-    if proposal.exists:
-        return
     try:
         from netlab_sim.frontend import check_request
     except ImportError as error:
