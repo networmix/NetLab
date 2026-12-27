@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
-from ._geography import Point, distance_km
+from ._geography import Point, map_group_point
 
 if TYPE_CHECKING:
     from netlab_model import Table, ValueColumn
@@ -167,8 +168,8 @@ class Attributes:
     def map_points(self, base: Topology) -> dict[str, Point | None]:
         """Find the point that the map uses for each physical place.
 
-        A place states its own point. Otherwise the first leaf node or empty
-        subplace stands for the place if all its members are within 1 km of it.
+        A place states its own point. Otherwise it uses the spherical center of
+        its leaf nodes and empty subplaces if every pair is less than 1 km apart.
         Nodes use their own point, then the nearest declared place, then a
         logical holder. An unlocated member prevents the group having a point.
         """
@@ -193,18 +194,13 @@ class Attributes:
                 name = places.get(name)
             return own.get(name) if name is not None else None
 
-        groups: dict[str, Point | None] = {}
+        groups: defaultdict[str, list[Point | None]] = defaultdict(list)
         used: set[str] = set()
 
         def add(name: str | None, point: Point | None) -> None:
             while name is not None and name in places:
-                first = groups.setdefault(name, point)
-                if (
-                    first is not None
-                    and point != first
-                    and (point is None or distance_km(first, point) >= 1)
-                ):
-                    groups[name] = None
+                if name not in own:
+                    groups[name].append(point)
                 name = places[name]
 
         for node in base.nodes.values():
@@ -224,7 +220,10 @@ class Attributes:
         for name in places:
             if name not in used and name not in holding:
                 add(name, place_point(name))
-        return {name: own.get(name, groups.get(name)) for name in places}
+        return {
+            name: own[name] if name in own else map_group_point(groups.get(name, []))
+            for name in places
+        }
 
 
 def geo_location(

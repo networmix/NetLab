@@ -1,5 +1,7 @@
 // What a drawing shows at once. The path of a node is its place, then its name, and a level of the drawing groups
 // nodes by the next step of their paths. A step that starts with ">" is a place.
+import { groupPoint, nearby } from "../map/geo.js";
+
 const family = name => name.replace(/\[.*?\]/g, "");
 const split = address => address.split("/");
 const above = address => address.includes("/") ? address.slice(0, address.lastIndexOf("/")) : "";
@@ -12,7 +14,6 @@ export function kilometres([a, b], [c, d]) {
     + Math.cos(a * rad) * Math.cos(c * rad) * Math.sin((d - b) * rad / 2) ** 2;
   return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
-const near = (a, b) => Boolean(a && b) && kilometres(a, b) < 1;
 
 /** Prepares a view of a network for its levels: each node gets its point on the map and its path. */
 export function indexModel(view) {
@@ -40,6 +41,7 @@ const under = (path, at) => at.every((step, i) => path[i] === step || family(pat
 
 function grouped(index, at, depth, unfolded) {
   const groups = new Map();
+  const limit = index.view.mapGroupChord;
   const put = (path, node, spot) => {
     if (path.length <= depth || !under(path, at)) return;
     const key = unfolded || path[depth][0] === ">" ? path[depth] : family(path[depth]);
@@ -52,8 +54,8 @@ function grouped(index, at, depth, unfolded) {
   for (const [key, held] of [...groups]) {
     const members = Map.groupBy(held, item => item.path[depth]);
     if (members.size < 2) continue;
-    const spots = [...members.values()].map(items => items[0].spot);
-    if (!spots.every((spot, i) => spot && spots.every((other, k) => k >= i || !near(spot, other)))) continue;
+    const spots = [...members.values()].map(items => groupPoint(items.map(item => item.spot), limit));
+    if (spots.some(spot => !spot) || !spots.every((spot, i) => spots.slice(0, i).every(other => !nearby(spot, other, limit)))) continue;
     groups.delete(key);
     for (const [step, items] of members) groups.set(step, items);
   }
@@ -64,7 +66,7 @@ function described(index, [key, held], before) {
   const depth = before.length, path = [...before, key], place = key[0] === ">";
   const nodes = held.map(item => item.node).filter(Boolean), deeper = held.some(item => item.path.length > depth + 1);
   const placeId = place ? path.filter(step => step[0] === ">").map(step => step.slice(1)).join("/") : null;
-  const own = place ? index.places.get(placeId) : null, first = held[0].spot;
+  const own = place ? index.places.get(placeId) : null;
   const name = place ? key.slice(1) : key;
   return {
     key, path, name: own?.label ? own.label : name,
@@ -72,7 +74,7 @@ function described(index, [key, held], before) {
     way: Boolean(own && index.titled && !own.label && !nodes.length),  // A point on a road between named places.
     placeId, nodes, copies: new Set(held.map(item => item.path[depth])).size,
     inner: place || nodes.length > 1 || deeper,
-    spot: place ? own?.mapPoint ?? null : held.every(item => near(item.spot, first)) ? first : null,
+    spot: place ? own?.mapPoint ?? null : groupPoint(held.map(item => item.spot), index.view.mapGroupChord),
   };
 }
 
@@ -114,7 +116,7 @@ export function level(index, at) {
     const [a, b] = cable.ends.map(standing);
     if (a && b && a !== b) join(cables, "cable|", a, b, "cables", cable);
   }
-  const spots = items.map(item => item.spot).filter(Boolean), apart = spots.some(spot => !near(spot, spots[0]));
+  const spots = items.map(item => item.spot).filter(Boolean), apart = spots.length > 1 && !groupPoint(spots, index.view.mapGroupChord);
   return {
     at, items, bundles: [...bundles.values()], cables: [...cables.values()], out: [...out.values()], inside,
     nodes: items.reduce((sum, item) => sum + item.nodes.length, 0), mappable: at.length ? apart : spots.length > 0,

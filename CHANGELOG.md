@@ -51,7 +51,9 @@ edits, each run is saved to a new directory, and time questions with
   of the order in which the user grants access to the libraries.
 - **Maps**. Geographic views and their JSON use spherical Mercator. Routes
   follow great-circle arcs, split at the map seam, and the scale bar follows
-  the latitude at the center of the visible map.
+  the latitude at the center of the visible map. Nearby nodes in a group
+  have a spherical center independent of their names. Model uses the same
+  place points on the map and for straight cable length.
 - **Study workspace**: opening plans and reading study views reuses a bounded
   pool of local readers. A reader that fails or exceeds a limit is discarded.
 

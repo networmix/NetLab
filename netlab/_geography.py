@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from math import asin, atan2, cos, degrees, hypot, isnan, radians, sin, sqrt
+from itertools import combinations
+from math import asin, atan2, cos, degrees, dist, fsum, hypot, isnan, radians, sin, sqrt
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import numpy as np
 
 EARTH_KM = 6371.0088
+# Chord on the unit sphere for a distance of one kilometre over the ground.
+MAP_GROUP_CHORD = 2 * sin(1 / (2 * EARTH_KM))
 # The shortest element in the estimate, in the unit of its lengths.
 _SHORT = 1e-6
 # Two unit vectors closer than this, some millimeters, count as one direction.
@@ -45,6 +49,29 @@ def one_name(point: Point) -> Point:
     if abs(latitude) == 90:
         return latitude, 0.0
     return latitude, 180.0 if longitude == -180 else longitude
+
+
+def map_group_point(members: Sequence[Point | None]) -> Point | None:
+    """The spherical center when every member is known and every pair is close."""
+    counts: Counter[Point] = Counter()
+    for member in members:
+        if member is None:
+            return None
+        counts[member] += 1
+    places = sorted(counts)
+    if len(places) < 2:
+        return places[0] if places else None
+    directions = [vector(place) for place in places]
+    # Within half the limit of one point, all pairs are within the limit.
+    if any(dist(directions[0], v) >= MAP_GROUP_CHORD / 2 for v in directions) and any(
+        dist(a, b) >= MAP_GROUP_CHORD for a, b in combinations(directions, 2)
+    ):
+        return None
+    weighted = [
+        tuple(axis * counts[place] for axis in direction)
+        for place, direction in zip(places, directions, strict=True)
+    ]
+    return one_name(point([fsum(axis) for axis in zip(*weighted, strict=True)]))
 
 
 def _opposite(a: np.ndarray, b: np.ndarray) -> np.ndarray:

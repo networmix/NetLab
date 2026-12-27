@@ -5,7 +5,9 @@ import { indexModel, level, opened } from "../../../netlab_ui/static/next/editin
 
 const node = (id, place = null) => ({ id, place, lat: null, lon: null });
 const link = (a, b) => ({ id: `${a}-${b}`, a, b });
-const view = (nodes, links = [], places = []) => ({ nodes, links, places, holders: [], cables: [] });
+const earthKm = 6371.0088;
+const mapGroupChord = 2 * Math.sin(1 / (2 * earthKm));
+const view = (nodes, links = [], places = []) => ({ nodes, links, places, holders: [], cables: [], mapGroupChord });
 const names = found => found.items.map(item => item.name);
 
 test("places outside, nodes inside, and links that leave stand at the edge", () => {
@@ -35,6 +37,22 @@ test("a container that holds one thing opens at once", () => {
 
 test("a node stands at its own place before that of its holder", () => {
   const places = [{ id: "X", lat: 1, lon: 1 }], holders = [{ id: "site", lat: 5, lon: 5 }];
-  const index = indexModel({ nodes: [node("site/a", "X"), node("site/b")], links: [], places, holders, cables: [] });
+  const index = indexModel({ ...view([node("site/a", "X"), node("site/b")], [], places), holders });
   assert.deepEqual(index.nodes.map(one => one.spot), [[1, 1], [5, 5]]);
+});
+
+test("the position of a group without a place stays the same when its nodes are renamed", () => {
+  const degreesPerKm = 180 / (earthKm * Math.PI);
+  const index = km => indexModel(view(km.map((distance, i) => ({
+    ...node(`site/${"abc"[i]}`), lat: 0, lon: distance * degreesPerKm,
+  }))));
+  for (const distances of [[0, 0.6, 1.2], [0.6, 1.2, 0]]) {
+    const model = index(distances);
+    assert.equal(level(model, []).items[0].spot, null);
+    assert.ok(level(model, ["site"]).mappable);
+  }
+  const center = level(index([0, 0.9]), []).items[0].spot;
+  assert.deepEqual(center, level(index([0.9, 0]), []).items[0].spot);
+  assert.equal(center[0], 0);
+  assert.ok(Math.abs(center[1] / degreesPerKm - 0.45) < 1e-12);
 });

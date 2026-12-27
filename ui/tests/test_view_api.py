@@ -1,6 +1,7 @@
 """View routes over a real local listener, compared with NetLab for the same arguments."""
 
 import json
+import math
 from http.client import HTTPConnection
 from threading import Thread
 
@@ -8,6 +9,7 @@ import pytest
 import yaml
 from netlab_model import build_model, read_document
 
+from netlab._geography import EARTH_KM
 from netlab.views import (
     cable_routes_view,
     facts,
@@ -279,7 +281,7 @@ def test_preview_routes_uses_draft_cable_lengths_and_checks_the_revision(
 
 @pytest.mark.parametrize(
     ("longitude", "map_point", "length"),
-    [(None, [0, 0], 1112), (0.001, [0, 0], 1112), (2, None, None)],
+    [(None, [0, 0], 1112), (0.001, [0, 0.0005], 1112), (2, None, None)],
 )
 def test_straight_length_uses_the_same_place_as_the_drawing(
     client, longitude, map_point, length
@@ -305,10 +307,52 @@ def test_straight_length_uses_the_same_place_as_the_drawing(
         None if route["straight_length"] is None else route["straight_length"]["approx"]
     ) == length
     drawn = client.ok("/preview/drawing", {"text": text})
-    assert {one["address"]: one["map_point"] for one in drawn["physical"]} == {
-        "W": map_point,
+    points = {one["address"]: one["map_point"] for one in drawn["physical"]}
+    assert points == {
+        "W": pytest.approx(map_point) if map_point else None,
         "E": [0, 10],
     }
+
+
+@pytest.mark.parametrize(
+    ("west_km", "center_km", "length"),
+    [((0, 0.6, 1.2), None, None), ((0, 0.9), 0.45, 1.05)],
+)
+def test_renaming_nodes_keeps_the_place_and_cable_length(
+    client, west_km, center_km, length
+):
+    degrees_per_km = 180 / (EARTH_KM * math.pi)
+    answers = []
+    for positions in (west_km, (*west_km[1:], west_km[0])):
+        nodes = {
+            name: {"location": "W", "attrs.lat": 0, "attrs.lon": km * degrees_per_km}
+            for name, km in zip("abc"[: len(positions)], positions, strict=True)
+        }
+        nodes["z"] = {
+            "location": "E",
+            "attrs.lat": 0,
+            "attrs.lon": 1.5 * degrees_per_km,
+        }
+        text = yaml.safe_dump(
+            {
+                "units": {"length": "km"},
+                "physical": {"W": {}, "E": {}},
+                "network": {"nodes": nodes},
+            }
+        )
+        drawn = client.ok("/preview/drawing", {"text": text})
+        mark = next(one for one in drawn["physical"] if one["address"] == "W")
+        route = client.ok(
+            "/preview/routes", {"text": text, "source": "W", "destination": "E"}
+        )
+        answers.append((mark["map_point"], route["straight_length"]))
+    assert answers[0] == answers[1]
+    center, reading = answers[0]
+    if center_km is None:
+        assert center is reading is None
+    else:
+        assert center == pytest.approx([0, center_km * degrees_per_km])
+        assert reading["approx"] == length
 
 
 def test_binding_places_leaves_the_sdk_answer_unchanged(project):
