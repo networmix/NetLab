@@ -15,7 +15,7 @@ export function createDraft() {
     /** The bytes of a file that is too large for the editor, or null. Its text is not here, so nothing can change it. */
     get size() { return state.size; },
     /** The text of the file, as it was read or saved last. */
-    get saved() { return state.saved; },
+    get saved() { return state.saved ?? ""; },
     get changed() { return state.text !== state.saved; },
     /**
      * A number for each opening of a file or a new model, also of the same file again or of one with the same text.
@@ -36,8 +36,11 @@ export function createDraft() {
       visit.opened();
       return answer;
     },
-    /** A new model, which has no file yet. */
-    start(text = "") { turn += 1; set({ file: null, id: null, text, saved: "", revision: null, size: null }); },
+    /** A new model. A draft carried from another project stays unsaved even when its text is empty. */
+    start(text = "", { unsaved = false } = {}) {
+      turn += 1;
+      set({ file: null, id: null, text, saved: unsaved ? null : "", revision: null, size: null });
+    },
     edit(text) {
       if (text === state.text) return;
       if (state.size !== null) throw new TypeError("A file without its text cannot be edited.");

@@ -48,6 +48,41 @@ test("a run of the time before the page was opened is followed too", async () =>
   assert.deepEqual(said, ["0/1", "failed"]);
 });
 
+test("another project takes its own run and drops a late result of the old one", async () => {
+  const first = state(1, "running", row(1)), next = { ...first, id: "next" };
+  const heard = [];
+  let release, oldSignal;
+  async function* stream(path, { signal }) {
+    if (path === "/jobs/j/events") {
+      oldSignal = signal;
+      yield state(2, "running", done(1));
+      yield state(3, "completed", done(1));
+    } else {
+      yield { ...state(2, "completed", done(2)), id: "next" };
+    }
+  }
+  const jobs = createJobs({ stream }, first, {
+    onChange() {},
+    async onRecord(path, job) {
+      if (job.id === first.id) await new Promise(done => { release = done; });
+      else heard.push(path);
+    },
+    onEnd: job => heard.push(job.id),
+    onLost: () => heard.push("lost"),
+  });
+  await until(() => release);
+  jobs.replace(next);
+  assert.equal(oldSignal.aborted, true);
+  await until(() => heard.includes("next"));
+  release();
+  await settle();
+  assert.deepEqual(heard, [done(2).record.path, "next"]);
+  jobs.replace({ ...state(2, "completed", done(3)), id: "finished" });
+  jobs.replace(null);
+  assert.deepEqual(heard, [done(2).record.path, "next", "finished"]);
+  assert.equal(jobs.running, false);
+});
+
 test("a server that does not answer is tried again and then told", async () => {
   const { jobs, said, asked } = follow([], state(1, "running", row(1)));
   await until(() => said.length);

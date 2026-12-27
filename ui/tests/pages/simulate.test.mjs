@@ -47,9 +47,9 @@ async function page(text, held) {
     if (path === held.path) await new Promise((done, stop) => { waiting.push(done); signal?.addEventListener("abort", () => stop(signal.reason)); });
     return answer(path, captured);
   }, request = patient(once);
-  const app = {
+  const project = new AbortController(), app = {
     draft, request, running: false, state: { record: "r.run.json", question: "static", case: "1" },
-    files: { project: { inventory: [{ id: "a", name: "a.yaml", kind: "model" }] }, beside: () => [{ id: "t", name: "table.csv", kind: "input" }] },
+    files: { signal: project.signal, project: { inventory: [{ id: "a", name: "a.yaml", kind: "model" }] }, beside: () => [{ id: "t", name: "table.csv", kind: "input" }] },
     say: (...words) => said.push(words), open() {}, opened() {},
   };
   Object.assign(app, createSend({ request, draft, files: app.files, start: body => once("/jobs", body) }));
@@ -58,7 +58,7 @@ async function page(text, held) {
   const failure = { ask: { question: "static", causes: [] }, source: { id: "a", row: "a" }, still: () => key === failureKey(app.state) };
   await draft.open({ id: "a" }, "a.yaml", app);
   return {
-    app, disk, sent, tried, checked, drawings, said, visit, sheet, held,
+    app, disk, sent, tried, checked, drawings, said, visit, sheet, held, project,
     follow: () => simulate(app, failure, "A – B", visit).catch(error => { if (error.name !== "AbortError") throw error; }),
     type(value) { const box = sheet().querySelector("input"); box.value = value; box.send("input"); },
     release() { held.path = null; for (const go of waiting.splice(0)) go(); },
@@ -258,6 +258,19 @@ test("a save that is refused after the dialog has closed leaves the draft as it 
 });
 
 const back = { file: "a.yaml", id: "a", revision: "a1" };
+test("an Undo waiting for a run ends when its project is left", async () => {
+  const one = await page(filled, { path: null });
+  let end;
+  Object.assign(one.app, { running: true, ended: () => new Promise(done => { end = done; }) });
+  const work = undo(one.app, back, filled, { disk: plain, draft: plain });
+  const notices = one.said.length;
+  one.project.abort();
+  one.app.draft.start();
+  end();
+  await work;
+  assert.deepEqual([one.said.length, one.tried, one.disk.a.text], [notices, [], filled]);
+});
+
 for (const what of ["text", "other file", "same file again", "file on disk"]) {
   test(`Undo writes nothing after a change of ${what}`, async () => {
     const one = await page(filled, { path: null });

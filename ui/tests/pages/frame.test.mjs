@@ -76,6 +76,29 @@ test("an opening reports the checked revision and can read the same path again",
   assert.equal(reads, 5);
 });
 
+test("a new project drops the previous checked record and late file lists", async () => {
+  const path = "same.run.json", entry = { id: "file", name: path, kind: "run" };
+  const first = { name: "old", files: [entry], inventory: [entry], record_revision: "before" };
+  const next = { ...first, name: "new", record_revision: "after" };
+  let release, reads = 0;
+  const request = async (path, body) => {
+    if (path === "/files") return new Promise(done => { release = () => done(first); });
+    if (body.example) return next;
+    reads++;
+    return reads === 1 ? first : next;
+  };
+  const files = createFiles({ request }, first), visit = createVisit(request);
+  assert.equal((await files.openRecord(path, visit)).revision, "before");
+  const refreshing = files.refresh(visit), previous = files.signal;
+  files.replace(await files.openExample("timed"));
+  assert.equal(previous.aborted, true);
+  release();
+  await assert.rejects(refreshing, { name: "AbortError" });
+  assert.equal(files.project.name, "new");
+  assert.equal((await files.openRecord(path, visit)).revision, "after");
+  assert.equal(reads, 2);
+});
+
 test("each level leads one level up and keeps the rest of the address", () => {
   const seen = (up, state) => {
     const steps = [];

@@ -5,7 +5,7 @@ import { button, dialog, element, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
-import { createJobs, jobMessage, outcome } from "./jobs.js";
+import { active, createJobs, jobMessage, outcome } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
 import { createInputVersions, currentRecord, isRecordChange, readRecord, recordAddress } from "./record.js";
 import { text } from "./text.js";
@@ -32,6 +32,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const last = {};  // The address that a section showed last, so that its tab returns to it.
   const stage = createStage(request, staged);
   let followed = null, loading = false;
+  let switching = false, refusal = null;
 
   const app = {
     request, download: transport.download, stream: transport.stream, files, draft,
@@ -62,28 +63,30 @@ export async function openFrame(root, { transport, files, pages }) {
     ended: () => jobs.running ? new Promise(done => { ends.push(done); }) : Promise.resolve(),
   };
   const ends = [];
+  const settleEnds = () => { for (const done of ends.splice(0)) done(); };
   const send = createSend({ request, draft, files, async start(body, then = null) { here = location.hash; next = then; await jobs.start(body, then?.row); } });
   let next = null;  // What opens instead of the results.
   let here = null;  // Where the person pressed Run. The results open by themselves only when they are still there.
   const jobs = createJobs(transport, files.project.job, {
     onChange: () => refresh(),
-    async onRecord(path, job) {
-      await files.refresh(transport).catch(() => {});  // The records can be opened by their paths.
-      if (here === location.hash && !draft.changed) results(job);
+    async onRecord(path, job, signal) {
+      await files.refresh({ request: (path, body) => transport.request(path, body, { signal }) }).catch(() => {});
+      if (!signal.aborted && here === location.hash && !draft.changed) results(job, next);
     },
     onEnd(job) {
       refresh();
-      for (const done of ends.splice(0)) done();
-      const found = outcome(job, next), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
+      settleEnds();
+      if (refusal === job.id) clearNotice();
+      const target = next, found = outcome(job, target), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
       if (job.status === "cancelled" || job.status === "completed" && opened) return;
       const message = jobMessage(job, found);
-      say(message, ...found && !opened ? [button(text.run.open, () => { notice.hidden = true; results(job); })] : []);
+      say(message, ...found && !opened ? [button(text.run.open, () => { clearNotice(); results(job, target); })] : []);
     },
-    onLost: again => say(text.run.lost, button(text.start.again, () => { notice.hidden = true; again(); })),
+    onLost: again => say(text.run.lost, button(text.start.again, () => { clearNotice(); again(); })),
   });
 
-  function results(job) {
-    const { page, state } = outcome(job, next);
+  function results(job, target) {
+    const { page, state } = outcome(job, target);
     go(page, state);
   }
 
@@ -97,10 +100,13 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** Tells something until it is closed or something else is told. Buttons can stand beside it. */
   function say(message, ...buttons) {
-    const close = button("×", () => { notice.hidden = true; }, { class: "close", "aria-label": text.close });
+    refusal = null;
+    const close = button("×", clearNotice, { class: "close", "aria-label": text.close });
     notice.replaceChildren(element("span", {}, message), ...buttons, close);
     notice.hidden = false;
   }
+
+  function clearNotice() { refusal = null; notice.hidden = true; notice.replaceChildren(); }
 
   /** The style of a page counts only while the page is shown, because pages use the same names for different things. */
   function counts(style, on) { if (style?.sheet) style.sheet.disabled = !on; }
@@ -121,12 +127,13 @@ export async function openFrame(root, { transport, files, pages }) {
     const { shown, opening } = stage;
     if (shown && !opening) last[known.get(shown.page).section] = shown.address;
     host.classList.toggle("opening", opening);
-    host.inert = opening;
+    host.inert = opening || switching;
     refresh();
   }
 
   /** Shows what the address says. With `back` it is the file before, after another one could not be read. */
   async function follow({ again = false, discard = false, back = false } = {}) {
+    if (switching) return;
     const said = readAddress(location.hash);
     followed = location.hash;
     if (!said || !known.has(said.page)) {
@@ -145,7 +152,7 @@ export async function openFrame(root, { transport, files, pages }) {
       return;
     }
     hideTip();
-    const covers = again || other || next.id !== shown?.page || said.state.revision !== shown?.state.revision;
+    const covers = stage.place.aborted || again || other || next.id !== shown?.page || said.state.revision !== shown?.state.revision;
     const target = { page: next.id, state: said.state, address: location.hash, covers };
     // A dialog is about the page and the file that it was opened on.
     if (covers) for (const sheet of document.querySelectorAll("dialog[open]")) sheet.close();
@@ -202,8 +209,8 @@ export async function openFrame(root, { transport, files, pages }) {
       });
       if (!done) return;
     } catch (error) {
-      say(error.message);
-      if (stage.shown && stage.shown !== target && !back) {
+      if (error.name !== "AbortError") say(error.message);
+      if (error.name !== "AbortError" && stage.shown && stage.shown !== target && !back) {
         history.replaceState(null, "", stage.shown.address);
         follow({ back: true });
         return;
@@ -229,12 +236,12 @@ export async function openFrame(root, { transport, files, pages }) {
     const { page } = stage.shown ?? stage, made = await open.get(page)?.catch(() => null);
     if (!made || page !== (stage.shown ?? stage).page) return;
     current = made;
-    const { usable } = stage, state = stage.shown?.state ?? {}, actions = current.actions?.() ?? [];
+    const usable = stage.usable && !switching, state = stage.shown?.state ?? {}, actions = current.actions?.() ?? [];
     keepFocus(header, () => header.replaceChildren(logo(), fileButton(state), sections(known.get(page).section), element("div", { class: "right" },
       element("div", { class: "actions" }, ...actions.map(one => action(usable ? one : { ...one, disabled: true }))), element("div", { class: "actions common" }, iconButton(text.theme.title, "◐", themeMenu), iconButton(text.help.title, "?", () => help.toggle(page))))));
     // Whether the model is saved is not told below the name of a record.
     const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
-    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], element("span", {}, loading ? text.loading : kept), ...jobs.running ? progress() : []));
+    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], element("span", {}, loading || switching ? text.loading : kept), ...jobs.running ? progress() : []));
     document.title = [state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
   }
 
@@ -249,7 +256,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** Runs an action of the page if it is possible at this moment. One that is off tells why, if it can. */
   function press(id) {
-    const now = stage.usable && current?.actions?.().find(one => one.id === id);
+    const now = !switching && stage.usable && current?.actions?.().find(one => one.id === id);
     if (now && !now.disabled) attempt(() => now.run(stage.visit)); else if (now?.waits) say(now.waits);
   }
 
@@ -290,16 +297,19 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** Runs a step that asks the server, and tells why it did not go through. */
   async function attempt(step) {
-    try { await step(); } catch (error) { if (error.name !== "AbortError") say(error.message); }
+    const { signal } = files;
+    try { await step(); } catch (error) { if (!signal.aborted && error.name !== "AbortError") say(error.message); }
   }
 
+  let closeFiles = null;
   /** The header may have been drawn again since the menu was opened, so the button is looked up each time. */
   function fileMenu() {
+    if (switching) return;
     const anchor = header.querySelector("[data-action=file]");
     const { files: list, examples } = files.project, open = createVisit(request);  // Until the menu closes.
     const item = (label, run, off = false) => button(label, run, { role: "menuitem", disabled: off ? "" : null });
     const heading = label => element("p", { class: "note" }, label);
-    const close = openMenu(anchor, text.file.menu, [
+    const close = closeFiles = openMenu(anchor, text.file.menu, [
       item(text.file.fresh, () => { close(); leaving(() => { draft.start(); go("model", {}, { again: true }); }); }),
       ...(stage.usable && current?.menu?.() || []).map(({ label, run, disabled }) => item(label, () => { close(); attempt(() => run(stage.visit)); }, disabled)),
       element("hr"),
@@ -312,7 +322,7 @@ export async function openFrame(root, { transport, files, pages }) {
       item(text.file.refresh, () => attempt(async () => { await files.refresh(open); fileMenu(); })),
       element("hr"), heading(text.file.examples),
       ...examples.map(one => item(one.name, () => { close(); leaving(() => attempt(() => openExample(one.id))); })),
-    ], { onClose: open.end });
+    ], { onClose: () => { closeFiles = null; open.end(); } });
   }
 
   function openFile(file) {
@@ -324,18 +334,79 @@ export async function openFrame(root, { transport, files, pages }) {
   }
 
   async function openExample(id) {
-    const project = await stage.visit(files.openExample(id)), first = project.files.find(one => one.kind === "model" || one.kind === "recipe");
-    for (const section of Object.keys(last)) delete last[section];
-    draft.start();  // The files of the project before are not there any more.
-    go("model", first ? { file: files.pathOf(first) } : {}, { again: true });
+    if (switching) return;
+    switching = true;
+    notice.inert = host.inert = true;
+    stage.end();
+    refresh();
+    let project, problem;
+    try {
+      project = await files.openExample(id);
+    } catch (error) {
+      problem = error;
+    } finally {
+      switching = false;
+      notice.inert = false;
+      host.inert = stage.opening;
+      refresh();
+    }
+    if (project) return openProject(project);
+    follow();
+    if (problem.code !== "running") throw problem;
+    if (!jobs.running) {
+      const { job } = await files.checkProject({ request });
+      if (active(job) && job.id !== jobs.id) {
+        here = next = null;
+        jobs.replace(job);
+      }
+    }
+    if (jobs.running) {
+      say(problem.message);
+      refusal = jobs.id;
+    }
   }
 
+  /** Opens a project's files and run. A retained draft opens as a new model. */
+  function openProject(project, carried = null) {
+    closeFiles?.();
+    files.replace(project);
+    const first = project.launch_file ?? project.files.find(one => one.kind === "model" || one.kind === "recipe");
+    const target = carried !== null ? { page: "model", state: { left: "yaml" } }
+      : first ? fileAddress(first.kind, project.launch_file ? first.name : files.pathOf(first)) : { page: "model", state: {} };
+    stage.clear();
+    for (const node of host.children) node.hidden = true;
+    recordProblem.replaceChildren();
+    replacement.replaceChildren();
+    clearNotice();
+    for (const section of Object.keys(last)) delete last[section];
+    here = next = null;
+    settleEnds();
+    jobs.replace(project.job);
+    draft.start(carried ?? "", { unsaved: carried !== null });
+    return go(target.page, target.state, { replace: true, again: true });
+  }
+
+  let projectPrompt, otherProject;
+  files.onProjectChange(project => {
+    if (switching) return;
+    closeFiles?.();
+    otherProject = project;
+    if (!projectPrompt?.open) projectPrompt = leaving(() => openProject(otherProject), {
+      explanation: text.file.changedElsewhere,
+      keep: () => openProject(otherProject, draft.text),
+    });
+  });
+
   /** Goes on at once, or asks first when that would lose changes of the draft. */
-  function leaving(run) {
+  function leaving(run, { explanation = null, keep = null } = {}) {
     if (!draft.changed) { run(); return; }
-    const sheet = dialog(text.leave.title, element("div", { class: "buttons" },
-      button(text.leave.stay, () => sheet.close(), { class: "primary" }),
-      button(text.leave.go, () => { sheet.close(); run(); })));
+    const stay = () => { sheet.close(); keep?.(); };
+    const buttons = element("div", { class: "buttons" },
+      button(text.leave.stay, stay, { class: "primary" }),
+      button(text.leave.go, () => { sheet.close(); run(); }));
+    const sheet = dialog(text.leave.title, explanation ? element("div", {}, element("p", {}, explanation), buttons) : buttons);
+    if (keep) sheet.addEventListener("cancel", event => { event.preventDefault(); stay(); });
+    return sheet;
   }
 
   // Keys -----------------------------------------------------------------------------------------------------
@@ -359,6 +430,7 @@ export async function openFrame(root, { transport, files, pages }) {
     });
   }
   window.addEventListener("focus", async () => {
+    if (!switching) await files.checkProject({ request }).catch(() => {});
     const { visit, shown, usable } = stage;
     if (loading || !usable || !showsVersions.has(shown?.page)) return;
     try { await inputVersions.read(visit); } catch (error) {

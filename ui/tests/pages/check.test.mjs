@@ -39,6 +39,32 @@ test("a file that is opened again gets its answer again", async () => {
   assert.equal(answers.length, 2);
 });
 
+test("a check leaves with its page and can restart for the same draft", async () => {
+  const { question } = page(undefined, { files: [], chosen: { libraries: [], results: [] } });
+  const old = new AbortController(), back = new AbortController();
+  const published = [], sent = [];
+  let release, started, answered;
+  const inFlight = new Promise(done => { started = done; });
+  const stale = new Promise(done => { release = done; });
+  const ready = new Promise(done => { answered = done; });
+  const check = createCheck(async (path, body, { signal }) => {
+    sent.push(signal);
+    if (sent.length === 1) { started(); return stale; }
+    return { name: "current" };
+  }, () => question, {
+    onAnswer({ answer }) { published.push(answer.name); answered(); },
+    onWait() {},
+  });
+  check.show(old.signal);
+  await inFlight;
+  old.abort();
+  check.show(back.signal);
+  release({ name: "old" });
+  await ready;
+  assert.deepEqual(sent, [old.signal, back.signal]);
+  assert.deepEqual(published, ["current"]);
+});
+
 test("a run takes the library that was checked, and not the one that came after it", async () => {
   const { check, seen, question, library, quiet } = page(), app = frame(question), press = seen.act(mine => run(app, mine, standard, null));
   check.start();
