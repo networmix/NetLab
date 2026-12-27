@@ -56,3 +56,19 @@ test("the position of a group without a place stays the same when its nodes are 
   assert.equal(center[0], 0);
   assert.ok(Math.abs(center[1] / degreesPerKm - 0.45) < 1e-12);
 });
+
+test("family members in separate cities still split when they span cities or miss a point", () => {
+  const member = (number, name, lat) => ({ ...node(`region[${number}]/${name}`), lat, lon: lat === null ? null : 10 });
+  for (const [left, right, spots] of [
+    [[10, 12], [40, 42], [null, null]],
+    [[10, null], [40, 40], [[10, 10], [40, 10]]],
+    [[null, null], [40, 40], [null, [40, 10]]],
+  ]) {
+    const nodes = [...left.map((lat, i) => member(1, "ab"[i], lat)), ...right.map((lat, i) => member(2, "ab"[i], lat))];
+    const index = indexModel(view(nodes));
+    const top = level(index, []);
+    assert.deepEqual(names(top), ["region[1]", "region[2]"]);
+    assert.deepEqual(top.items.map(item => item.spot), spots);
+    if (left[1] === 12) assert.deepEqual(level(index, ["region[1]"]).items.map(item => item.spot), [[10, 10], [12, 10]]);
+  }
+});

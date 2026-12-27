@@ -23,25 +23,39 @@ const vector = ([lat, lon]) => {
 };
 const point = ([x, y, z]) => [Math.atan2(z, Math.hypot(x, y)) * 180 / Math.PI, Math.atan2(y, x) * 180 / Math.PI];
 const chord = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-export const nearby = (a, b, limit) => chord(vector(a), vector(b)) < limit;
 
-/** The spherical center when every member is known and every pair is close. */
+/** Whether any known points in different parts of a family are close. */
+export function neighbouringParts(parts, limit) {
+  const directions = parts.map(places => places.map(vector));
+  for (let i = 1; i < directions.length; i += 1) {
+    for (let j = 0; j < i; j += 1) {
+      if (directions[i].some(a => directions[j].some(b => chord(a, b) < limit))) return true;
+    }
+  }
+  return false;
+}
+
+/** The spherical center when the known points are all close to each other. */
 export function groupPoint(members, limit) {
-  if (!members.length || members.some(spot => !spot)) return null;
-  const places = [...members].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const places = members.filter(Boolean).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (!places.length) return null;
   const unique = places.filter((spot, i) => i === 0 || spot[0] !== places[i - 1][0] || spot[1] !== places[i - 1][1]);
   if (unique.length === 1) return unique[0];
   const directions = unique.map(vector);
-  // Within half the limit of one point, all pairs are within the limit.
-  if (directions.some(at => chord(directions[0], at) >= limit / 2)) {
-    for (let i = 1; i < directions.length; i += 1) {
-      for (let j = 0; j < i; j += 1) if (chord(directions[i], directions[j]) >= limit) return null;
-    }
-  }
   const sum = [0, 0, 0];
   for (const spot of places) {
     const [x, y, z] = vector(spot);
     sum[0] += x; sum[1] += y; sum[2] += z;
+  }
+  const length = Math.hypot(...sum);
+  if (!length) return null;
+  const center = sum.map(axis => axis / length), radius = Math.max(...directions.map(at => chord(center, at)));
+  // The center stays inside the cap around each member if every pair is close.
+  if (radius > limit + 1e-12) return null;
+  if (radius >= limit / 2 - 1e-12) {
+    for (let i = 1; i < directions.length; i += 1) {
+      for (let j = 0; j < i; j += 1) if (chord(directions[i], directions[j]) >= limit) return null;
+    }
   }
   const [lat, lon] = point(sum);
   return [lat, Math.abs(lat) === 90 ? 0 : lon === -180 ? 180 : lon];

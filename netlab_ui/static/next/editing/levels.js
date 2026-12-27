@@ -1,6 +1,6 @@
 // What a drawing shows at once. The path of a node is its place, then its name, and a level of the drawing groups
 // nodes by the next step of their paths. A step that starts with ">" is a place.
-import { groupPoint, nearby } from "../map/geo.js";
+import { groupPoint, neighbouringParts } from "../map/geo.js";
 
 const family = name => name.replace(/\[.*?\]/g, "");
 const split = address => address.split("/");
@@ -54,8 +54,8 @@ function grouped(index, at, depth, unfolded) {
   for (const [key, held] of [...groups]) {
     const members = Map.groupBy(held, item => item.path[depth]);
     if (members.size < 2) continue;
-    const spots = [...members.values()].map(items => groupPoint(items.map(item => item.spot), limit));
-    if (spots.some(spot => !spot) || !spots.every((spot, i) => spots.slice(0, i).every(other => !nearby(spot, other, limit)))) continue;
+    const spots = [...members.values()].map(items => items.map(item => item.spot).filter(Boolean));
+    if (!spots.some(part => part.length) || neighbouringParts(spots, limit)) continue;
     groups.delete(key);
     for (const [step, items] of members) groups.set(step, items);
   }

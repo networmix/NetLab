@@ -62,16 +62,25 @@ def map_group_point(members: Sequence[Point | None]) -> Point | None:
     if len(places) < 2:
         return places[0] if places else None
     directions = [vector(place) for place in places]
-    # Within half the limit of one point, all pairs are within the limit.
-    if any(dist(directions[0], v) >= MAP_GROUP_CHORD / 2 for v in directions) and any(
-        dist(a, b) >= MAP_GROUP_CHORD for a, b in combinations(directions, 2)
-    ):
-        return None
     weighted = [
         tuple(axis * counts[place] for axis in direction)
         for place, direction in zip(places, directions, strict=True)
     ]
-    return one_name(point([fsum(axis) for axis in zip(*weighted, strict=True)]))
+    center = [fsum(axis) for axis in zip(*weighted, strict=True)]
+    length = hypot(*center)
+    if not length:
+        return None
+    unit = [axis / length for axis in center]
+    radius = max(dist(unit, v) for v in directions)
+    # A spherical cap this small is convex. If all pairs are close, the center
+    # is also close to each member. Points within half the limit pass directly.
+    # Near either bound, use the direct pair test to avoid rounding at the edge.
+    if radius > MAP_GROUP_CHORD + 1e-12 or (
+        radius >= MAP_GROUP_CHORD / 2 - 1e-12
+        and any(dist(a, b) >= MAP_GROUP_CHORD for a, b in combinations(directions, 2))
+    ):
+        return None
+    return one_name(point(center))
 
 
 def _opposite(a: np.ndarray, b: np.ndarray) -> np.ndarray:
