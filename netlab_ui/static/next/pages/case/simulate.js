@@ -53,10 +53,7 @@ async function agree(app, mine, { row, done }) {
   if (app.running) return { problem: words.busy };
   const { draft } = app, { file } = draft, { text: after, study, question } = mine.answer, old = { disk: draft.saved, draft: draft.text };
   let saved = null, late = null;
-  if (after !== old.disk) try { saved = await app.save(mine); } catch (error) {
-    if (mine.left) app.say(error.message);  // The dialog that would tell it is closed.
-    return { problem: error.message, code: error.code };
-  }
+  if (after !== old.disk) try { saved = await app.save(mine); } catch (error) { return { problem: error.message, code: error.code }; }
   try {
     await app.run(mine, { study, settings: study ? {} : { settings } }, { page: "case", row: study ? row : null, state: { question } });
   } catch (error) { late = ["changed", "left"].includes(error.code) ? error.message : words.idle(error.message); }
@@ -94,6 +91,7 @@ export async function simulate(app, { ask, source, still }, title, visit) {
       sending = true;
       const refused = await proposal.act(mine => agree(app, mine, { row: source.row, done: () => sheet.close() }))();
       sending = false;
+      if (refused && (over.signal.aborted || moved())) { leave(); app.say(refused.problem); return null; }  // Its dialog is over.
       if (refused?.code !== "conflict") return refused?.problem ?? null;
       refuse(refused);
       return null;

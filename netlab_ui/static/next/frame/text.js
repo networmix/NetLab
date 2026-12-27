@@ -6,6 +6,7 @@ export const text = {
   theme: { title: "Theme", system: "System", light: "Light", dark: "Dark" },
   leave: { title: "Your last changes are not saved.", stay: "Keep editing", go: "Discard them", meanwhile: "The open model changed while the other file was read." },
   changed: "Not done, because the model has changed since it was checked.",
+  leftUnsaved: "Nothing was saved, because the page or window was closed.",
   left: "The run has not started, because its page or window was closed.",
   close: "Close", saved: "Saved", unsaved: "Not saved", loading: "Loading",
   start: {

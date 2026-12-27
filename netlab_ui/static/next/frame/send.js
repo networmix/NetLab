@@ -9,13 +9,17 @@ export const byCheck = text => ({ kind: "check", text });
 /** The file stays as it is at this revision, and the run is the check: it publishes a refusal with its reason. */
 export const byFile = ({ id, revision }) => ({ kind: "file", id, revision });
 
-/** `start(body, then)` starts a run of the server, see `jobs.js`. */
+/**
+ * `start(body, then)` starts a run of the server, see `jobs.js`, and sends it once. `request` sends a save again while the
+ * server is busy, and asks `allow()` each time.
+ */
 export function createSend({ request, draft, files, start }) {
   /** An error that tells the person that nothing was sent. The code sets it apart from a refusal of the server. */
   const changed = () => Object.assign(new Error(text.changed), { code: "changed" });
-  function agreed(mine) {
-    if (mine.left) throw Object.assign(new Error(text.left), { code: "left" });
-    if (!mine.still()) throw changed();
+  /** What the action may send now. `own` is what it has changed itself, and `left` tells that its place has ended. */
+  function agreed(mine, left, own) {
+    if (mine.left) throw Object.assign(new Error(left), { code: "left" });
+    if (!mine.still(own)) throw changed();
     return mine.answer;
   }
   /** Any other permission is an error of the program, and not one that a person can meet. */
@@ -32,13 +36,14 @@ export function createSend({ request, draft, files, start }) {
      * the server refuses. Nothing is sent for a text that the file has already. A save goes on when the person opens another page. Resolves with { file, id, revision }.
      */
     async save(mine, { name = null } = {}) {
-      const { text: checked, read } = agreed(mine), { text: before, file, id, revision, opening } = draft;
+      const { text: checked, read } = agreed(mine, text.leftUnsaved), { text: before, file, id, revision, opening } = draft;
       draft.edit(checked);
       if (name === null && !draft.changed) { mine.keep({ text: checked }); return { file, id, revision }; }
+      const allow = () => { agreed(mine, text.leftUnsaved, { text: checked }); };
       try {
         const saved = await draft.save(async () => {
-          if (name === null) return { file, id, revision: (await request("/save", { id, text: checked, revision, ...read, check: false })).revision };
-          const made = await request("/save", { name, text: checked, new_model_prefix: files.project.new_model_prefix, check: false });
+          if (name === null) return { file, id, revision: (await request("/save", { id, text: checked, revision, ...read, check: false }, { allow })).revision };
+          const made = await request("/save", { name, text: checked, new_model_prefix: files.project.new_model_prefix, check: false }, { allow });
           await files.refresh({ request });
           return { file: files.pathOf(made), id: made.id, revision: made.revision };
         });
@@ -53,7 +58,7 @@ export function createSend({ request, draft, files, start }) {
     /** Runs the saved file of an answer that has a `proof`. `settings` is the rest of the request, and `then` says what opens with the results. */
     async run(mine, { study, settings }, then) {
       proven(mine.answer);
-      const { text: checked, read } = agreed(mine), { id, revision } = draft;
+      const { text: checked, read } = agreed(mine, text.left), { id, revision } = draft;
       if (!id || draft.changed || draft.text !== checked) throw changed();
       await start({ [study ? "study" : "model"]: { id, revision, ...read, ...settings } }, then);
     },

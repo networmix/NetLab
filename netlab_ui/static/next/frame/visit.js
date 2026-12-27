@@ -3,10 +3,12 @@
 
 /**
  * Asks again for some seconds while the server is busy. It reads one record or model at a time, and may still read for
- * a page that was closed or loaded again.
+ * a page that was closed or loaded again. `allow()` is asked before each sending, also of the same request again, and
+ * throws when it must not go out any more. A request that writes has it, see `send.js`.
  */
 export const patient = (request, { tries = 20, pause = 400 } = {}) => async (path, body, options) => {
   for (let left = tries; ; left -= 1) {
+    options?.allow?.();
     try { return await request(path, body, options); } catch (error) {
       if (error.code !== "busy" || !left || options?.signal?.aborted) throw error;
       await new Promise(done => { setTimeout(done, pause); });

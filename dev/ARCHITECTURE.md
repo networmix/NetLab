@@ -428,7 +428,7 @@ What an action may do is for one kind of request and one place. `app.run` takes 
 checked this very text (`byCheck`), or the file stays as it is at its revision and the run is the check (`byFile`).
 Anything else is an error of the program. `place()` of `createSeen` is the signal of the dialog or, as `app.place`, of the
 page with its file. When it ends, a request that was sent is finished and nothing follows it, also when the person comes
-back to the same address.
+back to the same address. A busy server gets a save again, and the permission is asked before each sending. A run is sent once.
 
 `app.draft` is the open model with its text, for every page. Only the model page changes
 it, and `Simulate` of a case after it has shown the lines that it adds. `app.save` keeps

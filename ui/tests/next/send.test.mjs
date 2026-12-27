@@ -4,6 +4,7 @@ import test from "node:test";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createSeen } from "../../../netlab_ui/static/next/frame/seen.js";
 import { byCheck, byFile, createSend } from "../../../netlab_ui/static/next/frame/send.js";
+import { patient } from "../../../netlab_ui/static/next/frame/visit.js";
 
 const read = { inputs: [], libraries: [{ id: "lib", revision: "1" }], results: [] };
 
@@ -108,6 +109,18 @@ test("a write that was sent is finished after its place has ended, and nothing f
   seen.take(holds(), { text: "b", read, proof: byCheck("b") });
   await seen.act(mine => send.run(mine, { study: false }))();
   assert.deepEqual(sent.map(([path]) => path), ["/save", "/jobs"]);
+});
+
+test("a busy server gets no second request when its place has ended", async () => {
+  for (const options of [{}, { name: "B.yaml" }]) {
+    const place = new AbortController(), tried = [], draft = createDraft(), holds = () => ({ text: draft.text, id: draft.id, revision: draft.revision });
+    await draft.open({ id: "A" }, "A.yaml", { request: async () => ({ text: "a", revision: "1" }), opened() {} });
+    const request = patient(async one => { tried.push(one); place.abort(); throw Object.assign(new Error("Busy"), { code: "busy" }); }, { pause: 0 });
+    const send = createSend({ request, draft, files: { project: {} }, start: assert.fail }), seen = createSeen({ holds, place: () => place.signal });
+    seen.take(holds(), { text: "b", read, proof: byCheck("b") });
+    await assert.rejects(seen.act(mine => send.save(mine, options))(), { code: "left" });
+    assert.deepEqual([tried, draft.text], [["/save"], "a"]);
+  }
 });
 
 test("a proposed text is taken back also when the server refuses it after its place has ended", async () => {

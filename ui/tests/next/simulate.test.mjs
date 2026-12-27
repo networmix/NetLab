@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createSend } from "../../../netlab_ui/static/next/frame/send.js";
-import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
+import { createVisit, patient } from "../../../netlab_ui/static/next/frame/visit.js";
 import { failureKey } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { simulate, undo } from "../../../netlab_ui/static/next/pages/case/simulate.js";
 import "./dialog.mjs";
@@ -19,7 +19,7 @@ mock.timers.enable({ apis: ["setTimeout"] });
 /** A project on disk, the server that compares versions as the workspace does, and the page of a case. `held` is the path whose reply waits. */
 async function page(text, held) {
   const disk = { a: { name: "a.yaml", text, turn: 1 }, b: { name: "b.yaml", text: "b: 1\n", turn: 1 }, t: { name: "table.csv", text: "1", turn: 1 } };
-  const sent = [], checked = [], waiting = [], said = [], draft = createDraft(), version = one => ({ id: one, revision: `${one}${disk[one].turn}` });
+  const sent = [], tried = [], checked = [], waiting = [], said = [], draft = createDraft(), version = one => ({ id: one, revision: `${one}${disk[one].turn}` });
   const known = (id, revision) => { if (revision !== version(id).revision) throw Object.assign(new Error("The source changed"), { code: "conflict" }); };
   const answer = (path, body) => {
     if (path === "/source") return { text: disk[body.id].text, revision: version(body.id).revision };
@@ -34,21 +34,23 @@ async function page(text, held) {
     const exists = body.text.includes("timed:"), required = body.text.includes("spf_delay") ? [] : [spf];
     return { question: "timed", exists, study: body.text.includes("study:"), required, times: [], changes: exists ? [] : added };
   };
-  async function request(path, body, { signal } = {}) {
+  const once = async (path, body, { signal } = {}) => {
+    if (path === "/save" || path === "/jobs") tried.push(path);
+    if (path === held.busy) throw Object.assign(new Error("Busy"), { code: "busy" });
     if (path === held.path) await new Promise((done, stop) => { waiting.push(done); signal?.addEventListener("abort", () => stop(signal.reason)); });
     return answer(path, body);
-  }
+  }, request = patient(once);
   const app = {
     draft, request, running: false, state: { record: "r.run.json", question: "static", case: "1" },
     files: { project: { inventory: [{ id: "a", name: "a.yaml", kind: "model" }] }, beside: () => [{ id: "t", name: "table.csv", kind: "input" }] },
     say: (...words) => said.push(words), open() {}, opened() {},
   };
-  Object.assign(app, createSend({ request, draft, files: app.files, start: body => request("/jobs", body) }));
+  Object.assign(app, createSend({ request, draft, files: app.files, start: body => once("/jobs", body) }));
   const visit = createVisit(request), key = failureKey(app.state), sheet = () => document.body.children.at(-1);
   const failure = { ask: { question: "static", causes: [] }, source: { id: "a", row: "a" }, still: () => key === failureKey(app.state) };
   await draft.open({ id: "a" }, "a.yaml", app);
   return {
-    app, disk, sent, checked, said, visit, sheet, held,
+    app, disk, sent, tried, checked, said, visit, sheet, held,
     follow: () => simulate(app, failure, "A – B", visit).catch(error => { if (error.name !== "AbortError") throw error; }),
     type(value) { const box = sheet().querySelector("input"); box.value = value; box.send("input"); },
     release() { held.path = null; for (const go of waiting.splice(0)) go(); },
@@ -178,6 +180,38 @@ for (const [name, action] of Object.entries(actions)) {
     }
   });
 }
+
+for (const [name, action] of Object.entries(actions).filter(([, { requests }]) => requests[0] === "/save")) {
+  const path = "/save", events = { ...changes, "dialog, which is closed": one => one.sheet().close() };
+  delete events.field;  // The fields wait with the button.
+  for (const [what, change] of Object.entries(events)) test(`${name}: a busy server gets no second ${path} after a change of ${what}`, async () => {
+    const one = await page(action.text, { path: null });
+    await action.start(one);
+    one.held.busy = path;
+    one.press();
+    await turn();
+    const before = one.tried.length, { text } = one.disk.a;
+    assert.equal(one.tried.at(-1), path);
+    mock.timers.tick(400);
+    await turn();
+    assert.equal(one.tried.length, before + 1, "it is asked again while nothing has changed");
+    await change(one);
+    one.held.busy = null;
+    mock.timers.tick(400);
+    await turn();
+    assert.deepEqual([one.tried.length, one.disk.a.text, one.disk.b.text], [before + 1, text, "b: 1\n"]);
+    assert.equal(document.body.children.length, 0);
+  });
+}
+
+test("a run is sent once, and a busy server is told", async () => {
+  const one = await page(filled, { path: null, busy: "/jobs" });
+  await actions["a question that the file has is run"].start(one);
+  await one.press();
+  mock.timers.tick(400);
+  await turn();
+  assert.deepEqual([one.tried, one.said.at(-1)[0]], [["/jobs"], "The run has not started: Busy"]);
+});
 
 test("a save that is refused after the dialog has closed leaves the draft as it was, and is told", async () => {
   const one = await page(plain, { path: null });
