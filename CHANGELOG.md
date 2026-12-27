@@ -275,10 +275,11 @@ and with `random_failures` over time.
 #### Studies and comparisons
 
 - **`netlab diff`**: compares two result directories or two run records after an edit.
-  It says which inputs changed, matches the rows and gives the change in each answer,
-  or the reason why two answers cannot be subtracted. In Python it is `diff`, and
-  `netlab.views.compared_failures` sets each failure of a run beside the same failure of
-  another. See [Compare two runs after an
+  It says which inputs changed, matches the rows and gives the change in each answer, or
+  the reason why two answers cannot be subtracted. `largest.convergence` is the longest
+  time from an event until routes stop changing, as the Results page has it. In Python
+  it is `diff`, and `netlab.views.compared_failures` sets each failure of a run beside
+  the same failure of another. See [Compare two runs after an
   edit](docs/cli.md#compare-two-runs-after-an-edit).
 - **What extra capacity buys**: `run`, `compare` and the Study screen give the added
   CAPEX of a variant, the scale and mean delivery that it adds, and the price of each

@@ -57,12 +57,8 @@ def _edits(changes):
         yield f"{edit['change']} {path}  {_show(edit['before'])} → {_show(edit['after'])}"
 
 
-_NAMES = {"largest.convergence": "latest start of stable forwarding"}
-
-
 def _readings(metrics):
-    for key, item in metrics.items():
-        name = _NAMES.get(key, key)
+    for name, item in metrics.items():
         first, second = item["before"], item["after"]
         values = " → ".join(_quantities(first, second))
         delta = item["delta"]
