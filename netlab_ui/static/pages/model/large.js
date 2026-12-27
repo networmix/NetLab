@@ -81,7 +81,7 @@ export function createLarge(app) {
       const { answer } = seen, waits = answer ? null : text.held.check, stop = problem ? text.run.mend : answer ? missing(answer) : waits, some = answer && !answer.study && chosen(answer, options);
       return [
         {
-          id: "run", label: answer?.rows > 1 ? text.run.many(answer.rows) : text.run.one, primary: true,
+          id: "run", label: text.run.label(answer?.rows), primary: true,
           about: stop ?? (some ? text.run.some(some.length, answer.questions.length) : null), disabled: app.running || stop !== null, waits: problem ? null : waits, run: onRun,
         },
         { id: "options", icon: "⋯", label: text.run.options, disabled: stop !== null, run: () => askOptions(app, answer, options, next => { options = next; app.refresh(); }) },

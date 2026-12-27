@@ -10,7 +10,7 @@ from itertools import pairwise
 from json import dumps
 from typing import TYPE_CHECKING, Any
 
-from ._comparison import ScalarReading, compared_metrics
+from ._comparison import ScalarReading, _effect, compared_metrics
 from ._losses import Participation, WeightedLoss
 from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view
 from ._screen_groups import (
@@ -19,7 +19,9 @@ from ._screen_groups import (
     cause_label,
     combinations,
     failed_part,
+    object_key,
 )
+from ._screen_questions import QuestionScope, scope_facts
 from .metrics.distributions import common_points, middle_value
 from .run_record import STATUSES
 
@@ -32,6 +34,8 @@ _Curve = Sequence[Sequence[float]]
 _STEPS = 1000
 _SOURCES = 20
 _NO_PAIR = "Another variant has no value at this point"
+_DIFFERENT_LIMITS = "The shares were counted against different limits."
+_DIFFERENT_STUDIES = "The questions measure different failure studies."
 _MOST_SOURCES = 1000
 
 
@@ -183,6 +187,10 @@ def _sources(
     facts = _group_facts(study, list(rows))
     used = set()
     whole, losing, loss = Participation(), Participation(), WeightedLoss()
+    profile: dict[tuple[tuple[str, ...], Fraction, Fraction | None], Fraction] = (
+        defaultdict(Fraction)
+    )
+    offers = set()
     path = no_failure = unknown = unanswered = Fraction()
     path_known = True
     parts: dict[str, dict[str, Object]] = defaultdict(dict)
@@ -199,6 +207,7 @@ def _sources(
             continue
         unit = reading.unit
         loss.add(row.weight, offered, lost)
+        offers.add(offered)
         used.add(row.ref.record_revision)
         if not lost:
             continue
@@ -209,8 +218,11 @@ def _sources(
             path += row.weight * by_path.value
         if row.cause_weights is None:
             unknown += row.weight * lost
+            profile[(), lost, None if by_path is None else by_path.value] += row.weight
             continue
         for _, _, combination, weight in combinations(row):
+            kinds = tuple(sorted({cause["failure"] for cause in combination.values()}))
+            profile[kinds, lost, None if by_path is None else by_path.value] += weight
             if not combination:
                 no_failure += weight * lost
             failed = set()
@@ -241,6 +253,14 @@ def _sources(
             if group is None or len(group["members"]) == 1
             else None,
             "failed_count": 1 if group is None else len(group["members"]),
+            "map_refs": list(
+                {
+                    object_key(member["ref"]): member["ref"]
+                    for name in groups
+                    for member in facts.get(name, {}).get("members", {}).values()
+                    if member["ref"] is not None
+                }.values()
+            ),
             "share": _share(Fraction(amount), all_lost),
             "alone": _share(Fraction(whole.alone.get(part, 0)), all_lost),
             "cases": _share(Fraction(losing.whole[part]), total),
@@ -254,6 +274,25 @@ def _sources(
         }
 
     ranked = sorted(whole.whole.items(), key=lambda item: (-item[1], item[0]))
+    loss_profile = None
+    if profile and len(profile) <= 512 and all(not row.ref.timed for row in rows):
+        mean = Fraction(loss.offered) / total
+        loss_profile = {
+            "same_offered": len(offers) == 1 and not unanswered,
+            "unanswered": _share(unanswered, total),
+            "total": _share(all_lost, Fraction(loss.offered)),
+            "bars": [
+                {
+                    "kinds": kinds,
+                    "width": _share(weight, total),
+                    "height": Reading(lost / mean).view(),
+                    "path": None if no_path is None else Reading(no_path / mean).view(),
+                }
+                for (kinds, lost, no_path), weight in sorted(
+                    profile.items(), key=lambda pair: (pair[0][0], -pair[0][1])
+                )
+            ],
+        }
     return {
         "runs": runs_view(len(used), planned),
         "offered": Reading(Fraction(loss.offered) / total, unit).view(),
@@ -265,6 +304,7 @@ def _sources(
         "path": _share(path, all_lost) if path_known else None,
         "count": len(ranked),
         "rows": [entry(*item) for item in ranked[:limit]],
+        "profile": loss_profile,
         "table_query": _jump(study.snapshot, selection, list(rows), []),
     }
 
@@ -308,8 +348,9 @@ def _metrics(
     axis: str | None,
     baseline: _Key | None,
 ) -> list[Object]:
-    from ._view_summary import _value_texts, is_share, metric_view
-    from .study import _levels, _scalar_metrics
+    from ._view_summary import _paired_amount, _value_texts, is_share, metric_view
+    from .study import _STUDY, _levels, _scalar_metrics
+    from .study import _metric_question as metric_kind
     from .views import _horizon_text, _unit_text
 
     report = study.report
@@ -354,10 +395,52 @@ def _metrics(
         declared,
         formal=formal,
     )
+    by_variant = defaultdict(list)
+    for before, after in pairs:
+        by_variant[keys[after][0]].append((before, after))
     views = []
     for metric in found:
+        name = metric["metric"]
+        kind = metric_kind(name)
+        question = report.get(kind)
+        facts = (
+            {}
+            if question is None
+            else {
+                row.row: ready[row.row].question_facts.get(question, {})
+                for row in plan
+                if row.row in ready and readings[row.row][name].value is not None
+            }
+        )
+        studies = list(
+            dict.fromkeys(
+                subject["study"]
+                for fact in facts.values()
+                if (subject := fact.get("measured_subject")) is not None
+            )
+        )
+        if not studies and _STUDY[kind] in report:
+            studies = [report[_STUDY[kind]]]
+        limits_by_row = (
+            {
+                row: {
+                    dumps(limit, sort_keys=True): limit
+                    for limit in fact.get("measured_limits") or ()
+                }
+                for row, fact in facts.items()
+            }
+            if name == "draw_losses.violation_rate"
+            else {}
+        )
+        scopes = {frozenset(limits) for limits in limits_by_row.values()}
         view = {
             **metric_view(metric),
+            "question": question,
+            "question_type": kind,
+            "studies": studies,
+            "limits": list(next(iter(limits_by_row.values())).values())
+            if len(scopes) == 1
+            else [],
             "share": is_share(metric["metric"]),
             "axis": axis,
             "units": [_unit_text(unit) for unit in metric["units"]],
@@ -372,12 +455,53 @@ def _metrics(
         if view["metric"] == "alpha_star":
             _write_scales(view["variants"], known, ready.values())
         for point in points:
+            if point["row"] in limits_by_row:
+                point["limits"] = list(limits_by_row[point["row"]].values())
             if not point["included"]:
                 point.setdefault("reason", _NO_PAIR)
-        for item in view["variants"]:
+        by_row = {
+            row.row: readings[row.row][view["metric"]].paired(row) for row in plan
+        }
+        for item, original in zip(view["variants"], metric["variants"], strict=True):
             used = sum(point["included"] for point in item["points"])
             item["runs"] = runs_view(used, item["planned"])
             effect = item.get("effect")
+            pairs_of_variant = by_variant[_typed(original["variant"])]
+            if limits_by_row:
+                item["limits"] = list(
+                    {
+                        key: limit
+                        for point in item["points"]
+                        if point["included"] or not used
+                        for key, limit in limits_by_row.get(point["row"], {}).items()
+                    }.values()
+                )
+                if effect is not None and any(
+                    before in limits_by_row
+                    and after in limits_by_row
+                    and limits_by_row[before].keys() != limits_by_row[after].keys()
+                    for before, after in pairs_of_variant
+                ):
+                    item.pop("effect")
+                    item["comparison_reason"] = _DIFFERENT_LIMITS
+                    continue
+            if effect is not None and effect["normalization"] == "difference":
+                ratio = _effect(
+                    view["metric"],
+                    pairs_of_variant,
+                    by_row,
+                    "ratio",
+                    None,
+                    declared=False,
+                )
+                estimate = (
+                    ratio["exact_estimate"]
+                    if ratio["exact_estimate"] is not None
+                    else ratio["estimate"]
+                )
+                item["baseline_ratio"] = (
+                    None if estimate is None else _paired_amount(estimate, None)
+                )
             if effect is not None and effect["estimate"] is not None:
                 interval = effect["interval"]
                 effect.update(
@@ -619,8 +743,12 @@ def _question_variants(
     return result
 
 
+def _curve_fact(row: ScreenRow, scope: QuestionScope) -> Object:
+    return scope_facts(row, scope).get("availability_by_study", {}).get(scope.study, {})
+
+
 def _question_curves(
-    question: str | None,
+    scope: QuestionScope | None,
     groups: Mapping,
     keys: Mapping,
     ready: Mapping,
@@ -629,12 +757,10 @@ def _question_curves(
 ) -> list[Object]:
     from .views import _coordinate
 
-    if question is None:
+    if scope is None:
         return []
-    found = {
-        name: row.question_facts.get(question, {}).get("availability")
-        for name, row in ready.items()
-    }
+
+    found = {name: _curve_fact(row, scope).get("curve") for name, row in ready.items()}
     # The curve reducer already compares the same measured points of each variant.
     curves = _availability(
         groups,
@@ -652,13 +778,47 @@ def _question_curves(
     ]
 
 
-def _metric_question(report: Mapping, metric: str) -> str | None:
-    name = metric.partition(".")[0]
-    if name == "alpha_star":
-        return report.get("max_scale")
-    if name in {"time_metrics", "maintenance", "campaigns", "health", "finish_by"}:
-        return report.get("loss_over_time")
-    return report.get("placement")
+def _measured_for(metric: Object, scope: QuestionScope | None) -> bool:
+    return (
+        scope is not None
+        and metric["question"] == scope.question
+        and (not metric["studies"] or metric["studies"] == [scope.study])
+    )
+
+
+def _answered_scopes(tabs: Sequence[Object]) -> list[QuestionScope]:
+    return [
+        QuestionScope(tab["question"], tab["study"])
+        for tab in tabs
+        if tab["status"] == "answered"
+    ]
+
+
+def _price_ratios(price: Object, keys: Mapping, base: _Key | None) -> None:
+    """Use the same typed points for the cost and power ratios as for other metrics."""
+    from ._screen_study import _key
+
+    if base is None:
+        return
+    amounts = {
+        keys[run["row"]]: (
+            _key(run["variant"]),
+            Fraction(run["total"]["exact"]),
+            run["total"]["unit"],
+        )
+        for run in price["runs"]
+        if run["total"].get("exact") is not None
+    }
+    ratios: dict[str, list[Fraction]] = defaultdict(list)
+    for (variant, point), (key, amount, unit) in amounts.items():
+        before = amounts.get((base, point))
+        if variant != base and before and before[1] and unit == before[2]:
+            ratios[key].append(amount / before[1])
+    for variant in price["variants"]:
+        if matched := ratios[variant["variant_key"]]:
+            variant["baseline_ratio"] = Reading(
+                sum(matched, Fraction(0)) / len(matched)
+            ).view()
 
 
 def _other_run(
@@ -670,7 +830,8 @@ def _other_run(
     keys: Mapping,
     axis: str | None,
     steps: int,
-    chosen: str | None,
+    requested: QuestionScope | None,
+    question_name: str | None,
     variant: str | None,
     seed_keys: Sequence[str],
     network_changes: Callable[[str, str], Object | None] | None,
@@ -683,54 +844,104 @@ def _other_run(
         different_samples,
         matching_question,
         missing_reading,
-        names,
         pair_readings,
         same_point,
         selections_added,
     )
     from ._screen_study import screen_title
+    from .study import _STUDY
     from .views import _coordinate
 
     other_axis = other.axis(None)
-    theirs, other_keys, _ = _planned(
-        other, {"coordinates": {}, "seed_keys": seed_keys}, other_axis
-    )
+    selection = {"seed_keys": seed_keys}
+    theirs, other_keys, _ = _planned(other, selection, other_axis)
     ready = {row.row: row for row in study.rows}
     others = {row.row: row for row in other.rows}
     report = other.report
-    question = current["question"]
-    preferred = (
-        report.get("placement")
-        or report.get("loss_over_time")
-        or report.get("max_scale")
+    scope = QuestionScope.from_view(current)
+    planned = next(
+        (
+            QuestionScope(name, report.get(_STUDY[kind]))
+            for kind in ("placement", "loss_over_time", "max_scale")
+            if (name := report.get(kind)) is not None
+        ),
+        None,
     )
-    questions = names(others)
+    tabs, _ = _study_questions(other, selection, other_axis)
+    choices = _answered_scopes(tabs)
     no_answers = bool(other.expected) and not any(
         facts["status"] == "answered"
         for row in others.values()
         for facts in row.question_facts.values()
     )
-    if (
-        not questions
-        and no_answers
-        and (anticipated := preferred or question) is not None
-    ):
-        questions = [anticipated]
-    matching = [
-        name for name in questions if matching_question(ready, question, others, name)
-    ]
-    default = next(
-        (name for name in (question, preferred, *matching) if name in matching), None
+    if not choices and no_answers:
+        choices = [
+            candidate
+            for tab in tabs
+            if (candidate := QuestionScope.from_view(tab)) is not None
+        ]
+        if not choices and (pending := scope or planned) is not None:
+            choices = [pending]
+    preferred = (
+        planned
+        if planned in choices
+        else next(
+            (
+                candidate
+                for candidate in choices
+                if planned and candidate.question == planned.question
+            ),
+            None,
+        )
     )
-    if chosen is None:
-        chosen = default
-        if no_answers and questions:
+    matching = [
+        candidate
+        for candidate in choices
+        if matching_question(ready, scope, others, candidate)
+    ]
+    if requested is not None:
+        chosen = requested if requested in choices else None
+    elif question_name is not None:
+        chosen = next(
+            (
+                candidate
+                for candidate in (scope, preferred, *choices)
+                if candidate is not None
+                and candidate in choices
+                and candidate.question == question_name
+            ),
+            None,
+        )
+    else:
+        chosen = next(
+            (
+                candidate
+                for candidate in (scope, preferred, *matching)
+                if candidate in matching
+            ),
+            None,
+        )
+        if chosen is None:
             chosen = next(
-                (name for name in (question, preferred) if name in questions),
-                questions[0],
+                (
+                    candidate
+                    for candidate in choices
+                    if scope is not None
+                    and candidate.question == scope.question
+                    and candidate.study != scope.study
+                ),
+                None,
             )
-    elif chosen not in questions:
-        chosen = None
+        if no_answers and choices:
+            chosen = next(
+                (candidate for candidate in (scope, preferred) if candidate in choices),
+                choices[0],
+            )
+    scope_reason = (
+        _DIFFERENT_STUDIES
+        if scope is not None and chosen is not None and scope.study != chosen.study
+        else None
+    )
     own_variants = _question_variants(study, groups, axis)
     all_variants = _question_variants(other, theirs, other_axis)
     their_variants = [
@@ -752,24 +963,20 @@ def _other_run(
         # Only a shared typed point can supply a difference.
         reference = next(iter(their_addresses))
         metric_pairs = {_cell_key(_coordinate(value)): reference for _, value in groups}
-    other_metrics = _metrics(other, theirs, other_keys, other_axis, None)
-    declared_here = bool(report.get("metrics")) and chosen == preferred
+    other_metrics = [
+        metric
+        for metric in _metrics(other, theirs, other_keys, other_axis, None)
+        if _measured_for(metric, chosen)
+    ]
+    declared_here = bool(other_metrics)
 
     def compare(
         metric: str, left: Object, right: Object
     ) -> tuple[str | None, list[Object], list[Object]]:
         if _cell_key(left["variant"]) not in pairs:
             return "The other run has no such variant", [], []
-        own_question = _metric_question(study.report, metric)
-        their_question = _metric_question(report, metric)
-        if own_question is None or their_question is None:
+        if scope is None or chosen is None:
             return "The recorded question is unavailable", [], []
-        if (
-            own_question == study.report.get("placement")
-            and their_question == report.get("placement")
-            and study.report.get("failure_study") != report.get("failure_study")
-        ):
-            return "The questions measure different failure studies", [], []
         own_points = {
             keys[point["row"]][1]: point["row"]
             for point in left["points"]
@@ -787,10 +994,14 @@ def _other_run(
         for point, name in own_points.items():
             if point not in their_points:
                 continue
-            first = ready[name].question_facts.get(own_question)
-            second = others[their_points[point]].question_facts.get(their_question)
-            if first is None or second is None:
+            first = scope_facts(ready[name], scope)
+            second = scope_facts(others[their_points[point]], chosen)
+            if not first or not second:
                 continue
+            if metric == "draw_losses.violation_rate" and (
+                first.get("measured_limits") != second.get("measured_limits")
+            ):
+                return _DIFFERENT_LIMITS, [], []
             changed_samples |= different_samples(first, second)
             reason = demand_difference(first, second)
             if found := demand_rounding(first, second):
@@ -810,9 +1021,7 @@ def _other_run(
         if own_points.keys() != their_points.keys():
             return demand_reason, offers, roundings
         if not all(
-            same_point(
-                ready, own_question, name, others, their_question, their_points[point]
-            )
+            same_point(ready, scope, name, others, chosen, their_points[point])
             for point, name in own_points.items()
         ):
             return "The questions have different definitions", offers, roundings
@@ -823,7 +1032,7 @@ def _other_run(
             roundings,
         )
 
-    own = current["descriptions"] or describe(study, ready, question, own_variants)
+    own = current["descriptions"] or describe(study, ready, scope, own_variants)
     own_selected = [item for item in own if _cell_key(item["variant"]) in selected]
     descriptions = describe(other, others, chosen, their_variants)
     paired, reading_notes = (
@@ -831,14 +1040,15 @@ def _other_run(
             own_selected,
             descriptions,
             ready,
-            question,
+            scope,
             others,
             chosen,
             keys,
             other_keys,
         )
-        if question is not None
+        if scope is not None
         and chosen is not None
+        and scope_reason is None
         and same_axis
         and not (current["declared"] and declared_here)
         else ([], [])
@@ -849,6 +1059,7 @@ def _other_run(
     own_curves = {
         _cell_key(item["variant"]): item for item in current["availability"] or ()
     }
+
     overlaid, separate = [], []
     for line in curves:
         address = _cell_key(line["variant"])
@@ -862,7 +1073,7 @@ def _other_run(
         )
         other_points = {other_keys[row][1]: row for row in line["used_rows"]}
         shares_scale = (
-            question is not None
+            scope is not None
             and chosen is not None
             and chosen in matching
             and address in pairs
@@ -871,19 +1082,17 @@ def _other_run(
             and points
             and points.keys() == other_points.keys()
             and all(
-                same_point(ready, question, row, others, chosen, other_points[point])
+                same_point(ready, scope, row, others, chosen, other_points[point])
                 and not demand_difference(
-                    ready[row].question_facts[question],
-                    others[other_points[point]].question_facts[chosen],
+                    scope_facts(ready[row], scope),
+                    scope_facts(others[other_points[point]], chosen),
                 )
                 and not different_samples(
-                    ready[row].question_facts[question],
-                    others[other_points[point]].question_facts[chosen],
+                    scope_facts(ready[row], scope),
+                    scope_facts(others[other_points[point]], chosen),
                 )
-                and ready[row].question_facts[question]["availability_scope"]
-                == others[other_points[point]].question_facts[chosen][
-                    "availability_scope"
-                ]
+                and _curve_fact(ready[row], scope).get("scope")
+                == _curve_fact(others[other_points[point]], chosen).get("scope")
                 for point, row in points.items()
             )
         )
@@ -899,7 +1108,7 @@ def _other_run(
         grouped["own"].append(left)
         grouped["other"].append(right)
 
-    if same_axis:
+    if same_axis and scope is not None and chosen is not None and scope_reason is None:
         right = {key: name for name, key in other_keys.items()}
         for name, key in keys.items():
             if key not in right or _cell_key(_coordinate(key[0][1])) not in selected:
@@ -913,8 +1122,6 @@ def _other_run(
             ):
                 network_status["pairs"] += 1
                 network_status["pending"] += 1
-                continue
-            if chosen is None or question is None:
                 continue
             if (
                 before is None
@@ -943,7 +1150,7 @@ def _other_run(
                     other_name,
                 )
                 continue
-            if not same_point(ready, question, name, others, chosen, other_name):
+            if not same_point(ready, scope, name, others, chosen, other_name):
                 continue
             pair = before.model_digest, after.model_digest
             network_status["pairs"] += 1
@@ -959,8 +1166,8 @@ def _other_run(
             elif "unavailable" in network:
                 network_status["unavailable"] += 1
             first, second = (
-                before.question_facts[question],
-                after.question_facts[chosen],
+                scope_facts(before, scope),
+                scope_facts(after, chosen),
             )
             entry = {
                 "network": network or {},
@@ -982,13 +1189,18 @@ def _other_run(
                 add_difference(entry, name, other_name)
     return {
         "snapshot": other.snapshot,
-        "title": screen_title(report, chosen, other.expected),
+        "title": screen_title(
+            report, chosen.question if chosen else None, other.expected
+        ),
         "progress": other.progress,
         "seeds": _seeds(other, other_axis),
-        "questions": questions,
-        "matching": matching,
+        "questions": list(dict.fromkeys(candidate.question for candidate in choices)),
+        "matching": list(dict.fromkeys(candidate.question for candidate in matching)),
+        "scopes": [candidate.view() for candidate in choices],
+        "matching_scopes": [candidate.view() for candidate in matching],
         "no_answers": no_answers,
-        "question": chosen,
+        **(chosen.view() if chosen is not None else {"question": None, "study": None}),
+        "scope_reason": scope_reason,
         "declared": declared_here,
         "variants": all_variants,
         "descriptions": descriptions if not declared_here else [],
@@ -999,10 +1211,16 @@ def _other_run(
         "paired_variants": [
             item["variant"]
             for item in own_variants
-            if _cell_key(item["variant"]) in pairs
+            if scope_reason is None and _cell_key(item["variant"]) in pairs
         ],
-        "metrics": _beside(metrics, other_metrics, metric_pairs, compare, selected)
-        if declared_here
+        "metrics": _beside(
+            [metric for metric in metrics if _measured_for(metric, scope)],
+            other_metrics,
+            metric_pairs,
+            compare,
+            selected,
+        )
+        if declared_here and scope_reason is None
         else [],
         "declared_metrics": other_metrics if declared_here else [],
         "availability": overlaid,
@@ -1140,6 +1358,7 @@ def variants_view(
     other: ScreenStudy | None = None,
     answer_question: str | None = None,
     other_question: str | None = None,
+    other_scope: Object | None = None,
     other_variant: str | None = None,
     snapshot: str | None = None,
     axis: str | None = None,
@@ -1169,7 +1388,7 @@ def variants_view(
 
     ``question`` with its ``failures`` is one of the ``questions`` of the answer, whose
     cases the losses are read from. Left out, it is that of the plan, or else the first.
-    ``metrics`` stay those of the plan. ``seed_keys`` keeps the rows with one of these
+    ``metrics`` read the measures of the plan. ``seed_keys`` keeps the rows with one of these
     seeds, by the ``key`` in ``seeds`` of the answer, in every part of the answer and also in
     ``other``.
 
@@ -1177,15 +1396,16 @@ def variants_view(
     compares, in the same form as ``baseline``. Left out, ``before`` is the baseline and
     ``after`` the first other variant.
 
-    ``other`` is another run. Its selected question and variants have their own
+    ``other`` is another run. ``other_scope`` selects its question and failure
+    study together, as listed in ``other.scopes``. Its selected variants have their own
     readings. A common comparison requires the same question definition, units,
     scope and typed coordinates.
     ``run_status`` counts each record status and rows without a checked record
     across the study snapshot, regardless of the coordinate selection.
     ``study_questions`` keeps authored order. ``default_study_question`` identifies
     the first measured loss, or the first answered question about failures or works.
-    ``use_study_question`` uses that default for screen readings when no explicit
-    question was requested.
+    ``use_study_question`` scopes the overview to the open question and uses that
+    default when no explicit question was requested.
     The denominator is the offered traffic of the same case or full timed run.
     ``cost_normalization`` selects total equipment figures or those per unit of
     healthy delivery. Equipment counts are physical quantities in either view.
@@ -1250,27 +1470,45 @@ def variants_view(
     )
     questions = _questions(study)
     study_questions, default_study_question = _study_questions(study, rows_asked, axis)
-    chosen = questions[0] if questions and "metrics" not in report else {}
+    choices = _answered_scopes(study_questions)
+    chosen = (
+        QuestionScope.from_view(questions[0])
+        if questions and "metrics" not in report
+        else None
+    )
     if "placement" in report:
-        chosen = {"question": report["placement"], "study": report.get("failure_study")}
-    # The offers and the added capacity stand beside the metrics, which are the plan's.
-    planned = {**selection, **{k: v for k, v in chosen.items() if v is not None}}
+        chosen = QuestionScope(report["placement"], report.get("failure_study"))
+        if "failure_study" not in report:
+            placed = [
+                candidate
+                for candidate in choices
+                if candidate.question == chosen.question
+            ]
+            if len(placed) == 1:
+                (chosen,) = placed
+    # Keep the plan's placement for the comparison outside the Study page.
+    planned_scope = chosen
+    planned = {**selection, **(chosen.view() if chosen is not None else {})}
     if use_study_question and default_study_question is not None:
-        chosen = {key: default_study_question[key] for key in ("question", "study")}
+        chosen = next(
+            (
+                candidate
+                for candidate in choices
+                if candidate.question == answer_question
+            ),
+            QuestionScope.from_view(default_study_question),
+        )
     if question is not None:
-        chosen = {"question": question, "study": failures}
+        chosen = QuestionScope(question, failures)
         # A record that is still to be read can have it.
         if (
-            chosen not in questions
-            and not any(
-                item["status"] == "answered"
-                and (item["question"], item["study"]) == (question, failures)
-                for item in study_questions
-            )
+            chosen not in choices
+            and chosen.view() not in questions
             and not study.running
         ):
             raise ValueError("The study has no such question under these failures")
-    selection.update({k: v for k, v in chosen.items() if v is not None})
+    if chosen is not None:
+        selection.update(chosen.view())
     ready = {row.row: row for row in study.rows}
     points = StudyPoints(
         {
@@ -1284,7 +1522,14 @@ def variants_view(
         _key(address): {"key": address, "baseline": key == base}
         for key, address in addresses.items()
     }
-    load_comparison = apply_offers(study, offered, planned, axis, ())
+    load_comparison = apply_offers(
+        study,
+        offered,
+        selection if use_study_question else planned,
+        axis,
+        (),
+        fallback_to_plan=not use_study_question,
+    )
     names = study.variant_names(axis)
     variants, divided = [], []
     for key, rows in groups.items():
@@ -1331,16 +1576,7 @@ def variants_view(
                 "healthy_load": offered[_key(address)].get("healthy_load"),
             }
         )
-    curves = _availability(
-        groups,
-        {name: point for name, (_, point) in keys.items()},
-        ready,
-        tuple(report.get("bw_levels", ())),
-        steps,
-    )
-    for curve in curves or ():
-        curve["variant"] = _coordinate(curve["variant"])
-    cost_selection = dict(selection)
+    cost_selection = dict(rows_asked if cost_normalization == "total" else selection)
     if cost_normalization is not None:
         cost_selection["cost_normalization"] = cost_normalization
     prices = {
@@ -1352,6 +1588,35 @@ def variants_view(
         )
         for metric in ("capex", "power")
     }
+    if cost_normalization == "total":
+        open_scope = chosen
+        if (
+            question is None
+            and answer_question is not None
+            and not any(candidate.question == answer_question for candidate in choices)
+        ):
+            open_scope = None
+        rate_scope = planned_scope if "placement" in report else chosen
+        for metric, price in prices.items():
+            _price_ratios(price, keys, base)
+            if use_study_question and (open_scope is None or open_scope != rate_scope):
+                continue
+            normalized = cost_view(
+                study,
+                {
+                    **selection,
+                    "cost_metric": metric,
+                    "cost_normalization": "healthy_delivery",
+                },
+                points,
+                totals_only=not use_study_question,
+            )
+            price["per_rate"] = normalized["variants"]
+            if use_study_question and rate_scope is not None:
+                by_row = {run["row"]: run["total"] for run in normalized["runs"]}
+                for run in price["runs"]:
+                    if (rate := by_row.get(run["row"])) is not None:
+                        run["per_rate"] = {**rate, **rate_scope.view()}
     metrics = _metrics(study, groups, keys, axis, base)
     overview_questions = question_names(ready)
     declared = bool(report.get("metrics"))
@@ -1364,19 +1629,69 @@ def variants_view(
         if answer_question in overview_questions
         else selection.get("question") or next(iter(overview_questions), None)
     )
+    overview_scope = next(
+        (
+            candidate
+            for candidate in (planned_scope if declared else chosen, *choices)
+            if candidate is not None and candidate.question == overview_question
+        ),
+        QuestionScope(overview_question, None)
+        if overview_question is not None
+        else None,
+    )
+    growth_question = None
+    if use_study_question:
+        overview_scope = chosen
+        overview_question = chosen.question if chosen is not None else None
+        kind = next(
+            (
+                row.question_facts[overview_question]["type"]
+                for row in ready.values()
+                if overview_question in row.question_facts
+            ),
+            None,
+        )
+        if kind == "max_scale":
+            growth_question = overview_question
+
+        declared = any(_measured_for(metric, overview_scope) for metric in metrics)
+        metrics = [
+            metric
+            for metric in metrics
+            if _measured_for(metric, overview_scope)
+            or kind != "max_scale"
+            and metric["question_type"] != kind
+            and not metric["metric"].startswith("cost_power.")
+        ]
+    levels = report.get("bw_levels", ())
+    if declared and not use_study_question and other is None:
+        curves = _availability(
+            groups,
+            {name: point for name, (_, point) in keys.items()},
+            ready,
+            levels,
+            steps,
+        )
+        for curve in curves or ():
+            curve["variant"] = _coordinate(curve["variant"])
+    else:
+        curves = _question_curves(overview_scope, groups, keys, ready, levels, steps)
     current = {
-        "question": overview_question,
+        **(
+            overview_scope.view()
+            if overview_scope is not None
+            else {"question": None, "study": None}
+        ),
         "declared": declared,
         "descriptions": []
         if declared
         else describe(
-            study, ready, overview_question, _question_variants(study, groups, axis)
+            study,
+            ready,
+            overview_scope,
+            _question_variants(study, groups, axis),
         ),
-        "availability": curves
-        if declared
-        else _question_curves(
-            overview_question, groups, keys, ready, report.get("bw_levels", ()), steps
-        ),
+        "availability": curves,
     }
     run_status = Counter(row.status for row in study.rows if row.identity is not None)
     return {
@@ -1408,15 +1723,26 @@ def variants_view(
         "bw_levels": list(report.get("bw_levels", ())),
         "reliable_level": report.get("reliable_bw_level"),
         "availability": current["availability"],
-        "descriptive": {**current, "questions": overview_questions},
+        "descriptive": {
+            **current,
+            "questions": overview_questions,
+            "scopes": [candidate.view() for candidate in choices],
+        },
         "sources": divided,
         "draw_losses": losses_block(study, selection, axis, points)
         if "question" in selection
         else None,
         "load_comparison": load_comparison,
-        "bottleneck": bottleneck_view(study, rows_asked, axis),
-        "extra_capacity": capacity_view(study, planned, axis, pair),
-        "cost": prices if prices["capex"]["status"] == "ready" else None,
+        "bottleneck": bottleneck_view(
+            study, rows_asked, axis, question=growth_question
+        ),
+        "extra_capacity": capacity_view(study, planned, axis, pair)
+        if growth_question is None
+        or report.get("max_scale", growth_question) == growth_question
+        else None,
+        "cost": prices
+        if any(price["status"] == "ready" for price in prices.values())
+        else None,
         "other": None
         if other is None
         else _other_run(
@@ -1428,6 +1754,7 @@ def variants_view(
             keys,
             axis,
             steps,
+            QuestionScope.from_view(other_scope) if other_scope is not None else None,
             other_question,
             other_variant,
             seed_keys,

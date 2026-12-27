@@ -1,18 +1,21 @@
 // The results of a record: what each failure of one element loses, the worst first. A tab is a list of failures, or a
 // question that has none. What has no answer and the limits that are broken stand on top, and all answers in words below.
-// Address: record, question and study (the list), answer (a question without a list), find (words to look for), all, list,
-// which shows the list also when its only run would open at once, and versus (the record beside it) with its revision.
+// Address: record, or file (the model whose newest results open) and stopped (its run that ended before a record),
+// question and study (the list), answer (a question without a list), find (words to look for), all,
+// list, which shows the list also when its only run would open at once, and versus (the record beside it) with its revision.
 import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
 import { exactText, svgElement as svg } from "../../dom.js";
 import { quantityText, readableQuantities } from "../../quantity.js";
-import { isRecordChange, recordNotice } from "../../frame/record.js";
+import { jobMessage } from "../../frame/jobs.js";
+import { inputsMatch, isRecordChange, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { percent, ticks, time } from "../../metrics/values.js";
-import { holds, isStudy } from "../study/running.js";
+import { isStudy } from "../study/running.js";
 import { text as studyText } from "../study/text.js";
 import { simulate } from "../case/simulate.js";
+import { outcome, runLabels, savedAt } from "./labels.js";
 import { text } from "./text.js";
 
 const first = 40, every = 1000, few = 3, pause = 700;
@@ -60,6 +63,8 @@ function answerLine({ text, name, capitalize }) {
 }
 
 export function mount(host, app) {
+  /** The run beside this one stays chosen while a failure is open. */
+  const withVersus = () => ({ versus: app.state.versus, versus_revision: app.state.versus_revision });
   const earlier = element("span", { class: "earlier" }), versus = element("span", { class: "earlier" });
   let asked = null, typing = null, shownBy = null, compared = null, last = null, following = null;
 
@@ -71,19 +76,6 @@ export function mount(host, app) {
         ...row.time_record ? [" ", element("a", { class: "quiet", href: app.href("run", { record: row.time_record, revision: row.content_sha256 }) }, text.course)] : []), element("td", {}, row.status)))))
       : element("p", { class: "empty" }, text.none);
   }
-
-  /** When each of these results was saved. Those that end up reading the same get the second, and then the name of the file. */
-  function savedAt(files) {
-    const alone = say => {
-      const said = files.map(say), keys = files.map((one, i) => JSON.stringify([one.model, outcome(one), said[i]])), times = new Map();
-      for (const key of keys) times.set(key, (times.get(key) ?? 0) + 1);
-      return said.map((one, i) => times.get(keys[i]) === 1 ? one : null);
-    };
-    const minutes = alone(one => text.time(one.changed)), seconds = alone(one => text.time(one.changed, true));
-    return files.map((one, i) => minutes[i] ?? seconds[i] ?? `${text.time(one.changed, true)} · ${one.name}`);
-  }
-
-  const outcome = one => one.kind === "plan" ? text.study : text.ended[one.status];
 
   /** The saved results of the folder, when neither a record nor a model is open. */
   function saved({ files, truncated }) {
@@ -170,7 +162,7 @@ export function mount(host, app) {
       // The words are of the question that the list belongs to, and not of one that only joins it.
       const { label = null, text: lines = [] } = list.question === question.name ? question.studies[list.study] ?? {} : {};
       const head = [label ? element("h3", {}, answerLine(label)) : "", ...words(lines)];
-      if (alone(list)) return [...head, element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: list.question, study: list.study || null, case: 0 }) }, text.healthy))];
+      if (alone(list)) return [...head, element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: list.question, study: list.study || null, case: 0, ...withVersus() }) }, text.healthy))];
       return [...head, element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null }), "aria-current": shown ? "true" : null },
         // The figures of the list that is shown stand below.
         text.kinds[kindOf(list)](list.failures)), said && !shown ? ` ${said}` : "")];
@@ -306,7 +298,7 @@ export function mount(host, app) {
       ...excused > 0 ? [metric("excused", readable(excused, units.rate, text.upTo))] : []);
   }
 
-  const opens = (list, row) => app.href("case", { record: app.state.record, question: list.question, study: list.study || null, ...list.time_only ? { run: row.case } : { case: row.case } });
+  const opens = (list, row) => app.href("case", { record: app.state.record, question: list.question, study: list.study || null, ...list.time_only ? { run: row.case } : { case: row.case }, ...withVersus() });
 
   /** The bar of a row: grey is lost without failures, red is added by the failure, dark red by rerouting. */
   function bar(row, base, end) {
@@ -450,7 +442,9 @@ export function mount(host, app) {
     const { files, truncated } = source.name ? await visit.request("/results", { model: source.name }) : { files: [] };
     if (visit !== shownBy) return;
     if (files.length < 2 || !files.some(one => one.name === record)) { earlier.replaceChildren(); return; }
-    const at = savedAt(files), list = select(files.map((one, i) => [one.name, `${at[i]} · ${outcome(one)}`]), record);
+    const current = await visit(inputsMatch(visit));
+    if (visit !== shownBy) return;
+    const list = select(runLabels(files, current ? record : null), record);
     list.setAttribute("aria-label", text.savedResults);
     list.addEventListener("change", () => {
       const { versus, versus_revision } = app.state;
@@ -467,19 +461,28 @@ export function mount(host, app) {
     const file = visit.record;
     // The newest results of the open model, or its study that is still computed. Results of another model are never shown
     // for it. Without an open model the page has all results of the folder, each with its model.
-    const model = state.file ?? app.draft.file ?? null, { project } = app.files, computed = app.running && isStudy(project.job) && project.job.model === model;
+    const model = state.file ?? app.draft.file ?? null, job = app.job, computed = app.running && isStudy(job) && job.model === model;
     if (!record && !computed) {
-      const found = await visit.request("/results", { model });
-      if (!model) host.replaceChildren(saved(found));
-      else if (found.files.length) app.move({ file: null, record: found.files[0].name }, { replace: true });
+      const found = await visit.request("/results", { model }), last = state.stopped ? (await visit.request("/project")).job : null;
+      if (last && last.id === state.stopped) {
+        host.replaceChildren(element("p", { class: "stopped", role: "status" }, jobMessage(last, null)), found.files.length ? saved(found) : "");
+      } else if (!model) host.replaceChildren(saved(found));
+      else if (found.files.length) app.move({ file: null, stopped: null, record: found.files[0].name }, { replace: true });
       else host.replaceChildren(element("p", { class: "empty" }, text.none));
       return;
     }
     if (file?.kind !== "run") {
-      const { job } = project, part = (page, name) => element("a", { href: app.href(page, { record }) }, name);
+      const part = (page, name) => element("a", { href: app.href(page, { record }) }, name);
       // A study that is still computed has no plan yet.
       const nav = [element("nav", { class: "parts" }, part("study", text.study), ...file ? [part("tables", text.tables)] : [])];
-      if (!file) { host.replaceChildren(...nav, runs(project.rows.filter(row => holds(job, row.record)))); return; }
+      if (!file) {
+        const courses = new Map(app.files.project.rows.filter(row => row.time_record).map(row => [row.record, row.time_record]));
+        const ready = job.rows.filter(row => row.record).map(({ name, status, record }) => ({
+          name, status, record: record.path, content_sha256: record.content_sha256, time_record: courses.get(record.path),
+        }));
+        host.replaceChildren(...nav, ready.length ? runs(ready) : element("p", { role: "status" }, studyText.reading(0, job.rows.length)));
+        return;
+      }
       // The rows of the plan, whatever else is open. They are read one after the other.
       for (let reading = true; reading;) {
         const { variants, progress } = await visit.request("/screens/variants", { plan_revision: file.revision });

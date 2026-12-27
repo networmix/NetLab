@@ -3,7 +3,7 @@ Tables has the rows behind the numbers of a run or a study. Open the plan of a s
 - Cases has one row for each failure or draw, Demands one for each demand in each case, Runs one for each run, and Link loads one for each direction of a link in each case.
 - Click a heading to sort. Group by joins the rows that have the same value, and Pivot by sets the values of one dimension as columns.
 - A value under a grouped heading or in the row All says how it was calculated, for example as a mean weighted by the chance of the cases. Click a grouped value to see the rows behind it.
-- The number of a case opens its page. For a question about traffic growth it opens the network without failures at the largest scale.
+- The number of a case opens its page.
 - CSV has all matching rows in the order of the table, not only the page on the screen.
 ## Filters
 - Choose a column and enter a text to search for, or an operator with a value, for example `>= 23`, `= 7` or `< 15%`.
@@ -11,9 +11,8 @@ Tables has the rows behind the numbers of a run or a study. Open the plan of a s
 - A filter on a number needs one unit in the whole column. Where units differ, the CSV writes the unit beside each value.
 - If a table of link loads is too large to show, filter it by case, variant or link.
 ## Missing values
-- The line above the table counts the matching rows, and Missing results lists the runs without a record.
+- The line above the table counts the matching rows, and Missing results lists the runs without saved results, with the reason.
 - If values are missing in a group, the table says how many it used. The CSV has the same note, and its name ends with the number of runs that it has, as in `-11-of-20-runs.csv`.
-- Not recorded means that the run did not keep the value.
 ## How some columns are calculated
 - Load is all traffic on a direction of a link. Open capacity is what the failure leaves for traffic, and Utilization divides the load by it. A closed direction has no utilization.
 - Grouped by link, Load, Open capacity and Utilization each have their own maximum, which can come from different cases. Utilization names its case and direction.

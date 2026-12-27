@@ -1,8 +1,8 @@
 # The model {model}
 - The outline on the left lists all parts of the model. `+` beside a heading adds a part. On a narrow screen, Outline is a tab in the header.
 - The middle shows the network on a map or as a diagram. Settings lists every setting of the model on one page, with its variants, and the defaults in gray. Click a heading to change a setting.
-- The panel on the right has the properties of what is selected.
-- YAML beside Outline has the text of the model. The text and the screen are the same file. A change on one side is seen on the other, and comments and the order of the file stay.
+- The panel on the right has the properties of what you select in the outline or on the map.
+- YAML beside Outline has the text of the model. A change in the text is seen on the screen, and a change on the screen keeps the comments and the order of the file.
 ## Changes and mistakes
 - Undo and Redo in the header work for every change, on the map, in the panel and in the text. If a field of the panel is not finished, they first take back what you typed there.
 - Deleting something also deletes what cannot be without it, for example the links of a node and the demands that name it. The button or the line of the `⋯` menu says what else goes, and Undo brings all of it back. If a demand or a failure names what you delete, a dialog first shows these lines of the file.
@@ -11,21 +11,18 @@
 - A value that cannot be used, such as an unfinished number, stays in its field with the reason. Save and Run wait until you correct it or press Restore.
 - A model with errors can be saved but not run.
 - After a change, the status line shows which totals of the network are different now, for example the number of links, the total capacity or the total traffic. Changes compares the model with the saved file.
-- “No errors” in the status line means that NetLab accepts the model as it is on the screen.
-- “To check” in the status line counts settings that are allowed but look like a slip: a platform that is too small for its links, a node that sends more than its links carry, a largest power below the typical power, or a cable shorter than the way between its ends. They do not stop a run. In a comparison, each line has the names of the variants where it was found.
+- To check in the status line counts settings that are allowed but look like a slip: a platform that is too small for its links, a node that sends more than its links carry, a largest power below the typical power, or a cable shorter than the way between its ends. They do not stop a run. In a comparison, each line has the names of the variants where it was found.
 - Run saves the model first. Save a copy in the file menu keeps the present file and goes on in a new one.
 
 # Drawing a network {drawing}
 - Find a city or an airport in the search field, or click the map, to add a place with nodes.
 - Drag from one place to another to add a link or a cable between them.
 - Double-click a place to see what is inside, and drag between its nodes to connect them.
-- Click a place, a node, a link or a cable to see its properties.
 - Paste a list turns nodes and links in CSV or GML into a model.
-- A node without coordinates stands above the map under “No place”, with the number of empty places and of links that the map cannot draw. The diagram shows them all.
+- A node without coordinates stands above the map under No place, with the number of empty places and of links that the map cannot draw. The diagram shows them all.
 - Layers colors the map by AS, capacity or delay. The delay of a link is its own value or that of its cable, and never comes from the distance on the map.
-- When the model has cables, “Links above cables” in Layers lifts the links over the map, and a dotted line leads from each place to the cables below it.
+- When the model has cables, Links above cables in Layers lifts the links over the map, and a dotted line leads from each place to the cables below it.
 - Places, Nodes, Links and Cables in the outline open a list to find one object.
-- A new model writes `admission: none`: traffic that does not fit is dropped at the full link. The answers without time and the simulation then follow the same rule.
 
 # Generating a network {steps}
 A large network is made in steps. Each step takes the network of the step before it. Select a step to see the network right after it. The map then has the name of the step, and × beside it shows the whole network again. If a later step fails, × is disabled and its tooltip gives the reason.
@@ -35,7 +32,7 @@ A large network is made in steps. Each step takes the network of the step before
 4. Traffic matrix: demands between the data centres from their power. Gravity and random hose need the packages of `netlab[geography]` too.
 5. Capacity from traffic: raises the capacity of the links until the traffic fits with headroom.
 6. Design inside sites: replaces each PoP by its routers, for example one router, a Clos fabric or a Dragonfly.
-7. Platforms and optics: equipment with a price and power for the routers. Add the components under Equipment first. The design of a PoP brings the optics of the links inside it. Under Optics inside a PoP you can choose others. Price and power lists the optics of the design that are not under Equipment yet. Change copies one there, so that you can edit its price and power.
+7. Platforms and optics: equipment with a price and power for the routers. Add the components under Equipment first. The design of a PoP brings the optics of the links inside it. Under Optics inside a PoP you can choose others. Price and power lists the optics of the design that are not under Equipment yet. Change copies one there and opens it, so that you can edit its price and power.
 8. Ports and line cards: checks that the ports are enough.
 Routing, failures and questions come after the steps. NetLab writes them to the last part of the recipe.
 ## Moving steps
@@ -43,22 +40,22 @@ Earlier and Later in the `⋯` menu of a step's panel move it, and Delete takes 
 
 # Failures {failures}
 A failure is a rule that takes elements down.
-- What fails: links, nodes, or cables and places. Choose a part of them by an attribute, such as the kind of link or the role of a router. The panel shows how many elements match.
+- What fails: links, nodes, cables and places, or domains. Beside it, choose which of them: by an attribute, such as the kind of a link or the role of a router, by names, or by a condition that you write. The panel shows how many elements match.
+- A condition takes one value, `{attrs.role: core}`, or several, `{attrs.role: [core, leaf]}`.
 - Links fail wire by wire or whole. Between two sites, a design with one router has one large wire, and a design with sixteen leaves has sixteen smaller ones. Wire by wire, three failed links therefore take less capacity in the second design. Whole, a link fails with all its wires, which is the same capacity in every design. Capacity of one wire in Design inside sites gives all designs the same wires.
-- Only where takes one value, `{attrs.role: core}`, or several, `{attrs.role: [core, leaf]}`.
-- How many at once: 1 makes a case for every element, or for every random draw one element. 2 takes pairs.
-- Chance of each: with length, a longer road fails more often.
+- How many at once: 1 makes a case for every element, and 2 for every pair. In a question with Random cases, each case draws this number of elements.
 ## Mix of kinds
-A mix has several kinds of failure with shares. Each random case first draws a kind by its share, and then the elements. Use it with a question that has a number of random cases.
+A mix has several kinds of failure with shares. Use it in a question with Random cases: each case first draws a kind by its share, and then the elements.
 If a kind has nothing to fail in one variant, for example links of a fabric in a site with one router, vary What fails between the variants and tick Nothing fails for that variant.
 
 # Questions {questions}
-- Lost traffic places the demands in every failure case and shows what is not delivered. Random cases and a random seed belong to a mix of failures.
-- Traffic growth limit finds the largest factor by which all demands can grow with nothing failed.
+- Lost traffic places the demands in every failure case and shows what is not delivered. With Random cases it draws this number of cases instead of taking every failure once, and the same Random seed draws the same cases again.
+- Traffic growth limit finds the largest scale: the number by which all demands can be multiplied before the network without failures loses traffic.
 - Maximum flow finds the most that fits between two groups of nodes.
-- Loss during recovery simulates the time from a failure to the new routes. It needs the times of detection, routing and the FIB, and adding the question asks for them. Times… in its panel changes them later.
+- Loss during recovery is a question over time. It simulates what happens from a failure until the routes stop changing. It needs the times of detection, routing and the FIB, and adding the question asks for them. Times… in its panel changes them later.
 - Finish by in a question over time is a deadline for its planned work. The results show how long before or after it the work was over, and with several runs the share that was in time.
-A question about lost traffic can take its traffic scale from a growth question: choose the name of the growth question as Traffic scale. Each design is then loaded up to its own limit.
+- In a new model, traffic that does not fit on a link is dropped there (`admission: none`). Lost traffic and Loss during recovery then follow the same rule.
+To load each design up to its own limit, choose the name of a question Traffic growth limit as the Traffic scale of a question Lost traffic.
 
 # Comparing variants {compare}
 A comparison runs the same file with different values.
@@ -66,15 +63,15 @@ A comparison runs the same file with different values.
 2. Choose Vary between runs in its `⋯` menu, and give the variants names, or enter a list of values.
 3. The field now has one value for each variant. Vary other fields between the same variants when they belong to the design, such as platforms and optics.
 - `+` beside Compare adds random seeds. Something in the model has to be drawn at random, for example the failures of a question with Random cases. Every place that takes a seed uses the same list.
-- The star marks the baseline. Results show the difference from it.
+- The star marks the baseline. Study shows the difference from it.
 - NetLab runs every combination: 4 variants with 5 seeds are 20 runs.
 - After a change NetLab builds the first 40 runs, and the one that you look at if it comes later, and marks the ones with errors. All runs are built when you press Run.
 Before you run, choose what to measure under Metrics. Without a metric, Study has nothing to compare. Each metric needs its question: Traffic growth limit needs the question of that name, and Cost and power needs equipment with prices.
-- Availability of bandwidth, Loss probability and lost traffic, Cost and power, Path stretch and Delivered traffic all use one question. Question with failures under the metrics names it, and Failures names what fails in it. If you choose another question, Failures changes with it.
+- Available bandwidth, Loss probability and lost traffic, Cost and power, Path stretch and Delivered traffic all use one question. Question with failures under the metrics names it, and Failures names what fails in it. If you choose another question, Failures changes with it.
 - If this question cannot give a metric that you tick, NetLab offers the questions that can. Change question and add metric takes the new question for all of these metrics.
 
 # Rules and blueprints {rules}
-- A rule sets values for many objects at once, for example a delay for all links of one kind.
+- A rule sets values for many objects at once, for example a delay for all links of one kind. Only where in its panel takes a condition, as in a failure.
 - A blueprint describes a group of nodes and links once. Every node that names it gets a copy.
 - Copy in the panel of a place puts its nodes, and the links between them, in another city or an empty place. Links to other places are not copied. The first copy makes a blueprint from the place, and the names of its nodes then begin with the name of the copy: `PoP1` in North becomes `North/PoP1`.
 - A change inside a copy asks whether it is for all copies or only for this one. After a deletion or a new name in only one copy, that copy has a blueprint of its own, and later changes to the others do not reach it. Make separate in the panel of the place does the same without another change.

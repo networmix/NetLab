@@ -19,7 +19,7 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
     const source = record?.source;
     if (!source?.id || !source.read || signal.aborted) return;
     if (current?.record === record && current.signal === signal && (!again || current.checking || current.starting)) return;
-    const mine = current = { record, signal, body: null, problem: text.run.checking, checking: true, starting: false };
+    const mine = current = { record, signal, body: null, rows: 0, problem: text.run.checking, checking: true, starting: false };
     changed();
     const revision = id => request("/input", { id }, { signal });
     try {
@@ -29,8 +29,9 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
         ...Object.entries(source.read).map(async ([role, files]) => [role, await Promise.all(files.map(revision))]),
       ]);
       const body = { id, revision: file.revision, ...Object.fromEntries(inputs) };
-      const { study, questions } = await preview(body, signal);
+      const { study, questions, rows } = await preview(body, signal);
       signal.throwIfAborted();
+      mine.rows = study ? rows : 0;
       mine.problem = !study && !questions.length ? text.record.noQuestions : null;
       mine.body = mine.problem ? null : { [study ? "study" : "model"]: body };
     } catch (error) {
@@ -48,7 +49,7 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
       const checked = current?.record === record && current.signal === signal && !signal.aborted ? current : null;
       const problem = dirty ? text.unsaved : checked ? checked.problem : record.source?.read ? text.run.checking : text.run.sourceUnavailable;
       return {
-        id: "run", label: text.run.start, primary: true, disabled: running || !checked?.body || dirty || checked.starting,
+        id: "run", label: text.run.start(checked?.rows), primary: true, disabled: running || !checked?.body || dirty || checked.starting,
         about: problem,
         status: dirty ? [text.unsaved] : checked?.body ? [text.run.good, text.saved]
           : !record.source?.read ? [text.run.sourceUnavailable] : !checked || checked.checking ? [text.run.checking]

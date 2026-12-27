@@ -1,0 +1,37 @@
+units: {rate: Gb/s, resolution: 1}
+components:
+  Box: {capex: 50, power: 5, power_max: 10}
+  Port: {capex: $price, power: 4, power_max: 6}
+network:
+  nodes: {A: {hardware: {component: Box}}, B: {hardware: {component: Box}}, C: {hardware: {component: Box}}}
+  links:
+    main: {ends: [A, B], capacity: $cap, hardware: {component: Port}}
+    left: {ends: [A, C], capacity: 4, hardware: {component: Port}}
+    right: {ends: [C, B], capacity: 5, hardware: {component: Port}}
+domains:
+  net: {nodes: '**', forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}}
+demands:
+  amber: {source: A, destination: B, rate: 10}
+  lilac: {source: C, destination: B, rate: 7}
+failures:
+  gone: {links: '**', any: 1}
+  pair: {links: '**', any: 2}
+  mix:
+    modes:
+      - {weight: 75, failures: [gone]}
+      - {weight: 25, failures: [pair]}
+questions:
+  west: {type: placement, demands: amber, failures: mix, iterations: 19, seed: $seed, max_loss_ratio: 0.3}
+  east: {type: placement, demands: lilac, failures: gone, iterations: 11, seed: $seed, max_loss_ratio: 0.2}
+study:
+  vars:
+    design:
+      Pine: {cap: 3, price: 5}
+      Cedar: {cap: 8, price: 30}
+      Oak: {cap: 2, price: 10}
+    seed: [11, 12, 13]
+  baseline: {design: Pine}
+  placement: west
+  metrics: [draw_losses, bac, cost_power]
+  bw_levels: [0.9, 0.99]
+  reliable_bw_level: 0.99

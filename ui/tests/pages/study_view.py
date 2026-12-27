@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 from netlab import ModelJob, read_run, readings, run_jobs
 from netlab._screen_study import ScreenStudy, study_view
-from netlab.views import screen_report, screen_summary, variants_view
+from netlab.views import screen_report, screen_summary, table_view, variants_view
 
 REPORT = {
     "metrics": ["bac", "delivered", "draw_losses", "alpha_star", "cost_power"],
@@ -111,8 +111,16 @@ def main(folder):
         kind = next(one for one in cases["failure_kinds"] if one["kinds"])
         focus = {key: kind[key] for key in ("variant", "weight_kind", "kinds")}
         answers[name] = {
-            "variants": variants_view(study, other=study),
+            "variants": variants_view(study, other=study, cost_normalization="total"),
             "cases": study_view(study, selection=selection, focus=focus),
+            "tables": {
+                table: table_view(
+                    study,
+                    table=table,
+                    selection={**selection, "variant_keys": ['"thin"']},
+                )
+                for table in ("case_summary", "demand_summary")
+            },
         }
     print(json.dumps(answers))
 

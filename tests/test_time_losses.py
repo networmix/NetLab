@@ -1,7 +1,9 @@
 """Loss attribution with observed time, exact boundaries and scoped traffic."""
 
+from csv import DictReader
 from dataclasses import replace
 from fractions import Fraction
+from io import StringIO
 from itertools import pairwise
 from json import dumps
 from pathlib import Path
@@ -115,6 +117,27 @@ def test_operation_overlap_counts_full_loss_and_only_one_total(tmp_path):
     assert "operation" in screen["breakdown"]["options"]
     assert screen["breakdown"]["rows"][0]["key"] == key
     assert screen["breakdown"]["operation"]["exact"] == "24/1"
+
+    (task,) = screen["work"]["tasks"]
+    assert (task["lost"]["exact"], task["alone"]["exact"]) == ("24/1", "8/1")
+    export = explorer.time_screen(by="operation", format="csv")
+    assert export["filename"] == "run-works.csv"
+    assert list(DictReader(StringIO(export["csv"]))) == [
+        {
+            "Work": "reboot",
+            "Action": "work",
+            "Target": "node X",
+            "Campaigns": "",
+            "Lost volume (Gb)": "24",
+            "Sole cause (Gb)": "8",
+        }
+    ]
+    event = explorer.failure("time", run=screen["run"], at="3")["time"]
+    assert [row["event"] for row in event["events"]] == ["outage_start"]
+    (ongoing,) = event["works"]
+    assert ongoing["key"] == key
+    assert ongoing["events"] == []
+    assert (ongoing["lost"]["exact"], ongoing["alone"]["exact"]) == ("16/1", "0/1")
 
 
 def test_loss_through_undrain_is_named_until_routes_return(tmp_path):
@@ -309,6 +332,11 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
         for row in selected["map_losses"]["element"]
     } == {"a": "32/1", "b": "16/1"}
     participant = dumps({"link": "a"})
+    export = explorer.time_screen(participant=participant, format="csv")
+    assert [
+        (row["Failure"], row["Lost volume (Gb)"], row["Sole cause (Gb)"])
+        for row in DictReader(StringIO(export["csv"]))
+    ] == [("A – X", "32", "16"), ("T – X", "16", "0")]
     numbers = explorer.time_screen(participant=participant)
     assert numbers["network"] is None and numbers["map_losses"] is None
     for key in ("lost", "chart", "events", "breakdown"):
@@ -427,8 +455,8 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     tmp_path,
 ):
     doc = _document(independent=True)
-    for node in doc["network"]["nodes"].values():
-        node["fib_update_time"] = 2
+    for index, node in enumerate(doc["network"]["nodes"].values()):
+        node.update(fib_update_time=2, asn=65000 + index)
     for node in ("Y", "T"):
         doc["network"]["nodes"][node]["fib_update_time"] = 0
     doc["questions"]["time"].update(
@@ -440,12 +468,32 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     whole = explorer.time_screen()
     assert whole["events"]["count"] == 2
     assert whole["convergence_time"]["exact"] == "3/1"
-    for by, selected in (
-        ("element", {"link": "b"}),
-        ("node", "Y"),
-        ("pair", ["Y", "T"]),
+    for by, selected, column in (
+        ("element", {"link": "b"}, "Failure"),
+        ("as", doc["network"]["nodes"]["Y"]["asn"], "AS"),
+        ("node", "Y", "Node"),
+        ("pair", ["Y", "T"], "Demand"),
     ):
-        scoped = explorer.time_screen(by=by, participant=dumps(selected))
+        participant = dumps(selected)
+        scoped = explorer.time_screen(by=by, participant=participant)
+        shown = scoped["breakdown"]["rows"]
+        assert any(row["key"] == selected for row in shown)
+        export = explorer.time_screen(by=by, participant=participant, format="csv")
+        assert [
+            (
+                line[column],
+                Fraction(line["Lost volume (Gb)"]),
+                Fraction(line["Sole cause (Gb)"]),
+            )
+            for line in DictReader(StringIO(export["csv"]))
+        ] == [
+            (
+                row["label"] or str(row["key"]),
+                Fraction(row["lost"]["exact"]),
+                Fraction(row["alone"]["exact"]),
+            )
+            for row in shown
+        ]
         assert scoped["events"]["count"] == scoped["events"]["convergence_periods"] == 1
         (row,) = scoped["events"]["rows"]
         assert row["start"]["exact"] == "9/1"
@@ -462,6 +510,17 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     assert pairs["breakdown"]["participant_by"] == "element"
     assert pairs["lost"] == selected["lost"]
     assert {row["label"] for row in pairs["breakdown"]["rows"]} >= {"Y → T"}
+    scope = {"by": "node", "participant_by": "element", "participant": participant}
+    regrouped = explorer.time_screen(**scope)["breakdown"]["rows"]
+    csv = explorer.time_screen(**scope, format="csv")["csv"]
+    # Both outages stay in force after b starts, keeping losses at all four ends.
+    assert {row["key"]: Fraction(row["lost"]["exact"]) for row in regrouped} == {
+        node: 40 for node in ("A", "T", "X", "Y")
+    }
+    assert [
+        (row["Node"], Fraction(row["Lost volume (Gb)"]))
+        for row in DictReader(StringIO(csv))
+    ] == [(row["key"], Fraction(row["lost"]["exact"])) for row in regrouped]
     assert netlab.losses(run, by="pair", where={"pair": ["Y", "T"]}).rows[0].key == (
         "Y",
         "T",
@@ -666,6 +725,22 @@ def test_masked_work_end_does_not_join_running_failure_convergence(tmp_path):
     assert _amounts(result) == {"a": (32, 32)}
     assert netlab.losses(run, by="operation", within=(25, 29)).rows == ()
 
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    screen = explorer.time_screen(by="operation", start="25", end="29")
+    assert screen["lost"]["exact"] == "32/1"
+    assert not screen["breakdown"]["rows"]
+    ended = next(row for row in screen["work"]["tasks"] if row["plan"] == "m")
+    assert (ended["lost"]["exact"], ended["alone"]["exact"]) == ("0/1", "0/1")
+    event = explorer.failure("time", run=screen["run"], at="26")["time"]
+    (work,) = event["works"]
+    assert event["volume"] == 32
+    assert work["key"] == {"kind": "work", "name": "m", "target": {"node": "Q"}}
+    assert work["events"] == [{"at": "26", "kind": "task_end"}]
+    assert (work["lost"]["exact"], work["alone"]["exact"]) == (
+        "0/1",
+        "0/1",
+    )
+
 
 def test_masked_repair_does_not_join_running_failure_convergence(tmp_path):
     doc = _maintenance_document(phase=[])
@@ -788,6 +863,8 @@ def test_lost_tail_without_operation_trace_is_unknown(tmp_path):
         16,
         0,
     )
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    assert explorer.failure("time", at="20")["time"]["work_unknown"]["exact"] == "16/1"
 
 
 def test_ambiguous_simultaneous_return_has_no_sole_participant(tmp_path):

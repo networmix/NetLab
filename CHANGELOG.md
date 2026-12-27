@@ -85,19 +85,6 @@ and with `random_failures` over time.
   comparison again. If a rule stated random failures and no question stated
   `random_failures` itself, those failures had no effect. They now run. A `gate`
   question with `iterations` has draws of its own.
-- **Loss during work**: `losses(run, by="operation")` groups time losses by work,
-  drain, undrain and health-policy action. Each row gives the loss it shares
-  and the part attributed to it alone. A phase counts while it is in force
-  after routes settle, even if its start was masked by another cause. If
-  convergence began without loss, an operation takes part in that convergence
-  when its event or batch changes the network.
-- **Loss during failures.** If convergence began without loss, the failure
-  breakdown now counts only failures or repairs whose event or batch changed
-  the network in that period. For example, the end of one of two overlapping
-  outages on the same router no longer shares loss from an unrelated link
-  failure while the other outage still holds the router down. The link can
-  receive the full loss in its `alone` column. Failures still in force can
-  share loss after routes settle.
 - **Probabilities of failures**: **BREAKING** `build_failure_policies` could write a
   weight that the model reads as a slightly different number. It now keeps the exact
   one. Build such policies again. Their draws can differ for the same `seed`.
@@ -161,8 +148,6 @@ and with `random_failures` over time.
 - **Run and edit status**: **Run** and **Stop** share a place in the header across the
   workspace. The status line shows preparation, elapsed time and how many runs have
   finished. After accepting an edit, NetLab shows which network totals changed.
-- **Model comparisons**: **To check** lists every variant with a short cable. In
-  **Price and power**, **Change** opens the optic's cost field after the model edit.
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
 - **Limits of a calculation**: a study can have more than 32 rows, and the deadline of 180
@@ -321,7 +306,8 @@ and with `random_failures` over time.
 - **Model**: draw a network on a map or as a diagram, paste a list of links in CSV, text or
   GML, or generate one in steps. Every part of a model can be edited from its outline, the
   drawing, one page with all settings or the text, and each change keeps the comments and
-  the order of the file. Beside a selection stands the number of elements that it takes.
+  the order of the file. Before a deletion, the page shows the lines of demands and failures
+  that name what is deleted. Beside a selection stands the number of elements that it takes.
   After a change NetLab builds the first 40 rows of a study and the one that you look at,
   and marks those that it refuses. See [Make a model of your
   own](ui/README.md#make-a-model-of-your-own).
@@ -349,14 +335,17 @@ and with `random_failures` over time.
   is an example, from the model or entered, and lists the lines of the file that will
   change before it saves them. Undo restores the text.
 - **Run** shows the lost traffic of a run over time above the times when each element was
-  down, and divides it by failed element, node, AS or demand for the chosen interval. The
-  events can be sorted by their loss during and after convergence, their convergence time
-  and their lost volume. A run with planned work shows the work on the same time axis, with
-  the traffic of each node at a chosen moment. Maintenance has the stages and what the work
-  waited for. Several runs are listed by the volume that they lost.
+  down, and divides it by failed element, work, node, AS or demand for the chosen interval,
+  also as CSV. The events can be sorted by their loss during and after convergence, their
+  convergence time and their lost volume. A run with planned work shows the work on the same
+  time axis, with the traffic of each node at a chosen moment. Maintenance has the stages,
+  what the work waited for and the traffic that each work lost, and the page of an event has
+  the works of its convergence period. Several runs are listed by the volume that they lost.
 - **Study** can show the runs of one seed on every tab, draw single seeds in Distribution
   and choose one of several questions. A plan without metrics shows what each run delivers
-  and loses.
+  and loses. Cases names parallel links separately and exports the exact failed
+  elements and effects in a JSON column. Cases and Demands CSV keep the same
+  headings and units when a search narrows the rows.
 - **Two studies side by side**: **Compare with** sets a second study beside the first. It
   says what differs between the networks and gives a difference where the questions, the
   seeds and the traffic are the same, or else the reason why there is none. See [See what a
@@ -376,10 +365,15 @@ and with `random_failures` over time.
 - **Where the traffic is lost**: `losses` divides the loss of a placement among the failed
   elements, the failure rules, the demands, the reasons, the ends of the traffic or their AS
   numbers. Everything that takes part has the whole loss, with the part that it has alone
-  beside it. It also reads a run over time, for the whole of it or a window, by traffic,
-  failure or convergence period. `Case.cause_weights` gives the exact weight of each
-  combination of causes behind a case. See [Divide the loss among failures and
+  beside it. `Case.cause_weights` gives the exact weight of each combination of causes
+  behind a case. See [Divide the loss among failures and
   traffic](docs/python.md#divide-the-loss-among-failures-and-traffic).
+- **Loss of a run over time**: `losses` also divides the loss of a `TimeRun`, or of a window
+  in it, by traffic, failure, convergence period or operation. With `by="operation"` the
+  rows are maintenance work, drains, their ends and the actions of health policies. While
+  routes are rebuilt after an event, only what changed the network takes part, unless
+  traffic was already lost before the event. See [Divide the loss among failures and
+  work](docs/time_runs.md#divide-the-loss-among-failures-and-work).
 - **Failures of a run**: `RunExplorer.failures`, `failure` and `failure_moment` list the
   failures with the loss during and after convergence, and give the loads, the paths and the
   forwarding table of a node at any time of one failure. What a run did not record is
@@ -433,18 +427,11 @@ and with `random_failures` over time.
 
 ### Fixed
 
-- **Model editor**. Drawing, pasting and generated sites declare routing with
-  `admission: none`. Before deleting a node named in a demand or failure, the
-  editor shows the affected lines. The equipment step shows the optics installed
-  by the site design and can copy their definitions for editing.
 - **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
   Python and the screens with an error. Text now rounds them, and `--json` has the whole
   fraction.
 - **Many drawn failures**: 20,000 draws of `steady_state` failures over 4,811 cable
   segments are prepared in 2 s, before 69 s, and stay the same.
-- **Large records of failures over time** open faster. For one run with 9,900 demands and
-  100 failures, with delivery and recovery, the record and the page of the run are read
-  in 6 s, before 23 s.
 - **Healthy network in a study**: if a failure set could cut something that no link
   uses, such as an empty duct, `alpha_star`, `delivered`, `bac` and `cost_power`
   were `not established`, and a comparison had no healthy load.

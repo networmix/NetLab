@@ -107,6 +107,8 @@ test("each level leads one level up and keeps the rest of the address", () => {
   };
   assert.deepEqual(seen(upFromCase, { record: "a", case: "1", at: "2", node: "A" }), ["record,case,at,node", "record,case,at"]);
   assert.deepEqual(upFromCase({ record: "a", question: "q", case: "1", at: "2", tab: "fib" }), { page: "results", state: { record: "a", question: "q" } });
+  // The record that stands beside this one stays there.
+  assert.deepEqual(upFromCase({ record: "a", question: "q", case: "1", versus: "b", versus_revision: "two" }).state, { record: "a", question: "q", versus: "b", versus_revision: "two" });
   assert.deepEqual(seen(upFromRun, { record: "a", run: "1", from: "2", to: "3" }), ["record,run,from,to", "record,run"]);
   assert.deepEqual(seen(upFromStudy, { record: "a", variant: "b" }), ["record,variant", "record"]);
 });

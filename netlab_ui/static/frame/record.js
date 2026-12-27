@@ -91,6 +91,19 @@ async function askInputs(visit, file, more) {
   }
 }
 
+/** Whether the saved run used the versions that are on disk now. */
+export async function inputsMatch(visit) {
+  const file = visit.record;
+  if (!file?.source?.read) return false;
+  try {
+    const { changes } = await askInputs(visit, file);
+    return changes.length === 0;
+  } catch (error) {
+    if (error.name === "AbortError" || isRecordChange(error)) throw error;
+    return false;
+  }
+}
+
 /** The versions of the inputs behind the answer in the frame. */
 export function createInputVersions(replaced) {
   const status = element("span", { class: "record-notice-text", role: "status" });
