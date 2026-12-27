@@ -1776,15 +1776,24 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
         saved = workspace.save({**draft, "text": STUDY + "# Reviewed\n"})
         assert saved["study"]
         broken = STUDY.replace("metrics: [delivered]", "metrics: [speed]")
-        with pytest.raises(WorkspaceError) as error:
-            workspace.save({**selected, "revision": saved["revision"], "text": broken})
+        refused = workspace.save(
+            {**selected, "revision": saved["revision"], "text": broken}
+        )
+        assert refused["text"] == broken
+        assert (tmp_path / "inline.yaml").read_text() == broken
+        assert refused["validation"]["code"] == "invalid"
         assert any(
-            issue["places"][0]["key_path"][0] == "study" for issue in error.value.issues
+            issue["places"][0]["key_path"][0] == "study"
+            for issue in refused["validation"]["issues"]
         )
 
         with pytest.raises(WorkspaceError) as error:
             workspace.start({"study": selected})
         assert error.value.code == "conflict"
+        saved = workspace.save(
+            {**selected, "revision": refused["revision"], "text": saved["text"]}
+        )
+        assert "validation" not in saved
         current = {**selected, "revision": saved["revision"]}
         finished = _finished(workspace, workspace.start({"study": current}))
         assert finished["status"] == "completed"
