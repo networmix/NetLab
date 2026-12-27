@@ -14,4 +14,4 @@ export class Node {
   get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
 }
 globalThis.window ??= new EventTarget();
-globalThis.document = { createElement: tag => new Node(tag) };
+globalThis.document = { createElement: tag => new Node(tag), createElementNS: (_, tag) => new Node(tag) };

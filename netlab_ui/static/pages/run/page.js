@@ -22,7 +22,7 @@ const serial = value => JSON.stringify(value);
 
 export const up = state => state.from || state.to
   ? { page: "run", state: without(state, "from", "to", "offset", "breakdown_offset") }
-  : { page: "results", state: { record: state.record } };
+  : { page: "results", state: { record: state.record, question: state.question, study: state.study, list: 1 } };
 
 function grid(label, headers, rows, current = -1) {
   return element("div", { class: "run-scroll", tabindex: "0", "aria-label": label },
@@ -173,7 +173,7 @@ export function mount(host, app) {
   let map, network, focus, mapError, loaded;
 
   async function show(state, visit) {
-    const back = upLink(app, { page: "results", state: { record: state.record } }, text.back);
+    const back = upLink(app, up(without(state, "from", "to")), text.back);
     host.replaceChildren(back);
     if (!state.record) {
       host.append(element("p", { class: "empty" }, text.none));

@@ -1,16 +1,20 @@
-// The results of a record: its questions with their answers, and the failures of one of them, the worst first.
-// Address: record, question and study (the list), find (words to look for), all (every row).
-import { element, input, keepFocus } from "../../frame/controls.js";
+// The results of a record: what each failure of one element loses, the worst first. A tab is a list of failures, or a
+// question that has none. What has no answer and the limits that are broken stand on top, and all answers in words below.
+// Address: record, question and study (the list), answer (a question without a list), find (words to look for), all, and
+// list, which shows the list also when its only run would open at once.
+import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
 import { svgElement as svg } from "../../dom.js";
 import { quantityText } from "../../quantity.js";
 import { recordNotice } from "../../frame/record.js";
+import { tip } from "../../frame/tips.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { amount, percent, ticks, time } from "../../metrics/values.js";
 import { holds, isStudy } from "../study/running.js";
 import { text as studyText } from "../study/text.js";
+import { simulate } from "../case/simulate.js";
 import { text } from "./text.js";
 
-const first = 30, every = 1000, few = 3, pause = 700;
+const first = 40, every = 1000, few = 3, pause = 700;
 /** A row of a plan for the list of runs. A record that is not the one of the plan says so in place of its state. */
 export function planned({ row, record, revision, status, issues: [issue] }) {
   const reason = issue?.rule === "record-reading" ? text.reading : studyText.left.records[issue?.rule];
@@ -45,7 +49,8 @@ function answerLine({ text, name, capitalize }) {
 }
 
 export function mount(host, app) {
-  let asked = null, typing = null;
+  const earlier = element("span", { class: "earlier" });
+  let asked = null, typing = null, shownBy = null;
 
   /** The runs of the project, when the address names no record. */
   function runs(rows) {
@@ -53,6 +58,15 @@ export function mount(host, app) {
       element("thead", {}, element("tr", {}, element("th", {}, text.run), element("th", {}, text.status))),
       element("tbody", {}, ...rows.map(row => element("tr", {}, element("td", {}, row.record ? element("a", { href: app.href("results", { record: row.record, revision: row.content_sha256 }) }, row.name) : row.name,
         ...row.time_record ? [" ", element("a", { class: "quiet", href: app.href("run", { record: row.time_record, revision: row.content_sha256 }) }, text.course)] : []), element("td", {}, row.status)))))
+      : element("p", { class: "empty" }, text.none);
+  }
+
+  /** The saved results of the folder, when neither a record nor a model is open. */
+  function saved(files) {
+    return files.length ? element("table", { class: "rows" },
+      element("thead", {}, element("tr", {}, ...[text.model, text.saved, text.status].map(name => element("th", {}, name)))),
+      element("tbody", {}, ...files.map(one => element("tr", {}, element("td", {}, tip(element("a", { href: app.href("results", { record: one.name }) }, one.model ?? one.name), one.name)),
+        element("td", {}, text.time(one.changed)), element("td", {}, one.kind === "plan" ? text.study : text.ended[one.status])))))
       : element("p", { class: "empty" }, text.none);
   }
 
@@ -70,10 +84,7 @@ export function mount(host, app) {
     if (question.status !== "answered") return [element("strong", {}, text.states[question.status] ?? question.status), ...question.messages.map(one => element("p", { class: "note" }, one))];
     const own = lists.filter(one => one.question === question.name || one.time_questions.includes(question.name));
     const words = lines => lines.map(one => element("p", {}, answerLine(one)));
-    // A largest scale leads to the network without failures at it.
-    const scales = own.length ? [] : question.scales.map(({ study, name, factor, fit }) => element("p", {}, element("a", {
-      href: app.href("case", { record: app.state.record, question: question.name, study: study || null, above: app.href("results", app.state) }),
-    }, text.scale(quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""));
+    const scales = own.length ? [] : largest(question);
     return [...words(question.text), ...scales, ...own.flatMap(list => {
       const { after, during, convergence } = list.summary, joined = list.time_questions.includes(question.name), shown = isShown(list, chosen);
       const lost = one => one.most > 0 ? text.upTo(percent(one.most)) : percent(0), said = list.several_events ? list.summary.peak_share != null && text.runs.lost(lost({ most: list.summary.peak_share })) : joined && list.question !== question.name ? during && text.moving(lost(during), settled(convergence, list.units.time))
@@ -91,17 +102,57 @@ export function mount(host, app) {
   /** Runs with a history of events. The page of a run shows them. */
   function histories(list, chosen) {
     // The network can also lose the most after the last change.
-    const highest = one => one.peak_share ?? 0;
+    const highest = one => one.peak_share ?? 0, bars = list.rows.some(one => one.peak_share != null);
     const at = one => app.href("run", { record: app.state.record, question: list.question, study: list.study || null, run: one.case });
     const marks = ticks(Math.max(0.001, ...list.rows.map(highest)), 5), end = marks.at(-1);
     return [element("table", { class: "rows losses", "aria-label": text.kinds.run(chosen.failures) },
-      element("thead", {}, element("tr", {}, element("th", {}, text.failed.run), element("th", { class: "number" }, text.runs.highest), element("th", { class: "bars" }))),
-      element("tbody", {}, ...list.rows.map(one => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, runName(one))), element("td", { class: "number strong" }, one.peak_share == null ? missing(one) : percent(one.peak_share)),
-        element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "after", width: `${highest(one) / end * 100}%`, height: 16 }))))))), rest(list, text.run.toLowerCase())];
+      element("thead", {}, element("tr", {}, element("th", {}, text.failed.run), element("th", { class: "number" }, text.runs.highest), bars ? element("th", { class: "bars" }) : "")),
+      element("tbody", {}, ...list.rows.map(one => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, runName(one))), element("td", { class: "number strong" }, one.peak_share == null ? missing(one) : lostShare(one.peak_share)),
+        bars ? element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "after", width: `${highest(one) / end * 100}%`, height: 16 }))) : "")))), rest(list, text.run.toLowerCase())];
   }
   function rest(list, one) {
     const left = list.found - list.rows.length;
     return left ? element("p", { class: "note" }, `${text.rest(left, percent(list.rest ?? 0), one)} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "";
+  }
+
+  /** What has no answer, and the limits that an answer breaks. Nobody has to open anything to see them. */
+  function problems(view) {
+    // The notice about the run tells its own reasons.
+    const told = new Set((view.notice?.issues ?? []).map(one => one.message));
+    const unanswered = view.questions.filter(one => one.status !== "answered" && !(one.messages.length && one.messages.every(said => told.has(said))));
+    const strip = (title, lines) => lines.length ? element("section", { class: "problems" }, element("strong", {}, title), ...lines.map(line => element("p", {}, line))) : "";
+    return [
+      strip(text.unanswered, unanswered.flatMap(one => one.messages.length ? one.messages.map(said => `${one.name}: ${said}`) : [`${one.name}: ${text.states[one.status] ?? one.status}`])),
+      strip(text.broken, view.questions.flatMap(one => one.broken.map(line => `${one.name}: ${answerLine(line)}`))),
+    ];
+  }
+
+  /** The tabs of a record: its lists of failures, and then the answered questions that have no list. */
+  function tabsOf(view) {
+    const apart = said => said.map(({ label, value }) => ` · ${[label, value].filter(Boolean).join(" ")}`).join("");
+    const lists = view.lists.map(list => ({
+      id: JSON.stringify([list.question, list.study]), list, name: [list.question, ...list.time_questions].join(", "),
+      // Runs have no kind of failure in common, so the question names them.
+      label: list.several_events ? text.tabs.run(list.question, list.failures) : (alone(list) ? text.tabs.none : text.tabs[kindOf(list)](list.failures)) + apart(list.apart), state: { question: list.question, study: list.study || null },
+    }));
+    const others = view.questions.filter(one => one.status === "answered" && !view.lists.some(list => list.question === one.name || list.time_questions.includes(one.name)));
+    return [...lists, ...others.map(question => ({
+      id: JSON.stringify([question.name]), question, name: question.name, state: { answer: question.name },
+      label: (text.tabs[question.type] ?? question.name) + (others.filter(one => one.type === question.type).length > 1 ? ` · ${question.name}` : ""),
+    }))];
+  }
+
+  function head(tabs, shown, tables) {
+    const kinds = tabs.length > 1 ? segmented(text.failures, tabs, shown.id, id => app.move({ question: null, study: null, answer: null, find: null, all: null, list: null, ...tabs.find(one => one.id === id).state })) : "";
+    if (kinds) [...kinds.children].forEach((node, i) => tip(node, "", { lines: [[text.question, tabs[i].name]] }));
+    return element("div", { class: "head" }, kinds, element("div", { class: "beside" }, earlier, tables));
+  }
+
+  /** A largest scale leads to the network without failures at it. */
+  function largest(question) {
+    return question.scales.map(({ study, name, factor, fit }) => element("p", {}, element("a", {
+      href: app.href("case", { record: app.state.record, question: question.name, study: study || null, above: app.href("results", app.state) }),
+    }, text.scale(quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""));
   }
 
   function questions(view) {
@@ -110,11 +161,23 @@ export function mount(host, app) {
       element("tbody", {}, ...view.questions.map(one => element("tr", {}, element("th", { scope: "row" }, one.name), element("td", {}, ...answer(one, view.lists, view.list))))));
   }
 
-  function figures(list, units) {
+  /** Follows every failure of the question over time. The question can have more lists than the one that is shown. */
+  function simulateAll(view, list) {
+    const count = view.lists.filter(one => one.question === list.question).reduce((sum, one) => sum + one.failures, 0), at = app.state, visit = shownBy;
+    const start = () => simulate(app, { ask: list.ask, source: view.source, still: () => app.state === at && !visit.signal.aborted }, text.simulate(count), visit)
+      .catch(error => { if (error.name !== "AbortError") app.say(error.message); });
+    return [button(text.overTime, start), text.count(count)];
+  }
+
+  function figures(list, units, view) {
     const { after, during, simulated, convergence, excused, fullest, stretch } = list.summary, base = list.healthy?.after?.share ?? 0, one = caseWord(list.kind);
     const loss = (id, found) => metric(id, found.most > 0 ? text.upTo(percent(found.most)) : percent(0), { below: base > 0 ? text.change(found.higher, found.lower, found.known, one) : text.lossIn(found.losing, found.known, one) });
+    // A maximum over some of the failures says over how many, and offers the others.
+    const [run, count] = list.ask ? simulateAll(view, list) : [], part = during && during.known < list.failures;
+    const before = () => part ? metric("loss_before", text.upTo(percent(during.most)), { below: element("span", { class: "part" }, text.part(during.known, list.failures), ...run ? [" ", run] : []) })
+      : during ? loss("loss_before", during) : run ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : metric("loss_before", missingDuring(list.summary));
     return element("div", { class: "figures" },
-      after ? loss("loss_after", after) : metric("loss_after", missing(list.summary)), during ? loss("loss_before", during) : list.kind === "demand" && !convergence ? "" : metric("loss_before", missingDuring(list.summary)), simulated ? loss("loss_simulated", simulated) : "",
+      after ? loss("loss_after", after) : metric("loss_after", missing(list.summary)), before(), simulated ? loss("loss_simulated", simulated) : "",
       ...convergence ? [metric("convergence", settled(convergence, units.time), { below: convergence.unfinished ? text.unfinished(convergence.unfinished) : null })] : [],
       ...base > 0 ? [metric(drawn(list.kind) ? "loss_mean_demand" : "loss_healthy", percent(base))] : [],
       ...fullest?.share != null ? [metric("utilization", text.upTo(percent(fullest.share)), { below: text.between(fullest.from, fullest.to) })] : [],
@@ -133,29 +196,34 @@ export function mount(host, app) {
       ...during > after ? [svg("line", { class: "stem", x1: at(after), x2: at(during), y1: 8, y2: 8 })] : [], ...during > 0 ? [svg("circle", { class: "dot", cx: at(during), cy: 8, r: 4 })] : []);
   }
 
-  /** A loss of a simulation, with the time at which it held. A placement has no time. */
-  const share = (loss, unit) => [percent(loss.share), ...loss.interval ? [element("small", {}, text.span(time(loss.interval.start, unit), time(loss.interval.end, unit)))] : []];
+  const lostShare = share => share > 0 ? percent(share) : "0";
+  /** The cell of a loss. The time at which a loss of a simulation held is in its tooltip, and a placement has no time. */
+  const cell = (loss, unit, none, strong = false) => element("td", { class: `number ${strong ? "strong" : ""}`, title: loss?.interval ? text.span(time(loss.interval.start, unit), time(loss.interval.end, unit)) : null }, loss ? lostShare(loss.share) : none);
 
   function table(list, view) {
     const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), simulated = rows.some(row => row.simulated), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
+    // No scale stands where nothing was recorded, because it would look like no loss.
+    const bars = full || rows.some(row => row.after || row.during);
     const most = Math.max(base, ...rows.flatMap(row => [row.after?.share ?? 0, row.during?.share ?? 0])), marks = ticks(Math.max(most, 0.001), 5).filter(one => one <= 1), end = Math.max(marks.at(-1), most);
     const line = row => {
       const link = element("a", { href: opens(list, row) }, caseName(row));
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
         ...full ? [element("td", {}, row.fullest ? text.between(row.fullest.from, row.fullest.to) : ""), element("td", { class: "number strong" }, row.fullest?.share == null ? text.unmoved : percent(row.fullest.share)),
-          element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
-          : [...timed ? [element("td", { class: "number" }, ...row.during ? share(row.during, view.units.time) : [missingDuring(row)])] : [], ...simulated ? [element("td", { class: "number" }, ...row.simulated ? share(row.simulated, view.units.time) : [missingDuring(row)])] : [], element("td", { class: "number strong" }, ...row.after ? share(row.after, view.units.time) : [missing(row)]), element("td", { class: "bars" }, bar(row, base, end))]);
+          element("td", { class: "bars" }, svg("svg", { class: "bar room", "aria-hidden": "true" }, svg("rect", { class: "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
+          : [...timed ? [cell(row.during, view.units.time, missingDuring(row))] : [], ...simulated ? [cell(row.simulated, view.units.time, missingDuring(row))] : [], cell(row.after, view.units.time, missing(row), row.after?.share > base), ...bars ? [element("td", { class: "bars" }, bar(row, base, end))] : []]);
       node.addEventListener("click", event => { if (event.target !== link) link.click(); });
       return node;
     };
     const scale = svg("svg", { class: "scale", "aria-hidden": "true" }, ...marks.map((one, i) => svg("text", { x: `${one / end * 100}%`, y: 12, "text-anchor": i ? i === marks.length - 1 ? "end" : "middle" : "start" }, `${Number((one * 100).toPrecision(3))}%`)));
     const heads = full ? [element("th", {}, text.fullest), element("th", { class: "number" }, metricName("utilization")), element("th", { class: "bars" })]
-      : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], ...simulated ? [element("th", { class: "number" }, metricName("loss_simulated"))] : [], element("th", { class: "number" }, metricName("loss_after")), element("th", { class: "bars" }, scale)];
+      : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], ...simulated ? [element("th", { class: "number" }, metricName("loss_simulated"))] : [], element("th", { class: "number" }, metricName("loss_after")), ...bars ? [element("th", { class: "bars" }, scale)] : []];
     const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, base));
+    const keys = [...base > 0 ? [key("common", drawn(view.kind) ? text.key.mean : text.key.healthy)] : [], ...rows.some(row => row.after?.share > base) ? [key("after", base > 0 ? text.key.added : text.key.after)] : [],
+      ...more ? [key("more", text.key.more)] : [], ...timed ? [key("dot", text.key.during)] : []];
     return [
       element("div", { class: "scroll" }, element("table", { class: "rows losses", "aria-label": text.kinds[kindOf(view)](view.failures) }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...traffic ? [element("th", { class: "number" }, text.draw.traffic)] : [], ...heads)), element("tbody", {}, ...rows.map(line)))),
       rest(list, caseWord(view.kind)),
-      full ? "" : element("p", { class: "key" }, ...base > 0 ? [key("common", drawn(view.kind) ? text.key.mean : text.key.healthy)] : [], key("after", text.key.after), ...more ? [key("more", text.key.more)] : [], ...timed ? [key("dot", text.key.during)] : []),
+      !full && (keys.length > 1 || base > 0) ? element("p", { class: "key" }, ...keys) : "",
     ];
   }
 
@@ -170,19 +238,41 @@ export function mount(host, app) {
     return element("div", { class: "find" }, box, app.state.find ? element("span", { class: "note", role: "status" }, list.found ? text.found(list.found, one) : text.nothing) : "");
   }
 
-  function warnings(list) {
-    if (!list.length) return "";
-    return element("details", { class: "warnings" }, element("summary", {}, text.warnings(list.length)), element("ul", {}, ...list.map(one => element("li", {}, one))));
-  }
+  const more = (name, title, body) => element("details", { class: name }, element("summary", {}, title), body);
+  const warnings = list => list.length ? more("warnings", text.warnings(list.length), element("ul", {}, ...list.map(one => element("li", {}, one)))) : "";
 
   function draw(view, tables) {
-    const { list } = view, chosen = view.lists.find(one => isShown(one, list));
+    const { list } = view, tabs = tabsOf(view), asked = tabs.find(one => one.question && one.question.name === app.state.answer);
+    const shown = asked ?? tabs.find(one => one.list && isShown(one.list, list)) ?? tabs[0], chosen = shown?.list;
     // The rows of a question that only a run over time answers are its runs.
     if (list) list.time_only = view.questions.find(one => one.name === list.question).type === "loss_over_time";
-    keepFocus(host, () => host.replaceChildren(tables, recordNotice(app, view.notice),
-      warnings(view.notice ? view.warnings : [...view.warnings, ...view.issues]), view.notice?.empty ? "" : questions(view),
-      ...chosen && !alone(chosen) ? [element("section", { class: "failures" }, element("h2", {}, text.kinds[kindOf(chosen)](chosen.failures)), ...chosen.several_events ? histories(list, chosen) : [figures(chosen, chosen.units),
-        ...chosen.failures ? [search(list, chosen), ...table(list, chosen)] : [element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, list.healthy ? caseName(list.healthy) : text.healthy)]])] : []));
+    // One run is no list: it opens itself, unless something on this page has to be seen first or the person comes back to it.
+    const told = problems(view);
+    if (chosen?.several_events && list.found === 1 && !app.state.find && !app.state.list && !view.notice && !told.some(Boolean)) {
+      app.open("run", { record: app.state.record, question: list.question, study: list.study || null, run: list.rows[0].case }, { replace: true });
+      return false;
+    }
+    const body = () => !shown ? [] : !chosen ? shown.question.scales.length ? largest(shown.question) : shown.question.text.map(one => element("p", {}, answerLine(one))) : chosen.several_events ? histories(list, chosen)
+      : [figures(chosen, chosen.units, view), ...chosen.failures ? [search(list, chosen), ...table(list, chosen)]
+        : [element("p", {}, element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.map))]];
+    // What is open stays open while the same record is drawn again.
+    const open = new Set([...host.querySelectorAll("details[open]")].map(one => one.className));
+    const below = [warnings(view.notice ? view.warnings : [...view.warnings, ...view.issues]), view.questions.length && !view.notice?.empty ? more("answers", text.answers, questions(view)) : ""];
+    for (const one of below) if (one && open.has(one.className)) one.open = true;
+    keepFocus(host, () => host.replaceChildren(recordNotice(app, view.notice), ...told, head(tabs, shown, tables), ...body(), ...below));
+    // On a narrow screen the tabs scroll, and the chosen one may stand outside.
+    host.querySelector(".head [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return true;
+  }
+
+  /** The earlier results of the model that this record is about, in a list beside its tabs. */
+  async function listEarlier(source, record, visit) {
+    const { files } = source.name ? await visit.request("/results", { model: source.name }) : { files: [] };
+    if (visit !== shownBy) return;
+    if (files.length < 2 || !files.some(one => one.name === record)) { earlier.replaceChildren(); return; }
+    const list = select(files.map(one => [one.name, `${text.time(one.changed)} · ${one.kind === "plan" ? text.study : text.ended[one.status]}`]), record);
+    list.addEventListener("change", () => app.open("results", { record: list.value }));
+    earlier.replaceChildren(element("label", {}, tip(element("span", {}, text.run), text.earlier), list));
   }
 
   async function show(state, visit) {
@@ -191,6 +281,17 @@ export function mount(host, app) {
     if (state.revision !== asked) host.replaceChildren();
     asked = state.revision;
     const file = visit.record;
+    // The newest results of the open model. A study that is still computed shows its rows.
+    if (!record && state.file && !(app.running && isStudy(app.files.project.job))) {
+      const { files: [newest] } = await visit.request("/results", { model: state.file });
+      if (newest) { app.move({ file: null, record: newest.name }, { replace: true }); return; }
+    }
+    // Without an open model or a run of this session, all that the folder has.
+    if (!record && !state.file && !app.files.project.rows.length) {
+      const { files } = await visit.request("/results", { model: null });
+      host.replaceChildren(saved(files));
+      return;
+    }
     if (file?.kind !== "run") {
       const { job } = app.files.project, part = (page, name) => element("a", { href: app.href(page, { record }) }, name);
       // A study that is still computed has no plan yet.
@@ -206,13 +307,15 @@ export function mount(host, app) {
       }
       return;
     }
-    const tables = element("nav", { class: "parts" }, element("a", {
-      href: app.href("tables", { record }),
-    }, text.tables));
-    if (!host.firstChild) host.append(tables);
-    draw(await visit.request("/screens/record", {
+    shownBy = visit;
+    const tables = element("a", { href: app.href("tables", { record }) }, text.tables);
+    if (!host.firstChild) host.append(element("div", { class: "head" }, element("div", { class: "beside" }, tables)));
+    const view = await visit.request("/screens/record", {
       id: file.id, revision: file.revision, view: "failures", limit: all ? every : first, ...find ? { query: find } : {}, ...question ? { question, study: Number(study ?? 0) } : {},
-    }), tables);
+    });
+    if (!draw(view, tables)) return;
+    // The results are on the screen already, so what stops the list does not take them away.
+    await visit(listEarlier(view.source, record, visit).catch(() => earlier.replaceChildren()));
   }
   return { show };
 }

@@ -15,20 +15,31 @@
 .questions thead th { overflow-wrap: normal; }
 .questions h3:not(:first-child) { margin-top: var(--space-3); }
 .questions a[aria-current] { font-weight: 600; text-decoration: none; }
-.warnings { margin-bottom: var(--space-4); padding: var(--space-2) var(--space-4); border: 1px solid var(--warn-line); border-radius: var(--round); background: var(--warn-light); overflow-wrap: anywhere; }
-.warnings summary { cursor: pointer; }
-.failures { margin-top: var(--space-8); }
+.results > details { margin-top: var(--space-6); overflow-wrap: anywhere; }
+.results > details + details { margin-top: var(--space-2); }
+.results > details > summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.results > details[open] > summary { margin-bottom: var(--space-2); }
+.problems { margin-bottom: var(--space-4); padding: var(--space-2) var(--space-4); border-radius: var(--round); background: var(--warn-light); overflow-wrap: anywhere; }
+.problems p { margin: 0; }
+.results .head { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); align-items: center; margin-bottom: var(--space-4); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
+.results .head .segmented { max-width: 100%; overflow-x: auto; }
+.results .head .segmented button { flex: none; white-space: nowrap; }
+.beside { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; margin-left: auto; }
+.earlier:empty { display: none; }
+.earlier label { display: flex; gap: var(--space-2); align-items: center; color: var(--muted); }
 :is(.results, .case) .figures { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-12); margin: var(--space-3) 0 var(--space-4); }
 .find { display: flex; gap: var(--space-3); align-items: center; margin-bottom: var(--space-3); }
 .find input { width: min(320px, 100%); }
 .results .scroll { overflow-x: auto; }
 .losses .number { overflow-wrap: normal; }
-.losses .number small { display: block; white-space: nowrap; }
 .losses tr > :first-child { min-width: 88px; }
-.losses .bars { width: 45%; padding-right: 0; }
+.losses .bars { width: 58%; padding-right: 0; }
+.losses tbody tr { height: 33px; }
 .losses tbody :is(th, td) { vertical-align: middle; }
+.losses tbody .number:not(.strong) { color: var(--muted); }
 .bar, .scale { display: block; width: 100%; height: 16px; overflow: visible; }
-.bar { border-radius: var(--round-mark); background: var(--track); }
+.bar { border-radius: var(--round-mark); }
+.bar.room { background: var(--track); }
 .scale text { fill: var(--muted); font-size: var(--text-mark); font-weight: 400; }
 .results .common { fill: var(--lost-anyway); background: var(--lost-anyway); }
 .results .after { fill: var(--lost); background: var(--lost); }
@@ -44,6 +55,7 @@
 @media (max-width: 599px) {
   .results { padding: var(--space-4); }
   .results :is(th, td) { padding-right: var(--space-3); }
-  .losses .bars { display: none; }
+  .losses .bars { min-width: 72px; width: 30%; }
+  .losses .scale text:not(:first-child, :last-child) { display: none; }
   .results .figures { gap: var(--space-3) var(--space-6); }
 }
