@@ -18,6 +18,7 @@ export const text = {
   loads: ["0–25%", "25–50%", "50–75%", "75–100%", "100%"],
   ways: { now: "Path", old: "Path before", blackhole: "Lost here", loop: "Loop" },
   failed: "Failed", either: "One of these failed", someFailed: (down, of) => `${down} of ${of} failed`,
+  downCount: n => `${n} down`, downLinks: n => `${many(n, "link")} down`,
   missing: "Traffic not received",
   load: (way, load, capacity, unit) => `${way}: ${number(load)} of ${measured(capacity, unit)}`,
   received: (got, want, unit) => `Received ${number(got)} of ${measured(want, unit)}`,

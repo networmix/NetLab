@@ -242,7 +242,11 @@ export function mount(host, app) {
 
   function figures(list, units, view) {
     const { runs } = list, { after, during, simulated, convergence, excused, fullest, stretch } = list.summary, base = list.healthy?.after?.share ?? 0, one = caseWord(list.kind);
-    const loss = (id, found) => metric(id, found.most > 0 ? text.upTo(percent(found.most)) : percent(0), { below: base > 0 ? text.change(found.higher, found.lower, found.known, one) : text.lossIn(found.losing, found.known, one) });
+    const loss = (id, found) => {
+      const count = base > 0 ? text.change(found.higher, found.lower, found.known, one) : text.lossIn(found.losing, found.known, one);
+      return metric(id, found.most > 0 ? text.upTo(percent(found.most)) : percent(0),
+        { below: found.unreached ? `${count} · ${text.notReached(found.unreached)}` : count });
+    };
     const [run, count] = list.ask ? simulateAll(view, list) : [], part = runs.timed > 0 && runs.timed < runs.total;
     const most = (id, found) => part ? metric(id, text.upTo(percent(found.most))) : loss(id, found);
     const before = () => during ? most("loss_before", during) : run && !part ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : metric("loss_before", missingDuring(list.summary));

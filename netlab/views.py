@@ -125,12 +125,18 @@ def _is_long(amount: Fraction, unit: str) -> bool:
 
 
 def _time_text(
-    amount: Fraction, unit: str, number: Callable[[Fraction], str] | None = None
+    amount: Fraction,
+    unit: str,
+    number: Callable[[Fraction], str] | None = None,
+    *,
+    composite: bool = False,
 ) -> str:
     """Write a time as ``3 d 1 h 30 min`` from ten minutes on, or in its own unit."""
     from netlab_model import fraction_text, number_display
 
-    if not _is_long(amount, unit):
+    if not amount and composite:
+        return "0 s"
+    if not composite and not _is_long(amount, unit):
         text = _number(amount) if number is None else number(amount)
         return f"{text} {unit}"
     minutes, seconds = divmod(amount / (1000 if unit == "ms" else 1), 60)

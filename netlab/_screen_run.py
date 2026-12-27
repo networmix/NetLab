@@ -1,7 +1,7 @@
 """The checked view of one long run and its maintenance."""
 
 from bisect import bisect_right
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 from itertools import chain, islice, pairwise
@@ -17,11 +17,17 @@ from ._losses import LossKey, _identity, losses
 from ._run_course import TrafficPeriod, _loss_integral
 from ._screen_data import Object
 from ._screen_study import ScreenConflict
-from ._screen_time import _event_text, _Phase, _reason_text, phase_reader, time_tracks
+from ._screen_time import (
+    _event_text,
+    _Phase,
+    _reason_text,
+    element_labels,
+    phase_reader,
+    time_tracks,
+)
 from ._time_failures import failure_spans
 from ._time_losses import time_losses
 from ._time_work import work_concurrency
-from ._view_cases import link_ends
 from .results import Quantity, Run, TimeRun
 from .views import json_value, topology_view
 
@@ -142,8 +148,8 @@ def _chart(
             if scale < 1
         ]
         ticks = []
-        for index in range(6):
-            position = Fraction(index, 5)
+        for index in range(7):
+            position = Fraction(index, 6)
             at = places[-1] * position
             if not any(first < at < last for first, last in quiet):
                 ticks.append(
@@ -866,26 +872,7 @@ def time_run_view(
             instant["span"] = [Quantity(bound, chosen.time_unit) for bound in interval]
             instant["span_positions"] = [project(bound) for bound in interval]
     volume = cast(Quantity, chart["volume"])
-    ends = link_ends(record.model)
-    pair_count = Counter(
-        tuple(sorted(pair)) for pairs in ends.values() for pair in pairs
-    )
-
-    def label(key: object) -> str | None:
-        if isinstance(key, (list, tuple)) and len(key) == 2:
-            return f"{key[0]} → {key[1]}"
-        if isinstance(key, Mapping) and "node" in key:
-            return str(key["node"])
-        if not isinstance(key, Mapping) or "link" not in key:
-            return None
-        pairs = ends.get(key["link"], ())
-        if pair := (key.get("ends") or (pairs[0] if len(pairs) == 1 else None)):
-            names = tuple(sorted(pair))
-            label = " – ".join(names)
-            if pair_count[names] > 1:
-                return f"{label} · {key['link']}"
-            return label
-        return None
+    label = element_labels(record.model)
 
     breakdown = (
         _breakdown(
@@ -915,15 +902,10 @@ def time_run_view(
 
     def event_row(event: Mapping[str, object]) -> Object:
         kind = event["kind"]
-        element = event.get("element")
         original = _event_text(event, action, chosen) or str(kind).replace("_", " ")
-        name = label(element)
-        down = kind in ("failed", "outage_start")
         return {
             "at": event["instant"],
-            "label": f"{name} {'down' if down else 'up'}"
-            if name is not None and (down or kind in ("repaired", "outage_end"))
-            else original,
+            "label": _event_text(event, action, chosen, label) or original,
             "description": original,
         }
 
@@ -1018,6 +1000,9 @@ def time_run_view(
                     )
             if clipped:
                 track_rows.append({"name": name, "bars": clipped})
+        track_rows.sort(
+            key=lambda row: not any(bar["kind"] == "failed" for bar in row["bars"])
+        )
     finish_at = chosen.finish.finish_by if chosen.finish is not None else None
     if finish_at is not None and left <= finish_at.amount <= right:
         chart["deadline"] = project(finish_at.amount)
@@ -1029,20 +1014,17 @@ def time_run_view(
         )
     ][:500]
     if schedule_view:
-        # Leave room between labels when a sequence of work events clusters.
-        ticks = [chart["positions"][0]]
-        for point in chart["positions"][1:]:
-            if (
-                ticks[-1]["position"] + Fraction(1, 8)
-                <= point["position"]
-                <= Fraction(7, 8)
-            ):
-                ticks.append(point)
-        if left < right:
-            ticks.append(
-                {"at": Quantity(right, chosen.time_unit), "position": Fraction(1)}
-            )
-        chart["ticks"] = ticks
+        # The browser decides which labels fit without covering their neighbours.
+        times = {left, right}
+        times.update(
+            event_at.amount
+            for event in actual_events
+            if left < (event_at := cast(Quantity, event["instant"])).amount < right
+        )
+        chart["ticks"] = [
+            {"at": Quantity(at, chosen.time_unit), "position": project(at)}
+            for at in sorted(times)
+        ]
     for period in page:
         period["events"] = [
             event_row(actual_events[index]) for index in period["events"]

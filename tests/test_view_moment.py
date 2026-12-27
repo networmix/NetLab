@@ -154,8 +154,8 @@ def test_missing_delivery_leaves_the_recorded_total_and_explains_the_missing_map
         (event["kind"], event["instant"]["exact"], event["text"])
         for event in view["timeline"]["events"]
     ] == [
-        ("outage_start", "1/1", "Outage starts for link wire"),
-        ("outage_end", "3/1", "Outage ends for link wire"),
+        ("outage_start", "1/1", "A – B down"),
+        ("outage_end", "3/1", "A – B up"),
     ]
     message = (
         "Delivery over time was not recorded for this run. "

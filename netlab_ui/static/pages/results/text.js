@@ -22,7 +22,7 @@ export const text = {
   atLeast: value => `at least ${value}`,
   one: { failure: "failure", draw: "draw" },
   change: (more, less, all, one) => `higher in ${more}, lower in ${less} of ${many(all, one)}`,
-  unfinished: n => `${many(n, "run")} ended earlier`, notTimed: "Not simulated", notRecorded: "Not recorded", unsettled: "Not reached before the end of the run", unmoved: "–", span: (from, to) => `${from} to ${to}`,
+  unfinished: n => `${many(n, "run")} ended earlier`, notReached: n => `${n} not reached`, notTimed: "Not simulated", notRecorded: "Not recorded", unsettled: "Not reached before the end of the run", unmoved: "–", span: (from, to) => `${from} to ${to}`,
   loss: (after, during) => during === null ? `${after} lost` : `${after} lost, ${during} during convergence`,
   moving: (during, time) => `${during} lost during convergence, ${time}`,
   key: { healthy: "without failures", mean: "at mean demand", after: "after convergence", added: "added by the failure", more: "added by rerouting", during: "during convergence" },

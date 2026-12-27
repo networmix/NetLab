@@ -16,6 +16,7 @@ from ._screen_data import Object
 from ._screen_study import _quantity
 from ._time_failures import failure_spans
 from ._time_work import field_value, member_key
+from ._view_cases import link_ends
 from ._view_summary import _element_text, _in_order, tunnel_texts
 from ._view_work import (
     affected_count,
@@ -32,7 +33,6 @@ from ._view_work import (
 )
 from .results import Quantity, TimeRun
 from .views import (
-    _is_long,
     _time_reason,
     _time_text,
     _unit_text,
@@ -205,7 +205,35 @@ def _notice_text(event: Mapping[str, Any]) -> str:
     return f"from {instant_text(cast(Quantity, start))} {until}"
 
 
-def _event_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str | None:
+def element_labels(model: Model) -> Callable[[object], str | None]:
+    """Names of the endpoints, with the link address if there are parallel links."""
+    ends = link_ends(model)
+    parallel = Counter(tuple(sorted(pair)) for pairs in ends.values() for pair in pairs)
+
+    def label(key: object) -> str | None:
+        if isinstance(key, (list, tuple)) and len(key) == 2:
+            return f"{key[0]} → {key[1]}"
+        if isinstance(key, Mapping) and "node" in key:
+            return str(key["node"])
+        if not isinstance(key, Mapping) or "link" not in key:
+            return None
+        pairs = ends.get(key["link"], ())
+        pair = key.get("ends") or (pairs[0] if len(pairs) == 1 else None)
+        if pair is None:
+            return None
+        names = tuple(sorted(pair))
+        name = " – ".join(names)
+        return f"{name} · {key['link']}" if parallel[names] > 1 else name
+
+    return label
+
+
+def _event_text(
+    event: Mapping[str, Any],
+    action: _Phase,
+    run: TimeRun,
+    label: Callable[[object], str | None] | None = None,
+) -> str | None:
     kind = event["kind"]
     if kind in _TASK_EVENTS or kind in _HEALTH_EVENTS:
         return _work_text(event, action, run)
@@ -218,7 +246,10 @@ def _event_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str |
             else {}
         )
         target = cause.get("element", event["element"])
-        text = f"{_FAILURE_EVENTS[kind]} for {_element_text(target)}"
+        name = label(target) if label else None
+        if name is not None and kind != "outage_notice":
+            return f"{name} {'down' if kind in ('failed', 'outage_start') else 'up'}"
+        text = f"{_FAILURE_EVENTS[kind]} for {name or _element_text(target)}"
         return f"{text}: {_notice_text(event)}" if kind == "outage_notice" else text
     if kind == "tunnel_down":
         tunnel = tunnel_texts(event)["text"]["tunnel"]
@@ -265,13 +296,15 @@ def _read_time(text: str) -> Fraction:
 
 def _period_text(start: Fraction, stop: Fraction, unit: str) -> str:
     """Write the bounds of an interval, with the digits that tell them apart."""
-    if not _is_long(stop, unit):
+    if stop * _SECONDS[unit] < 60:
         first, last = _in_order([start, stop], 4, number_text)
         return f"[{first}, {last}) {unit}"
     first, last = _in_order(
         [start, stop],
         4,
-        lambda at, digits: instant_text(Quantity(at, unit), digits),
+        lambda at, digits: _time_text(
+            at, unit, lambda rest: number_text(rest, digits), composite=True
+        ),
         _read_time,
     )
     return f"[{first}, {last})"
@@ -718,17 +751,23 @@ def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str
     if (dispute := dispute_text(run)) is not None:
         details.append(dispute)
     events = []
+    actual = run.events
+    label = (
+        element_labels(run._owner_model)
+        if any(one["kind"] in _FAILURE_EVENTS for one in actual)
+        else None
+    )
     stepped: dict[Quantity, list[str]] = {}
-    for event in run.events:
+    for event in actual:
         if event["kind"] == "demand_change":
             stepped.setdefault(event["instant"], []).append(event["element"]["demand"])
-    for event in run.events:
+    for event in actual:
         if event["kind"] == "demand_change":
             # The demands that step at one instant share a line.
             names = stepped.pop(event["instant"], None)
             text = names and f"Next step of demand {names_text(names)}"
         else:
-            text = _event_text(event, action, run)
+            text = _event_text(event, action, run, label)
         if text is None:
             continue
         events.append(

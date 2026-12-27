@@ -1,21 +1,22 @@
 import { element, exactText, svgElement } from "../../dom.js";
-import { isLong, timeText, timeTexts } from "../../quantity.js";
+import { atLeastMinute, isLong, quantityText, timeText } from "../../quantity.js";
 import { ticks } from "../../metrics/values.js";
 import { text } from "./text.js";
 
 const percent = share => `${Number((share * 100).toPrecision(3))}%`;
 const clockSeconds = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 
-export function timeOnAxis({ ticks }) {
+export function timeOnAxis({ ticks }, schedule) {
   const first = ticks[0]?.at, last = ticks.at(-1)?.at;
-  const seconds = first?.unit === "ms" && last.approx - first.approx >= 10000 && !isLong(last);
-  const quantity = tick => {
-    if (!seconds) return tick;
-    const [n, d = "1"] = tick.exact.split("/");
-    return { ...tick, exact: `${n}/${1000n * BigInt(d)}`, approx: tick.approx / 1000, unit: "s" };
-  };
+  const second = first?.unit === "ms" ? 1000 : 1;
+  const span = (last?.approx - first?.approx) / second;
+  const [unit, scale = 1] = [["d", 86400], ["h", 3600], ["min", 60], ["s", 1]]
+    .map(([unit, seconds]) => [unit, seconds * second])
+    .find(([, size]) => span * second >= 2 * size) ?? [first?.unit];
+  const clockInSeconds = first?.unit === "s" || span >= 10;
   return {
-    ticks: timeTexts(ticks.map(one => quantity(one.at))),
+    unit: schedule ? null : unit,
+    ticks: ticks.map(({ at }) => schedule ? timeText(at, undefined, atLeastMinute(at)) : quantityText({ ...at, approx: at.approx / scale })),
     clock(at) {
       if (at.approx === 0) return "0";
       if (last && isLong(last)) {
@@ -24,16 +25,15 @@ export function timeOnAxis({ ticks }) {
         const clock = new Date(total % 86400 * 1000).toISOString().slice(11, 19);
         return days ? `${days} d ${clock}` : clock;
       }
-      const shown = quantity(at);
-      return shown.unit === "s" ? `${clockSeconds.format(shown.approx)} s` : timeText(shown);
+      return clockInSeconds ? `${clockSeconds.format(at.approx / second)} s` : timeText(at);
     },
   };
 }
 
-export function lossChart({ chart, instant, traffic_saved: saved, variant, work }, zoom, choose, axis, showVolume) {
+export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoom, choose, axis, signal) {
   const { sample_shares: samples, peak_share: peak, cuts, causes, positions, quiet, deadline } = chart;
   const width = samples.length, height = 100;
-  const marks = saved ? ticks(peak.approx || 0.001, 4).filter(one => one <= 1) : [];
+  const marks = saved ? ticks(peak.approx || 0.001, variant === "schedule" ? 3 : 4).filter(one => one <= 1) : [];
   const ceiling = Math.max(peak.approx, marks.at(-1) ?? 0);
   const paths = Object.fromEntries(causes.map(({ cause }) => [cause, []]));
   if (saved && peak.approx > 0) samples.forEach((sample, index) => {
@@ -59,7 +59,7 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant, work 
     x1: 0, x2: width, y1: height * (1 - mark / ceiling), y2: height * (1 - mark / ceiling), class: "run-grid",
   })), ...Object.entries(paths).map(([cause, path]) => svgElement("path", {
     "data-cause": cause, d: path.join(" "),
-  })), ...selected ? [svgElement("rect", { x: selected[0] * width, y: 0, width: (selected[1] - selected[0]) * width,
+  })), ...selected && variant !== "schedule" ? [svgElement("rect", { x: selected[0] * width, y: 0, width: (selected[1] - selected[0]) * width,
     height, class: "run-selection" })] : [], drag, ...instant ? [line(at, "run-cursor")] : [],
   ...deadline ? [line(deadline.approx * width, "run-deadline")] : []);
 
@@ -102,24 +102,40 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant, work 
     node.style[axis] = `${100 * position}%`;
     return node;
   };
+  const timeTicks = chart.ticks.map((one, index) => mark(one.at.approx === 0 ? "0" : labels[index], one.position.approx, "left",
+    `run-tick${index > 0 && index === chart.ticks.length - 1 ? " run-tick-end" : ""}`, exactText(one.at)));
+  const timeAxis = element("div", { class: "run-x-axis" }, ...timeTicks,
+    ...quiet.map(([from, to]) => mark("//", (from.approx + to.approx) / 2, "left", "run-quiet", text.quiet)));
+  if (timeTicks.length > 2) {
+    const observer = new ResizeObserver(() => {
+      const bounds = timeTicks.map(tick => tick.getBoundingClientRect());
+      const end = bounds.at(-1).left;
+      let previous = bounds[0].right;
+      const candidates = bounds.slice(1, -1).map(({ left, right }, index) => ({ left, right, tick: timeTicks[index + 1] }));
+      candidates.sort((a, b) => a.right - b.right);
+      for (const { left, right, tick } of candidates) {
+        const fits = left >= previous + 8 && right + 8 <= end;
+        tick.style.visibility = fits ? "" : "hidden";
+        if (fits) previous = right;
+      }
+    });
+    observer.observe(timeAxis);
+    signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+  }
   return element("figure", { class: `run-chart${saved ? "" : " no-traffic"}` },
     saved ? element("span", { class: "run-axis-title", "aria-hidden": "true" }, text.share)
       : element("p", { class: "note", id: "run-no-traffic" }, text.noTraffic),
     element("div", { class: "run-plot" }, saved ? element("div", { class: "run-y-axis", "aria-hidden": "true" },
       ...marks.map(value => mark(percent(value), 1 - value / ceiling, "top"))) : "", plot),
-    element("div", { class: "run-x-axis" },
-      ...chart.ticks.map((one, index) => mark(one.at.approx === 0 ? "0" : labels[index], one.position.approx, "left",
-        `run-tick${index === chart.ticks.length - 1 ? " run-tick-end" : ""}`, exactText(one.at))),
-      ...quiet.map(([from, to]) => mark("//", (from.approx + to.approx) / 2, "left", "run-quiet", text.quiet))),
-    work.finish && deadline ? element("small", { class: "run-finish", title: exactText(work.finish.deadline) }, `${text.by} ${timeTexts([work.finish.deadline])[0]}`) : "",
-    variant === "schedule" ? lossLegend(chart, showVolume) : "");
+    axis.unit || variant === "schedule" ? element("div", { class: "run-time-unit" },
+      element("span", { class: "run-axis-title" }, text.withUnit(text.time, axis.unit)), timeAxis) : timeAxis);
 }
 
 export function lossLegend(chart, showVolume, downtime = false) {
   const { causes } = chart;
   if (!causes.length && !downtime) return "";
-  return element("ul", { class: "run-legend" },
-    ...causes.map(({ cause, volume }) => element("li", { title: exactText(volume) },
+  return element("p", { class: "key run-loss-key" },
+    ...causes.map(({ cause, volume }) => element("span", { title: exactText(volume) },
       element("i", { "data-cause": cause, "aria-hidden": "true" }), `${text.cause[cause] ?? cause} ${showVolume(volume)}`)),
-    downtime ? element("li", {}, element("i", { "data-kind": "downtime", "aria-hidden": "true" }), text.down) : "");
+    downtime ? element("span", {}, element("i", { "data-kind": "downtime", "aria-hidden": "true" }), text.down) : "");
 }

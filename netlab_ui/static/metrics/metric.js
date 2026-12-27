@@ -4,13 +4,13 @@ import { tip } from "../frame/tips.js";
 import { metricText } from "./text.js";
 
 /** The name of a metric. `share` is the share of cases or of traffic that the report has chosen, where a metric has one. */
-export function metricName(id, { share, tag = "span" } = {}) {
+export function metricName(id, { share, label, tag = "span" } = {}) {
   const { name, shows, computed } = metricText(id, share);
-  return tip(element(tag, { class: "metric-label" }, name), `${shows} ${computed}`, { topic: "metrics" });
+  return tip(element(tag, { class: "metric-label" }, label ?? name), `${shows} ${computed}`, { topic: "metrics" });
 }
 
 /** One figure: the name, the value with its unit, and what stands below it. */
-export function metric(id, value, { share, below } = {}) {
-  return element("div", { class: "metric", role: "group", "aria-label": metricText(id, share).name, "data-metric": id }, element("div", { class: "metric-name" }, metricName(id, { share })),
+export function metric(id, value, { share, label, below } = {}) {
+  return element("div", { class: "metric", role: "group", "aria-label": label ?? metricText(id, share).name, "data-metric": id }, element("div", { class: "metric-name" }, metricName(id, { share, label })),
     element("output", { class: "metric-value" }, value), below ? element("small", {}, below) : "");
 }

@@ -16,11 +16,12 @@ function share(utilization) {
   return known.length ? Math.max(...known) : undefined;
 }
 
-export function readState(state, network) {
+export function readState(state, network, shortFailureCounts = false) {
   const down = { nodes: new Set(state?.down?.nodes), wires: new Set((state?.down?.wires ?? []).map(wireKey)), physical: new Set(state?.down?.physical), either: new Set(state?.down?.either?.flat()) };
   const loads = new Map((state?.loads ?? []).map(({ wire, directions, utilization }) => [wireKey(wire), { directions, share: share(utilization) }]));
   const received = new Map((state?.nodes ?? []).map(one => [one.node, one])), { rate } = network.units;
   const failedLink = link => down.wires.has(link.key);
+  const failedLinks = shortFailureCounts && down.wires.size ? network.links.filter(failedLink) : [];
 
   /** What a mark of the drawing shows: whether all or some of it failed, the share of traffic that it does not receive, and its tooltip. */
   function item({ name, nodes, placeId }) {
@@ -29,7 +30,11 @@ export function readState(state, network) {
     const failed = down.physical.has(placeId) || nodes.length > 0 && gone === nodes.length, some = failed ? null : gone ? text.someFailed(gone, nodes.length) : down.either.has(placeId) ? text.either : null;
     const lines = [nodes.length === 1 && nodes[0].id === name ? name : `${name}, ${text.nodes(nodes.length)}`, failed ? text.failed : some, known.length ? text.received(delivered, offered, rate) : null];
     const missing = known.length === 1 ? known[0].loss_share ?? 0 : offered > 0 ? 1 - delivered / offered : 0;
-    return { failed, some, missing: Math.max(0, missing), said: lines.filter(Boolean).join("\n") };
+    const members = failedLinks.length ? new Set(nodes.map(one => one.id)) : null;
+    const internal = members ? failedLinks.filter(link => members.has(link.a) && members.has(link.b)).length : 0;
+    const mark = shortFailureCounts && !failed && (gone || internal) ? text.downCount(gone || internal) : some;
+    if (internal && !some && !failed) lines.push(text.downLinks(internal));
+    return { failed, some: mark, missing: Math.max(0, missing), said: lines.filter(Boolean).join("\n") };
   }
 
   function bundle({ a, b, links }) {

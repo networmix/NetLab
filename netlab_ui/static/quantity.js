@@ -136,16 +136,16 @@ function distinct(quantities, write) {
   return texts;
 }
 export const distinctTexts = (...quantities) => distinct(quantities, (quantity, digits) => digits ? rounded(fraction(quantity), digits) : quantityText(quantity));
-export const timeTexts = times => distinct(times, timeText);
+export const timeTexts = (times, { composite = false } = {}) => distinct(times, (at, digits) => timeText(at, digits, composite));
 
 // Whether a time is written in days, hours, minutes and seconds.
 export const isLong = ({ approx, unit }) => approx >= displayUnits.longTime[unit];
 
 // A time as "3 d 1 h 30 min" from ten minutes on, or in its own unit, as in the text of an answer.
-export function timeText(quantity, digits) {
+export function timeText(quantity, digits, composite = false) {
   if (absent(quantity)) return quantityText(quantity);
   const { unit } = quantity;
-  if (!isLong(quantity)) {
+  if (!composite && !isLong(quantity)) {
     const text = digits ? rounded(fraction(quantity), digits) : quantityText(quantity);
     return isLong({ approx: Number(text.replaceAll("\u202f", "")), unit }) ? "10 min" : `${text} ${unit}`;
   }
@@ -153,8 +153,10 @@ export function timeText(quantity, digits) {
   let minutes = above / minute, seconds = rounded([60n * (above % minute), minute], digits ?? 4);
   if (seconds === "60") [minutes, seconds] = [minutes + 1n, "0"];
   return [[minutes / 1440n, "d"], [minutes / 60n % 24n, "h"], [minutes % 60n, "min"], [seconds, "s"]]
-    .filter(([count]) => `${count}` !== "0").map(part => part.join(" ")).join(" ");
+    .filter(([count]) => `${count}` !== "0").map(part => part.join(" ")).join(" ") || "0 s";
 }
+
+export const atLeastMinute = ({ approx, unit }) => approx >= (unit === "ms" ? 60000 : 60);
 
 // A dimension is a name, a number or the parts of a compound variant.
 export function nameText(value) {

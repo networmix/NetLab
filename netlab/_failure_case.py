@@ -983,6 +983,15 @@ class Failures:
                 and one.simulated.share != one.after.share
                 for one in listed.rows
             )
+        if view["after"] is not None and (
+            unreached := sum(
+                one.after is None
+                and one.timed is not None
+                and one.timed.settled is None
+                for one in listed.rows
+            )
+        ):
+            view["after"]["unreached"] = unreached
         timed = [one.timed for one in listed.rows if one.timed is not None]
         settled = [one.settled for one in timed]
         known = [at for at in settled if at is not None]
