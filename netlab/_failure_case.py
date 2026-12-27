@@ -22,6 +22,7 @@ from ._failure_list import (
     gather,
     instant,
     kind_of,
+    largest_scale,
     messages,
     name_key,
     order,
@@ -30,7 +31,14 @@ from ._failure_list import (
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
 from ._view_moment import Moments
-from ._view_summary import _flow, _scale
+from ._view_summary import (
+    _fit,
+    _flow,
+    _scale,
+    _scale_text,
+    bottleneck_lines,
+    boundary_name,
+)
 from ._view_work import member_text
 from .results import Quantity
 
@@ -471,6 +479,7 @@ class Failures:
         self._ordered: dict[tuple[str, int], dict] = {}
         self._courses: dict[tuple, Course] = {}
         self._loads: tuple[Case, dict] | None = None
+        self._largest: dict[tuple[str, int], FailureList | None] = {}
         self._groups: FailureGroups | None = None
 
     def _list(self, question: object, study: object) -> FailureList:
@@ -501,11 +510,19 @@ class Failures:
     ) -> tuple[FailureList, Failure]:
         """A failure by its static case, or by the run that followed it.
 
-        Without either, the first failure of the question, or why it has none.
+        Without either, the first failure of the question, or why it has none. Of a
+        ``max_scale`` question it is the network without failures at the largest scale.
         """
         if case is not None and run is not None:
             raise ValueError("Name either a case or a run")
         if case is None and run is None:
+            if isinstance(question, str) and type(study) is int:
+                key = question, study
+                if key not in self._largest:
+                    self._largest[key] = largest_scale(self.run, question, study)
+                if (listed := self._largest[key]) is not None:
+                    assert listed.healthy is not None
+                    return listed, listed.healthy
             return self._first(question, study)
         if case is not None:
             listed = self._list(question, study)
@@ -818,6 +835,7 @@ class Failures:
             if listed.healthy is None
             else self._row(listed.healthy, named),
             "is_healthy": one.healthy,
+            "scale": self._scale_of(listed, one),
             "rank": rank,
             "failures": len(listed.rows),
             "group": None
@@ -854,6 +872,36 @@ class Failures:
                     ],
                 }
         return view
+
+    def _scale_of(self, listed: FailureList, one: Failure) -> dict | None:
+        """The largest scale that fits, and the links that hold it."""
+        if listed.type != "max_scale":
+            return None
+        from ._bottleneck import corridor_wires, healthy_bottleneck
+        from .views import _exact as exact
+
+        case = one.case
+        assert case is not None and case.scale is not None
+        found = healthy_bottleneck(self.run[listed.question])
+        held = None if found is None or found[0] is not case else found[1]
+        boundary = None if held is None else held["boundary"]
+        if boundary is not None:
+            boundary = {
+                **boundary,
+                "corridors": corridor_wires(case, boundary, self.topology.wires),
+            }
+        return {
+            "factor": exact(case.scale),
+            "fit": _fit(case),
+            "text": _scale_text(case),
+            "bottleneck": held
+            and {
+                **held,
+                "boundary": boundary,
+                "name": None if boundary is None else boundary_name(boundary),
+                "text": bottleneck_lines(held),
+            },
+        }
 
     @staticmethod
     def _one_set(one: Failure) -> tuple:
@@ -919,6 +967,14 @@ class Failures:
     @staticmethod
     def _address(listed: FailureList, one: Failure) -> dict:
         """What names a failure: its static case, or else its run."""
+        if listed.type == "max_scale":
+            # Only the network without failures is shown, so the question names it.
+            return {
+                "question": listed.question,
+                "study": listed.study,
+                "case": None,
+                "run": None,
+            }
         if one.case is not None or one.timed is None:
             return {
                 "question": listed.question,
@@ -1022,11 +1078,14 @@ class Failures:
                 )
         return found
 
-    def _static(self, case: Case, recompute: bool, demands: _Reader) -> dict:
+    def _static(self, one: Failure, recompute: bool, demands: _Reader) -> dict:
+        case = one.case
+        assert case is not None
+        leaves = one.leaves
         view: dict[str, Any] = {
             "nodes": self._nodes(
                 (leaf.destinations, leaf.offered.amount, leaf.delivered.amount)
-                for leaf in case.leaves
+                for leaf in leaves
             ),
             "demands": demands(
                 (
@@ -1038,7 +1097,7 @@ class Failures:
                     leaf.delivered.amount,
                     {},
                 )
-                for leaf in case.leaves
+                for leaf in leaves
             ),
             "places": None,
         }
@@ -1143,7 +1202,7 @@ class Failures:
         if one.case is not None:
             return {
                 (leaf.demand, leaf.expansion): leaf.delivered.amount
-                for leaf in one.case.leaves
+                for leaf in one.leaves
             }
         course = self._course(one)
         assert course is not None
@@ -1238,7 +1297,7 @@ class Failures:
         requested = _exact(at) if chosen else None
         course = self._course(one, at if chosen else event)
         calm = self._course(listed.healthy)
-        shown, when, static = course, None, one.case
+        shown, when, static = course, None, one
         if requested is not None:
             if course is None:
                 raise ValueError("This failure has no answer over time")
@@ -1253,8 +1312,8 @@ class Failures:
         elif listed.healthy is None:
             raise ValueError("The record has no answer before this failure")
         else:
-            shown, static = calm, listed.healthy.case
-            if static is None and calm is not None:
+            shown, static = calm, listed.healthy
+            if static.case is None and calm is not None:
                 when = calm.instants[-1]
         demands = partial(
             self._demands, healthy=self._whole(listed), query=query, limit=limit
@@ -1279,7 +1338,6 @@ class Failures:
                     "loads": self._case_loads(one.case) if loads else None,
                 }
         else:
-            assert static is not None
             view = self._static(static, loads, demands)
         view |= {
             "at": at,

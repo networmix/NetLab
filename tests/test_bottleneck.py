@@ -12,7 +12,14 @@ import yaml
 
 import netlab
 from netlab import ModelJob, compare, read_run, readings, run_jobs
-from netlab._bottleneck import _Crossing, _leaving, _places, _Search, bottleneck
+from netlab._bottleneck import (
+    _Crossing,
+    _leaving,
+    _places,
+    _Search,
+    bottleneck,
+    corridor_wires,
+)
 from netlab._map import labels
 from netlab._offers import compare_offers, load_ranges
 from netlab._view_graph import Graph, ref_json
@@ -278,11 +285,16 @@ def test_the_nearest_boundary_is_the_one_that_lacks_the_most():
         "d": {"source": "A", "destination": "D", "rate": 2},
         "e": {"source": "A", "destination": "E", "rate": 0.55},
     }
-    view = _bottleneck(_document(links, demands, resolution=1))
+    case = _solve(_document(links, demands, resolution=1)).cases[0]
+    view = bottleneck(case)
     assert view["status"] == "not_established"
     boundary = view["boundary"]
     assert (boundary["places"], boundary["direction"]) == (["E"], "in")
     assert _numbers(view, "scale", "limit") == (4, 10)
+    # The place comes first in the ends, whichever way the traffic goes.
+    (one,) = corridor_wires(case, boundary, topology(case.model).wires)
+    assert (one["ends"], one["from"], one["to"]) == (["E", "A"], "A", "E")
+    assert [link for link, *_ in one["wires"]] == ["A-E"]
 
 
 _WIDE = 5 * 10**15

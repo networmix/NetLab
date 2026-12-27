@@ -17,7 +17,7 @@ from .results import _takes_nothing
 
 if TYPE_CHECKING:
     from ._run_course import ConvergencePeriod
-    from .results import Case, Outcome, Run, TimeRun
+    from .results import Case, Leaf, Outcome, Run, TimeRun
     from .topology import Topology
 
 _KINDS = {"link": "link", "wire": "link", "node": "node"}
@@ -149,6 +149,14 @@ class Failure:
     """The path stretch that 99% of the delivered traffic stays within, if recorded."""
 
     @property
+    def leaves(self) -> tuple[Leaf, ...]:
+        """What each flow of the case offers and delivers."""
+        assert self.case is not None
+        if self.case._kind == "max_scale":
+            return self.case._recorded_leaves()
+        return self.case.leaves
+
+    @property
     def after(self) -> Loss | None:
         # One run holds the loss during and after convergence in the same units, so
         # they can be compared. The case without time stands in when there is none.
@@ -243,6 +251,32 @@ def _static_lists(
         )
         found.append((listed, removed))
     return found
+
+
+def largest_scale(run: Run, question: str, study: int) -> FailureList | None:
+    """The network without failures at the largest scale that fits, as a list of its own.
+
+    None if this is no such question. The list has no failures: the record of a failure
+    in a ``max_scale`` question says how far the traffic could grow under it, not a loss.
+    """
+    outcome = run[question] if question in tuple(run) else None
+    if outcome is None or (outcome.type, outcome.status) != ("max_scale", "answered"):
+        return None
+    lists = [listed for listed, _ in _static_lists(question, outcome, None)]
+    if not 0 <= study < len(lists):
+        raise ValueError(f"{question} has no study {study}")
+    listed = lists[study]
+    listed.rows = []
+    one = listed.healthy
+    if one is None or one.case is None:
+        raise ValueError(f"{question}: study {study} has no case without failures")
+    if one.case.scale is None:
+        raise ValueError(f"{question}: no scale fits")
+    leaves = one.leaves
+    offered = sum((leaf.offered.amount for leaf in leaves), Fraction(0))
+    delivered = sum((leaf.delivered.amount for leaf in leaves), Fraction(0))
+    one.static = Loss(offered, offered - delivered, Fraction(0))
+    return listed
 
 
 def _time_lists(question: str, outcome: Outcome) -> list[FailureList]:

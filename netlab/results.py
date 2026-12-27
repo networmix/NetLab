@@ -996,17 +996,7 @@ class Case:
                 for row in self._live.study.delivery(self.index)
             )
         if self._kind == "placement":
-            return tuple(
-                Leaf(
-                    row["demand"],
-                    row["expansion"],
-                    tuple(row["sources"]),
-                    tuple(row["destinations"]),
-                    self._rate(row["result"]["delivered_units"]),
-                    self._rate(row["offered_units"]),
-                )
-                for row in self._case["rows"]
-            )
+            return self._recorded_leaves()
         ordinals: Counter[str] = Counter()
         leaves = []
         for row in self._case["pairs"]:
@@ -1023,6 +1013,20 @@ class Case:
             )
             ordinals[name] += 1
         return tuple(leaves)
+
+    def _recorded_leaves(self) -> tuple[Leaf, ...]:
+        """The leaves in the record of a placement, or of a scale search where it fits."""
+        return tuple(
+            Leaf(
+                row["demand"],
+                row["expansion"],
+                tuple(row["sources"]),
+                tuple(row["destinations"]),
+                self._rate(row["result"]["delivered_units"]),
+                self._rate(row["offered_units"]),
+            )
+            for row in self._case["rows"]
+        )
 
     def _traffic_units(
         self, by_leaf: bool

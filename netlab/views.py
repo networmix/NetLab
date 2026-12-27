@@ -2381,7 +2381,8 @@ class RunExplorer:
 
         ``case`` is its position in a study of a placement, ``run`` in one of a
         ``loss_over_time`` question. Without either, it is the first failure of the
-        list. ``ask`` has what ``failure_over_time`` needs for a failure that no run
+        list, or of a ``max_scale`` question the network without failures at the
+        largest scale that fits. ``scale`` then has this scale and what holds it. ``ask`` has what ``failure_over_time`` needs for a failure that no run
         followed, and ``source`` names the file and the row that the record answers. ``time`` has the loss by reason in each
         interval, the ``instants`` at which a rate, a route or an element changed,
         when each demand had its route again, and the FIB updates that ended losses

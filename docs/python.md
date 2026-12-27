@@ -796,6 +796,13 @@ demand is known only over time. If a run kept no `loads`, a moment after its con
 has `placement_loads`: the `question` with the same failure and, if asked with
 `loads=True`, the `loads` of its placement.
 
+A `max_scale` question has no failures in this list. Without `case` and `run`,
+`failure()` opens its network without failures at the largest scale that fits:
+`is_healthy` is true, and `scale` has the `factor`, the `fit` and the `bottleneck`, whose
+corridors also name their wires and say where the traffic goes `from` and `to`.
+`failure_moment()` with `at="before"` gives its loads and demands. The record of a scale
+that does not fit has only totals.
+
 ### Read a case
 
 `case()` returns the readings of a case and a [frame](#inspect-a-prepared-topology) with

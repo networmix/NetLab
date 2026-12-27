@@ -422,9 +422,8 @@ def test_a_failure_that_no_run_followed_says_what_to_ask(tmp_path, small):
         one["element"] for one in explorer._run["static"].cases[view["case"]].causes
     ]
     assert (view["stretch_share"], view["source"]["row"]) == (0.99, "failures")
-    for asked in ({}, {"case": 0}):
-        with pytest.raises(ValueError, match="1.25|no failures"):
-            explorer.failure("growth", **asked)
+    with pytest.raises(ValueError, match="growth has no failures"):
+        explorer.failure("growth", case=0)
     # These questions have failures, but not at this address.
     for question, asked in (("static", {"study": 9}), ("timed", {"case": 0})):
         with pytest.raises(ValueError, match="Unknown list of failures"):
@@ -434,6 +433,34 @@ def test_a_failure_that_no_run_followed_says_what_to_ask(tmp_path, small):
     assert small.failure("timed")["time"]["question"] == "timed"
     assert small.failure("static")["ask"] is None
     assert small.failures()["lists"][0]["summary"]["stretch"] is None
+
+
+def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["questions"]["none"] = {**model["questions"]["growth"], "resolution": 3}
+    explorer = _publish(tmp_path, model)
+    view = explorer.failure("growth")
+    assert view["is_healthy"] and (view["case"], view["failures"]) == (None, 0)
+    # Of 8, 1.25 times fills the way over B, which has room for 10.
+    after = view["row"]["after"]
+    assert (after["offered"], after["lost"]) == (10, 0)
+    scale = view["scale"]
+    assert (scale["factor"]["exact"], scale["fit"]) == ("5/4", "largest")
+    held = scale["bottleneck"]
+    assert held["next_scale"]["exact"] == "3/2"
+    (first, *_) = held["boundary"]["corridors"]
+    assert (first["from"], first["to"]) == tuple(first["ends"])
+    assert {first["from"], first["to"]} == set(first["wires"][0][1:])
+    moment = explorer.failure_moment("growth", at="before")
+    (full, *_) = [one for one in moment["loads"] if one["wire"][0] == "ab"]
+    assert full["directions"][0] == [10, 10]
+    assert moment["demands"]["total"] == 0
+    assert [(one["node"], one["delivered"]) for one in moment["nodes"]] == [("D", 10)]
+    assert explorer.failure("static")["scale"] is None
+    with pytest.raises(ValueError, match="none: no scale fits"):
+        explorer.failure("none")
+    with pytest.raises(ValueError, match="growth has no study 1"):
+        explorer.failure("growth", 1)
 
 
 def test_a_run_with_several_events_lists_them_and_its_static_case(tmp_path):

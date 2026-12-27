@@ -632,6 +632,30 @@ def _links(
     ], known
 
 
+def corridor_wires(
+    case: Case, boundary: Mapping[str, Any], wires: Iterable[tuple[str, str, str]]
+) -> list[dict[str, Any]]:
+    """The corridors of a boundary, each ``from`` a place ``to`` another over its wires."""
+    from ._view_graph import ref_json
+
+    model = case.model
+    places, sites, _ = _places(model)
+    at = {name: row for row, name in enumerate(model.nodes.addresses)}
+    held: dict[frozenset[int], list[list[str]]] = defaultdict(list)
+    for link, a, b in wires:
+        pair = frozenset((places[at[a]], places[at[b]]))
+        held[pair].append([link, a, b])
+    known = [ref_json(site) for site in sites]
+    found = []
+    for corridor in boundary["corridors"]:
+        start, end = corridor["ends"]
+        if boundary["direction"] == "in":
+            start, end = end, start
+        pair = frozenset(map(known.index, corridor["refs"]))
+        found.append({**corridor, "from": start, "to": end, "wires": held[pair]})
+    return found
+
+
 def _next_scale(case: Case, scale: Fraction) -> Fraction:
     """The first step of the search above the scale that fits; it does not fit."""
     if case._live is not None:

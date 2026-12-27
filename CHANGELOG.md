@@ -73,6 +73,8 @@ edits, each run is saved to a new directory, and time questions with
   of a node at any time of one failure. What a run did not record is `None` and is
   never taken from another answer. See
   [List failures](docs/python.md#list-failures-and-follow-one-over-time).
+- `RunExplorer.failure` and `failure_moment` also open the network without failures at the
+  largest scale of a `max_scale` question, with its loads and the boundary that holds it.
 - A failed link that has others beside it is shown with its own name, on Results and Case
   and in `RunExplorer.failures`, where `parallel` marks it. A case opened from Study or
   Tables leads back to the place it was opened from.
