@@ -365,6 +365,9 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Fixed
 
+- Generated links use their resolved endpoints in display names. Links keep
+  their full addresses in selections and filters.
+
 - Tables preserves why a reading is missing in groups and pivots. Case counts
   exclude inapplicable readings and explain undefined values, including path
   stretch when no traffic arrives. CSV includes the same reasons.

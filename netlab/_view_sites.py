@@ -7,6 +7,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from ._geography import one_name
+from ._link_label import link_label
 from ._map import labels, vectors
 from ._view_graph import cause_target, ref_json
 from ._view_map import MAX_ROUTES, Geography, NetworkMap, Position
@@ -62,7 +63,7 @@ def _count(number: int, noun: str) -> str:
 
 def _wire_name(key: WireID) -> str:
     link, *ends = key
-    return f"{link} · {' ↔ '.join(ends)}"
+    return link_label(link, ends, form="wire")
 
 
 def _wire_state(state: CaseState | None, key: WireID) -> str:

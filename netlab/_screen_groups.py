@@ -9,6 +9,8 @@ from hashlib import sha256
 from json import dumps
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
+from ._link_label import link_label
+
 if TYPE_CHECKING:
     from netlab_model import FailureAction, FailureChoice, Model
 
@@ -44,6 +46,12 @@ def object_key(value: object) -> str:
 def cause_address(cause: Object) -> str:
     address = cause["element"]
     if isinstance(address, dict):
+        if "link" in address:
+            ends = address.get("ends")
+            if ends is None and "from" in address and "to" in address:
+                ends = (address["from"], address["to"])
+            if ends and (label := link_label(address["link"], ends)) != address["link"]:
+                return label
         pieces = [value for value in address.values() if isinstance(value, str)]
         if "ends" in address:
             pieces.extend(address["ends"])
@@ -356,7 +364,11 @@ class FailureGroups:
                 else {"kind": "link", "id": model.links.addresses[row]}
             )
             (_, a), (_, b) = self._pair(row)
-            member["label"] = _pair_label(a, b, _place_labels([a, b]))
+            name, left, right = self._wire(row)
+            label = link_label(name, (left, right))
+            member["label"] = (
+                _pair_label(a, b, _place_labels([a, b])) if label == name else label
+            )
             member["direct"] = True
         elif section in {"nodes", "physical"}:
             member["ref"] = {

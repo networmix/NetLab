@@ -1050,7 +1050,8 @@ def run_map_participant(page: Page, width: int, record: str) -> None:
 
     all_traffic.click()
     expect(loss).to_have_text("48 Gb")
-    other = page.locator(f'.wire[data-key="{key}"]')
+    escaped_key = page.evaluate("key => CSS.escape(key)", key)
+    other = page.locator(f".wire[data-key={escaped_key}]")
     expect(other.locator("title")).to_contain_text("Lost volume · 32 Gb")
     with page.expect_response("**/screens/run") as reply:
         choose(other)

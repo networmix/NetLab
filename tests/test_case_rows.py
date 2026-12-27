@@ -19,7 +19,11 @@ network:
     'link:a%2Fr:b%2Fr':
       ends: [a/r, b/r]
       links: {w1: {ends: [/a/r, /b/r], capacity: 1}}
+    'link:a%2Fr:c%2Fr': {ends: [a/r, b/r], capacity: 1}
     plain: {ends: [a/r, b/r], capacity: 1}
+    'spine%':
+      ends: [a/r, b/r]
+      links: {uplink-1: {ends: [/a/r, /b/r], capacity: 1}}
 domains:
   net: {nodes: '**', forwarding: {routing: shortest_paths}}
 demands:
@@ -114,4 +118,14 @@ def test_an_escaped_link_address_gives_way_to_the_ends(tmp_path):
     source.write_text(ESCAPED, encoding="utf-8")
     explorer, _ = _explorer(tmp_path, source, "q")
     names = [row["names"] for row in explorer.case_rows("q", order="case")["items"]]
-    assert names == [[], ["w1 · a/r ↔ b/r"], ["plain"]]
+    assert names == [
+        [],
+        ["w1 · a/r ↔ b/r"],
+        ["link:a%2Fr:c%2Fr"],
+        ["plain"],
+        ["spine%/uplink-1"],
+    ]
+    objects = explorer.objects("q", 0, kind="wire")["items"]
+    labels = {row["ref"]["id"][0]: row["label"] for row in objects}
+    assert labels["link:a%2Fr:b%2Fr/w1"] == "w1 · a/r ↔ b/r"
+    assert labels["spine%/uplink-1"] == "spine%/uplink-1 (a/r ↔ b/r)"

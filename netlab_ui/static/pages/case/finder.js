@@ -19,7 +19,7 @@ export function objectsWith(typed, network) {
   return [
     ...hits(network.nodes.filter(one => one.is_leaf), one => [one.address, one.site], one => [one.address, text.finder.node, { tab: "nodes", node: one.address }]),
     ...hits(places, one => [one.address], one => [one.address, text.finder.place, { tab: "nodes", place: one.address }]),
-    ...hits(network.wires, one => one.identity, one => [linkName(one.identity), one.identity[0], { tab: "links", ...wireAddress(one.identity) }]),
+    ...hits(network.wires, one => one.identity, one => [linkName(one.identity), one.label ?? one.identity[0], { tab: "links", ...wireAddress(one.identity) }]),
     ...hits(stones.filter(isCable), one => [one.address, ...one.ends ?? []], one => [one.address, text.finder.cable, { tab: "links", cable: one.address }]),
   ];
 }
