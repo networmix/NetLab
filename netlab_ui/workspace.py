@@ -3475,7 +3475,9 @@ class Workspace:
         named = isinstance(body, dict) and "id" in body
         needed = (_DRAFT if named else {"text"}) | required
         request = _body(body, needed, _AUXILIARY | options)
-        choices: dict[str, str | bool] = {name: _text(request[name]) for name in required}
+        choices: dict[str, str | bool] = {
+            name: _text(request[name]) for name in required
+        }
         data = _source_bytes(request["text"])
         row, upto = request.get("row", 0), request.get("upto")
         _index(row)

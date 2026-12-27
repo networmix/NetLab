@@ -7,7 +7,7 @@ import { button, element, input, keepFocus, segmented, select } from "../../fram
 import { exactText, svgElement as svg } from "../../dom.js";
 import { quantityText, readableQuantities } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
-import { isRecordChange, modelNow, recordNotice } from "../../frame/record.js";
+import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
 import { roundingText } from "../../metrics/rounding.js";
@@ -446,8 +446,8 @@ export function mount(host, app) {
   }
 
   /**
-   * The earlier results of the model that this record is about, in a list beside its tabs. Resolves with a function that
-   * says in the list which runs have the model as it is on disk now. The numbers do not wait for that.
+   * The earlier results of the model that this record is about, in a list beside its tabs. The list says which runs have
+   * the model as it is on disk now each time that the frame has read it. The numbers do not wait for that.
    */
   async function listEarlier(source, record, visit) {
     const { files, truncated } = source.name ? await visit.request("/results", { model: source.name }) : { files: [] };
@@ -460,10 +460,7 @@ export function mount(host, app) {
       app.open("results", { record: list.value, ...versus && versus !== list.value ? { versus, versus_revision } : {} });
     });
     earlier.replaceChildren(element("label", {}, tip(element("span", {}, text.savedResults), text.earlier), list), truncated ? element("small", {}, text.truncated(files.length)) : "");
-    return async () => {
-      const now = await visit(modelNow(visit, files));
-      if (now) runLabels(files, now).forEach(([, label], at) => list.children[at].replaceChildren(label));
-    };
+    visit.modelRead = now => runLabels(files, now(files)).forEach(([, label], at) => list.children[at].replaceChildren(label));
   }
 
   async function show(state, visit) {
@@ -522,9 +519,8 @@ export function mount(host, app) {
     draw(view, tables, known);
     follow(last);
     // The results are on the screen already, so what stops the list does not take them away.
-    const markCurrent = await visit(listEarlier(view.source, record, visit).catch(() => earlier.replaceChildren()));
+    await visit(listEarlier(view.source, record, visit).catch(() => earlier.replaceChildren()));
     await visit(compare(view, tables, file, state, visit));
-    await visit(markCurrent?.());
   }
   return { show };
 }

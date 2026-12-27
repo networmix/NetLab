@@ -98,22 +98,21 @@ async function askInputs(visit, file, more) {
 
 const ofModel = (file, change) => change.name === file.source?.name;
 
-/** The digest of the model file of a record as it is on disk now, or null. `saved` are the results of that model. */
-export async function modelNow(visit, saved) {
-  const file = visit.record;
-  if (!file?.source?.read) return null;
-  try {
-    const { changes } = await askInputs(visit, file), change = changes.find(one => ofModel(file, one));
-    return change ? change.current : saved.find(one => one.name === file.name)?.model_sha256 ?? null;
-  } catch (error) {
-    if (error.name === "AbortError" || isRecordChange(error)) throw error;
-    return null;
-  }
+/**
+ * The digest of the model file of a record as it is on disk now, or null if nobody knows it. `changes` are what the check
+ * of its inputs found, and `saved` are the results of that model.
+ */
+function modelNow(file, changes, saved) {
+  if (!file.source?.read) return null;
+  const change = changes.find(one => ofModel(file, one));
+  return change ? change.current : saved.find(one => one.name === file.name)?.model_sha256 ?? null;
 }
 
 /**
  * The versions of the inputs behind the answer in the frame. A model that has changed since then is said in words, with
  * the way to the newest run of the model as it is now, `open(result)`, and to another run, `again()`.
+ * Each check also tells the page of the visit, `visit.modelRead(now)`: `now(saved)` is the digest of the model on disk
+ * among the results of that model, or null while nobody knows it. So the page and this notice say the same.
  */
 export function createInputVersions(replaced, { open, again }) {
   const status = element("span", { class: "record-notice-text", role: "status" });
@@ -169,6 +168,7 @@ export function createInputVersions(replaced, { open, again }) {
     try {
       const replies = await Promise.all(files.map(file => askInputs(visit, file)));
       if (reading !== mine) return;
+      visit.modelRead?.(saved => modelNow(files[0], replies[0].changes, saved));
       const changes = replies.flatMap(({ changes }, at) => changes.map(change => ({ file: files[at], change, paired })));
       const key = JSON.stringify(changes);
       if (shown === key) return;
@@ -203,6 +203,7 @@ export function createInputVersions(replaced, { open, again }) {
         [button("Input versions", expand)]);
     } catch (error) {
       if (reading !== mine || error.name === "AbortError") return;
+      visit.modelRead?.(() => null);
       if (isRecordChange(error)) throw error;
       shown = null;
       show("Input versions unavailable");

@@ -4,7 +4,7 @@
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
 import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
-import { modelNow, recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
+import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
@@ -210,21 +210,22 @@ export function mount(host, app) {
         draw({ ...drawn, map: { error: error.message } });
       }
     }
-    let saved = [];
     if (tab === "overview" && visit.record.source?.name) {
       try {
-        ({ files: saved } = await visit.request("/results", { model: visit.record.source.name }));
-        draw({ ...drawn, runNames: new Map(runLabels(saved)) });
+        const { files: saved } = await visit.request("/results", { model: visit.record.source.name });
+        let marked = null;
+        const nameRuns = () => draw({ ...drawn, runNames: new Map(runLabels(saved, marked)) });
+        nameRuns();
+        // The frame reads the model on disk, again when the person comes back to the window. The numbers do not wait.
+        visit.modelRead = now => {
+          const model = now(saved);
+          if (model !== marked) { marked = model; nameRuns(); }
+        };
       } catch (error) {
         if (error.name === "AbortError") throw error;
       }
     }
-    /** Says which runs have the model as it is on disk now. The numbers do not wait for that. */
-    async function markCurrent() {
-      const now = saved.length ? await visit(modelNow(visit, saved)) : null;
-      if (now) draw({ ...drawn, runNames: new Map(runLabels(saved, now)) });
-    }
-    if (!beside) { await visit(markCurrent()); return; }
+    if (!beside) return;
     const interest = "/screens/network-interest";
     let networkVisit, gone = false;
     function leave() {
@@ -275,7 +276,6 @@ export function mount(host, app) {
       globalThis.removeEventListener?.("pagehide", leave);
       if (!visit.signal.aborted && drawn?.waiting) draw({ ...drawn, key: keyOf(state), answer: answer ?? drawn.answer, waiting: false });
     }
-    await visit(markCurrent());
   }
 
   function draw(next) {

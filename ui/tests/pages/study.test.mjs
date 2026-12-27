@@ -377,6 +377,16 @@ test("a missing network is named at its row and is not counted as matching", () 
   assert.match(details.textContent, /Second · Row exceeded its 0.0005 s limit/);
 });
 
+test("a difference of the models names one thing or several in words", () => {
+  const field = (kind, count) => ({ kind, status: "changed", field: "capex", count });
+  const [, details] = networkDifferences({
+    network_comparison: { pairs: 1, pending: 0, unavailable: 0, missing: 0 },
+    network_differences: [{ own: ["one"], other: ["one"], different_seeds: [], network: { total: 3, fields: [field("components", 2), field("components", 1)] }, selection: [] }],
+  }, "First", "Second");
+  assert.match(details.textContent, /capex of 2 components(?!s)/);
+  assert.match(details.textContent, /capex of 1 component(?!s)/);
+});
+
 
 test("a comparable median says once how the rows rounded their traffic", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 2, planned: 2 };

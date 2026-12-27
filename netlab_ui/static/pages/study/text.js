@@ -52,7 +52,7 @@ export const text = {
     differ: (count, pairs) => pairs === 1 ? "Networks differ" : count === pairs
       ? `Networks differ in all ${pairs} pairs` : `Networks differ in ${count} of ${pairs} pairs`,
     summary: (own, rows, other, theirRows) => `Network differences for ${own} · ${rows} and ${other} · ${theirRows}`,
-    kinds: { nodes: "node", links: "link", link_members: "link member", domains: "domain", physical: "physical element", demands: "demand" },
+    kinds: { nodes: "node", links: "link", link_members: "link member", domains: "domain", physical: "physical element", demands: "demand", components: "component", results: "result" },
     changed: (field, count, kind) => `${field || "Properties"} of ${count} ${kind}${count === 1 ? "" : "s"}`,
     only: (count, kind, study) => `${count} ${kind}${count === 1 ? "" : "s"} only in ${study}`,
     also: (names, action, study, more) => `${names}${more > 0 ? ` and ${more} more` : ""} also ${action} in ${study}`,
