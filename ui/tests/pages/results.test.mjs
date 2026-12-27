@@ -219,7 +219,13 @@ test("the page of the largest scale starts with the links that limit it, and say
   const open = { text: "scale at least 4 (max_scale)", bottleneck: null };
   assert.equal(shown(limitPanel({ ...parts, moment: { demands: null }, scale: open })), "Scale at least 4 (max_scale)");
   assert.deepEqual(limiting({ scale: open }), []);
-  assert.deepEqual([{ scale }, { scale: null }].map(one => partsOf(one)[0].id), ["limit", "loss"]);
+  assert.deepEqual([{ scale }, { scale: null }].map(one => partsOf(one)[0].id), ["limit", "nodes"]);
+  // The parts are those that the answer can have, and the path of the demand that waited longest opens first.
+  const ids = time => partsOf({ scale: null, time }).map(one => one.usual ? `${one.id}!` : one.id).join(" ");
+  assert.equal(ids(null), "nodes loss links");
+  assert.equal(ids({ routes: false, last_updates: [] }), "nodes demands loss links");
+  assert.equal(ids({ routes: true, last_updates: [] }), "nodes demands path fib loss links");
+  assert.equal(ids({ routes: true, last_updates: [{}] }), "nodes demands path! fib loss links");
 });
 
 test("failures that leave the same network are alternatives, and those at once are a sum", () => {
@@ -290,12 +296,12 @@ test("a case calls nodes and places as the answer does and keeps the addresses i
   assert.match(shown(demandsPanel({ ...all, course })), /Atlanta, GA: pop\[1\]den3 s/);
   const path = { leaf, from: "metro-1/pop[1]", to: "den", ways: [{ nodes: ["metro-1/pop[1]", "den"], outcome: "loop", share: 1 }, { nodes: ["den", "x"], outcome: "delivered", share: 1 }], ways_total: 2 }, way = pathPanel({ ...all, course, moment: { path, paths: null } });
   // Names have spaces, so arrows stand between them. A path of addresses is written as before.
-  assert.match(shown(way), /^Atlanta, GA: pop\[1\] → den\|.*Atlanta, GA: pop\[1\] → den, loop.*den x/);
-  assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den", "metro-1/pop[1] den"]);
+  assert.match(shown(way), /^Atlanta, GA: pop\[1\] → den\|.*Atlanta, GA: pop\[1\] → den, loop.*den → x/);
+  assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den", "metro-1/pop[1] → den"]);
   const fib = { changed: 0, total: 1, demands: {}, rows: [{ to: "metro-1/pop[1]", hops: [{ to: "metro-1/pop[2]" }], tunnels: [], was: null, protocol: "igp", next: null }] };
-  assert.match(shown(nodesPanel({ ...all, node: "metro-1/pop[3]", course, moment: { fib, updates: { rows: [], total: 0 }, loads: [], path: null } })), /\|Atlanta, GA: pop\[3\]\|.*Atlanta, GA: pop\[1\]Atlanta, GA: pop\[2\]IGP/);
+  assert.match(shown(nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib, updates: { rows: [], total: 0 }, loads: [], path: null } })), /\|Atlanta, GA: pop\[3\]\|.*Atlanta, GA: pop\[1\]Atlanta, GA: pop\[2\]IGP/);
   const updates = { total: 1, rows: [{ at: "3", node: "metro-1/pop[1]", routes: 2, to: ["metro-1/pop[2]", "metro-2/pop[1]"] }] };
-  const updated = nodesPanel({ ...all, course, moment: { fib: null, updates, nodes: [], node_list: { names: [], total: 0 } } });
+  const updated = nodesPanel({ ...all, fib: true, course, moment: { fib: null, updates, nodes: [], node_list: { names: [], total: 0 } } });
   assert.match(shown(updated), /3 sAtlanta, GA: pop\[1\]Atlanta, GA: pop\[2\], Atlanta, GA: metro-2\/pop\[1\]\|$/);
   assert.deepEqual(updated.flatMap(titles), ["metro-1/pop[1]", "metro-1/pop[2]", "metro-2/pop[1]"]);
 

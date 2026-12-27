@@ -37,6 +37,8 @@ const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })
 const object = ["node", "node_group", "wire", "wire_group", "place", "cable"];
 const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_demand", "failure_group", "layer", "hide", "stacked", "loads", "late", "find", "all", "above", "link_offset"];
 
+/** The parts that are about one demand, which the map draws and the time chart marks. */
+const picks = tab => tab === "path" || tab === "demands";
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
 const runOf = state => {
@@ -217,7 +219,7 @@ export function mount(host, app) {
       element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", {}, one.address), element("td", { class: "number" }, quantityText(one.factor, "ratio")))))),
     total > rows.length ? element("p", { class: "note" }, text.factors.first(rows.length)) : "");
   /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
-  const results = () => known.failure.scale ? { page: "results", state: { record: app.state.record } } : several() || app.state.run !== undefined && (app.state.at || app.state.event) ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
+  const results = () => known.failure.scale ? { page: "results", state: { record: app.state.record } } : several() ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
 
   function figures() {
     const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, simulated, settled, fullest, loss_recorded: recorded } = row, last = simulated ?? after;
@@ -225,7 +227,7 @@ export function mount(host, app) {
     const placed = full(fullest, course), least = row.draw ? "loss_mean_demand" : "loss_healthy";
     if (whole) return element("div", { class: "figures" }, metric(least, after ? percent(after.share) : text.notRecorded), placed);
     return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
-      stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = button(text.simulate.run, follow, { "aria-label": text.simulate.run }) : during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded),
+      stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded),
       differs(row) ? metric("loss_simulated", percent(simulated.share)) : "",
       course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time)) : "", placed, base > 0 ? metric(least, percent(base)) : "",
       // While traffic is still lost at the end, the volume only tells how long the simulation is.
@@ -256,12 +258,23 @@ export function mount(host, app) {
     node.addEventListener("toggle", () => { known.opened = node.open; });
     return node;
   }
+  /** While its simulation runs, the button says so and does nothing. */
+  function followButton() {
+    const going = Boolean(app.running) && known.going === known.key;
+    return button(going ? text.simulate.going : text.simulate.run, follow, { disabled: going ? "" : null });
+  }
+  function started() {
+    const { key } = known;
+    known.going = key;
+    known.follow?.replaceWith(known.follow = followButton());
+    app.ended().then(() => { if (known.going === key) { known.going = null; if (known.follow?.isConnected) known.follow.replaceWith(known.follow = followButton()); } });
+  }
   /** Asks for the question over time about this failure, and shows it before anything is written. */
   function follow() {
     const { key } = known, still = () => key === failureKey(app.state);
     if (!still()) return null;
     const { row, asked_set: one } = known.failure, called = withNames(row, known.names ?? addresses), title = one ? text.simulate.one(failureName({ ...called, cause_sets: [one] }), row.cause_sets.length) : failureName(called);
-    return simulate(app, { ...known.failure, still }, `${text.simulate.run}: ${title}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
+    return simulate(app, { ...known.failure, still, started }, `${text.simulate.run}: ${title}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
   }
   const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: fullestName(one, course) }) : "";
   function fullestName({ from, to }, course) {
@@ -356,6 +369,9 @@ export function mount(host, app) {
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
 
+  /** The time that the part below the tabs is of. The recovery of all demands is of the whole failure. */
+  const said = now => known.failure.time && chosenTab(partsOf(known.failure), app.state) !== "demands" && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(time(onAxis(now) - origin(), known.failure.units.time)))] : [];
+
   function draw(state, now) {
     waits(false);
     const { failure, moment } = known, list = partsOf(failure);
@@ -365,7 +381,7 @@ export function mount(host, app) {
       scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures(), more());
       scene.phases.replaceChildren(phases(now));
       scene.parts.replaceChildren(tabs(app, "case", list, { label: text.parts }));
-      scene.panel.replaceChildren(...panel(state, now));
+      scene.panel.replaceChildren(...said(now), ...panel(state, now));
     });
     timeline?.show(onAxis(now), known.update);
     drawMap(state);
@@ -380,7 +396,7 @@ export function mount(host, app) {
     const { failure, moment } = known, tab = chosenTab(partsOf(failure), state);
     map.mark([...failure.group?.wires ?? [], ...limiting(failure)].map(wireKey));
     const demand = demandChoice(state);
-    map.show(drawn(moment, demand, tab === "path" || Boolean(demand)));
+    map.show(drawn(moment, demand, picks(tab) || Boolean(demand)));
     looks = { layer: state.layer ?? null, hide: state.hide ?? null, stacked: state.stacked ?? null };
     map.overlays({ hidden: state.hide?.split(",") ?? [], stacked: state.stacked === "1" });
     map.layer(state.layer === "none" ? null : state.layer);
@@ -485,7 +501,7 @@ export function mount(host, app) {
       build();
     }
     const now = state.at ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
-    const leaf = demand ?? (!state.whole_demand && routed && tab === "path" ? known.failure.time.last_updates[0]?.leaf : undefined);
+    const leaf = demand ?? (!state.whole_demand && routed && picks(tab) ? known.failure.time.last_updates[0]?.leaf : undefined);
     try { known.moment = await visit(ask("failure_moment", {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && (tab === "fib" || tab === "nodes" && !routed) ? { node: state.node } : {},
       ...state.whole_demand ? { demand: state.whole_demand } : {}, ...tab === "nodes" && (routed || !state.node) || tab === "fib" && !state.node ? { list_nodes: true } : {},
@@ -535,7 +551,7 @@ export function mount(host, app) {
           else known.detailError = error.message;
         }
       }
-      keepFocus(host, () => scene.panel.replaceChildren(...panel(state, now)));
+      keepFocus(host, () => scene.panel.replaceChildren(...said(now), ...panel(state, now)));
     }
 
   }

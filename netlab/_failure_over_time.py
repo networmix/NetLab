@@ -48,12 +48,15 @@ class TimeQuestion:
     element address, the optional `field` for a field, and `after` for the
     value. A change with `after=None` is a field to fill in before saving.
     Its timing fact has `required=True`. `times` includes the selected horizon.
+    `convergence` is the time by which forwarding is stable, if these times alone
+    tell it: with shortest paths, one value for all routers and no controller.
     """
 
     question: str
     exists: bool
     changes: tuple[Change, ...]
     times: tuple[QuestionTime, ...]
+    convergence: int | float | None = None
 
 
 def _refuse(rule: str, message: str, *elements: str) -> NoReturn:
@@ -378,6 +381,20 @@ def _open_r_window(request: Request, maxima: Mapping[str, Fraction]) -> Fraction
     return loss_notice + decision + withdrawal
 
 
+def _known_convergence(times: tuple[QuestionTime, ...]) -> int | float | None:
+    """Detection, route computation and installation one after the other."""
+    known = {"detection_time", "spf_delay", "fib_update_time"}
+    if {fact.field for fact in times} != known | {"quiet_time"}:
+        # Another protocol has more steps, and only the simulator orders them.
+        return None
+    values = {(fact.field, fact.value) for fact in times if fact.field in known}
+    if len(values) != len(known) or any(value is None for _, value in values):
+        return None
+    return _plain_number(
+        sum((Fraction(cast("Number", value)) for _, value in values), Fraction(0))
+    )
+
+
 def _default_horizon(request: Request, times: tuple[QuestionTime, ...]) -> int:
     maxima: dict[str, Fraction] = {}
     for fact in times:
@@ -562,6 +579,7 @@ def failure_over_time(
                         True,
                     ),
                 ),
+                _known_convergence(times),
             )
 
     times = _times(prepared, missing_spf=missing_spf)
@@ -588,6 +606,7 @@ def failure_over_time(
                 horizon is not None,
             ),
         ),
+        _known_convergence(times),
     )
 
 

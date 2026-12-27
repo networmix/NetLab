@@ -158,10 +158,10 @@ export function pathPanel({ course, moment, units, link, now, clock, names = add
     flow?.recovered ? element("p", {}, metricName("recovery"), ` ${time(flow.recovery_time, units.time)}`) : flow?.lasting ? element("p", {}, text.demands.lasting) : "",
     table(text.path.ways, heads(text.path.ways, number("th", text.path.share)), path.ways.map(one => element("tr", {}, element("td", {}, way(one.nodes, one.outcome, names)), number("td", percent(one.share))))),
     path.ways_total > path.ways.length ? note(text.path.more(path.ways_total - path.ways.length)) : "",
-    paths ? table(text.path.changes, heads(text.when.title, text.path.changes), paths.map(one => opens(one.at === now, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, clock(one.at))),
-      element("td", {}, way(one.nodes, one.outcome, names), one.ways > 1 ? element("small", {}, ` ${text.path.more(one.ways - 1)}`) : "")))) : "",
     update?.steps.length ? table(text.path.step, heads(text.path.step, text.path.node, number("th", units.time ?? "")), update.steps.map(step => element("tr", {}, element("td", {}, swatch(lookOf[step.kind]), text.steps[step.kind] ?? step.kind, text.parameters[step.kind] ? element("code", {}, text.parameters[step.kind]) : ""),
       element("td", {}, ...[step.node ? names.show(step.node) : text.looks.controller, step.to && names.show(step.to)].filter(Boolean).flatMap((one, i) => i ? [" → ", one] : [one])), number("td", time(step.duration))))) : "",
+    paths ? table(text.path.changes, heads(text.when.title, text.path.changes), paths.map(one => opens(one.at === now, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, clock(one.at))),
+      element("td", {}, way(one.nodes, one.outcome, names), one.ways > 1 ? element("small", {}, ` ${text.path.more(one.ways - 1)}`) : "")))) : "",
   ];
 }
 
@@ -174,10 +174,10 @@ export function nodesPanel({ clock, fib: tables = false, moment, units, link, no
     const received = new Map((moment.nodes ?? []).map(one => [one.node, one])), rank = one => received.get(one)?.loss_rank ?? received.size;
     const { names, total } = listedNodes(), nodes = [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "en", { numeric: true })), counted = received.size > 0;
     return [...collection ? placeHead({ link, ...collection, names: called }) : [], counted ? element("h3", {}, text.nodes.title) : moment.nodes === null ? note(text.nodes.notRecorded) : note(text.nodes.several), find(nodes.length, total),
-      table(text.tabs.nodes, heads(text.nodes.node, ...counted ? [number("th", `${text.nodes.received}, ${units.rate ?? ""}`), number("th", text.nodes.offered)] : []), nodes.slice(0, most).map(name => {
-        const one = received.get(name), share = one?.loss_share > 0 ? text.nodes.lost(percent(one.loss_share)) : null;
+      table(text.tabs.nodes, heads(text.nodes.node, ...counted ? [number("th", `${text.nodes.received}, ${units.rate ?? ""}`), number("th", text.nodes.offered), number("th", text.loss.lost)] : []), nodes.slice(0, most).map(name => {
+        const one = received.get(name);
         return opens(name === node, element("td", {}, element("a", { href: link({ tab: routes ? "fib" : "nodes", node: name }) }, called.show(name))),
-          ...counted ? [element("td", { class: share ? "number losing" : "number", title: share }, one ? amount(one.delivered) : ""), number("td", one ? amount(one.offered) : "")] : []);
+          ...counted ? [element("td", { class: one?.loss_share > 0 ? "number losing" : "number" }, one ? amount(one.delivered) : ""), number("td", one ? amount(one.offered) : ""), number("td", one && one.loss_share !== null ? percent(one.loss_share) : "")] : []);
       })), nodes.length > most ? note(text.nodes.more(nodes.length - most)) : ""];
   }
   function listedNodes() {

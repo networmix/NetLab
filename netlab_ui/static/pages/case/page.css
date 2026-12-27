@@ -17,6 +17,7 @@ span.go { opacity: .45; }
 .strip .part { fill: var(--accent-light); }
 .strip .peaks { fill: var(--lost); }
 .strip .here { stroke: var(--ink); stroke-width: 2; }
+.simulate .figures { margin: var(--space-3) 0; }
 .case .figures { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-12); margin-top: var(--space-2); }
 .case .more { margin-top: var(--space-1); }
 .case .more > summary { display: inline-block; min-height: var(--control-least); color: var(--accent); cursor: pointer; }
@@ -108,6 +109,7 @@ span.go { opacity: .45; }
 .late-3 { background: color-mix(in srgb, var(--lost) 60%, var(--surface)); }
 .late-4 { background: color-mix(in srgb, var(--lost) 80%, var(--surface)); }
 .late-5 { background: var(--lost); }
+:is(.late-4, .late-5) { color: var(--surface); }
 .lasting { background: var(--lost-more); }
 .case .full { background: var(--capacity); }
 .case .more section .number { width: 1%; padding-right: var(--space-4); text-align: start; white-space: nowrap; }
@@ -133,8 +135,11 @@ span.go { opacity: .45; }
   .case .figures { gap: var(--space-2) var(--space-6); }
   .map-room { height: 420px; }
 }
+/* The buttons stay in sight, whatever the length of the changes. */
+.sheet:has(.simulate) { max-height: calc(100dvh - 32px); padding-bottom: 0; }
+.simulate .buttons { position: sticky; bottom: 0; padding: var(--space-3) 0 var(--space-4); background: var(--surface); }
 .simulate .facts td:last-child { white-space: nowrap; }
-.simulate .added { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round); font: var(--text-small)/1.5 var(--mono); }
+.simulate .added { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round); font: var(--text-small)/1.5 var(--mono); }
 .simulate .added .old { color: var(--muted); text-decoration: line-through; }
 .simulate .added .line { display: inline-block; min-width: 5ch; margin-right: var(--space-3); color: var(--muted); text-align: end; user-select: none; }
-.case .metric button { margin-top: var(--space-1); }
+.case .metric-value button { font-size: var(--text-body); font-weight: 500; line-height: normal; vertical-align: middle; }

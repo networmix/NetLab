@@ -4,6 +4,7 @@ import { button, dialog, element, form } from "../../frame/controls.js";
 import { changedLines, Draft } from "../../editing/draft.js";
 import { modelView } from "../../editing/view.js";
 import { timesForm } from "../model/times.js";
+import { metric } from "../../metrics/metric.js";
 import { time } from "../../metrics/values.js";
 import { launchInputVersions } from "../../frame/record.js";
 import { createSeen } from "../../frame/seen.js";
@@ -21,6 +22,7 @@ function preview({ answer, next }, needs, disk, unsaved) {
   const times = (answer.times ?? []).filter(one => !asked.includes(one.field));
   const value = one => one.value === null ? words.missing : said(one.value, one.unit);
   return [
+    typeof answer.convergence === "number" ? element("div", { class: "figures" }, metric("convergence", words.upTo(said(answer.convergence, answer.times?.[0]?.unit)))) : "",
     !times.length ? "" : element("table", { class: "facts", "aria-label": words.times }, element("thead", {}, element("tr", {}, element("th", {}, words.time), element("th", {}, words.of), element("th", { class: "number" }, words.value), element("th", {}, words.from))),
       element("tbody", {}, ...times.map(one => element("tr", {}, element("td", {}, one.label), element("td", {}, one.count > one.targets.length ? words.many(one.count) : one.targets.join(", ")),
         element("td", { class: "number" }, value(one)), element("td", {}, one.stated ? words.file : words.standard))))),
@@ -70,7 +72,7 @@ async function agree(app, mine, { row, done }) {
  * `still()` tells whether the page shows it. A model without the times of a simulation gets the form of times from the
  * page of the model in the same dialog, and `times` asks for it also when only the simulator misses one.
  */
-export async function simulate(app, { ask, source, still }, title, visit, { times = false } = {}) {
+export async function simulate(app, { ask, source, still, started = () => {} }, title, visit, { times = false } = {}) {
   if (!still() || !await visit(openModel(app, source, visit))) return;
   const { draft } = app, { id, file, text: before, saved: disk } = draft, unsaved = before !== disk;
   let body, first, needs = null;
@@ -101,11 +103,11 @@ export async function simulate(app, { ask, source, still }, title, visit, { time
     return { horizon: follow, write: target => needs.write(target, others) };
   }
   const fill = () => proposal.fill(needs ? entered() : undefined);
-  const again = options => { sheet.close(); return simulate(app, { ask, source, still }, title, visit, options).catch(error => { if (error.name !== "AbortError") app.say(error.message); }); };
-  const sheet = dialog(title, form("simulate", [launchInputVersions(first.input_changes), ...needs ? [element("h3", {}, words.asked), ...needs.nodes] : [], shown, status],
+  const again = options => { sheet.close(); return simulate(app, { ask, source, still, started }, title, visit, options).catch(error => { if (error.name !== "AbortError") app.say(error.message); }); };
+  const sheet = dialog(title, form("simulate", [launchInputVersions(first.input_changes), ...needs ? needs.nodes : [], shown, status],
     words.run, [button(words.cancel, leave)], async () => {
       sending = true;
-      const refused = await proposal.act(mine => agree(app, mine, { row: source.row, done: () => sheet.close() }))();
+      const refused = await proposal.act(mine => agree(app, mine, { row: source.row, done: () => { sheet.close(); if (app.running) started(); } }))();
       sending = false;
       if (refused && (over.signal.aborted || moved())) { leave(); app.say(refused.problem); return null; }  // Its dialog is over.
       if (refused?.code !== "conflict") return refused?.problem ?? null;

@@ -488,6 +488,27 @@ class Course:
             and reading.capacity is not None
         }
 
+    def fullest(self, topology: Topology) -> dict | None:
+        """The fullest link direction once routes have stopped changing, as of a case."""
+        settled = self.followed.settled
+        rows = None if settled is None else self.loads(settled)
+        if not rows:
+            return None
+        direction = min(
+            (key for key, (_, capacity) in rows.items() if capacity),
+            key=lambda key: (-rows[key][0] / rows[key][1], key),
+            default=None,
+        )
+        if direction is None:
+            return None
+        load, capacity = rows[direction]
+        return {
+            **direction_view(direction, topology),
+            "load": _number(load),
+            "capacity": _number(capacity),
+            "share": _number(load / capacity),
+        }
+
     def places(self, at: Fraction) -> list[dict] | None:
         """Where traffic is lost at an instant, and why, the greatest loss first."""
         rows = self.timed.loads.loss
@@ -1035,6 +1056,8 @@ class Failures:
             and (course is None or course.before is None)
         )
         if course is not None:
+            if view["row"]["fullest"] is None:
+                view["row"]["fullest"] = course.fullest(self.topology)
             view["time"] = self._time_view(course) | {
                 "static": self._static_twin(one, course)
             }

@@ -722,6 +722,15 @@ def test_an_event_knows_its_place_in_the_whole_run(tmp_path):
     assert (whole["start"], whole["end"], whole["total"]) == (0, 60, 2)
     # Every part of the run has the greatest loss of the times that it covers.
     peaks, size = whole["peaks"], 60 / len(whole["peaks"])
+    # The network after convergence is that of the placement, with the same fullest link.
+    twin = time["static"]
+    fullest = explorer.failure("events", run=run, at="12")["row"]["fullest"]
+    assert (
+        fullest
+        == explorer.failure("static", twin["study"], case=twin["case"])["row"][
+            "fullest"
+        ]
+    )
     assert max(peaks) == max(part["share"] for part in time["course"]) > 0
     assert not any(peaks[: int(10 / size)])
     assert peaks[int(29 / size)] == time["course"][-1]["share"]

@@ -85,6 +85,7 @@ def test_time_question_matches_static_delivery_after_settling(kind):
     for name, value in expected_times.items():
         assert {fact.value for fact in proposal.times if fact.field == name} == {value}
     assert proposal.times[-1].value == 1000
+    assert proposal.convergence == 5 + 10 + 7
     changed = _apply(model, proposal)
     repeated = failure_over_time(changed, "fit", case.causes)
     assert (
@@ -111,6 +112,9 @@ def test_time_question_matches_static_delivery_after_settling(kind):
     ]
     assert observed.status == "converged"
     assert observed.delivery and observed.convergence
+    assert observed.convergence.amount <= proposal.convergence
+    if kind in ("link", "node", "physical"):
+        assert observed.convergence.amount == proposal.convergence
     settled = [
         entry
         for entry in observed.delivery

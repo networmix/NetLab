@@ -381,6 +381,7 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
         **about,
         "question": found.question,
         "exists": found.exists,
+        "convergence": _plain(found.convergence),
         "changes": [
             {
                 "path": _place(one.kind, one.address, one.field),

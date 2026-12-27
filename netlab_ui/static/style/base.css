@@ -79,6 +79,14 @@ textarea { width: 100%; font: var(--text-small)/20px var(--mono); }
 .field { display: grid; gap: var(--space-1); margin-bottom: var(--space-3); }
 .field > span:first-child { font-weight: 600; }
 .field input, .field select { width: 100%; }
+/* A time of the simulation: its name, its value with the unit, and the field of the model. */
+.time-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 28px 132px; gap: var(--space-3); align-items: center; min-height: var(--control); margin-bottom: var(--space-2); }
+.time-row small { display: block; }
+.time-row small:empty { display: none; }
+.time-row input[type=text] { text-align: end; }
+.time-row input[type=checkbox] { justify-self: end; }
+.time-row code { color: var(--muted); font-size: var(--text-small); }
+@media (max-width: 599px) { .time-row { grid-template-columns: minmax(0, 1fr) 88px 24px; } .time-row code { display: none; } }
 .with-unit { display: flex; gap: var(--space-2); align-items: center; }
 .with-unit input { flex: 1; }
 .with-unit select { width: auto; }
