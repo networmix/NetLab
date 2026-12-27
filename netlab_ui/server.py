@@ -69,6 +69,7 @@ _POST_ROUTES = {
     "/api/v1/input": "input_revision",
     "/api/v1/preview": "preview",
     "/api/v1/preview/drawing": "preview_drawing",
+    "/api/v1/preview/changes": "preview_changes",
     "/api/v1/preview/objects": "preview_objects",
     "/api/v1/preview/facts": "preview_facts",
     "/api/v1/preview/sites": "preview_sites",
@@ -81,6 +82,7 @@ _POST_ROUTES = {
 _EDITOR_ROUTES = {
     "/api/v1/preview",
     "/api/v1/preview/drawing",
+    "/api/v1/preview/changes",
     "/api/v1/preview/objects",
     "/api/v1/preview/facts",
     "/api/v1/preview/sites",

@@ -1103,6 +1103,50 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
         workspace.close()
 
 
+def test_a_draft_lists_what_it_changes_in_its_file(tmp_path):
+    saved = (
+        "network: {nodes: {A: {}, B: {}}, links: {ab: {ends: [A, B], capacity: $c}}}\n"
+        "study: {vars: {c: [1, 2]}}\n"
+    )
+    (tmp_path / "pair.yaml").write_text(saved)
+    workspace = open_workspace(tmp_path)
+    try:
+        (file,) = workspace.project_view()["files"]
+        source = workspace.source({"id": file["id"]})
+
+        def changes(text, row):
+            return workspace.preview_changes(
+                {
+                    "id": file["id"],
+                    "revision": source["revision"],
+                    "text": text,
+                    "before": saved,
+                    "row": row,
+                }
+            )
+
+        assert changes(saved, 1) == {"total": 0, "changes": []}
+        text = saved.replace("B: {}", "B: {}, C: {}").replace(
+            "capacity:", "delay: 5, capacity:"
+        )
+        found = changes(text, 1)
+        assert found["total"] == len(found["changes"]) == 2
+        assert {
+            (one["status"], one["kind"], one["address"]) for one in found["changes"]
+        } == {
+            ("added", "nodes", "C"),
+            ("changed", "links", "ab"),
+        }
+        assert [
+            one["after"] for one in found["changes"] if one["field"] == "delay"
+        ] == [5]
+        assert changes(saved.replace("[1, 2]", "[1, 2, 3]"), 2)["total"] is None
+        with pytest.raises(WorkspaceError):
+            changes("network: 1", 0)
+    finally:
+        workspace.close()
+
+
 def _drawn_from(view):
     """Name the files that the objects of a drawing come from."""
     items = [*view["physical"], *view["nodes"], *view["wires"]]
