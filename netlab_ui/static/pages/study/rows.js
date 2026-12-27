@@ -3,6 +3,7 @@ import { dataTable } from "../../data-table.js";
 import { exactText } from "../../dom.js";
 import { button, element, input } from "../../frame/controls.js";
 import { absent, quantityText, readableQuantities } from "../../quantity.js";
+import { over } from "./names.js";
 import { text } from "./text.js";
 
 const pageSize = 50;
@@ -41,8 +42,8 @@ function shownColumns(found, { timed, narrow, allVariants, sort }) {
   const has = key => found.rows.some(row => !absent(row[key]));
   const variant = allVariants ? ["variant"] : [];
   const keys = found.table === names.cases
-    ? ["name", ...timed ? ["lost", "loss_share"] : ["loss_share", ...has("path") ? ["path"] : []],
-      ...variant, ...has("occurrences") ? ["occurrences"] : [], ...has("chance") ? ["chance"] : []]
+    ? ["name", ...timed ? ["lost", "loss_share"] : ["loss_share", ...has("path_share") ? ["path_share"] : []],
+      ...narrow ? [] : ["kind"], ...variant, ...has("occurrences") ? ["occurrences"] : [], ...has("chance") ? ["chance"] : []]
     : found.table === names.demands ? ["demand", ...variant, "offered", "loss_probability", "most", "loss"]
       : ["case", "offered", "delivered", "loss"];
   const active = sort ?? found.sort[0]?.key;
@@ -52,7 +53,7 @@ function shownColumns(found, { timed, narrow, allVariants, sort }) {
 }
 
 /** The query and its snapshot are also the address of the neighbouring cases. */
-export function rowsPanel(found, state, { timed, narrow, chooseDesign, open, move, save, href }) {
+export function rowsPanel(found, state, { timed, narrow, chooseDesign, open, move, save, href, table }) {
   const words = text.studyRows;
   if (!found) return [chooseDesign, element("p", { class: "note", role: "status" }, text.readingTab)];
   const columns = shownColumns(found, { timed, narrow, allVariants: state.variant === "all", sort: state.sort });
@@ -83,7 +84,7 @@ export function rowsPanel(found, state, { timed, narrow, chooseDesign, open, mov
 
   function cell(row, column) {
     const key = column.key, value = row[key];
-    if (cases && key === "name") return { href: open(row.case_ref, row), note: row.kind === row.name ? null : row.kind };
+    if (cases && key === "name") return { href: open(row.case_ref, row), note: narrow && row.kind !== row.name ? row.kind : null, title: row.affected?.join(", ") };
     if (direct && key === "case") return {
       href: open(row.case_ref, row),
       text: row.affected?.length ? row.affected.join(", ") : row.kind ?? String(row.case),
@@ -100,13 +101,16 @@ export function rowsPanel(found, state, { timed, narrow, chooseDesign, open, mov
     };
     return {
       text: formatted.get(key)?.get(row),
-      title: exactText(value),
+      title: key === "path_share" && !absent(row.path) ? exactText(row.path) : value.exact ? exactText(value) : undefined,
+      bar: cases && key === "loss_share" && value.approx > 0 ? value.approx : undefined,
       href: key === "most" && row.most_case_ref && value.approx > 0 ? open(row.most_case_ref, row) : null,
     };
   }
   return [
     toolbar,
+    over(found.runs),
     direct ? element("h2", {}, state.demand) : "",
+    table ? element("p", {}, element("a", { href: table }, text.tables)) : "",
     waiting ? element("p", { class: "note", role: "status" }, text.readingTab) : "",
     found.rows.length ? dataTable({
       label: text.tabs[state.tab], columns: columns.map(col => ({ ...col, unit: formatted.has(col.key) ? null : col.unit })),

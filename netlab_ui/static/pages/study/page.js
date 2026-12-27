@@ -13,8 +13,9 @@ import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
 import { equipment } from "./equipment.js";
 import { added, limits } from "./growth.js";
-import { often, sources } from "./loss.js";
+import { often, profile, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
+import { drawing, mapTarget, readMap } from "./maps.js";
 import { over, readKey, same, written } from "./names.js";
 import { behind, fileOf, isStudy, planOf } from "./running.js";
 import { designOf, isRowsTab, rowsPanel, rowsQuery } from "./rows.js";
@@ -49,7 +50,7 @@ export function parts(answer, requested) {
 }
 
 export function mount(host, app) {
-  let drawn = null, followed = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
+  let drawn = null, followed = null, width = 0, mapped = null;
   const after = ({ tab, variant }) => tab === "growth" && variant && variant !== "all" ? variant : null;
   const keyOf = state => JSON.stringify([state.record, state.revision, state.question, state.failures, state.seed, state.baseline, state.versus, state.versus_revision, state.answer_question, state.other_question, state.other_variant, state.failed, after(state),
     ...isRowsTab(state.tab) ? [state.tab, state.variant, ...Object.keys(resetRows).map(name => state[name])] : []]);
@@ -88,7 +89,8 @@ export function mount(host, app) {
       return said;
     }
     const key = keyOf(state), kept = drawn?.key === key && !drawn.answer.other_revision;
-    if (kept) draw({ ...drawn, state, title });  // Another tab of the same answer is there at once.
+    if (kept) draw({ ...drawn, state, title,
+      map: state.variant === drawn.state.variant && state.tab === drawn.state.tab ? drawn.map : null });
     else if (drawn?.answer.other_revision || (drawn?.state.record === state.record ? drawn?.state.revision !== state.revision : state.record !== followed)) {
       drawn = null;
       host.replaceChildren(...title);
@@ -114,7 +116,7 @@ export function mount(host, app) {
         try {
           return await visit.request(endpoint, body);
         } catch (error) {
-          if (error.code !== "record-reading") throw error;
+          if (error.code !== "record-reading" && error.code !== "busy") throw error;
           if (!host.querySelector(".study-reading")) {
             host.prepend(element("p", { class: "note study-reading", role: "status" }, text.readingTab));
           }
@@ -129,16 +131,16 @@ export function mount(host, app) {
       const request = { ...target, ...rowsQuery(state, answer, design) };
       try {
         const rows = await visit(read(tableEndpoint, request));
-        draw({ ...drawn, rows, rowError: null, saveRows: () => saveRows(request, rows.snapshot) });
+        draw({ ...drawn, rows, rowError: null, saveRows: () => saveCsv({ ...request, snapshot: rows.snapshot }) });
       } catch (error) {
         if (!visit.signal.aborted) draw({ ...drawn, rowError: error.message });
       }
     }
 
-    async function saveRows(request, snapshot) {
+    async function saveCsv(request) {
       try {
         const { name, content } = await visit(app.download(tableEndpoint, {
-          ...request, snapshot, cursor: undefined, format: "csv",
+          ...target, ...request, cursor: undefined, format: "csv",
         }, { signal: visit.signal }));
         const file = element("a", { href: URL.createObjectURL(content), download: name ?? "study.csv" });
         file.click();
@@ -161,13 +163,27 @@ export function mount(host, app) {
       took = performance.now() - began;
       if (!behind(before, answer)) {
         const keptRows = drawn?.key === key && drawn.answer.question === answer.question && drawn.answer.study === answer.study;
-        draw({ key, state, title, files, answer, waiting: Boolean(beside),
+        draw({ key, state, title, files, answer, waiting: Boolean(beside), saveCsv,
           rows: keptRows ? drawn.rows : null, saveRows: keptRows ? drawn.saveRows : null });
         await visit(showRows(answer));
       }
     }
     if (waited && followPlan(state, (await visit.request("/results", {})).files)) return;
     if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), ...target }) });
+    const current = drawn.answer, question = current.study_questions?.find(one => questionKey(one) === questionKey(current));
+    const tab = chosenTab(parts(current, state.tab), state);
+    const map = ["overview", "growth", "loss"].includes(tab) && mapTarget(current,
+      designOf(current.variants, state.variant, readKey, same),
+      tab === "growth" || question?.panel === "growth", question?.panel === "growth" ? current.question : null);
+    if (map) {
+      try {
+        const view = await visit(readMap(map, (endpoint, body) => read(endpoint, body)));
+        draw({ ...drawn, map: { target: map, view } });
+      } catch (error) {
+        if (error.name === "AbortError") throw error;
+        draw({ ...drawn, map: { error: error.message } });
+      }
+    }
     if (!beside) return;
     const interest = "/screens/network-interest";
     let networkVisit, gone = false;
@@ -219,12 +235,30 @@ export function mount(host, app) {
   }
 
   function draw(next) {
+    const search = 'input[data-action="study-find"]';
+    const typed = drawn?.key === next.key ? host.querySelector?.(search)?.value : undefined;
     drawn = next;
     width = host.clientWidth;
     keepFocus(host, () => host.replaceChildren(...drawnPage(next)));
+    if (typed !== undefined) {
+      const field = host.querySelector?.(search);
+      if (field) field.value = typed;
+    }
+    const room = host.querySelector?.(".study-map-room");
+    if (!room || mapped?.source !== next.map) {
+      mapped?.drawing?.destroy();
+      mapped = null;
+    }
+    if (room && next.map?.view) {
+      if (!mapped) {
+        const content = element("div", {});
+        mapped = { source: next.map, content, drawing: drawing(content, next.map.view, next.map.target) };
+      }
+      room.append(mapped.content);
+    }
   }
 
-  function drawnPage({ state, title, files, answer, waiting, cases, rows, rowError, saveRows }) {
+  function drawnPage({ state, title, files, answer, waiting, cases, rows, rowError, saveRows, saveCsv, map }) {
     const { variants, progress, run_status: runStatus } = answer;
     const chosen = designOf(variants, state.variant, readKey, same);
     const list = parts(answer, state.tab), tab = chosenTab(list, state);
@@ -249,7 +283,8 @@ export function mount(host, app) {
     const view = { overview, loss, growth, cases: readingRows, demands: readingRows,
       distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }),
-        design: chosen, wide: least(variants) <= roomOf(), designs: choiceOf(variants, chosen, text.studyRows.design) })] }[tab];
+        design: chosen, wide: least(variants) <= roomOf(), selectDesign: variant => app.move({ variant }),
+        download: saveCsv, table: query => app.href("tables", tableAddress(state.record, query)) })] }[tab];
     const reading = list.find(one => one.id === tab).reading;
     const content = reading ? [element("p", { class: "note", role: "status" }, text.readingTab)]
       : currentQuestion?.status === "unanswered" && tab !== "equipment" ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
@@ -284,14 +319,17 @@ export function mount(host, app) {
     function readingRows() {
       if (rowError) return [element("p", { role: "alert" }, rowError),
         button(text.studyRows.reload, () => app.move(resetRows))];
-      return rowsPanel(rows, state, {
+      return [element("section", { class: "study-list" }, ...rowsPanel(rows, state, {
         timed: currentQuestion?.panel === "time",
         narrow: roomOf() < 600,
         chooseDesign: designPicker(),
         open: (ref, row) => link(ref, row, rows?.snapshot),
+        table: state.demand && rows ? app.href("tables", tableAddress(state.record, {
+          ...rowsQuery(state, answer, chosen), selection: rows.selection, snapshot: rows.snapshot,
+        })) : null,
         move: change => app.move(change), save: saveRows,
         href: next => app.href("study", next),
-      });
+      }))];
     }
 
     function designPicker() {
@@ -336,7 +374,9 @@ export function mount(host, app) {
       const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.6));
       const split = room - needed >= 360, table = split ? needed : room;
       const all = button(every ? text.fewer : text.more, () => app.move({ metrics: every ? null : "all" }), { class: "quiet", "data-action": "metrics" });
-      const compared = comparison(answer, { wide: least(variants) <= room, chosen, every, choose: one => app.move({ variant: written(one.variant) }) });
+      const compared = comparison(answer, { wide: least(variants) <= table, chosen, every,
+        overview: !currentQuestion || currentQuestion.panel === "placement",
+        choose: one => app.move({ variant: written(one.variant) }) });
       const own = current?.declared ?? Boolean(answer.metrics.length);
       const question = current?.question;
       const controls = !own && current?.questions.length > 1
@@ -352,7 +392,7 @@ export function mount(host, app) {
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       const differences = element("div", { class: "study-network-differences" });
       if (other) updateNetworkDifferences(differences, other, state.record, state.versus);
-      return [other ? differences : "", parts, other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
+      return [other ? differences : "", parts, profile(answer, chosen, room), mapRoom(false), other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
         text.studyQuestion(state.record, question), text.studyQuestion(state.versus, other.question))] : [],
         ...answer.progress.running ? [] : [leftOut(answer)]];
     }
@@ -403,10 +443,10 @@ export function mount(host, app) {
         curves(all, levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(`${Number((100 * off).toPrecision(2))}%`)) : "");
     }
 
-    function choiceOf(list, one, label = text.variant) {
+    function choiceOf(list, one, label = text.variant, go = variant => app.move({ variant, snapshot: null, cursor: null })) {
       if (list.length < 2) return "";
       return element("div", { class: "bar-line" }, segmented(label, list.map(each => ({ id: written(each.variant), label: each.label })), written(one.variant),
-        variant => app.move({ variant, snapshot: null, cursor: null })));
+        go));
     }
 
     function link(ref, row, snapshot) {
@@ -415,19 +455,31 @@ export function mount(host, app) {
       if (!record) return null;
       const place = { record, revision: ref.record_revision, question: ref.question, study: ref.study_index || null,
         above: app.href("study", { ...state, ...snapshot ? { snapshot } : {} }) };
+      const walk = rows?.table === "case_summary" ? JSON.stringify([
+        answer.question, answer.study ?? null, state.variant === "all" ? null : row.variant_key,
+        rows.offset + rows.rows.indexOf(row),
+      ]) : null;
       return ref.run_index === undefined
-        ? app.href("case", { ...place, case: ref.case_index, whole_demand: row?.demand ?? state.demand })
+        ? app.href("case", { ...place, case: ref.case_index, whole_demand: row?.demand ?? state.demand, case_walk: walk })
         : app.href("run", { ...place, run: ref.run_index });
     }
 
     function growth() {
       const rest = variants.filter(one => !one.baseline), after = rest.find(one => one.variant_key === answer.extra_capacity?.after_key) ?? rest[0];
-      return [limits(answer, ref => link({ ...ref, case_index: null })), added(answer, choiceOf(rest, after))];
+      return [added(answer, choiceOf(rest, after, text.variant, variant => app.move({ tab: "growth", variant }))),
+        element("div", { class: "study-growth-detail" }, mapRoom(true), limits(answer, ref => link({ ...ref, case_index: null })))];
     }
 
     function loss() {
       if (!answer.sources.length && !answer.draw_losses) return [element("p", { class: "note" }, text.loss.noAnswer(answer.question))];
-      return [choiceOf(variants, chosen), sources(answer, chosen, link, () => app.move({ failed: "all" })), often(answer)];
+      return [choiceOf(variants, chosen), mapRoom(false), sources(answer, chosen, link, () => app.move({ failed: "all" })), often(answer)];
+    }
+
+    function mapRoom(growth) {
+      if (!map) return "";
+      return element("section", { class: "study-map-room" },
+        element("h2", {}, growth ? text.maps.growth : text.maps.loss(chosen.label)),
+        map.error ? element("p", { class: "note" }, map.error) : "");
     }
   }
 

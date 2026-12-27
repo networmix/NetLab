@@ -1,50 +1,78 @@
-// What the variants cost and draw, part by part. The parts are those of the run in the middle, so they add up to its total.
-import { element, segmented } from "../../frame/controls.js";
+// The comparison uses matched runs. The composition belongs to one checked run of the selected design.
+import { button, element, segmented } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { exactText } from "../../dom.js";
-import { absent, quantityText, readableQuantities } from "../../quantity.js";
+import { absent, quantityText } from "../../quantity.js";
 import { swatch } from "./marks.js";
-import { over, placeOf } from "./names.js";
+import { over, placeOf, written } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.equipment;
 const kinds = { cost: "capex", power: "power" };
+const head = name => element("th", { scope: "col" }, name);
+const measure = value => element("span", { title: absent(value) ? value?.message : exactText(value) },
+  quantityText(value, "number", true));
+const numeric = (...contents) => element("td", { class: "number" }, ...contents);
 
-export function equipment({ cost, variants }, { shows, choose, design, wide, designs }) {
+export function equipment({ cost, variants, progress }, { shows, choose, design, wide, selectDesign, download, table }) {
   const ready = Object.keys(kinds).filter(id => cost[kinds[id]].status === "ready");
   if (!ready.length) return element("p", { class: "note" }, words.unavailable);
-  const kind = ready.includes(shows) ? shows : ready[0], found = cost[kinds[kind]];
-  const key = value => JSON.stringify(value), columns = found.variants
-    .filter(one => wide || !design || one.variant_key === design.variant_key)
-    .map(one => ({ ...one, at: placeOf(variants, one.variant_key), run: found.runs.find(run => run.row === one.bounds[0].row) }));
-  if (!columns.length) return element("section", {}, designs, element("p", { class: "note" }, words.unavailable));
-  const parts = new Map(columns.flatMap(one => one.run.parts.map(part => [key(part.key), part.label])));
-  const cells = value => columns.map(one => element("td", { class: "number" }, ...[value(one)].flat()));
-  const row = (name, value, options = {}) => element("tr", options, element("th", { scope: "row" }, name), ...cells(value));
-  const quantity = (value, label) => absent(value) ? "–"
-    : element("span", { title: exactText(value) }, label ?? quantityText(value, "number", true));
-  const shown = (values, details) => {
-    const displayed = readableQuantities(values);
-    return one => {
-      const at = columns.indexOf(one);
-      return [quantity(values[at], displayed[at]), details(one)];
-    };
-  };
-  const partRow = id => {
-    const found = columns.map(one => one.run.parts.find(part => key(part.key) === id));
-    return shown(found.map(part => part?.value), one => {
-      const part = found[columns.indexOf(one)];
-      return absent(part?.count) ? "" : element("small", {},
-        ...part.components.flatMap(({ name, count }, index) => [index ? " · " : "",
-          element("span", { title: exactText(count) }, words.count(quantityText(count), name))]));
-    });
-  };
-  return element("section", {}, !wide ? designs : "",
-    ready.length > 1 ? element("div", { class: "bar-line" }, segmented(words.shown, ready.map(id => ({ id, label: words[id] })), kind, choose)) : "",
-    element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words[kind] },
-      element("thead", {}, element("tr", {}, element("th", { scope: "col" }, words.part), ...columns.map(one => element("th", { scope: "col", class: "number" }, swatch(one.at), variants[one.at].label)))),
-      element("tbody", {}, row(words.median, shown(columns.map(one => one.total), one => over(one.runs)), { class: "sum" }),
-        ...[...parts].map(([id, label]) => row(label, partRow(id))),
-        row(tip(element("span", { class: "metric-label" }, words.total), words.partsTip),
-          shown(columns.map(one => one.run.total), one => element("small", {}, words.at(one.bounds[0].point))), { class: "sum" })))));
+  const kind = ready.includes(shows) ? shows : ready[0], metric = kinds[kind], found = cost[metric];
+  const columns = found.variants.map(one => ({
+    ...one,
+    variant: variants[placeOf(variants, one.variant_key)],
+    rate: found.per_rate?.find(each => each.variant_key === one.variant_key),
+  }));
+  const selected = columns.find(one => one.variant_key === design?.variant_key) ?? columns[0];
+  if (!selected) return element("p", { class: "note" }, words.unavailable);
+  const run = found.runs.find(one => one.row === selected.bounds[0]?.row);
+  const name = one => element("span", { class: "variant" }, swatch(placeOf(variants, one.variant_key)),
+    button(one.variant.label, () => selectDesign(written(one.variant.variant)), {
+      class: "quiet", "aria-pressed": String(one === selected),
+    }));
+  const total = one => numeric(measure(one.total), over(one.runs));
+  const rate = one => numeric(measure(one.rate?.total), one.rate ? over(one.rate.runs) : "");
+  const totalName = kind === "cost" ? text.totalCost : words.totalPower;
+  const rateName = kind === "cost" ? words.pricePerDelivery : words.powerPerDelivery;
+  const comparison = element("table", { class: "rows equipment-totals", "aria-label": words[kind] },
+    wide ? element("thead", {}, element("tr", {}, head(""), ...columns.map(one => head(name(one)))))
+      : element("thead", {}, element("tr", {}, head(text.variant), head(totalName), head(rateName))),
+    wide ? element("tbody", {},
+      element("tr", { class: "sum" }, element("th", { scope: "row" }, totalName), ...columns.map(total)),
+      element("tr", {}, element("th", { scope: "row" }, rateName), ...columns.map(rate)))
+      : element("tbody", {}, ...columns.map(one => element("tr", { class: one === selected ? "chosen" : null },
+        element("th", { scope: "row" }, name(one)), total(one), rate(one)))));
+  if (!run?.inventory?.length) return comparison;
+
+  const query = { ...run.table_query, table: "equipment_summary", selection: {
+    ...run.table_query.selection, cost_metric: metric,
+  } };
+  const inventory = run.inventory.map(item => {
+    const price = item.value.reason === "shared-component-price"
+      ? tip(element("span", {}, "–"), words.shared) : measure(item.value);
+    return element("tr", {}, element("th", { scope: "row" }, item.name),
+      numeric(measure(item.count)), numeric(price));
+  });
+  const grouped = run.parts.map(part => element("tr", {},
+    element("th", { scope: "row" }, part.label), numeric(measure(part.value))));
+  const composition = element("section", { class: "equipment-parts" },
+    element("div", { class: "study-toolbar" },
+      element("h2", {}, words.parts(selected.variant.label)),
+      button(text.studyRows.csv, () => download(query), { disabled: progress.running ? "" : null })),
+    selected.bounds.length > 1 ? element("p", { class: "note" }, words.at(run.point)) : "",
+    element("table", { class: "rows", "aria-label": words.parts(selected.variant.label) },
+      element("thead", {}, element("tr", {}, head(words.part), head(words.quantity), head(words[kind]))),
+      element("tbody", {}, ...inventory),
+      element("tfoot", {}, element("tr", { class: "sum" },
+        element("th", { scope: "row" }, tip(element("span", {}, totalName), words.partsTip)),
+        element("td", {}), numeric(measure(run.total))))),
+    element("details", {}, element("summary", {}, words.details),
+      element("table", { class: "rows", "aria-label": words.details },
+        element("thead", {}, element("tr", {}, head(words.part), head(words[kind]))),
+        element("tbody", {}, ...grouped)),
+      element("a", { href: table(run.table_query) }, words.lines)));
+  return element("section", { class: "study-equipment" },
+    ready.length > 1 ? element("div", { class: "bar-line" }, segmented(words.shown,
+      ready.map(id => ({ id, label: words[id] })), kind, choose)) : "",
+    comparison, composition);
 }

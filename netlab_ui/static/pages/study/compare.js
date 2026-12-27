@@ -1,4 +1,4 @@
-// The variants side by side: a column for each one, or a row for each one below every metric where columns do not fit.
+// The variants side by side in columns or as rows where columns do not fit.
 import { button, element } from "../../frame/controls.js";
 import { recordReason } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
@@ -8,6 +8,8 @@ import { described, effectText, medianOf, nameOf, over, same, written } from "./
 import { text } from "./text.js";
 
 const first = 220, column = 148;  // The least widths in which the names and the values of a column can be read.
+const opening = ["draw_losses.lost_volume_ratio", "bac.bw_at_99", "draw_losses.violation_rate",
+  "equipment.total_cost", "cost_power.cost_per_healthy_delivery"];
 /** The width that a column for each variant takes at least. */
 export const least = variants => first + column * variants.length;
 
@@ -63,37 +65,79 @@ function offeredOf(load) {
 }
 
 /** The comparison of `answer`. `choose` gets the variant whose name was pressed. */
-export function comparison(answer, { wide, chosen, every, choose }) {
+export function comparison(answer, { wide, chosen, every, choose, overview = false }) {
   const { variants } = answer, at = one => variants.findIndex(each => same(each.variant, one)), baseline = variants.find(one => one.baseline)?.label;
   const others = new Map((answer.other?.metrics ?? []).map(one => [one.metric, one]));
   const nameButton = (one, i) => element("span", { class: "variant" }, swatch(i),
     button(one.label, () => choose(one), { class: "quiet", "aria-pressed": String(one === chosen), "data-action": `variant-${written(one.variant)}` }), one.baseline ? element("small", {}, text.isBaseline) : "");
   const mark = (one, more = "") => [more, one === chosen ? "chosen" : ""].filter(Boolean).join(" ") || null;
   const units = metric => metric.units.length ? element("small", {}, ` ${metric.units.join(", ")}`) : "";
-  const shown = answer.metrics.map(metric => ({ metric, about: described(metric, answer) })).filter(one => (every || one.about.first) && has(one.metric));
-  const groups = Object.keys(text.groups).map(id => [id, shown.filter(one => one.about.group === id)]).filter(([, list]) => list.length);
-  const cells = metric => {
+  const metrics = answer.metrics.filter(has);
+  const cellsOf = metric => {
     const range = rangeOf(metric);
     return metric.variants.map(cell => ({ of: variants[at(cell.variant)], i: at(cell.variant), ...cellOf(metric, cell, { baseline, range, other: answer.other ? others.get(metric.metric) ?? {} : null }) }));
   };
+  const metricRow = metric => {
+    let name = nameOf(metric, answer);
+    if (overview && metric.metric === "draw_losses.violation_rate") {
+      const limits = answer.draw_losses?.limits ?? [];
+      name = element("span", { class: "metric-label" }, text.overLimit,
+        limits.length ? element("small", {}, limits.map(one => one.text).join(" · ")) : "");
+    } else if (overview && metric.metric === "cost_power.cost_per_healthy_delivery") name = element("span", {}, text.pricePerRate);
+    return { key: metric.metric, name: element("span", {}, name, units(metric)), cells: cellsOf(metric) };
+  };
+  const total = answer.cost?.capex?.variants;
+  const totalRow = total?.length ? {
+    key: "equipment.total_cost", name: text.totalCost,
+    cells: variants.map((one, i) => {
+      const found = total.find(each => each.variant_key === one.variant_key);
+      return { of: one, i, value: element("strong", { class: "value" }, quantityText(found?.total)),
+        partial: found ? over(found.runs) : "", effect: "", beside: "", dots: "" };
+    }),
+  } : null;
+  const byKey = new Map(metrics.map(metric => [metric.metric, metric]));
+  const summary = overview && opening.some(key => byKey.has(key));
+  const lead = summary ? opening.flatMap(key => key === totalRow?.key ? [totalRow] : byKey.has(key) ? [metricRow(byKey.get(key))] : []) : [];
+  const rest = metrics.filter(metric => summary ? every && !opening.includes(metric.metric) : every || described(metric, answer).first);
+  const groups = [...lead.length ? [[null, lead]] : [],
+    ...Object.keys(text.groups).map(id => [text.groups[id],
+      rest.filter(metric => described(metric, answer).group === id).map(metricRow)])].filter(([, list]) => list.length);
   const offered = variants.some(one => one.healthy_load);
   const offeredName = () => tip(element("span", { class: "metric-label" }, text.offered), text.offeredTip);
+  const sharedLoad = variants[0]?.healthy_load;
+  const shared = overview && sharedLoad && answer.load_comparison?.status === "same_total" &&
+    variants.every(one => one.healthy_load?.runs.used === sharedLoad.runs.used &&
+      one.healthy_load?.runs.planned === sharedLoad.runs.planned &&
+      one.healthy_load?.offered.low.exact === sharedLoad.offered.low.exact &&
+      one.healthy_load?.offered.high.exact === sharedLoad.offered.high.exact);
 
   const span = variants.length + 1;
   const table = element("table", { class: `compare ${wide ? "columns" : "stacked"}`, "aria-label": text.comparison });
   if (answer.metrics.length && answer.point_count > 1) table.append(element("caption", { class: "note" }, text.taken.median(answer.point_label)));
   if (wide) {
     table.append(element("thead", {}, element("tr", {}, element("td", {}), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
-      ...offered ? [element("tbody", {}, element("tr", {}, element("th", { scope: "row" }, offeredName()), ...variants.map(one => element("td", { class: mark(one) }, offeredOf(one.healthy_load)))))] : [],
-      ...groups.map(([id, list]) => element("tbody", {}, element("tr", { class: "group" }, element("th", { scope: "rowgroup", colspan: span }, text.groups[id])),
-        ...list.map(({ metric }) => element("tr", { "data-metric": metric.metric }, element("th", { scope: "row" }, nameOf(metric, answer), units(metric)),
-          ...cells(metric).map(one => element("td", { class: mark(one.of) }, element("div", {}, one.value, " ", one.effect), one.beside, one.partial, one.dots)))))));
+      ...offered ? [element("tbody", {}, element("tr", {}, element("th", { scope: "row" }, offeredName()),
+        ...shared ? [element("td", { colspan: variants.length }, offeredOf(sharedLoad))] :
+          variants.map(one => element("td", { class: mark(one) }, offeredOf(one.healthy_load)))))] : [],
+      ...groups.map(([label, list]) => element("tbody", {}, label ? element("tr", { class: "group" }, element("th", { scope: "rowgroup", colspan: span }, label)) : "",
+        ...list.map(({ key, name, cells }) => element("tr", { "data-metric": key }, element("th", { scope: "row" }, name),
+          ...cells.map(one => element("td", { class: mark(one.of) }, element("div", {}, one.value, " ", one.effect), one.beside, one.partial, one.dots)))))));
     return table;
   }
-  const block = (name, rows, metric) => element("tbody", { "data-metric": metric }, element("tr", { class: "group" }, element("th", { scope: "rowgroup", colspan: 3 }, name)), ...rows);
-  table.append(...offered ? [block(offeredName(), variants.map((one, i) => element("tr", { class: mark(one) }, element("th", { scope: "row" }, nameButton(one, i)), element("td", { colspan: 2 }, offeredOf(one.healthy_load)))))] : [],
-    ...groups.flatMap(([, list]) => list.map(({ metric }) => block(element("span", {}, nameOf(metric, answer), units(metric)), cells(metric).map(one =>
-      element("tr", { class: mark(one.of) }, element("th", { scope: "row" }, nameButton(one.of, one.i)), element("td", {}, one.value, one.beside, one.partial), element("td", {}, one.effect, one.dots))), metric.metric))));
+  if (shared) table.append(element("tbody", {}, element("tr", {}, element("th", { scope: "row" }, offeredName()),
+    element("td", {}, offeredOf(sharedLoad)))));
+  table.append(element("tbody", {}, ...variants.map((one, i) => {
+    const readings = groups.flatMap(([, list]) => list.flatMap(({ key, name, cells }) => {
+      const cell = cells.find(value => value.i === i);
+      if (!cell) return [];
+      return [element("div", { "data-metric": key }, element("dt", {}, name),
+        element("dd", {}, element("div", {}, cell.value, " ", cell.effect), cell.beside, cell.partial, cell.dots))];
+    }));
+    return element("tr", { class: mark(one) }, element("th", { scope: "row" }, nameButton(one, i)), element("td", {},
+      element("dl", { class: "compact-metrics" },
+        offered && !shared ? element("div", {}, element("dt", {}, offeredName()), element("dd", {}, offeredOf(one.healthy_load))) : "",
+        ...readings)));
+  })));
   return table;
 }
 

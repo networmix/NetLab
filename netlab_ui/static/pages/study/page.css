@@ -15,14 +15,21 @@
 .study .study-questions { flex-wrap: wrap; }
 .study-navigation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-4); }
 .study-navigation .parts { margin-bottom: var(--space-2); }
+.study-navigation > .parts { gap: 0; }
 .study-other-pages summary { color: var(--muted); cursor: pointer; }
 .study-other-pages[open] { flex-basis: 100%; padding-block: var(--space-2); }
 .study .study-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-block: var(--space-3); }
 .study .study-toolbar .bar-line { margin-bottom: 0; }
 .study .study-find { display: flex; gap: var(--space-2); flex: 1 1 15ch; }
 .study .study-find input { flex: 1; min-width: 0; }
+.study .study-toolbar > button:last-child { margin-inline-start: auto; }
+.study .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
 .study .study-rows { width: 100%; }
 .study .study-rows tbody th { min-width: 10ch; overflow-wrap: anywhere; }
+.study .study-rows tbody th small { display: block; color: var(--muted); }
+.study .equipment-totals, .study .equipment-parts table { width: 100%; }
+.study .equipment-parts th { overflow-wrap: anywhere; }
+.study .equipment-totals .chosen { background: var(--accent-light); }
 .study .bar-line { margin-bottom: var(--space-4); overflow-x: auto; }
 .study .scroll { overflow-x: auto; }
 .swatch { display: inline-block; width: 10px; height: 10px; margin-inline-end: var(--space-2); vertical-align: baseline; flex: none; }
@@ -32,6 +39,22 @@
 
 .overview { display: grid; gap: var(--space-8); align-items: start; }
 .study .overview > section { margin-top: 0; }
+.study .study-map-room .viewport { height: min(390px, 60vh); }
+.study-growth-detail { display: grid; gap: var(--space-6); }
+.loss-profile svg { max-width: 100%; }
+.loss-profile svg text { fill: var(--muted); font-size: var(--text-small); }
+.loss-profile svg line { stroke: var(--line); }
+.loss-profile svg .limit { stroke: var(--danger); stroke-dasharray: 4 3; }
+.loss-profile :is(.capacity, .no-path, .undivided, .unknown) { fill: var(--sample); background: var(--sample); }
+.loss-profile .capacity { --sample: var(--lost-line); }
+.loss-profile .no-path { --sample: var(--lost); }
+.loss-profile .undivided { --sample: var(--muted); }
+.loss-profile .unknown { --sample: var(--track); }
+.loss-profile .keys i { display: inline-block; width: 10px; height: 10px; margin-inline-end: var(--space-1); }
+.loss-profile .keys .limit { border-top: 2px dashed var(--danger); height: 4px; }
+@media (min-width: 1200px) {
+  .study-growth-detail:has(.study-map-room) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
 .study table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .study :is(th, td) { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; font-weight: 400; }
 .study thead th { color: var(--muted); font-weight: 500; }
@@ -57,8 +80,11 @@
 .compare .worse { color: var(--danger); font-weight: 600; }
 .compare .beside, .compare .few, .compare .effect small { display: block; font-weight: 400; }
 .compare.columns thead td, .compare.columns tbody th { width: 30%; }
-.compare.stacked .group th { font-weight: 600; color: var(--ink); }
-.compare.stacked tr:not(.group) :is(th, td) { padding-block: var(--space-1); }
+.compare.stacked th { width: 28%; }
+.compare.stacked :is(th, td) { padding-inline: var(--space-2); }
+.compare .compact-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12ch), 1fr)); gap: var(--space-2) var(--space-3); margin: 0; }
+.compare .compact-metrics dt { color: var(--muted); }
+.compare .compact-metrics dd { margin: 0; }
 .dots { display: block; width: 100%; max-width: 180px; height: 12px; margin-top: var(--space-1); overflow: visible; }
 .dots line { stroke: var(--line); }
 .dots circle { fill: var(--dot); stroke: var(--surface); }
@@ -93,6 +119,7 @@
 
 @media (max-width: 599px) {
   .study { padding: var(--space-4); }
+  .study-navigation > .parts a { padding-inline: var(--space-2); }
   .study .picker { width: 100%; }
   .study .picker select { flex: 1; }
   .study .study-toolbar .study-design { flex-basis: 100%; }

@@ -1404,6 +1404,15 @@ def link(page: Page | Locator, name: str | re.Pattern[str]) -> Locator:
     return page.get_by_role("link", name=name, exact=True)
 
 
+def open_study_view(page: Page, name: str) -> None:
+    study = page.locator(".page.study:not([hidden])")
+    views = study.locator("details.study-other-pages")
+    view = link(views, name)
+    if not view.is_visible():
+        views.locator("summary").click()
+    view.click()
+
+
 def open_file(page: Page, name: str) -> None:
     page.locator("button[data-action=file]").click()
     menu = page.get_by_role("menu", name="Files")
@@ -1458,7 +1467,7 @@ def publish_study(entrypoint: Path, project: Path, source_text: str) -> Path:
 
 
 def delivery_limit(page: Page, limit: str = "50") -> None:
-    link(page, "Distribution").click()
+    open_study_view(page, "Distribution")
     box = page.get_by_role("textbox", name="Limit", exact=True)
     box.fill(limit)
     box.press("Tab")
@@ -1536,16 +1545,16 @@ def check_study_growth(
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             progress(page, "3 of 3 runs finished")
-            link(page, "Distribution").click()
+            open_study_view(page, "Distribution")
             expect(
                 page.get_by_role("textbox", name="Limit", exact=True)
             ).to_be_visible()
-            link(page, "Loss").click()
+            open_study_view(page, "Loss")
             expect(
                 page.get_by_role("heading", name="What loses the traffic")
             ).to_be_visible()
             expect(link(page, "Equipment")).to_be_hidden()
-            link(page, "Growth").click()
+            open_study_view(page, "Growth")
             expect(page.get_by_text("Added mean delivery", exact=True)).to_be_visible()
             expect(page.get_by_text("Added limit", exact=True)).to_be_hidden()
             expect(
@@ -1824,7 +1833,7 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             baseline = page.get_by_role("combobox", name="Baseline", exact=True)
             baseline.select_option(label="large")
             expect(baseline.locator("option:checked")).to_have_text("large")
-            link(page, "Loss").click()
+            open_study_view(page, "Loss")
             worst = link(page, re.compile("Open the case with the largest loss")).first
             expect(worst).to_be_visible()
             loss = page.url
@@ -1991,7 +2000,7 @@ def check_changed_and_missing(
         left = page.locator("section.left")
         expect(left).to_contain_text("The record is not the one that the study saved")
         record.unlink()
-        link(page, "Tables").click()
+        open_study_view(page, "Tables")
         page.get_by_text("Missing results (1)", exact=True).click()
         expect(page.locator(".tables-missing li")).to_have_count(1)
         expect(page.locator(".tables-missing li")).to_contain_text(record.name)
@@ -2293,7 +2302,7 @@ def check_held_run(
         expect(page.get_by_role("status", name="Study progress")).to_have_text(
             re.compile(r"[12] of 3 runs ready"), timeout=JOB_WAIT
         )
-        link(page, "Tables").click()
+        open_study_view(page, "Tables")
         cases = table(page, "Cases")
         case = cases.locator('a[href^="#/case?"]').last
         expect(case).to_be_visible()
@@ -2845,7 +2854,7 @@ def check_single_results(
     with workspace(browser, entrypoint, root / "single-study-ui", plan) as page:
         link(page.get_by_role("main"), "Study").click()
         progress(page, "2 of 2 runs finished")
-        link(page, "Loss").click()
+        open_study_view(page, "Loss")
         study = page.url
         link(page, re.compile("Open the case with the largest loss")).first.click()
         expect(page.locator(".map-room .wire.failed").first).to_be_visible()

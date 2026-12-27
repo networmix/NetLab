@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
@@ -220,12 +220,58 @@ def _inventory(part: Object) -> Object:
     }
 
 
+def _component_rows(parts: Iterable[Object], metric: str) -> list[Object]:
+    counts: dict[str, Fraction] = defaultdict(Fraction)
+    prices: dict[str, Fraction] = defaultdict(Fraction)
+    shared = set()
+    unit = None
+    for part in parts:
+        value = part[metric]
+        unit = value.unit
+        components = part["components"]
+        for name, count in components.items():
+            counts[name] += count
+            if len(components) == 1 and value.value is not None:
+                prices[name] += value.value
+            else:
+                shared.add(name)
+    return [
+        {
+            "name": name,
+            "count": Reading(counts[name]),
+            "value": Reading(None, reason="shared-component-price")
+            if name in shared
+            else Reading(prices[name], unit),
+        }
+        for name in sorted(counts, key=str.casefold)
+    ]
+
+
+def equipment_rows(study: ScreenStudy, selection: Object) -> list[Object]:
+    from ._screen_study import _key
+
+    metric = selection.get("cost_metric", "capex")
+    if metric not in {"capex", "power"}:
+        raise ValueError("Choose cost or power")
+    return [
+        {
+            **item,
+            "id": _key([run["row"], item["name"]]),
+            "row": run["row"],
+            "variant": run["variant"],
+        }
+        for run in _cost_runs(study, selection, group_optics=True, inventory=True)
+        for item in _component_rows(run["parts"], metric)
+    ]
+
+
 def cost_view(
     study: ScreenStudy,
     selection: Object,
     points: StudyPoints,
     *,
     inventory: bool = False,
+    totals_only: bool = False,
 ) -> Object:
     from ._screen_study import _key
 
@@ -289,6 +335,20 @@ def cost_view(
                 variant=run["variant"],
                 point=points.labels[run["row"]],
                 total=run["totals"][metric].view(),
+                **(
+                    {
+                        "inventory": [
+                            {
+                                **item,
+                                "count": item["count"].view(),
+                                "value": item["value"].view(),
+                            }
+                            for item in _component_rows(run["parts"], metric)
+                        ],
+                    }
+                    if inventory
+                    else {}
+                ),
                 parts=[
                     dict(
                         key=part["item"],
@@ -300,7 +360,7 @@ def cost_view(
                 ],
                 table_query=run["table_query"],
             )
-            for run in runs
+            for run in (() if totals_only else runs)
         ],
         common_points=len(shared),
         variants=middle,
