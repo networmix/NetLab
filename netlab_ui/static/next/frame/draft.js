@@ -1,4 +1,5 @@
 // The open model and its text while a person changes it. The model page edits it, and every page can read it.
+import { text as words } from "./text.js";
 
 export function createDraft() {
   const change = new EventTarget();
@@ -21,11 +22,16 @@ export function createDraft() {
     get opening() { return turn; },
     /** Calls back after every change. */
     on(listener, signal) { change.addEventListener("change", listener, { signal }); },
-    /** Reads a file of the project. A file too large for an editor has no text, and its answer says so. */
+    /**
+     * Reads a file of the project, which then takes the place of the open one. A file too large for an editor has no
+     * text, and its answer says so. A text that has changed while the file was read stays.
+     */
     async open(file, path, visit) {
-      const answer = await visit.request("/source", { id: file.id });
+      const before = state.text, answer = await visit.request("/source", { id: file.id });
+      if (state.text !== before) throw new Error(words.leave.meanwhile);
       turn += 1;
       set({ file: path, id: file.id, text: answer.text ?? "", saved: answer.text ?? "", revision: answer.revision });
+      visit.opened();
       return answer;
     },
     /** A new model, which has no file yet. */

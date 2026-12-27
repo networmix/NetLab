@@ -47,7 +47,7 @@ export const text = {
     },
   },
   run: {
-    one: "Run", many: n => `Run ${n.toLocaleString("en-US")}`, save: "Save and run", tip: "Saves the model and runs it.", ask: "Add a question to run the model.", mend: "Correct the errors to run the model.",
+    one: "Run", many: n => `Run ${n.toLocaleString("en-US")}`, save: "Save and run", tip: "Saves the model and runs it.", ask: "Add a question to run the model.", mend: "Correct the errors to run the model.", changed: names => `Not run, because ${names} changed after the model was checked.`,
     options: "Run options", questions: "Questions", some: (n, all) => `Runs ${n} of ${count(all, "question")}.`, solve: "Time limit of one run", build: "Time limit to build the network", seconds: "s", most: n => `At most ${n}`, needLimit: n => `Enter a time up to ${n} s.`, needQuestion: "Choose a question.",
     keep: "Keep in the results", loads: "Load of every link", delivery: "Delivered traffic over time", timeLoads: "Load of every link over time", keepTip: "The results of a large network need more space with it.",
   },

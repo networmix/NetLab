@@ -1,0 +1,55 @@
+// What the page shows: one file or record, with its name and its actions. Another one takes its place as a whole, and
+// only after it has been read. Until then, and when it cannot be read, the name and the page are those of the one before.
+import { createVisit } from "./visit.js";
+
+/** `changed()` is called whenever something below has another value. */
+export function createStage(request, changed) {
+  let shown = null, wanted = null, visit = createVisit(request), opening = false, usable = false;
+
+  return {
+    /** The target that the page shows: { page, state, address }, or null before the first. */
+    get shown() { return shown; },
+    /** The state that is asked for, which a page draws. */
+    get state() { return wanted?.state ?? {}; },
+    get page() { return wanted?.page ?? null; },
+    get visit() { return visit; },
+    /** Whether another file or page is being read, and what is on the screen is not to be used. */
+    get opening() { return opening; },
+    /** Whether the actions of the page are about what it shows. */
+    get usable() { return usable; },
+    /**
+     * Shows a target with `draw(visit)`. One that `covers` puts another file or page on the screen, and it counts from
+     * the moment when `visit.opened()` says that its file has been read, or when it is drawn. Resolves to false when
+     * the person has gone on before the end.
+     */
+    async show(target, draw) {
+      visit.end();
+      wanted = target;
+      const mine = visit = createVisit(request, take);
+      let taken = false;
+      function take() {
+        if (taken || mine.signal.aborted) return;
+        taken = usable = true;
+        opening = false;
+        shown = target;
+        changed();
+      }
+      if (target.covers || !usable) {
+        opening = true;
+        usable = false;
+        changed();
+      } else take();
+      try {
+        await mine(draw(mine));
+        take();
+        return true;
+      } catch (error) {
+        if (mine.signal.aborted) return false;
+        opening = false;
+        wanted = shown ?? target;
+        changed();
+        throw error;
+      }
+    },
+  };
+}

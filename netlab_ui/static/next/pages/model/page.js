@@ -24,16 +24,23 @@ export function mount(host, app, { work: make = createWork } = {}) {
     if (next !== shown) host.replaceChildren(shown = next);
   }
 
-  async function show(state, visit) {
-    if (!state.file && draft.file) { app.move({ file: draft.file }, { replace: true }); return; }
-    if (state.file && state.file !== draft.file) {
+  /** Says why the file cannot be shown. The frame goes back to the one before, if there is one. */
+  function refuse(said) {
+    display(said);
+    return said;
+  }
+
+  async function show(state, visit, { again = false } = {}) {
+    if (!state.file && draft.file) { app.move({ file: draft.file }, { replace: true }); return null; }
+    if (state.file && (again || state.file !== draft.file)) {
       const found = await visit(files.find(state.file, visit));
-      if (!found) { display(shared.missing.file(state.file)); return; }
+      if (!found) return refuse(shared.missing.file(state.file));
       const answer = await visit(draft.open(found, state.file, visit));
-      if (answer.text === null) { display(text.tooLarge); return; }
+      if (answer.text === null) { display(text.tooLarge); return null; }
     }
     display(null);
     work.show(state);
+    return null;
   }
   return { show, up, menu: () => problem ? [] : work.menu(), actions: () => problem ? [] : work.actions(), status: () => problem ? [] : work.status() };
 }

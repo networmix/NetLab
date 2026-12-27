@@ -26,13 +26,20 @@ async function opened() {
 }
 
 test("a run does not start for a file that was opened after it was asked for", async () => {
-  const { app, started, visit, open, give } = await opened();
-  const asked = run(app, async () => ({ valid: true, questions: [{ name: "q", type: "placement" }], study: false }), {}, visit);
-  await new Promise(setImmediate);
+  const { app, started, visit, open } = await opened();
+  let answer;
+  const asked = run(app, () => new Promise(done => { answer = () => done({ valid: true, questions: [{ name: "q", type: "placement" }], study: false }); }), {}, visit);
   await open("B");
-  await give();
+  answer();
   await asked;
   assert.deepEqual(started, []);
+});
+
+test("a text that is changed while another file is read stays", async () => {
+  const { draft, open } = await opened(), reading = open("B");
+  draft.edit(`${model}# mine\n`);
+  await assert.rejects(reading);
+  assert.deepEqual([draft.file, draft.text, draft.changed], ["A.yaml", `${model}# mine\n`, true]);
 });
 
 test("the changes of a file are not those of another file with the same text", async () => {

@@ -6,13 +6,13 @@ import { readWith } from "./inputs.js";
 /** How many runs of a study are built after each change. */
 const most = 40;
 /** What tells one question from another. */
-export const keyOf = ({ text, id, revision, row, upto, chosen }) => JSON.stringify([text, id, revision, row, upto, chosen]);
+export const keyOf = ({ text, id, revision, row, upto, chosen, opening }) => JSON.stringify([text, id, revision, row, upto, chosen, opening]);
 const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
 
 /**
- * `question()` is what the page shows: { text, id, revision, row, upto, files, chosen }, where `chosen` has the libraries and
- * results that it is read with, and `upto` is the number of steps
- * after which it stops. `onAnswer` gets { answer } for a network, or
+ * `question()` is what the page shows: { text, id, revision, row, upto, files, chosen, opening }, where `chosen` has the libraries and
+ * results that it is read with, `upto` is the number of steps
+ * after which it stops, and `opening` tells one opening of a file from the next. `onAnswer` gets { answer } for a network, or
  * { issues } for a text that NetLab refuses, and `onWait` is called when a question begins or ends. The other runs of a
  * study are built one after another, and `onRow(row, issue)` tells of each, with null for a good one. The server stops
  * such a build when anything else is asked, and then it is asked for again.
@@ -69,6 +69,8 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
   }
 
   return {
+    /** The files that the answered text was read with, in the versions that NetLab has read, or null without an answer. */
+    get read() { return answered === null ? null : read; },
     get waiting() { return busy || wanted !== null; },
     /** Resolves when NetLab has answered about the newest text. */
     async settled() { while (this.waiting) await new Promise(done => { settled.push(done); }); },
@@ -81,14 +83,16 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
       clearTimeout(timer);
       timer = setTimeout(run, delay);
     },
-    /** Asks again when a file that the answered text was read with has another version now. */
+    /** Asks again when files that the answered text was read with have another version now, and gives their names. */
     async look() {
       const before = answered, now = question();
-      if (before === null || read === null || this.waiting) return;
+      if (before === null || read === null || this.waiting) return [];
       const next = await readWith(request, now).catch(() => null);
-      if (answered !== before || JSON.stringify(next) === JSON.stringify(read)) return;
+      if (answered !== before || JSON.stringify(next) === JSON.stringify(read)) return [];
+      const old = new Set(Object.values(read).flat().map(one => `${one.id} ${one.revision}`)), changed = new Set(Object.values(next ?? {}).flat().filter(one => !old.has(`${one.id} ${one.revision}`)).map(one => one.id));
       answered = null;
       this.start();
+      return now.files.filter(one => changed.has(one.id)).map(one => one.name);
     },
     /** Tells why NetLab refuses a text, or null, before it takes the place of the present one. */
     async refusal(text) { return (await ask({ ...question(), text, upto: null })).issues?.[0].message ?? null; },
