@@ -1103,6 +1103,24 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
         workspace.close()
 
 
+def test_a_drawing_has_the_warnings_of_its_model(tmp_path):
+    text = "components: {R: {power: 100, power_max: 50}}\nnetwork: {nodes: {A: {}}}\n"
+    workspace = open_workspace(tmp_path)
+    try:
+        view = workspace.preview_drawing({"text": text})
+        (warning,) = view["warnings"]
+        assert warning["message"] == (
+            "Component 'R' has typical power 100 W above maximum 50 W"
+        )
+        assert warning["place"]["source"] == view["source"]
+        assert (warning["place"]["line"], warning["place"]["key_path"][-1]) == (
+            1,
+            "power_max",
+        )
+    finally:
+        workspace.close()
+
+
 def test_a_draft_lists_what_it_changes_in_its_file(tmp_path):
     saved = (
         "network: {nodes: {A: {}, B: {}}, links: {ab: {ends: [A, B], capacity: $c}}}\n"
