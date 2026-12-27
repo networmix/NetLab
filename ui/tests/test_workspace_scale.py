@@ -92,7 +92,12 @@ def test_preview_reply_limit_includes_locations_and_provenance(tmp_path, monkeyp
         limit = size - 1
         assert len(dumps(expected["topology"]).encode()) < limit
 
-        def inspect(operation, *values, closing, cancel=None, source=None):
+        real_inspect = service.inspect
+
+        def inspect(operation, *values, **options):
+            if operation != "preview":
+                return real_inspect(operation, *values, **options)
+            assert options["seconds"] == 15
             send = Mock()
             _inspection._send_result(
                 send, lambda: _inspection._render(operation, values), limit

@@ -639,7 +639,8 @@ def test_launch_uses_selected_path_and_browser_option(
     opened = []
     browser_urls = []
 
-    def open_workspace(path):
+    def open_workspace(path, *, solve_seconds, build_seconds, rows_at_once):
+        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, 1)
         opened.append(path)
         return service.workspace
 
@@ -665,7 +666,8 @@ def test_launch_uses_selected_path_and_browser_option(
 
 
 def test_invalid_project_does_not_report_readiness(service, monkeypatch, capsys):
-    def open_workspace(path):
+    def open_workspace(path, *, solve_seconds, build_seconds, rows_at_once):
+        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, 1)
         raise WorkspaceError("Project cannot be opened")
 
     monkeypatch.setitem(
@@ -688,7 +690,8 @@ def test_cold_record_check_reports_progress_without_the_path(
     record = tmp_path / "private.run.json"
     record.touch()
 
-    def open_workspace(path):
+    def open_workspace(path, *, solve_seconds, build_seconds, rows_at_once):
+        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, 1)
         assert path == record
         assert capsys.readouterr() == ("", "netlab ui: Checking the run record…\n")
         raise WorkspaceError("The record could not be opened.")

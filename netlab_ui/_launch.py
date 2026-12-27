@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from types import FrameType
 
+from ._worker_limits import PROCESS_MEMORY
 from .errors import WorkspaceError
 from .server import LocalServer, load_assets
 
@@ -32,7 +33,14 @@ def _open_browser(url: str) -> None:
         print("Could not open the browser. Open the URL above.", file=sys.stderr)
 
 
-def launch(project: Path | None, *, no_browser: bool) -> int:
+def launch(
+    project: Path | None,
+    *,
+    no_browser: bool,
+    solve_seconds: int = 60,
+    build_seconds: int | None = None,
+    rows_at_once: int = 1,
+) -> int:
     from .workspace import open_workspace
 
     interrupted: int | None = None
@@ -57,7 +65,18 @@ def launch(project: Path | None, *, no_browser: bool) -> int:
                 print(
                     "netlab ui: Checking the run record…", file=sys.stderr, flush=True
                 )
-            workspace = open_workspace(project)
+            workspace = open_workspace(
+                project,
+                solve_seconds=solve_seconds,
+                build_seconds=build_seconds,
+                rows_at_once=rows_at_once,
+            )
+            print(
+                f"netlab ui: {rows_at_once} row(s) at once, "
+                f"{PROCESS_MEMORY // 1024**3} GiB per row.",
+                file=sys.stderr,
+                flush=True,
+            )
             with LocalServer(workspace, assets) as server:
                 url = f"{server.origin}/#{server.token}"
                 print(url, flush=True)

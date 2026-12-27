@@ -53,7 +53,9 @@ def _libproc() -> ctypes.CDLL:
     return lib
 
 
-def check_worker(pid: int | None, memory: int = PROCESS_MEMORY) -> None:
+def check_worker(
+    pid: int | None, memory: int = PROCESS_MEMORY, *, process_memory: int | None = None
+) -> None:
     if pid is None or sys.platform != "darwin":
         return
     lib = _libproc()
@@ -83,7 +85,14 @@ def check_worker(pid: int | None, memory: int = PROCESS_MEMORY) -> None:
         if lib.proc_pidinfo(member, 4, 0, task, ctypes.sizeof(task)) == ctypes.sizeof(
             task
         ):
-            total += task[1]
+            resident = task[1]
+            if process_memory is not None and resident > process_memory:
+                raise WorkspaceError(
+                    f"A local process exceeded its {process_memory}-byte memory budget.",
+                    code="too_large",
+                    status=413,
+                )
+            total += resident
     if total > memory:
         raise WorkspaceError(
             f"The local operation exceeded its {memory}-byte memory budget.",

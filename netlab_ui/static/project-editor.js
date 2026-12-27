@@ -565,7 +565,7 @@ export function createEditor(context, {
     phase = "saving";
     message = "Saving with SDK validation…";
     update();
-    let saved = false;
+    let needsPreview = false;
     try {
       const response = await context.request("/save", payload);
       if (!current(operation)) return;
@@ -587,9 +587,14 @@ export function createEditor(context, {
       }
       name.value = "";
       conflict = false;
-      phase = "saved";
-      message = "Saved.";
-      saved = true;
+      if (response.validation) {
+        showError("Check", response.validation, capture());
+        message = "Draft saved with source errors.";
+      } else {
+        phase = "saved";
+        message = "Saved.";
+        needsPreview = true;
+      }
       publishEvidence();
       onSaved(response);
       refreshInputs();
@@ -600,7 +605,7 @@ export function createEditor(context, {
       saving = false;
       if (!context.signal.aborted) {
         update();
-        if (saved) schedule();
+        if (needsPreview) schedule();
         else dispatch();
       }
     }
