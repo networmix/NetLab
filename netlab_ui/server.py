@@ -150,13 +150,22 @@ def load_assets() -> Assets:
     """Load the packaged application assets once at startup."""
     from netlab_model import fields
 
+    from netlab import builtin_steps
     from netlab.views import world_outline
 
     language = json.dumps([asdict(one) for one in fields()], separators=(",", ":"))
     outline = json.dumps(world_outline(), separators=(",", ":")).encode("ascii")
     quantities = files("netlab").joinpath("quantity.json").read_bytes()
+    steps = {
+        name: {"options": step.option_names(), "files": step.files}
+        for name, step in builtin_steps().items()
+    }
     assets = {
         "/netlab/quantity.json": (_ASSET_TYPES[".json"], quantities),
+        "/netlab/recipe-steps.json": (
+            _ASSET_TYPES[".json"],
+            json.dumps(steps, separators=(",", ":")).encode("ascii"),
+        ),
         "/netlab/world.json": (_ASSET_TYPES[".json"], outline),
         "/netlab/fields.json": (_ASSET_TYPES[".json"], language.encode("ascii")),
     }

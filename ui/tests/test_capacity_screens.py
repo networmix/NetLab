@@ -90,7 +90,7 @@ def test_saved_summaries_price_the_delivery_as_the_records_do(tmp_path, monkeypa
             monkeypatch.setattr(_inspection, "_read_run", None)
         request = {"selection": {}}
         names, receipts = [job.row for job in jobs], None
-        values = "study", request, rows, names, report, False, {}, receipts
+        values = "study", request, rows, names, report, False, {}, receipts, {}
         done, reply = _worker(stage, "screen_view", *values)
         assert done, reply
     finally:
@@ -110,7 +110,7 @@ def test_an_internal_error_is_not_a_wrong_selection(tmp_path, monkeypatch):
         raise TypeError("unhashable type: 'dict'")
 
     monkeypatch.setattr("netlab.views.study_view", fail)
-    values = "study", {"selection": {}}, [], [], {}, False, {}, None
+    values = "study", {"selection": {}}, [], [], {}, False, {}, None, {}
     done, reply = _worker(tmp_path, "screen_view", *values)
     assert not done
     message, code, _, status = reply["error"]

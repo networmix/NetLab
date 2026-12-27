@@ -351,6 +351,7 @@ class _ScreenState:
         """Whether ``later`` has the same study and only more of its rows."""
         return (
             self.running
+            and len(self.summaries) < len(later.summaries)
             and (self.plan, self.expected, self.report, self.plan_receipts)
             == (later.plan, later.expected, later.report, later.plan_receipts)
             and all(
@@ -2367,12 +2368,17 @@ class Workspace:
             return self._write_project_file(project, entry, data, None, parent)
 
     def import_list(self, body: object) -> dict:
-        request = _body(body, {"text"}, {"format"})
+        request = _body(body, {"text"}, {"format", "near_km"})
+        options = {}
+        if "format" in request:
+            options["format"] = _text(request["format"])
+        if "near_km" in request:
+            options["near_km"] = request["near_km"]
         try:
             return inspect(
                 "import_list",
                 _source_bytes(request["text"]),
-                _text(request["format"]) if "format" in request else None,
+                options,
                 closing=self._closing,
             )
         except WorkspaceError as error:

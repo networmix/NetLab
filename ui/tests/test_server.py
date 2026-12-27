@@ -311,6 +311,26 @@ def test_quantity_module_reads_only_the_shared_display_units(service):
     assert request(service, "GET", "/netlab/views.py")[0] == 404
 
 
+def test_recipe_steps_publish_the_options_checked_by_topogen(service):
+    from netlab import builtin_steps
+
+    service.assets = server.load_assets()
+    status, _, body = request(service, "GET", "/netlab/recipe-steps.json")
+    assert status == 200
+    steps = json.loads(body)
+    assert steps == json.loads(
+        json.dumps(
+            {
+                name: {"options": step.option_names(), "files": step.files}
+                for name, step in builtin_steps().items()
+            }
+        )
+    )
+    assert "network" in steps["add"]["options"]
+    assert {"file", "model"} <= set(steps["traffic"]["options"])
+    assert steps["traffic"]["files"] == ["file"]
+
+
 def test_outline_of_the_world_and_packaged_data_are_json(service):
     service.assets = server.load_assets()
     for path in (

@@ -6,7 +6,6 @@ import gc
 import json
 import os
 import pickle
-import re
 import tempfile
 from collections import deque
 from collections.abc import Callable, Sequence
@@ -335,28 +334,11 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     }
 
 
-def _read_topology_list(text: bytes, format: str | None) -> dict:
+def _read_topology_list(text: bytes, options: dict) -> dict:
     from netlab_topogen import LinkImportError, read_links
 
-    if format is None:
-        contents = text.decode("utf-8")
-        first = next(
-            (
-                line
-                for line in contents.splitlines()
-                if line.strip() and not line.lstrip().startswith("#")
-            ),
-            "",
-        )
-        format = (
-            "gml"
-            if re.search(r"\bgraph\s*\[", contents)
-            else "csv"
-            if "," in first
-            else "text"
-        )
     try:
-        imported = read_links(text, format=format)
+        imported = read_links(text, **options)
     except LinkImportError as error:
         raise WorkspaceError(
             str(error),
@@ -370,7 +352,9 @@ def _read_topology_list(text: bytes, format: str | None) -> dict:
         ) from error
     return {
         "document": imported.document,
+        "format": imported.format,
         "missing": [asdict(measurement) for measurement in imported.missing],
+        "places": [asdict(place) for place in imported.places],
     }
 
 

@@ -298,6 +298,10 @@ class Topology:
         The result is in model order, with each wire appearing once.
         An unknown physical address raises KeyError.
         """
+        return self._wires_over(address)[1]
+
+    def _wires_over(self, address: str) -> tuple[set[str], tuple[WireID, ...]]:
+        """Return the carrier addresses and the wires using one of them."""
         pending = [address]
         seen = {address}
         wires: set[int] = set()
@@ -309,7 +313,7 @@ class Topology:
                     seen.add(related)
                     pending.append(related)
             wires.update(self._carrier_rows.get(current, ()))
-        return tuple(self._wire_order[row] for row in sorted(wires))
+        return seen, tuple(self._wire_order[row] for row in sorted(wires))
 
 
 def _reference(column: Column, row: int, stated: State) -> str | None:
