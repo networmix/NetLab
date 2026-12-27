@@ -18,6 +18,8 @@ export function createWays(request, question) {
   }
 
   return {
+    /** Forgets all routes, after a file that the model is read with has changed. */
+    forget() { about = null; },
     /** The routes that are known already, the best one first, or null. */
     known: (from, to) => now().get(JSON.stringify([from, to]))?.ways ?? null,
     /** Resolves with the routes, or with null when the text has changed before the answer. The server reads one at a time. */

@@ -48,19 +48,25 @@ export function segmented(label, choices, chosen, choose) {
 
 /**
  * A form whose problems appear above the buttons. The action returns a message when it cannot go on, and until then
- * the form cannot be sent again.
+ * the form cannot be sent again. With `ready` it can be sent only while that is true. The form asks at every change of its
+ * fields, and `update()` of the node asks again after anything else.
  */
-export function form(className, children, submit, buttons, action) {
+export function form(className, children, submit, buttons, action, ready = () => true) {
   const problem = element("p", { class: "problem", role: "alert", hidden: "" }), send = element("button", { type: "submit", class: "primary" }, submit);
   const node = element("form", { class: className, novalidate: "" }, ...children, problem,
     element("div", { class: "buttons" }, send, ...buttons));
-  node.addEventListener("input", () => { problem.hidden = true; });
+  let sending = false;
+  node.update = () => { send.disabled = sending || !ready(); };
+  node.addEventListener("input", () => { problem.hidden = true; node.update(); });
+  node.addEventListener("change", node.update);
+  node.update();
   node.addEventListener("submit", async event => {
     event.preventDefault();
-    if (send.disabled) return;
-    send.disabled = true;
+    if (sending || !ready()) return;
+    sending = true;
+    node.update();
     let said;
-    try { said = await action(); } finally { send.disabled = false; }
+    try { said = await action(); } finally { sending = false; node.update(); }
     problem.textContent = said ?? "";
     problem.hidden = !said;
   });
