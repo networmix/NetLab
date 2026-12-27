@@ -7,6 +7,8 @@ const row = (n, more = {}) => ({ id: `r${n}`, name: `m-${n}`, coordinates: { loa
 const done = n => row(n, { state: "published", record: { path: `results/${n}.run.json` } });
 const state = (revision, status, ...rows) => ({ id: "j", revision, status, reason: null, rows });
 const settle = () => new Promise(resolve => { setTimeout(resolve, 20); });
+/** Waits until something holds. A busy computer takes longer for it, so the time is not a part of the test. */
+async function until(holds) { for (let left = 200; left && !holds(); left -= 1) await settle(); }
 
 function follow(streams, first = null) {
   const said = [], asked = [];
@@ -28,23 +30,23 @@ test("a run is followed to its end, and its first record is told once", async ()
   assert.equal(jobs.running, false);
   await jobs.start({ study: {} });
   assert.equal(jobs.running, true);
-  await settle();
+  await until(() => said.includes("completed"));
   assert.deepEqual(said, ["0/2", "results/1.run.json", "1/2", "1/2", "2/2", "completed"]);
   assert.equal(jobs.running, false);
 });
 
 test("a run of the time before the page was opened is followed too", async () => {
   const { said } = follow([[state(5, "failed", row(1))]], state(4, "running", row(1)));
-  await settle();
+  await until(() => said.includes("failed"));
   assert.deepEqual(said, ["0/1", "failed"]);
 });
 
 test("a server that does not answer is tried again and then told", async () => {
   const { jobs, said, asked } = follow([], state(1, "running", row(1)));
-  await settle();
+  await until(() => said.length);
   assert.deepEqual([said, asked.length, jobs.running], [["lost"], 5, true]);
   jobs.again();
-  await settle();
+  await until(() => said.length > 1);
   assert.equal(asked.length, 10);
 });
 
