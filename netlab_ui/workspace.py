@@ -1902,7 +1902,7 @@ class Workspace:
             return inspect(
                 "import_list",
                 _source_bytes(request["text"]),
-                _text(request.get("format", "text")),
+                _text(request["format"]) if "format" in request else None,
                 closing=self._closing,
             )
         except WorkspaceError as error:

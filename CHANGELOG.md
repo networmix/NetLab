@@ -228,6 +228,7 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Fixed
 
+- Pasting a link list detects CSV, text or GML when the form omits the format.
 - **Medians on the Study screen**: if a variant had no reading for a seed or a load,
   each median used the points of its own variant, so the variants were compared on
   different points. They now use the points that all variants have, as the text of a
