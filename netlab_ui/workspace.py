@@ -1941,7 +1941,11 @@ class Workspace:
                 raise _unknown("project")
             artifacts = [self._artifact(project, path) for path in paths]
         revisions = inspect(
-            "revisions", tuple(artifacts), closing=self._closing, cancel=cancel
+            "revisions",
+            tuple(artifacts),
+            closing=self._closing,
+            cancel=cancel,
+            readers=self._screen_readers,
         )["sha256"]
         with self._changed:
             for (path, version), item, found in zip(
@@ -2081,6 +2085,56 @@ class Workspace:
         return self._inspect_draft(
             body, "preview", frozenset({"focus", "row"}), inspection=inspection
         )
+
+    def preview_drawing(self, body: object, *, inspection: object = None) -> dict:
+        """Draw a draft, or a new model that has no file yet, in a reader that stays."""
+        from netlab import ModelJob
+
+        named = isinstance(body, dict) and "id" in body
+        request = _body(
+            body, _DRAFT if named else {"text"}, _AUXILIARY | frozenset({"row"})
+        )
+        data = _source_bytes(request["text"])
+        row = request.get("row", 0)
+        _index(row)
+        with self._reading(inspection) as stop:
+            with self._changed:
+                project, folder = self._project, self._folder
+            inputs: dict[Path, str] | tuple[Path, ...]
+            if named:
+                entry = self._entry(request["id"], "model", "recipe")
+                job, inputs, _ = self._editor_job(request, entry, project, cancel=stop)
+            else:
+                steps, libraries, results = self._auxiliary(request)
+                primary = project.path.joinpath(*folder, "model.yaml")
+                granted = self._input_paths(
+                    [*steps, *libraries, *results], project=project, cancel=stop
+                )
+                inputs = (primary, *granted)
+                job = ModelJob(
+                    "preview",
+                    primary,
+                    primary,
+                    libraries=tuple(
+                        project.path.joinpath(*item.relative) for item, _ in libraries
+                    ),
+                    results=tuple(
+                        project.path.joinpath(*item.relative) for item, _ in results
+                    ),
+                )
+            # The reader itself has a deadline, so the build needs no process of its own.
+            return inspect(
+                "drawing",
+                data,
+                job,
+                inputs,
+                {"row": row, "build_timeout": None},
+                source=job.output,
+                closing=self._closing,
+                cancel=stop,
+                seconds=self._draft_seconds + 5,
+                readers=self._screen_readers,
+            )
 
     def preview_objects(self, body: object) -> dict:
         return self._inspect_draft(body, "preview_objects", _OBJECT_OPTIONS | {"row"})
