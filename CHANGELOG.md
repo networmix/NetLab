@@ -375,6 +375,11 @@ and with `random_failures` over time.
 
 ### Fixed
 
+- **Census setup**. Model gives the installation command as soon as the user
+  chooses Map from Census data if the optional modules are missing.
+- **Study and Results**. Growth leaves out readings that the study never asked
+  for. Results capitalizes its own opening words and keeps the spelling of names.
+
 - **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
   Python and the screens with an error. Text now rounds them, and `--json` has the whole
   fraction.

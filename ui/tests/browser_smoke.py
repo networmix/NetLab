@@ -44,6 +44,7 @@ from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
 from netlab import (
     ModelJob,
     TimeSelection,
+    census_available,
     readings,
     run_jobs,
     write_plan,
@@ -1274,6 +1275,157 @@ def fits(page: Page) -> None:
     assert content <= width, f"Document is {content}px wide at {width}px"
 
 
+def check_census_choice(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "census-choice"
+    project.mkdir()
+
+    def without_geography(route: Route) -> None:
+        reply = route.fetch()
+        route.fulfill(response=reply, json={**reply.json(), "census_available": False})
+
+    available = census_available()
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"census-choice-{width}",
+            project,
+            address="/#/model",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            if available:
+                page.route("**/api/v1/project", without_geography)
+            button(page, "Generate in steps").click()
+            page.get_by_role("menuitem", name="Map from Census data").click()
+            notice = page.locator(".notice")
+            expect(notice).to_contain_text("pip install 'netlab[geography]'")
+            expect(button(page, "Build the map")).to_be_hidden()
+            expect(page.get_by_text("Urban areas", exact=True)).to_be_hidden()
+            expect(button(page, "Generate in steps")).to_be_visible()
+            if available:
+                page.unroute("**/api/v1/project", without_geography)
+                notice.get_by_role("button", name="Close", exact=True).click()
+                button(page, "Generate in steps").click()
+                page.get_by_role("menuitem", name="Map from Census data").click()
+                expect(page.get_by_text("Urban areas", exact=True)).to_be_visible()
+    print(
+        f"PASS Census menu at both widths (installed geography: {available})",
+        flush=True,
+    )
+
+
+def check_study_growth(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    from netlab_ui.examples import make_example
+
+    project = root / "growth"
+    project.mkdir()
+    example = make_example("shared", project)
+    batch = run_jobs(example.jobs, inputs=example.inputs, report=example.report)
+    assert batch.study and all(
+        batch[job.row].status == "completed" for job in example.jobs
+    )
+    plan = project / "shared.plan.json"
+    write_plan(plan, batch.study)
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"growth-{width}",
+            project,
+            address=f"/#/study?record={plan.name}",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            progress(page, "3 of 3 runs finished")
+            link(page, "Distribution").click()
+            expect(
+                page.get_by_role("textbox", name="Limit", exact=True)
+            ).to_be_visible()
+            link(page, "Loss").click()
+            expect(
+                page.get_by_role("heading", name="What loses the traffic")
+            ).to_be_visible()
+            expect(link(page, "Equipment")).to_be_hidden()
+            link(page, "Growth").click()
+            expect(page.get_by_text("Added mean delivery", exact=True)).to_be_visible()
+            expect(page.get_by_text("Added limit", exact=True)).to_be_hidden()
+            expect(
+                page.get_by_text(re.compile("CAPEX per .* of added limit"))
+            ).to_be_hidden()
+            fits(page)
+    print(
+        "PASS Shared duct Growth shows its measured delivery at both widths", flush=True
+    )
+
+
+def check_results_words(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    import yaml
+
+    from netlab.views import RunExplorer, summary_view
+
+    project = root / "results-words"
+    project.mkdir()
+    fixture = Path(__file__).resolve().parents[2] / "tests/data/models/rollout.yaml"
+    model = yaml.safe_load(fixture.read_text())
+    model["units"]["rate"] = "Gb/s"
+    model["failures"]["cuts"] = model["failures"].pop("one-more")
+    del model["maintenance"]["os"]["gate"]
+    nights = model["questions"]["nights"]
+    nights.update(finish_by=90000, failures=["cuts", "dark"])
+    del nights["outages"]
+    model["questions"]["operating"] = {
+        "type": "placement",
+        "demands": "gold",
+        "failures": ["cuts", "dark"],
+    }
+    job = ModelJob("nights", model, project / "nights.run.json", workers=1)
+    run = run_jobs([job])[job.row]
+    assert run.status == "completed", run.issues
+    cli = {item["name"]: item["text"] for item in summary_view(run)["questions"]}
+    assert cli["nights"][0].startswith("lost 14400 Gb"), cli["nights"]
+    assert any(
+        line.startswith("under cuts: healthy 18 Gb/s") for line in cli["operating"]
+    )
+
+    questions = {
+        item["name"]: item for item in RunExplorer(run).failures()["questions"]
+    }
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"results-words-{width}",
+            project,
+            address=f"/#/results?record={job.output.name}",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            timed = page.locator("table.questions tr").filter(has_text="nights")
+            expect(timed.get_by_text(re.compile("^Lost 14400 Gb"))).to_be_visible()
+            for name in ("cuts", "dark"):
+                (line,) = [
+                    item for item in questions["nights"]["text"] if item["name"] == name
+                ]
+                assert line["text"].startswith("finish_by ")
+                deadline = f"{name}: {line['text']}"
+                assert deadline in cli["nights"]
+                expect(timed.get_by_text(deadline, exact=True)).to_be_visible()
+            expect(
+                page.get_by_role("heading", name="Under cuts", exact=True)
+            ).to_be_visible()
+            expect(page.get_by_text(re.compile("^Healthy 18 Gb/s"))).to_have_count(2)
+            fits(page)
+    print("PASS Results capitals and exact deadline names at both widths", flush=True)
+
+
 def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     plan = publish_study(entrypoint, root / "study", GROUPED_STUDY)
     for width in WIDTHS:
@@ -2446,6 +2598,9 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 
 SECTIONS = {
     "model-actions": check_model_actions,
+    "census-choice": check_census_choice,
+    "study-growth": check_study_growth,
+    "results-words": check_results_words,
     "tables": check_tables_address,
     "run-map": check_run_map,
     "record-status": check_record_status,

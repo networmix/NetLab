@@ -688,6 +688,8 @@ class Workspace:
         return None
 
     def project_view(self) -> dict:
+        from netlab import census_available
+
         with self._changed:
             if self._declared_dirty:
                 self._refresh_declared_inputs()
@@ -742,6 +744,7 @@ class Workspace:
                 ),
                 **({"record_model": self._record_model} if self._record_model else {}),
                 "can_create_model": new_model_prefix is not None,
+                "census_available": census_available(),
                 "new_model_prefix": new_model_prefix,
                 "limits": {
                     "solve_seconds": self._solve_seconds,
