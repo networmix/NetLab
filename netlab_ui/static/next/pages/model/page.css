@@ -3,14 +3,41 @@
 .model .room { height: 100%; }
 .model .work { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; height: 100%; }
 .model .work.with-text { grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr) auto; }
+.model .work.with-outline { grid-template-columns: 240px minmax(0, 1fr) auto; }
+.model .outline { min-width: 0; overflow: auto; padding: var(--space-3); border-right: 1px solid var(--line); }
+.model .outline section { margin-bottom: var(--space-3); }
+.model .outline .head { display: flex; justify-content: space-between; align-items: center; min-height: var(--control); }
+.model .outline h3 { margin: 0; font-size: var(--text-body); }
+.model .outline .plus { min-width: var(--control-small); min-height: var(--control-small); padding: 0; border-color: transparent; color: var(--accent); font-size: var(--text-title); }
+.model .outline :is(.part, .count) { display: flex; gap: var(--space-2); justify-content: space-between; align-items: center; width: 100%; margin: 0; padding: var(--space-half) var(--space-2); overflow-wrap: anywhere; }
+.model .outline .part { min-height: var(--control-small); border: 0; background: none; font-weight: 400; text-align: start; }
+.model .outline .part:hover { background: var(--hover); }
+.model .outline .part[aria-current] { background: var(--accent-light); color: var(--accent); }
+.model .outline .part.bad { color: var(--danger); }
+.model .outline small { text-align: end; }
 .model .text { min-width: 0; overflow: hidden; border-right: 1px solid var(--line); }
 .model .middle { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: var(--space-2); min-width: 0; padding: var(--space-3); background: var(--paper); }
 .model :is(.bar, .views) { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
-.model .toggle[aria-pressed=true] { background: var(--accent-light); color: var(--accent); }
 .model .drawing-host { grid-row: 3; min-height: 0; }
 .model .side { width: 320px; overflow: auto; padding: var(--space-4); border-left: 1px solid var(--line); overflow-wrap: anywhere; }
 .model .side > .close { float: right; }
 .model .side .title { width: calc(100% - 40px); margin-bottom: var(--space-3); font-size: var(--text-head); font-weight: 600; }
+.model .kind { display: inline-block; margin-bottom: var(--space-1); }
+.model .prop { display: grid; grid-template-columns: minmax(0, 1fr) var(--control-small); gap: var(--space-1); margin-bottom: var(--space-3); }
+.model .prop :is(.name, .problem) { grid-column: 1 / -1; }
+.model .prop .name { justify-self: start; font-weight: 600; }
+.model .prop :is(input, select, textarea, .with-list) { flex: 1; width: 100%; }
+.model .prop .with-unit select:not(:first-child) { flex: none; width: auto; }
+.model .prop.bad :is(input, select, textarea) { border-color: var(--danger); }
+.model .prop .more { min-height: var(--control-small); padding: 0; border-color: transparent; }
+.model .group { margin-bottom: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round-panel); }
+.model .group summary { font-weight: 600; cursor: pointer; }
+.model .group[open] summary { margin-bottom: var(--space-2); }
+.model .adder { margin-bottom: var(--space-3); }
+.model .adder input { width: 100%; }
+.model .menu-list { max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--round); }
+.model .menu-list button { width: 100%; border: 0; text-align: start; }
+.model .menu-list button:is(:hover, :focus-visible) { background: var(--accent-light); }
 .model .danger { color: var(--danger); border-color: var(--danger-line); }
 .model fieldset { min-width: 0; margin: 0 0 var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--round-panel); }
 .model legend { max-width: 100%; padding: 0 var(--space-1); font-weight: 600; }
@@ -42,9 +69,9 @@
 .model .model-editor-input .cm-editor { height: 100%; min-height: 0; max-height: none; }
 
 @media (max-width: 839px) {
-  .model .work, .model .work.with-text { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .model .work, .model .work:is(.with-text, .with-outline) { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
   .model .middle { padding: var(--space-2); }
-  .model .text { border-right: 0; border-bottom: 1px solid var(--line); }
-  .model .work.with-text { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .model :is(.text, .outline) { border-right: 0; border-bottom: 1px solid var(--line); }
+  .model .work:is(.with-text, .with-outline) { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .model .side { width: auto; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
 }

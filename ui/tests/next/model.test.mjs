@@ -1,0 +1,60 @@
+// What the parts of the model page work out without a browser.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createCheck, filesNamed } from "../../../netlab_ui/static/next/pages/model/check.js";
+import { amount } from "../../../netlab_ui/static/next/pages/model/parts.js";
+import { pathOf } from "../../../netlab_ui/static/next/pages/model/record.js";
+import { loose } from "../../../netlab_ui/static/next/pages/model/values.js";
+import { readObject, writeObject } from "../../../netlab_ui/static/next/pages/model/work.js";
+
+test("what is selected goes into the address and back", () => {
+  for (const object of [
+    { kind: "node", address: "Boston/core[1]" }, { kind: "physical", address: "Boston" }, { kind: "wire", address: ["a", "A", "B"] },
+    { kind: "nodes", address: ["leaf[1]"] }, { kind: "wires", address: [["a", "A", "B"]] }, { kind: "record", address: "questions/lost" },
+  ]) assert.deepEqual(readObject(writeObject(object)), object);
+  assert.equal(readObject("nothing"), null);
+  assert.equal(readObject(undefined), null);
+});
+
+test("the address of a record leads to its place in the text", () => {
+  assert.deepEqual(pathOf("demands/all-pairs"), ["demands", "all-pairs"]);
+  assert.deepEqual(pathOf("rules/2"), ["rules", 2]);
+  assert.deepEqual(pathOf("units"), ["units"]);
+});
+
+test("a number is read as people write it", () => {
+  assert.deepEqual(["12800", "12,800", "1,234,567.5", "1,5", "0,125", " 7 "].map(amount), [12800, 12800, 1234567.5, 1.5, 0.125, 7]);
+  assert.equal(amount("  "), undefined);
+  assert.ok(Number.isNaN(amount("many")));
+});
+
+test("what a person types becomes a number, a list or a name", () => {
+  assert.deepEqual(["10", "[a, b]", "**", "$rate", "leaf*", "all"].map(loose), [10, ["a", "b"], "**", "$rate", "leaf*", "all"]);
+});
+
+test("a text names the files of its folder, and not itself", () => {
+  const files = [{ id: "1", name: "map.json", kind: "input" }, { id: "2", name: "me.yaml", kind: "model" }, { id: "3", name: "other.csv", kind: "input" }, { id: "4", name: "run", kind: "folder" }];
+  assert.deepEqual(filesNamed("recipe: [{geography: {file: map.json}}] # me.yaml run", files, "2").map(one => one.id), ["1"]);
+});
+
+test("only the answer about the newest text reaches the page", async () => {
+  const waiting = [], answers = [];
+  let text = "a: 1";
+  const check = createCheck((route, body) => new Promise(done => waiting.push({ body, done })), () => ({ text, id: null, revision: null, row: 0, files: [] }), { onWait() {}, onAnswer: said => answers.push(said.answer) });
+  const tick = () => new Promise(done => setTimeout(done, 5));
+  check.start();
+  await tick();
+  text = "a: 2";
+  check.start();
+  await tick();
+  assert.deepEqual(waiting.map(one => one.body.text), ["a: 1"], "one question at a time");
+  waiting[0].done("old");
+  await tick();
+  assert.deepEqual([waiting.map(one => one.body.text), answers], [["a: 1", "a: 2"], []]);
+  waiting[1].done("new");
+  await tick();
+  assert.deepEqual([answers, check.waiting], [["new"], false]);
+  check.start();
+  await tick();
+  assert.equal(waiting.length, 2, "an answered text is not asked again");
+});
