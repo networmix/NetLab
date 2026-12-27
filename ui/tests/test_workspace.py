@@ -2316,6 +2316,19 @@ def test_open_cli_results_in_project(tmp_path, monkeypatch):
             workspace._screen_reader.join(timeout=20)
             screen = workspace.screen_study(request)
         assert screen["progress"] == {"ready": 3, "total": 3, "running": False}
+        variants = workspace.screen_variants({})
+        assert variants["run_status"] == {"completed": 3, "refused": 0}
+        assert (
+            len(
+                [
+                    row
+                    for variant in variants["variants"]
+                    for row in variant["rows"]
+                    if row["record"]
+                ]
+            )
+            == 3
+        )
         assert [
             row["values"]["area"]["value"]["exact"] for row in screen["variants"]
         ] == ["2/3", "5/6", "1/1"]

@@ -11,6 +11,11 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Changed
 
+- **Model and Study**. Model previews give the straight length of a new cable,
+  the rated capacity of wires carried in full, and the counts in an imported
+  list. Study responses give cumulative case shares and run counts, with exact
+  values for editable limits.
+
 - **Run**. Read the loss chart and event volumes over whole convergence periods.
   The breakdown by failed elements, AS, nodes or demands follows the time selection.
   Select a participant to focus the chart and event volumes on its traffic.

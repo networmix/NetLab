@@ -125,7 +125,8 @@ in route `i`. The entry for the route itself is empty.
 
 For JSON, `netlab.views.cable_routes_view(model, source=..., destination=...)`
 returns the same paths in `routes`, with `exact`, `approx` and `unit` for each
-known length. The local workspace accepts the same endpoints and the draft's
+known length. `straight_length` gives the great-circle length in the model's unit
+when both places have coordinates. The local workspace accepts the same endpoints and the draft's
 source revision, text, inputs and optional row at `POST /api/v1/preview/routes`.
 
 `topology(model, case=case)` shows how a case affects the physical network. For the

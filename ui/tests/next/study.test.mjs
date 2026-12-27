@@ -77,6 +77,8 @@ test("a number says over how many of the planned runs it stands", () => {
 });
 
 test("a typed limit is exact, and the address keeps it", () => {
+  assert.equal(readLimit("100/3", "percent"), "100/300");
+  assert.equal(readLimit("1e-14", "percent"), "1/10000000000000000");
   assert.deepEqual(["90", "99,9 %", "0.5"].map(one => readLimit(one, "percent")), ["90/100", "999/1000", "5/1000"]);
   assert.deepEqual(["5", "1.25", "", "-1", "x"].map(one => readLimit(one, "number")), ["5/1", "125/100", null, null, null]);
   const answer = { question: "q", study: null }, limit = JSON.stringify(["le", "5/1", "Gb/s"]);

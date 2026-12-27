@@ -625,7 +625,13 @@ class Limit:
         return OPERATORS[self.operator](reading.value, self.value)
 
     def view(self) -> Object:
+        from .views import _number, _rational_text
+
         quantity = _quantity(self.value, self.unit)
+        value = (
+            self.value * 100 if DISPLAY.get(self.metric) == "percent" else self.value
+        )
+        entered = _number(value)
         return dict(
             metric=self.metric,
             op=self.operator,
@@ -633,6 +639,7 @@ class Limit:
             unit=quantity["unit"],
             approx=quantity["approx"],
             label=self.label,
+            input=_rational_text(value) if entered.startswith("about ") else entered,
         )
 
     @property

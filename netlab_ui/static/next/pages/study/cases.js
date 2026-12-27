@@ -16,8 +16,16 @@ export const least = variants => 100 + 90 * variants.length;
 
 /** A typed limit as an exact fraction, or null. A percentage is a share of one. */
 export function readLimit(said, display) {
-  const [, whole, rest = ""] = /^\s*(\d+)(?:[.,](\d+))?\s*%?\s*$/.exec(said) ?? [];
-  return whole === undefined ? null : `${BigInt(whole + rest)}/${10n ** BigInt(rest.length + (display === "percent" ? 2 : 0))}`;
+  const scale = display === "percent" ? 2 : 0;
+  const fraction = /^\s*(\d+)\/(\d+)\s*%?\s*$/.exec(said);
+  if (fraction) {
+    const denominator = BigInt(fraction[2]);
+    return denominator ? `${BigInt(fraction[1])}/${denominator * 10n ** BigInt(scale)}` : null;
+  }
+  const [, whole, rest = "", exponent = "0"] = /^\s*(\d+)(?:[.,](\d+))?(?:e([+-]?\d+))?\s*%?\s*$/i.exec(said) ?? [];
+  if (whole === undefined || Math.abs(Number(exponent)) > 400) return null;
+  const power = BigInt(rest.length + scale) - BigInt(exponent), integer = BigInt(whole + rest);
+  return power < 0n ? `${integer * 10n ** -power}/1` : `${integer}/${10n ** power}`;
 }
 
 const focusOf = ([variant_key, weight_kind, kinds]) => ({ variant_key, weight_kind, kinds });
@@ -49,7 +57,7 @@ export function distribution(found, variants, { width, move, table, every }) {
   const known = new Map(metrics.filter(one => one.distribution).map(one => [one.distribution, one.label]));
   const metric = select([...known], shown.metric);
   metric.addEventListener("change", () => move({ metric: metric.value, limit: null, kind: null }));
-  const box = input({ inputmode: "decimal", size: 8, placeholder: words.noLimit, "aria-label": words.limit, value: limit ? String(Number((limit.approx * (display === "percent" ? 100 : 1)).toPrecision(10))) : "" });
+  const box = input({ inputmode: "decimal", size: 8, placeholder: words.noLimit, "aria-label": words.limit, value: limit?.input ?? "" });
   const problem = element("span", { class: "problem", role: "alert" });
   box.addEventListener("change", () => {
     const exact = readLimit(box.value, display), empty = !box.value.trim();
