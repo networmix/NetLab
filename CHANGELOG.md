@@ -127,6 +127,10 @@ edits, each run is saved to a new directory, and time questions with
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.
 
+- **Assumption of `sizing`**: the run record keeps `assumptions` of the step, which says
+  how the traffic of a city was divided over its PoPs. If a later step of the recipe
+  adds a controller and the division is not stated, `check`, `preview` and `run` refuse
+  the row and name the values to choose from.
 - **Names that match nothing**: with `unused: allow`, the steps `equipment` and `ports`
   leave out names that a row does not have. The run record lists them in `unused_names`
   of the step, and `netlab check` warns about a name that was left out in every row. See
