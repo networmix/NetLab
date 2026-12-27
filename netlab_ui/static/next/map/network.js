@@ -26,6 +26,7 @@ export function networkOf(view) {
   const cables = view.physical.filter(cable).map(item => ({
     id: item.address, ...record(item), ends: item.ends ?? [], segments: item.segments,
     length: amount(item.length), kind: item.kind ?? null,
+    over: item.wires.map(wireKey), partly: item.partly.map(wireKey),
   }));
   const named = item => ({
     id: item.address, ...record(item), ...point(item), place: item.site, asn: item.asn, role: item.role, family: item.family,
