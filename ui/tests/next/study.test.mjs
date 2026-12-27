@@ -9,7 +9,7 @@ import { described, effectText, medianOf, over, readKey, written } from "../../.
 import { parts } from "../../../netlab_ui/static/next/pages/study/page.js";
 import { often } from "../../../netlab_ui/static/next/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/next/pages/study/running.js";
-import { opens } from "../../../netlab_ui/static/next/pages/tables/page.js";
+import { caseOf } from "../../../netlab_ui/static/next/pages/tables/page.js";
 
 class Node {
   constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, style: {} }); }
@@ -128,12 +128,22 @@ test("two variants with one label keep their own shares and links", () => {
   assert.deepEqual(links.map(one => [one.textContent, one.attributes.href]), [["25.00%", "rows of 20"], ["75.00%", 'rows of "20"']]);
 });
 
-test("a limit of growth and a case of its question have no link, because Case does not show them", () => {
-  const ratio = approx => ({ exact: String(approx), approx, unit: null }), rate = { ...ratio(4), unit: "Gb/s" }, ref = { record_revision: "r", question: "growth", study_index: 0, case_index: 0 };
-  const row = { variant_key: "a", coordinates: {}, status: "established", text: [""], scale: ratio(2), ref, boundary: { limit: ratio(2), capacity: rate, needed_next: rate, corridors: [{ ends: ["A", "B"], load: rate, capacity: rate }] } };
-  const drawn = limits({ axis: "design", variants: [{ label: "a", variant_key: "a" }], bottleneck: { boundaries: [{ name: "A, out", rows: [row] }], unnamed: [] } });
-  assert.ok(drawn.textContent.includes("A – B") && !drawn.find("a").length);
-  assert.deepEqual(["placement-unavailable", "solver-refused", undefined].map(reason => opens({ case_ref: ref, lost: { reason } })), [false, true, true]);
+test("growth names the way of the traffic and the scale that does not fit, and opens the largest one", () => {
+  const ratio = (exact, approx) => ({ exact, approx, unit: null }), rate = (exact, approx) => ({ exact, approx, unit: "Gb/s" }), ref = { record_revision: "r", question: "growth", study_index: 0, case_index: 0 };
+  const row = direction => ({ variant_key: "a", coordinates: {}, status: "established", text: [""], scale: ratio("127/100", 1.27), next_scale: ratio("32/25", 1.28), ref,
+    boundary: { direction, limit: ratio("127/100", 1.27), capacity: rate("160/1", 160), needed_next: rate("160001/1000", 160.001), corridors: [{ ends: ["Denver", "Chicago"], load: rate("1/1", 1), capacity: rate("160/1", 160) }] } });
+  const drawn = (one, link = found => `case of ${found.question}`) => limits({ axis: "design", variants: [{ label: "a", variant_key: "a" }], bottleneck: { boundaries: [{ name: "Denver", rows: [one] }], unnamed: [] } }, link);
+  assert.ok(drawn(row("out")).textContent.includes("Denver → Chicago") && drawn(row("in")).textContent.includes("Chicago → Denver"));
+  assert.ok(drawn(row("in")).textContent.includes("160.001 Gb/s at 1.280×"));
+  assert.deepEqual(drawn(row("in")).find("a").map(one => one.attributes.href), ["case of growth"]);
+  assert.ok(!drawn({ ...row("in"), scale: null }).find("a").length && !drawn(row("in"), () => null).find("a").length);
+});
+
+test("a row of a table opens the case that the page of a case can show", () => {
+  const case_ref = { case_index: 3 }, lost = { reason: "placement-unavailable" }, scale = { exact: "2/1", approx: 2 };
+  assert.deepEqual(caseOf({ case_ref, lost: { exact: "0/1" }, scale: lost }), { case: 3 });
+  assert.deepEqual(caseOf({ case_ref, lost, scale, healthy: true }), {});
+  for (const row of [{ case_ref, lost, scale, healthy: false }, { case_ref, lost, scale: { reason: "no-feasible-scale" }, healthy: true }, { lost }]) assert.equal(caseOf(row), null);
 });
 
 test("a value of every type comes back from the address", () => {

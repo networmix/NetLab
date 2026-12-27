@@ -2,26 +2,36 @@
 import { element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
-import { quantityText } from "../../../quantity.js";
+import { distinctTexts, quantityText, unitText } from "../../../quantity.js";
 import { over, placeOf } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.growth;
 const times = value => quantityText(value, "ratio"), amount = value => quantityText(value, "number", true);
 
-export function limits({ bottleneck, axis, variants }) {
+/** What has to cross the boundary at the next scale, in as many digits as tell it from the capacity. */
+function lacks({ boundary, scale, next_scale: next }) {
+  if (!boundary) return "–";
+  const [, asked] = distinctTexts(boundary.capacity, boundary.needed_next), [, at] = distinctTexts(scale, next);
+  return words.asked(`${asked} ${unitText(boundary.needed_next.unit)}`, `${at}×`);
+}
+
+/** `link` gives the address of the network at the largest scale that fits. */
+export function limits({ bottleneck, axis, variants }, link) {
   if (!bottleneck) return "";
   const named = bottleneck.boundaries.flatMap(group => group.rows.map(row => ({ ...row, name: group.name }))), rows = [...named, ...bottleneck.unnamed];
   const place = row => Object.entries(row.coordinates).filter(([name]) => name !== axis).map(([name, value]) => `${name} ${value}`).join(", ");
   const rank = row => placeOf(variants, row.variant_key);
   const unknown = row => row.status === "established" ? "" : element("p", { class: "unknown" }, row.text[0][0].toUpperCase() + row.text[0].slice(1));
-  const corridor = one => element("li", {}, `${one.ends.join(" – ")}: ${quantityText(one.load)} / ${amount(one.capacity)}`);
-  const tight = ({ boundary, name }) => boundary ? element("details", {}, element("summary", {}, name), element("ul", { "aria-label": words.corridors }, ...boundary.corridors.map(corridor))) : "";
+  const way = (ends, direction) => (direction === "in" ? ends.toReversed() : ends).join(" → ");
+  const corridor = direction => one => element("li", {}, `${way(one.ends, direction)}: ${quantityText(one.load)} / ${amount(one.capacity)}`);
+  const tight = ({ boundary, name }) => boundary ? element("details", {}, element("summary", {}, name), element("ul", { "aria-label": words.corridors }, ...boundary.corridors.map(corridor(boundary.direction)))) : "";
+  const largest = row => { const href = row.scale && link(row.ref); return href ? element("a", { href }, times(row.scale)) : times(row.scale); };
   const names = [text.variant, "", metricName("alpha_star"), metricName("boundary"), tip(element("span", { class: "metric-label" }, words.allow), words.allowTip), words.capacity, words.needed];
   return element("section", {}, element("h2", {}, words.limits), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.limits },
     element("thead", {}, element("tr", {}, ...names.map(one => element("th", { scope: "col" }, one)))),
-    element("tbody", {}, ...rows.sort((a, b) => rank(a) - rank(b)).map(row => element("tr", {}, element("th", { scope: "row" }, variants[rank(row)].label), element("td", { class: "place" }, place(row)), element("td", { class: "number" }, times(row.scale)),
-      element("td", {}, unknown(row), tight(row)), element("td", { class: "number" }, times(row.boundary?.limit)), element("td", { class: "number" }, amount(row.boundary?.capacity)), element("td", { class: "number" }, amount(row.boundary?.needed_next))))))));
+    element("tbody", {}, ...rows.sort((a, b) => rank(a) - rank(b)).map(row => element("tr", {}, element("th", { scope: "row" }, variants[rank(row)].label), element("td", { class: "place" }, place(row)), element("td", { class: "number" }, largest(row)),
+      element("td", {}, unknown(row), tight(row)), element("td", { class: "number" }, times(row.boundary?.limit)), element("td", { class: "number" }, amount(row.boundary?.capacity)), element("td", { class: "number" }, lacks(row))))))));
 }
 
 /** What the capacity of one variant adds to the baseline, and at what cost. `choice` has the other variants. */

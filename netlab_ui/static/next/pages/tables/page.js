@@ -26,8 +26,12 @@ function request(state, plan) {
   };
 }
 
-/** Whether the page of a case shows this row. It does not show a search for the largest scale. */
-export const opens = row => Boolean(row.case_ref) && row.lost?.reason !== "placement-unavailable";
+/** What names the case of a row on its page, or null without a page. A question for the largest scale only has that of the network without failures, which needs no number. */
+export function caseOf(row) {
+  if (!row.case_ref) return null;
+  if (!absent(row.scale)) return row.healthy ? {} : null;
+  return row.lost?.reason === "placement-unavailable" ? null : { case: row.case_ref.case_index };
+}
 
 /** The address of a table request that an answer of a study has ready. */
 export function tableAddress(record, query) {
@@ -221,12 +225,13 @@ export function mount(host, app) {
         if (row.table_query && metric && !absent(value)) extra.href = app.href("tables", tableAddress(state.record, {
           ...row.table_query, filters: [...row.table_query.filters, ...(column.filters ?? [])],
         }));
-        if (column.key === lead && opens(row) && answer.case_records[row.case_ref.record_revision]) {
+        const shown = column.key === lead ? caseOf(row) : null;
+        if (shown && answer.case_records[row.case_ref.record_revision]) {
           const ref = row.case_ref;
           const record = answer.case_records[ref.record_revision];
           const place = { record, question: ref.question, study: ref.study_index };
           extra.href = ref.run_index === undefined
-            ? app.href("case", { ...place, case: ref.case_index, demand: row.demand, failure_group: row.failure_group,
+            ? app.href("case", { ...place, ...shown, demand: row.demand, failure_group: row.failure_group,
               above: app.href("tables", state) })
             : app.href("run", { ...place, run: ref.run_index });
         }

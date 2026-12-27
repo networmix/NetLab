@@ -12,7 +12,7 @@
 ## From the summary to one failure
 1. Open Loss and select a variant. Each failed element has the whole loss of the cases in which it failed, so the shares can add up to more than 100%. Sole cause is the part in which nothing else had failed.
 2. Click the largest loss of an element to open that case.
-- Growth shows how far the traffic can grow and which links limit it. Not established means that NetLab did not find them. The run also has the network without failures at the largest scale that fits, but the page of a case does not show it yet. Below it is what the capacity of a variant adds to the baseline, and at what cost.
+- Growth shows how far the traffic can grow and which links limit it. Not established means that NetLab did not find them. The largest scale opens the network without failures at that scale, with its loads. Of the scale that does not fit, a run has only the totals. Below it is what the capacity of a variant adds to the baseline, and at what cost.
 - Equipment divides the cost and the power among the parts.
 ## Comparing two runs
 - Compare with puts the numbers of another run under those of this run. Variants are matched by value and type.
