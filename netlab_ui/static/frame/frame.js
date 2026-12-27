@@ -5,6 +5,7 @@ import { savedFileLabels } from "../pages/results/labels.js";
 import { button, dialog, element, focusOn, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
+import { acts, leaveLevel, watchFocus } from "./focus.js";
 import { createHelp } from "./help.js";
 import { active, createJobs, jobMessage, outcome, tellsHowMuch } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
@@ -46,6 +47,14 @@ export async function openFrame(root, { transport, files, pages }) {
     draftCheck = new AbortController();
   }
   let followed = null, loading = false;
+  const settleFocus = watchFocus(document.body, { shown: () => [...host.children].find(node => !node.hidden) ?? null, whole: () => !loading && !host.inert });
+  // The first control of the page, seen only while it has the focus.
+  const drawn = () => {
+    const map = current?.drawing?.();
+    return map?.checkVisibility() ? map.querySelector(".chosen[data-key]") ?? map.querySelector("[data-key][tabindex]") : null;
+  };
+  const skip = button(text.skip, () => drawn()?.focus(), { class: "skip", hidden: "" });
+  document.addEventListener("keydown", event => { if (event.key === "Tab") skip.hidden = !drawn(); }, true);
   let switching = false, refusal = null;
 
   const app = {
@@ -62,7 +71,7 @@ export async function openFrame(root, { transport, files, pages }) {
     move(change, options) {
       const state = { ...stage.state, ...change };
       if (state.record !== stage.state.record) state.revision = change.revision;
-      go(stage.page, state, options);
+      return go(stage.page, state, options);
     },
     /** Opens a page in a state. */
     open: go,
@@ -272,6 +281,7 @@ export async function openFrame(root, { transport, files, pages }) {
       }
     }
     loading = false;
+    settleFocus();
     if (stage.shown === target) {
       if (draftRun(target)) model.watchRun(stage.place);
       else recordRun.check(target.record, stage.place);
@@ -552,8 +562,12 @@ export async function openFrame(root, { transport, files, pages }) {
     else if (command && key === "z" && !writes(event.target)) { event.preventDefault(); press(event.shiftKey ? "redo" : "undo"); }
     else if (key === "escape" && !writes(event.target)) {
       const up = stage.usable && current?.up?.(stage.state);
-      if (up) { event.preventDefault(); go(up.page ?? stage.page, up.state); }
-    } else if ((key === "arrowleft" || key === "arrowright") && !command && !event.altKey && !event.shiftKey && (event.target === document.body || event.target.matches?.("a, button"))) {
+      if (up) {
+        const back = leaveLevel(event.target);
+        event.preventDefault();
+        go(up.page ?? stage.page, up.state)?.then(back);
+      }
+    } else if ((key === "arrowleft" || key === "arrowright") && !command && !event.altKey && !event.shiftKey && !acts(event.target)) {
       const beside = stage.usable && current?.beside?.(key === "arrowleft" ? -1 : 1);
       if (beside) { event.preventDefault(); go(beside.page ?? stage.page, beside.state); }
     }
@@ -584,7 +598,7 @@ export async function openFrame(root, { transport, files, pages }) {
   });
 
   watchTips();
-  root.append(header, recordNotices, notice, host, footer);
+  root.append(skip, header, recordNotices, notice, host, footer);
   if (files.project.startup_notice) say(files.project.startup_notice);
   const launch = files.project.launch_file;
   if (!location.hash && launch) {

@@ -10,6 +10,7 @@
 //   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
 import { svgElement } from "../../dom.js";
 import { button, element, keepFocus, select } from "../../frame/controls.js";
+import { enterCard, leaveCard, nameCard } from "../../frame/focus.js";
 import { createSeen } from "../../frame/seen.js";
 import { byCheck } from "../../frame/send.js";
 import { text as frameText } from "../../frame/text.js";
@@ -142,7 +143,7 @@ export function createWork(host, app) {
   const state = () => onModel() ? app.state : modelState, json = () => (draft.file ?? "").endsWith(".json");
   const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
   const readOnly = () => json() || recording();
-  const showWhole = button("×", () => { back = false; app.move({ select: null }, { replace: true }); },
+  const showWhole = button("×", () => app.move({ select: null }, { replace: true }),
     { title: text.status.whole, "aria-label": text.status.whole });
   cut.append(stepName, showWhole);
 
@@ -406,7 +407,7 @@ export function createWork(host, app) {
       if (deleted !== null && next.changes) sayDeletion(deleted, from, result?.affected);
       return null;
     },
-    select(object) { app.move({ select: writeObject(object) }, { replace: true }); },
+    select(object) { const moved = app.move({ select: writeObject(object) }, { replace: true }); if (object) enterCard(side, moved); },
     /** Keeps the drawing after the previous step with the deleted step's panel closed. */
     afterDeletion(at) {
       if (at === 0) cut.hidden = true;
@@ -426,7 +427,7 @@ export function createWork(host, app) {
       forms.close();
       focus = field && [...address.split("/"), field];
       back = left() === "outline" || back;
-      app.move({ select: `record:${address}`, ...wide.matches ? {} : { left: null } }, { replace: true });
+      enterCard(side, app.move({ select: `record:${address}`, ...wide.matches ? {} : { left: null } }, { replace: true }));
     },
     /** What NetLab refuses in a variant that is not on the screen, or null. */
     refusedIn: (axis, option) => [...built].find(([at, issue]) => issue && desk.view.rows[at]?.coordinates[axis] === option)?.[1].message ?? null,
@@ -435,15 +436,14 @@ export function createWork(host, app) {
       const { rows } = desk.view, wanted = { ...rows[desk.view.row]?.coordinates, [axis]: option }, at = rows.findIndex(({ coordinates }) => Object.entries(wanted).every(([name, value]) => coordinates[name] === value));
       if (at >= 0) app.move({ row: at ? String(at) : null }, { replace: true });
     },
-    /** Closes the panel. On a narrow page this leads back to the outline that it was opened from. */
-    close() { app.move({ select: null, ...back && !wide.matches ? { left: "outline" } : {} }, { replace: true }); back = false; },
+    close() { app.move({ select: null, ...closed() }, { replace: true }); },
     /** Draws the panel with a field that a person has just chosen by typing its name. */
     repaint() { typing = null; paint(); },
     go(at) { app.move({ at: writeDrawingPath(at), select: null }); },
     /** Shows an object at the level where it stands by itself. */
     find(object) {
       const at = opened(map.index, placeOf(map.index, object));
-      app.move({ at: writeDrawingPath(at), select: writeObject(object) });
+      enterCard(side, app.move({ at: writeDrawingPath(at), select: writeObject(object) }));
       const spot = drawnOf(map.level, object)?.spot;
       if (spot && !at.length) map.look(spot);
     },
@@ -568,6 +568,9 @@ export function createWork(host, app) {
   /** What stands beside the drawing: "outline", "yaml" or "none". */
   const left = () => state().left ?? (wide.matches ? "outline" : "none");
 
+  /** What closing the panel shows. On a narrow page this leads back to the outline that it was opened from. */
+  const closed = () => back && !wide.matches ? { left: "outline" } : {};
+
   // A person who types in the panel keeps the field until the value is taken or left.
   side.addEventListener("input", event => { typing = event.target; app.refresh(); });
   const taken = () => { if (typing) { typing = null; app.refresh(); } };
@@ -606,6 +609,7 @@ export function createWork(host, app) {
     };
     let lost = [];
     keepFocus(side, () => { if (same) lost = keepEntries(side, draw, { ...change, moved: "gone" in change }); else draw(); });
+    nameCard(side);
     sayLost(lost);
     if (!check.waiting) takeWaiting(side);
     side.scrollTop = top;
@@ -678,6 +682,7 @@ export function createWork(host, app) {
     issues.classList.toggle("waits", unbuilt(refusals));
     keepFocus(issues, () => issues.replaceChildren(...unbuilt(refusals) ? census() : refusals.slice(0, 6).map(problem)));
     const selected = readObject(state().select);
+    if (!selected || selected.kind === "after") back = false;
     const chosen = readOnly() || selected?.kind === "after" ? null : selected, panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
     const object = valid && chosen?.kind !== "record" ? chosen : null, drawn = object && drawnOf(map.level, object);
     // A selection that comes back after an error in the text does not move the drawing.
@@ -695,7 +700,7 @@ export function createWork(host, app) {
     paintSide(state().select, holds, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
     if (left() === "outline") outline.paint();
     if (!sheet.hidden && desk.schema && !source.draft.tree.errors.length) paintSettings(sheet, settingsOf(source.draft, desk.view, desk.schema, desk.checked), desk.open);
-    if (leaves && side.hidden) focusOrigin(readObject(before));
+    if (leaves && side.hidden && !leaveCard(side)) focusOrigin(readObject(before));
     before = state().select;
     app.refresh();
   }
@@ -807,6 +812,7 @@ export function createWork(host, app) {
 
   return {
     show,
+    drawing: () => drawing.hidden ? null : drawing, closed,
     watchRun: signal => check.watch(signal),
     runAction,
     menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: onCopy, disabled: !kept.ready }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],

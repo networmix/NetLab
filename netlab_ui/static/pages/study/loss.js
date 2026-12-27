@@ -2,7 +2,7 @@
 // in which nothing else had failed.
 import { button, element } from "../../frame/controls.js";
 import { svgElement as svg } from "../../dom.js";
-import { tip } from "../../frame/tips.js";
+import { tip, tipRow } from "../../frame/tips.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { quantityText } from "../../quantity.js";
 import { bar } from "./marks.js";
@@ -91,6 +91,6 @@ export function often({ draw_losses: found, point_count: points, point_label: la
   const head = one => element("th", { scope: "col", class: "number" }, one.note ? tip(element("span", { class: "metric-label" }, one.label, level(one)), one.note) : one.label, one.over && points > 1 ? element("small", {}, ` ${text.taken[one.over](label)}`) : "");
   return element("section", { class: "often" }, element("h2", {}, words.often), element("p", { class: "note" }, found.notes.join(" · ")), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.often },
     element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.variant), ...used.map(head))),
-    element("tbody", {}, ...lines.map(({ row, line }) => element("tr", {}, element("th", { scope: "row" }, row.label, line?.priority == null ? "" : element("small", {}, ` ${words.priority(line.priority)}`), line ? over(row.runs) : ""),
-      ...line ? used.map(one => element("td", { class: "number" }, cell(one.of(line, row), row))) : [element("td", { colspan: used.length }, row.reason)]))))));
+    element("tbody", {}, ...lines.map(({ row, line }) => tipRow(element("tr", {}, element("th", { scope: "row" }, row.label, line?.priority == null ? "" : element("small", {}, ` ${words.priority(line.priority)}`), line ? over(row.runs) : ""),
+      ...line ? used.map(one => element("td", { class: "number" }, cell(one.of(line, row), row))) : [element("td", { colspan: used.length }, row.reason)])))))));
 }

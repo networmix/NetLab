@@ -4,7 +4,9 @@ import { button, element } from "./controls.js";
 import { text } from "./text.js";
 
 const notes = new WeakMap(), own = "button, a, input, select, textarea, summary";
-let shown = null, timer = null, openTopic = () => {};
+/** The tooltip that the mouse has opened, and that of the node with the focus: { node, box, closed }. */
+let pointed = null, focused = null;
+let timer = null, openTopic = () => {};
 /** Help calls this to open its topics from tooltips. */
 export const onHelp = action => { openTopic = action; };
 
@@ -17,34 +19,105 @@ export function tip(node, said, { lines = [], topic } = {}) {
   return node;
 }
 
+/** Makes the explanations of the values in a row one Tab stop. The arrows go from one to the next. */
+export function tipRow(row) {
+  const stops = [...row.querySelectorAll("[data-tip]")].filter(node => !node.matches(own));
+  for (const node of stops.slice(1)) node.tabIndex = -1;
+  row.addEventListener("keydown", event => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key], at = stops.indexOf(event.target);
+    if (!step || at < 0) return;
+    event.preventDefault();
+    const next = stops[at + step];
+    if (!next) return;
+    stops[at].tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus();
+  });
+  return row;
+}
+
 /** Shows `code` between backticks as code. */
 export const rich = said => String(said).split(/(`[^`]+`)/).map(part => part[0] === "`" ? element("code", {}, part.slice(1, -1)) : part);
 
-export function hideTip() {
-  clearTimeout(timer);
-  shown?.node.removeAttribute("aria-describedby");
-  shown?.box.remove();
-  shown = null;
+function drop(tooltip) {
+  tooltip?.node.removeAttribute("aria-describedby");
+  tooltip?.box.remove();
+  return null;
 }
 
-function show(node) {
-  if (shown?.node === node || !node.isConnected) return;
-  hideTip();
+export function hideTip() {
+  clearTimeout(timer);
+  pointed = drop(pointed);
+  focused = drop(focused);
+}
+
+function open(node, id) {
   const { said, lines, topic } = notes.get(node), host = node.closest("dialog") ?? document.body;
-  const box = element("div", { class: "tip", role: "tooltip", id: "tip" },
+  const box = element("div", { class: "tip", role: "tooltip", id },
     said ? element("p", {}, ...rich(said)) : "",
     ...lines.map(([name, value]) => element("p", { class: "tip-line" }, element("span", {}, name), " ", ...rich(value))),
     topic ? button(text.help.more, () => { hideTip(); openTopic(topic, node); }, { class: "quiet" }) : "");
   host.append(box);
+  box.addEventListener("pointerleave", () => { timer = setTimeout(leave, 200); });
+  node.setAttribute("aria-describedby", id);
+  place(node, box);
+  return { node, box, closed: false };
+}
+
+function place(node, box) {
   const at = node.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
   const above = at.bottom + h + 10 > innerHeight && at.top > h + 10;
   box.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, at.left))}px`;
   box.style.top = `${above ? at.top - h - 6 : at.bottom + 6}px`;
-  box.addEventListener("pointerleave", () => { timer = setTimeout(hideTip, 200); });
-  node.setAttribute("aria-describedby", "tip");
-  shown = { node, box };
 }
 
+/** Whether a part of a node is in the window and in everything around it that scrolls. */
+function inView(node) {
+  const { left, right, top, bottom } = node.getBoundingClientRect();
+  const meets = room => right > room.left && left < room.right && bottom > room.top && top < room.bottom;
+  if (!meets({ left: 0, top: 0, right: innerWidth, bottom: innerHeight })) return false;
+  for (let host = node.parentElement; host; host = host.parentElement) {
+    if (getComputedStyle(host).overflow !== "visible" && !meets(host.getBoundingClientRect())) return false;
+  }
+  return true;
+}
+
+/**
+ * Keeps the tooltip of the focus beside its node for as long as the node has the focus. It is not seen while the node is
+ * out of sight, while the mouse shows another one, and after Escape, but it still describes the node.
+ */
+function follow() {
+  if (!focused) return;
+  const { node, box, closed } = focused, active = document.activeElement;
+  if (active !== node && !box.contains(active)) { focused = drop(focused); return; }
+  const seen = !pointed && !closed && inView(node);
+  box.style.visibility = seen ? "" : "hidden";
+  if (seen) place(node, box);
+}
+
+/** Goes with the node that has the focus. A scroll moves it, and so does what is drawn above it. */
+function watch(tooltip, was = null) {
+  if (focused !== tooltip) return;
+  const { left, top } = tooltip.node.getBoundingClientRect(), at = `${left} ${top}`;
+  if (at !== was) follow();
+  requestAnimationFrame(() => watch(tooltip, at));
+}
+
+/** Closes the tooltip of the mouse. */
+function leave() {
+  clearTimeout(timer);
+  pointed = drop(pointed);
+  follow();
+}
+
+function point(node) {
+  if (pointed?.node === node || !node.isConnected) return;
+  leave();
+  if (focused?.node === node) focused.closed = false; else pointed = open(node, "tip");
+  follow();
+}
+
+const inBox = node => Boolean(pointed?.box.contains(node) || focused?.box.contains(node));
 const held = event => {
   const node = event.target.closest?.("[data-tip]");
   return node && notes.has(node) ? node : null;
@@ -55,26 +128,32 @@ export function watchTips() {
   document.addEventListener("pointerover", event => {
     if (event.pointerType === "touch") return;
     clearTimeout(timer);
-    if (shown?.box.contains(event.target)) return;
+    if (inBox(event.target)) return;
     const node = held(event);
-    if (node && node === shown?.node) return;
-    timer = setTimeout(() => node ? show(node) : hideTip(), node ? 350 : 200);
+    if (node && node === pointed?.node) return;
+    timer = setTimeout(() => node ? point(node) : leave(), node ? 350 : 200);
   });
   document.addEventListener("click", event => {
     const node = held(event);
-    if (node && !node.matches(own)) show(node);
-    else if (!shown?.box.contains(event.target)) hideTip();
+    if (node && !node.matches(own)) { point(node); return; }
+    if (inBox(event.target)) return;
+    if (focused) focused.closed = true;
+    leave();
   });
   document.addEventListener("focusin", event => {
     const node = held(event);
-    if (node === event.target && node?.matches(":focus-visible")) show(node);
-    else if (shown && !shown.box.contains(event.target)) hideTip();
+    if (inBox(event.target)) return;
+    if (pointed || focused) hideTip();
+    if (node !== event.target || !node?.matches(":focus-visible")) return;
+    focused = open(node, "tip-focus");
+    watch(focused);
   });
   document.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || !shown) return;
-    hideTip();
+    if (event.key !== "Escape" || !pointed && (!focused || focused.box.style.visibility === "hidden")) return;
+    if (focused) focused.closed = true;
+    leave();
     event.preventDefault();
     event.stopPropagation();
   }, true);
-  document.addEventListener("scroll", hideTip, true);
+  document.addEventListener("scroll", leave, true);
 }

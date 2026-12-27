@@ -44,6 +44,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
   let sought = false;  // Whether the chosen object was asked for outside the drawing, which then has to bring it into sight.
   let seeking = false;  // Whether the next drawing has to do that.
+  let returning = false;  // Whether a drawing gives the focus back to the mark that had it.
   let measurements = null;
   let color = layers.color, hidden = new Set(layers.hidden), stacked = Boolean(layers.stacked);
   let land = null, width = 0, height = 0, page = 0, frame = 0, drag = null, last = { time: -1e9 };
@@ -151,9 +152,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     clamp();
   }
   /** Brings what was asked for outside the drawing into sight: inside the window, and a line longer than its ends are wide. */
-  function reveal() {
-    const drawn = sought ? drawnChoice() : null, ends = !drawn ? [] : drawn.a ? [drawn.a, drawn.b] : [drawn];
-    if (!ends.length || !ends.every(end => spots.has(end.key))) return;
+  function reveal(drawn = sought ? drawnChoice() : null) {
+    const ends = !drawn ? [] : drawn.a ? [drawn.a, drawn.b] : [drawn];
+    if (!width || !ends.length || !ends.every(end => spots.has(end.key))) return;
     if (flat()) {
       const ys = ends.map(end => spots.get(end.key).y), [low, high] = [Math.min(...ys) - 40, Math.max(...ys) + 40];
       if (low < viewport.scrollTop || high > viewport.scrollTop + height) viewport.scrollTop = (low + high - height) / 2;
@@ -210,13 +211,15 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     })];
   }
 
+  /** The outline of a line with the focus: a wide line and a narrower one over it. */
+  const around = d => [svg("path", { class: "around", d }), svg("path", { class: "around", d })];
   function wire(bundle, paint) {
     const said = look.bundle(bundle), parts = lineOf(bundle.a, bundle.b), d = pathOf(parts), on = isChosen(bundle);
     const count = said.some ?? (!state && bundle.links.length > 1 && (now.bundles.length <= 40 || on) ? bundle.links.length.toLocaleString("en-US") : null);
     const painted = said.failed ? null : paint?.bundle(bundle);
     const measured = measurements?.bundle(bundle.links);
     return { drawn: bundle, said, parts, count, line: pickable({ class: classes("wire", painted?.look, painted?.pale && "pale", on && "chosen", said.failed && "failed", bundle.links.some(link => marked.has(link.key)) && "used"), "data-key": bundle.key }, measured ? `${said.said}\n${measured.label}` : said.said,
-      svg("path", { class: "reach", d }), svg("path", { class: "line", d }),
+      ...around(d), svg("path", { class: "reach", d }), svg("path", { class: "line", d }),
       ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : []) };
   }
 
@@ -246,7 +249,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const beside = said.gap ? -offset : isStacked() ? 0 : offset, parts = aside(lineOf(group.a, group.b, stack().routes), beside), d = pathOf(parts);
     const measured = measurements?.cable?.(group.cables);
     return { drawn: group, said, parts, line: pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", said.either && "either", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, measured ? `${said.said}\n${measured.label}` : said.said,
-      svg("path", { class: "line", d }), ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : []) };
+      ...around(d), svg("path", { class: "line", d }), ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : []) };
   }
   const drawnCables = () => showsCables() ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];
 
@@ -364,7 +367,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   function layersMenu(event) {
     const now = coloring(network, state, color)?.id ?? null, choice = (type, label, checked, change) => {
       const box = element("input", { type, name: "coloring", checked: checked ? "" : null });
-      box.addEventListener("change", () => { close(); change(box.checked); });
+      // The arrow keys go on through the choices, so the menu stays for them.
+      box.addEventListener("change", () => { if (!box.matches(":focus-visible")) close(); change(box.checked); });
       return element("label", {}, box, label);
     };
     const colors = colorsOf(network, state), more = overlaysOf(network), anchor = event.currentTarget;
@@ -425,7 +429,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     drawCrumbs();
     if (map) { root.style.height = ""; drawMap(paint, layer?.id); } else drawDiagram(paint, layer?.id);
     if (drag?.item) pull();
+    returning = true;
     if (focused) [...node.querySelectorAll("[data-key]")].find(one => one.dataset.key === focused)?.focus({ preventScroll: true });
+    returning = false;
     if (seeking) { seeking = false; reveal(); }
   }
   function redraw() { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); }
@@ -441,10 +447,12 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   function go(path) { chosen = null; show(path); onOpen(at); }
   const open = item => go(opened(index, item.path));
   function show(path) {
+    const left = at.length > path.length && node.querySelector(":focus-visible") ? tupleKey([at[path.length].kind, at[path.length].name]) : null;
     at = path;
     enter();
     if (width) fit();
     draw();
+    if (left) [...marks.querySelectorAll("[data-key]")].find(one => one.dataset.key === left)?.focus({ preventScroll: true });
   }
 
   const itemOf = target => now.items.find(item => item.key === target.closest?.("[data-key]")?.dataset.key);
@@ -519,6 +527,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     event.preventDefault();
     zoomBy(Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0022)), ...flatPoint(...where(event)));
   }, { passive: false });
+  // With the keyboard the focus can go to what lies outside the drawing. An SVG element that listens for the focus becomes
+  // a Tab stop, so its host listens.
+  viewport.addEventListener("focusin", event => { if (!returning && event.target.matches(":focus-visible")) reveal(itemOf(event.target) ?? lineAt(event.target)); });
   root.addEventListener("keydown", event => {
     const item = itemOf(event.target), drawn = item ?? lineAt(event.target);
     if (!drawn || event.key !== "Enter" && event.key !== " ") return;
@@ -589,6 +600,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     /** What the drawing shows now: { at, items, bundles, cables, out, mappable }. */
     get level() { return now; },
     get index() { return index; },
+    get chosen() { return chosen; },
     get canvas() { return canvas; },
     destroy() { observer.disconnect(); cancelAnimationFrame(frame); node.remove(); },
   };

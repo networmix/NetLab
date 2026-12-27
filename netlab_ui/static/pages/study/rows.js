@@ -2,6 +2,7 @@
 import { dataTable } from "../../data-table.js";
 import { exactText } from "../../dom.js";
 import { button, element, input } from "../../frame/controls.js";
+import { readTupleKey, tupleKey } from "../../identity.js";
 import { percent } from "../../metrics/values.js";
 import { absent, unitText } from "../../quantity.js";
 import { number, over } from "./names.js";
@@ -10,6 +11,12 @@ import { text } from "./text.js";
 const pageSize = 50;
 const names = { cases: "case_summary", demands: "demand_summary" };
 export const isRowsTab = name => Object.hasOwn(names, name);
+
+/** The list that a demand was opened from: its order and its page. */
+export function listOf(state) {
+  const [sort = null, order = null, cursor = null, snapshot = null] = readTupleKey(state.list) ?? [];
+  return { ...state, demand: null, demand_variant: null, list: null, sort, order, cursor, snapshot };
+}
 
 export function designOf(variants, key, readKey, same) {
   const wanted = key && readKey(key);
@@ -62,7 +69,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
   search.addEventListener("input", () => find(search.value));
   const waiting = !found || found.progress?.running;
   const toolbar = element("div", { class: "study-toolbar" }, direct ? element("a", {
-    href: href({ ...state, demand: null, demand_variant: null, cursor: null, snapshot: null, sort: null, order: null }),
+    href: href(listOf(state)),
   }, words.allDemands) : search,
   button(words.csv, save, { disabled: waiting || !save ? "" : null }));
   const reading = () => element("p", { class: "note", role: "status" }, text.readingTab);
@@ -82,7 +89,8 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       note: row.affected?.length ? row.kind : null,
     };
     if (key === "demand") return {
-      href: href({ ...state, demand: row.demand, demand_variant: row.variant_key, cursor: null, snapshot: found.snapshot, sort: null, order: null }),
+      href: href({ ...state, demand: row.demand, demand_variant: row.variant_key, cursor: null, snapshot: found.snapshot, sort: null, order: null,
+        list: tupleKey([state.sort ?? null, state.order ?? null, state.cursor ?? null, found.snapshot]) }),
       text: row.from && row.to ? `${row.from} → ${row.to}` : row.demand,
       title: row.demand,
     };

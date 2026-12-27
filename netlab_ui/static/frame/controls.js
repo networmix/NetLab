@@ -18,11 +18,19 @@ export function focusOn(old, host = document) {
   return node;
 }
 
-/** Changes a part of the page without taking the focus away from the control that a person just used. */
+const inSight = node => { const { top, bottom } = node.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight; };
+
+/**
+ * Changes a part of the page without taking the focus away from the control that a person just used. With the keyboard
+ * the control also stays in sight when more is drawn above it.
+ */
 export function keepFocus(host, change) {
   const old = host.contains(document.activeElement) ? document.activeElement : null;
+  const shown = old?.matches(":focus-visible") && inSight(old);
   change();
-  if (old && !old.isConnected) focusOn(old, host);
+  if (!old || old.isConnected) return;
+  const node = focusOn(old, host);
+  if (node && shown) node.scrollIntoView({ block: "nearest" });
 }
 
 export function field(label, control, help, after) {
@@ -84,17 +92,24 @@ export function dialog(title, body, { onClose } = {}) {
 
 let closeMenu = null;
 /**
- * Opens a menu below a control, in place of an open one. Arrows walk through it, and Escape or a click elsewhere closes
- * it. The focus goes back to the control.
+ * Opens a menu below a control, in place of an open one. Arrows walk through its buttons and choose among its radio
+ * buttons. Escape or a click elsewhere closes it, and the focus goes back to the control. Tab past its last field, or
+ * from any button, closes it too and goes on from the control.
  */
 export function openMenu(anchor, label, items, { onClose } = {}) {
   const menu = element("div", { class: "menu", role: "menu", "aria-label": label }, ...items);
   const choices = () => [...menu.querySelectorAll("button:not(:disabled)")];
   const away = event => { if (!menu.contains(event.target) && !anchor.contains(event.target)) close(); };
+  /** Whether Tab leaves the menu. A group of radio buttons is one stop. */
+  const leaves = back => {
+    const stops = [...menu.querySelectorAll("input")].filter(node => node.type !== "radio" || node.checked);
+    return !stops.length || document.activeElement === stops.at(back ? 0 : -1);
+  };
   const keys = event => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (event.key === "Escape") { event.preventDefault(); close(); }
-    if (!step) return;
+    if (event.key === "Tab" && leaves(event.shiftKey)) close();
+    if (!step || document.activeElement?.type === "radio") return;
     event.preventDefault();
     const all = choices(), at = all.indexOf(document.activeElement);
     all[(at + step + all.length) % all.length]?.focus();

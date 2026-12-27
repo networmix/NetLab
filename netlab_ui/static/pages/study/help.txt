@@ -1,6 +1,6 @@
 # Comparing results {study}
 Overview has a row for each metric and a column for each variant of the study.
-- A value is the median of the runs that every variant has. The dots under it are the single runs. Point at a value to see it in every run.
+- A value is the median of the runs that every variant has. The dots under it are the single runs. Point at a value to see it in every run. With the keyboard, Tab goes from row to row, and `←` and `→` go through the values of a row.
 - × beside a value is the ratio to the baseline: the mean of the ratios of paired runs with the same seed. Point at it to see whether the variant is better or worse, with the interval if the study declared this effect before the run. The runs of a pair can still differ in other things, for example if the variants offer different traffic.
 - If the study has several questions, their names stand beside the tabs. Cost and power belong to the whole study and are shown with each of them.
 - Seed keeps the runs of one seed on every tab, and the links to Tables keep it too.

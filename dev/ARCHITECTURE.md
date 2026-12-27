@@ -361,6 +361,9 @@ cumulative share in the direction of the curve.
 ### The frame and its pages
 
 `frame/` has the header, the sections, files, themes, tooltips, Help and the status line.
+`frame/focus.js` decides where the focus goes when its control is gone: the nearest thing of the same place, else the
+heading of the page. A page that opens a card calls `enterCard`, and the card gives the focus back when it closes. All of
+this is for the keyboard only.
 `pages/index.js` lists the pages. Each page is a folder that nothing else reads:
 
 | File | Content |
@@ -373,7 +376,8 @@ cumulative share in the direction of the curve.
 `mount` runs once, when the page is opened for the first time, and the page then stays,
 so that it keeps what a person has not saved. It returns `show(state, visit, { again })`,
 which draws the page for an address, where `again` asks to read the file again, and if needed `actions()` for the header, `status()` for the status
-line, `menu()` for its own entries in the file menu and `up(state)`, the address one level
+line, `menu()` for its own entries in the file menu, `drawing()`, the map that it shows, for
+the first control of the page, which leads there, and `up(state)`, the address one level
 up for Escape. An action has `id`, `label`
 and `run`, and `icon`, `disabled`, `primary` and `about` if it needs them. The keys for
 save, undo and redo press the actions `save`, `undo` and `redo`.
