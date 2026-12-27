@@ -146,7 +146,8 @@ export async function openFrame(root, { transport, files, pages }) {
     const { usable } = stage, state = stage.shown?.state ?? {}, actions = current.actions?.() ?? [];
     keepFocus(header, () => header.replaceChildren(logo(), fileButton(state), sections(known.get(page).section), element("div", { class: "right" },
       element("div", { class: "actions" }, ...actions.map(one => action(usable ? one : { ...one, disabled: true }))), element("div", { class: "actions common" }, iconButton(text.theme.title, "◐", themeMenu), iconButton(text.help.title, "?", () => help.toggle(page))))));
-    const kept = !usable ? "" : draft.changed ? text.unsaved : draft.file && known.get(page).section === "model" ? text.saved : "";
+    // Whether the model is saved is not told below the name of a record.
+    const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
     keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], element("span", {}, loading ? text.loading : kept), ...jobs.running ? progress() : []));
     document.title = [state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
   }
