@@ -5,14 +5,14 @@
 - YAML beside Outline has the text of the model. The text and the screen are the same file. A change on one side is seen on the other, and comments and the order of the file stay.
 ## Changes and mistakes
 - Undo and Redo in the header work for every change, on the map, in the panel and in the text. If a field of the panel is not finished, they first take back what you typed there.
-- Deleting something also deletes what cannot be without it, for example the links of a node and the demands that name it. The button or the line of the `⋯` menu says what else goes, and Undo brings all of it back.
+- Deleting something also deletes what cannot be without it, for example the links of a node and the demands that name it. The button or the line of the `⋯` menu says what else goes, and Undo brings all of it back. If a demand or a failure names what you delete, a dialog first shows these lines of the file.
 - `⋯` beside a field removes its value, varies it between runs or shows its line.
 - When NetLab refuses a value, the problem is written at the field, and the part in the outline gets a red mark. The network from before the refused step stays on the screen.
 - A value that cannot be used, such as an unfinished number, stays in its field with the reason. Save and Run wait until you correct it or press Restore.
 - A model with errors can be saved but not run.
 - After a change, the status line shows which totals of the network are different now, for example the number of links, the total capacity or the total traffic. Changes compares the model with the saved file.
 - “No errors” in the status line means that NetLab accepts the model as it is on the screen.
-- “To check” in the status line counts settings that are allowed but look like a slip: a platform that is too small for its links, a node that sends more than its links carry, a largest power below the typical power, or a cable shorter than the way between its ends. They do not stop a run.
+- “To check” in the status line counts settings that are allowed but look like a slip: a platform that is too small for its links, a node that sends more than its links carry, a largest power below the typical power, or a cable shorter than the way between its ends. They do not stop a run. In a comparison, each line has the names of the variants where it was found.
 - Run saves the model first. Save a copy in the file menu keeps the present file and goes on in a new one.
 
 # Drawing a network {drawing}
@@ -35,7 +35,7 @@ A large network is made in steps. Each step takes the network of the step before
 4. Traffic matrix: demands between the data centres from their power. Gravity and random hose need the packages of `netlab[geography]` too.
 5. Capacity from traffic: raises the capacity of the links until the traffic fits with headroom.
 6. Design inside sites: replaces each PoP by its routers, for example one router, a Clos fabric or a Dragonfly.
-7. Platforms and optics: equipment with a price and power for the routers. Add the components under Equipment first. The design of a PoP brings the optics of the links inside it. Under Optics inside a PoP you can choose others. Price and power lists the ones in use. Change copies one to Equipment, where you can edit its price and power.
+7. Platforms and optics: equipment with a price and power for the routers. Add the components under Equipment first. The design of a PoP brings the optics of the links inside it. Under Optics inside a PoP you can choose others. Price and power lists the optics of the design that are not under Equipment yet. Change copies one there, so that you can edit its price and power.
 8. Ports and line cards: checks that the ports are enough.
 Routing, failures and questions come after the steps. NetLab writes them to the last part of the recipe.
 ## Moving steps
@@ -70,8 +70,11 @@ A comparison runs the same file with different values.
 - NetLab runs every combination: 4 variants with 5 seeds are 20 runs.
 - After a change NetLab builds the first 40 runs, and the one that you look at if it comes later, and marks the ones with errors. All runs are built when you press Run.
 Before you run, choose what to measure under Metrics. Without a metric, Study has nothing to compare. Each metric needs its question: Traffic growth limit needs the question of that name, and Cost and power needs equipment with prices.
+- Availability of bandwidth, Loss probability and lost traffic, Cost and power, Path stretch and Delivered traffic all use one question. Question with failures under the metrics names it, and Failures names what fails in it. If you choose another question, Failures changes with it.
+- If this question cannot give a metric that you tick, NetLab offers the questions that can. Change question and add metric takes the new question for all of these metrics.
 
 # Rules and blueprints {rules}
 - A rule sets values for many objects at once, for example a delay for all links of one kind.
 - A blueprint describes a group of nodes and links once. Every node that names it gets a copy.
-- Copy in the panel of a place makes a blueprint from the place.
+- Copy in the panel of a place puts its nodes, and the links between them, in another city or an empty place. Links to other places are not copied. The first copy makes a blueprint from the place, and the names of its nodes then begin with the name of the copy: `PoP1` in North becomes `North/PoP1`.
+- A change inside a copy asks whether it is for all copies or only for this one. After a deletion or a new name in only one copy, that copy has a blueprint of its own, and later changes to the others do not reach it. Make separate in the panel of the place does the same without another change.
