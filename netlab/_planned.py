@@ -60,10 +60,36 @@ def run_order(model: Model, names: Sequence[str]) -> tuple[str, ...]:
     return question_order(model, rest) if rest else order
 
 
+class _UnavailableDemand(ValueError):
+    """The saved answer has no case from which to read the planned demand."""
+
+
+def demand_reference(cases: Sequence[Case]) -> Case:
+    """Read the common demand leaves from a case that saved its placement."""
+    if not cases:
+        raise _UnavailableDemand("The study has no cases")
+    first = cases[0]
+    if first.kind == "replay":
+        # A replay takes its offered traffic from its own saved table.
+        if first.failure is None:
+            return first
+    else:
+        # A question uses the same demand leaves in every case of its study.
+        for case in cases:
+            if case._live is not None and case.kind == "placement":
+                if case.failure is None:
+                    return case
+            elif "rows" in case._case:
+                return case
+    if (failure := first.failure) is not None:
+        raise _UnavailableDemand(f"Case {first.index} failed: {failure.message}")
+    raise _UnavailableDemand("No case recorded its demand rows")
+
+
 def demand_ends(case: Case) -> dict[str, set[tuple[tuple[str, ...], ...]]]:
     """The senders and the receivers of every flow of each demand."""
     found: dict[str, set[tuple[tuple[str, ...], ...]]] = defaultdict(set)
-    if case.kind == "replay":
+    if case.kind == "replay" or (case._live is not None and case.kind == "placement"):
         for leaf in case.leaves:
             found[leaf.demand].add((leaf.sources, leaf.destinations))
     else:
