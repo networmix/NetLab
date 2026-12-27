@@ -112,6 +112,8 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Added
 
+- Draw a model, topology or case through `topology_view`, with effective units and source places.
+
 - **Plans below the demand**: if a run keeps the plans of meshes with
   `StaticSelection(plan=True)`, its summary names the case and the demand whose LSPs miss
   the most bandwidth, and `case.lsp_plans` has all of them. Without the plans, the
