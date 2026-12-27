@@ -1,0 +1,241 @@
+// The forms that open on the map: a new place, link or cable, a copy of a place, and what a change of a part that
+// repeats should reach. `desk` is the page: see page.js.
+import { button, element, field, form, input, select } from "../../frame/controls.js";
+import { changes } from "../../editing/changes.js";
+import { addCopy, copyOf, keepers, obstacle, patterns, separate, setInCopy, share } from "../../editing/copies.js";
+import { kilometres } from "../../editing/levels.js";
+import { addCable, routes, setRoute } from "../../editing/routes.js";
+import { number } from "../../editing/yaml.js";
+import { findPlaces } from "../../map/cities.js";
+import { amount, chosenUnit, clean, perKilometre, recordsOf, span, unitOf } from "./parts.js";
+import { text } from "./text.js";
+
+const systems = view => [...new Set(view.nodes.map(node => node.asn).filter(asn => asn != null))].sort((a, b) => a - b);
+/** A new node joins the only AS of a network, and none when there are several. */
+export const onlySystem = view => { const all = systems(view); return all.length === 1 ? all[0] : null; };
+
+/** A route over cables as a person reads it. */
+export function routeName(way, unit) {
+  const name = way.through.length ? text.cable.through(text.list(way.through)) : way.cables[0];
+  return way.length == null ? name : text.cable.by(name, Math.round(way.length).toLocaleString("en-US"), unit);
+}
+
+export function createForms(desk) {
+  let open = null;
+  const cancel = () => button(text.cancel, close);
+  function close() { open?.remove(); open = null; }
+
+  /** Opens a form beside a point of the drawing, or in its corner. */
+  function show(node, point) {
+    close();
+    open = node;
+    const { canvas } = desk.map, [x, y] = point ?? [canvas.clientWidth, 60];
+    canvas.append(node);
+    node.style.left = `${Math.max(8, Math.min(canvas.clientWidth - node.offsetWidth - 8, x + 16))}px`;
+    node.style.top = `${Math.max(8, Math.min(canvas.clientHeight - node.offsetHeight - 8, y - 30))}px`;
+    node.addEventListener("keydown", event => { if (event.key === "Escape") { event.stopPropagation(); close(); } });
+    (node.querySelector("[data-first]") ?? node.querySelector("input, select, button"))?.focus();
+  }
+  const popup = (title, children, submit, action, className = "popup") => form(className, [title ? element("h3", {}, title) : "", ...children], submit, [cancel()], action);
+  const note = said => element("p", { class: "note" }, said);
+
+  /** Tells a person why a change that has no form of its own was refused. */
+  function refused(said) {
+    show(element("div", { class: "popup", role: "alert" }, element("p", {}, said), element("div", { class: "buttons" }, button(text.close, close))));
+  }
+
+  /** Asks whether a change goes to one copy of a blueprint or to all, and makes it. A single copy needs no question. */
+  async function scope(copy, { all, only, keeps = [], apart = false }) {
+    if (copy.all.length < 2) { const said = await desk.change(all); if (said) refused(said); return; }
+    const words = text.copy, choice = (value, label, help) => element("label", { class: "choice" }, element("input", { type: "radio", name: "scope", value, checked: value === "all" ? "" : null }),
+      element("span", {}, label, help ? element("small", {}, help) : ""));
+    const node = popup(words.scope, [choice("all", words.all(copy.all.length), keeps.length ? words.keeps(text.list(keeps)) : null),
+      copy.alone ? choice("only", words.only(copy.holder.id), apart ? words.apart(copy.holder.id) : null) : ""], text.change,
+    () => desk.change(node.querySelector("[name=scope]:checked").value === "all" ? all : only));
+    show(node);
+  }
+
+  /** Changes a number of a record, after a question when the record stands in a blueprint. */
+  function changeNumber(id, path, name, value) {
+    const copy = path[0] === "blueprints" ? copyOf(desk.view, desk.source.draft, id) : null;
+    if (!copy) { desk.edit(draft => draft.set([...path, name], number(value))); return; }
+    const direct = path.length === 4;  // A record inside a holder of the blueprint cannot be a parameter of the copy.
+    const inOne = draft => {
+      if (direct) setInCopy(draft, { copy, path, field: name, value, only: true });
+      else draft.set([...separate(draft, copy).inside, ...path.slice(2), name], number(value));
+    };
+    scope(copy, { all: draft => { setInCopy(draft, { copy, path, field: name, value, only: false }); }, only: inOne, keeps: direct ? keepers(desk.view, desk.source.draft, copy, path, name) : [], apart: !direct });
+  }
+
+  function newPlace(spot, city) {
+    const words = text.place, { view } = desk, taken = new Set(view.places.map(one => one.id)), nodeNames = new Set([...view.nodes, ...view.holders].map(one => one.id));
+    // A click beside a city means the city, and the larger one of two.
+    const near = city ?? (desk.cities?.cities ?? []).filter(one => Math.abs(one.lat - spot[0]) < 0.4).map(one => [kilometres(spot, [one.lat, one.lon]), one])
+      .filter(([away]) => away < 40).sort((a, b) => b[1].people / (1 + b[0]) - a[1].people / (1 + a[0]))[0]?.[1];
+    const guess = near ? clean(near.city ?? near.name) : "", usable = guess && !taken.has(guess);
+    const name = input({ value: usable ? guess : "", "data-first": usable ? null : "" }), nodes = input({ placeholder: guess, "data-first": usable ? "" : null });
+    name.addEventListener("input", () => { nodes.placeholder = clean(name.value); });
+    show(popup(words.title, [field(words.name, name), field(words.nodes, nodes)], words.go, () => {
+      const called = clean(name.value), listed = [...new Set(nodes.value.split(",").map(clean).filter(Boolean))], names = listed.length ? listed : [called];
+      if (!called) return text.needName;
+      const twice = taken.has(called) ? called : names.find(one => nodeNames.has(one));
+      if (twice) return text.taken(twice);
+      close();
+      if (city) desk.whole();
+      desk.edit(draft => changes.place(draft, { name: called, lat: spot[0], lon: spot[1], nodes: names, asn: onlySystem(view) }));
+      return null;
+    }), desk.map.point(spot));
+  }
+
+  /** Adds a node to what the drawing shows, and returns why that is not possible. */
+  function newNode(raw, at) {
+    const { view } = desk, name = clean(raw), steps = at.filter(step => step[0] !== ">"), draft = desk.source.draft;
+    if (!name) return text.needName;
+    if ([...view.nodes, ...view.holders].some(one => one.id === [...steps, name].join("/"))) return text.taken(name);
+    const holder = view.holders.find(one => one.id === steps.join("/")), copy = holder && copyOf(view, draft, holder.id);
+    if (copy?.holder === holder && holder) {
+      scope(copy, { all: one => one.add([...copy.inside, "nodes"], name, "{}"), only: one => one.add([...separate(one, copy).inside, "nodes"], name, "{}"), apart: true });
+    } else if (holder?.own) desk.edit(one => one.add([...holder.path, "nodes"], name, "{}"));
+    else desk.edit(one => changes.node(one, { name, place: at.filter(step => step[0] === ">").map(step => step.slice(1)).join("/") || null, asn: onlySystem(view) }));
+    return null;
+  }
+
+  /** What a link can end at: every member of a family at once, or one node. */
+  function endsOf(item) {
+    const families = new Map();
+    for (const { id } of item.nodes) {
+      const [, family] = /^(.*[^\]])\[\d+\]$/.exec(id) ?? [];
+      if (family) families.set(family, (families.get(family) ?? 0) + 1);
+    }
+    const sizes = new Map([...families].filter(([, n]) => n > 1));
+    // The title names the place, so the name of a copy before each of its nodes says nothing new.
+    const holder = `${item.nodes[0].id.split("/")[0]}/`, inside = item.nodes.every(node => node.id.startsWith(holder)), short = id => inside ? id.slice(holder.length) : id;
+    return { sizes, options: [...[...sizes].map(([id, n]) => [id, text.copy.every(short(id), n)]), ...item.nodes.slice(0, 500).map(node => [node.id, short(node.id)])] };
+  }
+
+  function middle(a, b) {
+    if (!a.spot || !b.spot || !desk.onMap) return undefined;
+    const [[x1, y1], [x2, y2]] = [a, b].map(one => desk.map.point(one.spot));
+    return [(x1 + x2) / 2, (y1 + y2) / 2];
+  }
+
+  function newLink(a, b, asCable = !(a.nodes.length && b.nodes.length)) {
+    const places = a.kind === "place" && b.kind === "place", { view } = desk, words = text.link, title = words.between(a.name, b.name);
+    const kinds = places ? element("div", { class: "segmented", role: "group" }, ...[[false, text.cable.link], [true, text.cable.cable]].map(([value, label]) =>
+      button(label, () => newLink(a, b, value), { "aria-pressed": String(value === asCable) }))) : "";
+    if (places && asCable) { newCable(a, b, title, kinds); return; }
+    const empty = [a, b].find(one => !one.nodes.length);
+    if (empty) { show(element("div", { class: "popup" }, kinds, element("p", {}, words.needNodes(empty.name)), element("div", { class: "buttons" }, cancel())), middle(a, b)); return; }
+    const [left, right] = [a, b].map(endsOf), from = select(left.options, left.options[0][0]), to = select(right.options, right.options[0][0]);
+    const last = view.links.at(-1)?.capacity, capacity = input({ value: typeof last === "number" ? String(last) : "", inputmode: "decimal", "data-first": "" }), rate = unitOf(view, "rate");
+    const delay = input({ inputmode: "decimal" }), time = unitOf(view, "time"), pattern = select([], ""), patternField = field(text.copy.pattern, pattern);
+    const ways = places ? routes(view, a.placeId, b.placeId) : [], way = select([...ways.map((one, i) => [String(i), routeName(one, view.units.length)]), ["", text.cable.none]], ways.length ? "0" : "");
+    const paired = () => {
+      const m = left.sizes.get(from.value) ?? 1, n = right.sizes.get(to.value) ?? 1;
+      patternField.hidden = m === 1 && n === 1;
+      pattern.replaceChildren(...[["all", text.copy.each(m * n)], ...m === n && m > 1 ? [["same", text.copy.pairs(n)]] : []].map(([value, label]) => element("option", { value }, label)));
+    };
+    for (const node of [from, to]) node.addEventListener("change", paired);
+    paired();
+    show(popup(title, [kinds, element("div", { class: "pair" }, field(words.from, from), field(words.to, to)), patternField,
+      field(words.capacity, capacity, null, rate), field(words.delay, delay, null, time), ways.length ? field(text.cable.route, way) : ""], words.go, async () => {
+      const stated = delay.value.trim() !== "";
+      if (!(amount(capacity.value) > 0) || stated && !(amount(delay.value) >= 0)) return text.needNumber;
+      const link = { a: from.value, b: to.value, capacity: amount(capacity.value), delay: stated ? amount(delay.value) : null, unit: chosenUnit(rate), same: !patternField.hidden && pattern.value === "same" };
+      const make = (draft, one) => {
+        const name = changes.link(draft, one);
+        if (stated && chosenUnit(time)) changes.measure(draft, "time", chosenUnit(time));
+        return name;
+      };
+      const copy = copyOf(view, desk.source.draft, link.a), inside = copy && copyOf(view, desk.source.draft, link.b)?.holder === copy.holder;
+      if (inside) {
+        const add = own => draft => { make(draft, { ...link, a: copy.inner(link.a), b: copy.inner(link.b), inside: own(draft).inside }); };
+        close();
+        await scope(copy, { all: add(() => copy), only: add(draft => separate(draft, copy)), apart: true });
+        return null;
+      }
+      return desk.change(draft => {
+        const name = make(draft, link);
+        if (way.value) setRoute(draft, { path: ["network", "links", name], cables: ways[Number(way.value)].cables });
+      });
+    }), middle(a, b));
+    capacity.select();
+  }
+
+  function newCable(a, b, title, kinds) {
+    const words = text.cable, { view } = desk, unit = view.units.length, far = span(a, b), known = far !== null && unit in perKilometre;
+    const length = input({ value: known ? String(Math.round(far * perKilometre[unit])) : "", inputmode: "decimal", "data-first": "" });
+    // The links between these places that no cable carries yet can take the new one.
+    const place = id => desk.map.index.byName.get(id)?.place, both = [a.placeId, b.placeId];
+    const free = recordsOf(view.links.filter(link => link.path?.[0] === "network" && !link.over.length)).filter(({ links }) => links.every(link => both.every(one => [link.a, link.b].map(place).includes(one))));
+    const take = element("input", { type: "checkbox", checked: "" });
+    show(popup(title, [kinds, field(known ? words.straight : words.length, length, null, element("span", {}, unit)),
+      free.length ? element("label", { class: "choice" }, take, words.take(free.length)) : ""], words.go, () => {
+      const value = length.value.trim() ? amount(length.value) : null;
+      if (value !== null && !(value > 0)) return text.needNumber;
+      return desk.change(draft => {
+        const name = addCable(draft, { a: a.placeId, b: b.placeId, length: value, unit: view.stated.length });
+        if (take.checked) for (const { path } of free) setRoute(draft, { path, cables: [name] });
+      });
+    }), middle(a, b));
+    length.select();
+  }
+
+  /** Moves a node. Its links over cables take the shortest way from the new place, or none, after a question. */
+  function move(node, place) {
+    const { view } = desk, words = text.cable, far = link => desk.map.index.byName.get(link.a === node.id ? link.b : link.a).place;
+    const plan = recordsOf(view.links.filter(link => (link.a === node.id || link.b === node.id) && link.over.length && link.path?.[0] === "network"))
+      .map(({ path, links: [link] }) => ({ path, name: text.link.between(link.a, link.b), way: routes(view, place, far(link))[0] }));
+    if (!plan.length) { desk.edit(draft => changes.move(draft, { path: node.path, place })); return; }
+    show(popup(words.move(node.id, place), [element("p", {}, words.routes), element("ul", {}, ...plan.map(one => element("li", {}, `${one.name}: ${one.way ? routeName(one.way, view.units.length) : words.none}`)))], words.moveGo, () => desk.change(draft => {
+      changes.move(draft, { path: node.path, place });
+      for (const one of plan) setRoute(draft, { path: one.path, cables: one.way?.cables ?? [] });
+    }), "popup wide"));
+  }
+
+  function copyPlace(item) {
+    const words = text.copy, { view } = desk, draft = desk.source.draft, sample = item.nodes[0].id, copy = copyOf(view, draft, sample);
+    const whole = copy?.alone && copy.holder.path.length === 3 && item.nodes.every(node => node.id.startsWith(`${copy.holder.id}/`));
+    if (!whole && obstacle(view, item.placeId, item.nodes)) { refused(words.obstacle); return; }
+    const empty = view.places.filter(place => !view.nodes.some(node => node.place === place.id || node.place?.startsWith(`${place.id}/`)));
+    const options = element("datalist", { id: "copy-to" }), to = input({ placeholder: words.hint, list: "copy-to", "data-first": "" }), said = city => text.find.city(city.name, city.area);
+    const suggest = () => {
+      const query = to.value.trim().toLowerCase();
+      options.replaceChildren(...[...empty.map(one => one.id).filter(id => id.toLowerCase().includes(query)), ...desk.cities ? findPlaces(desk.cities, to.value, 12).filter(one => one.name).map(said) : []].map(value => element("option", { value })));
+    };
+    to.addEventListener("input", suggest);
+    suggest();
+    const template = input({ value: "Site" in draft.section("blueprints") ? "" : "Site" }), lines = whole ? [] : patterns(draft);
+    show(popup(words.title(item.name), [field(words.where, to), options, note(words.help),
+      ...whole ? [] : [field(words.template, template), note(words.renamed(sample, `${item.name}/${sample}`))], lines.length ? element("p", { class: "warn" }, words.stars(text.list(lines.map(String)))) : ""], words.go, () => {
+      const wanted = to.value.trim().toLowerCase(), old = view.places.find(one => one.id.toLowerCase() === wanted);
+      const city = old ? null : desk.cities?.cities.find(one => said(one).toLowerCase() === wanted) ?? desk.cities?.cities.find(one => one.name.toLowerCase() === wanted);
+      if (old && !empty.includes(old)) return words.occupied(old.id);
+      if (!old && !city) return words.needPlace;
+      const name = old?.id ?? clean(city.name), called = clean(template.value);
+      if (!old && view.places.some(one => one.id === name)) return text.taken(name);
+      if (!whole && !called) return text.needName;
+      if (!whole && draft.pair(["blueprints", called])) return text.taken(called);
+      desk.whole();
+      return desk.change(one => {
+        const path = whole ? copy.holder.path : share(one, view, { place: item.placeId, nodes: item.nodes, template: called }).path;
+        if (city) changes.place(one, { name, lat: city.lat, lon: city.lon, nodes: [] });
+        addCopy(one, { path, place: name, taken: new Set(Object.keys(one.value(["network", "nodes"]))) });
+      });
+    }, "popup wide"));
+  }
+
+  const setSystem = async (nodes, asn) => { const said = await desk.change(draft => { changes.asn(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), asn }); }); if (said) refused(said); };
+  function newSystem(nodes) {
+    const words = text.as, asn = input({ value: String(Math.max(64999, ...systems(desk.view)) + 1), inputmode: "numeric", "data-first": "" });
+    show(popup(words.add, [field(words.number, asn)], text.add, () => {
+      const value = amount(asn.value);
+      if (!Number.isInteger(value) || value < 1 || value > 4294967295) return words.need;
+      close();
+      setSystem(nodes, value);
+      return null;
+    }));
+  }
+
+  return { close, get open() { return open !== null; }, refused, scope, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
+}
