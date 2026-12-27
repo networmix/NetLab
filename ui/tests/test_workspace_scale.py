@@ -87,6 +87,33 @@ def test_stopping_marks_rows_whose_worker_events_were_not_delivered(
         workspace.close()
 
 
+def test_draft_drawing_omits_wires_with_endpoints_outside_the_drawing(monkeypatch):
+    from netlab_model import build_model, read_document
+
+    from netlab._view_topology import _LIMITS
+    from netlab_ui._drawing import drawing
+
+    model = build_model(
+        read_document(
+            """
+network:
+  nodes: {A: {}, B: {}, C: {}}
+  links:
+    ab: {ends: [A, B], capacity: 1}
+    bc: {ends: [B, C], capacity: 1}
+""",
+            name="network.yaml",
+        )
+    )
+    monkeypatch.setitem(_LIMITS, "node", 2)
+    result = drawing(model)
+
+    assert [node["address"] for node in result["nodes"]] == ["A", "B"]
+    assert [wire["identity"] for wire in result["wires"]] == [["ab", "A", "B"]]
+    assert result["omitted"]["nodes"] == result["omitted"]["wires"] == 1
+    assert (result["totals"]["nodes"], result["totals"]["links"]) == (3, 2)
+
+
 def test_drawing_reply_limit_includes_the_whole_draft_answer(tmp_path, monkeypatch):
     source = tmp_path / "model.yaml"
     source.write_text("network: {nodes: {A: {}}}\n", encoding="utf-8")

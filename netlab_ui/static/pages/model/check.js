@@ -45,12 +45,14 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     return question().revision !== revision && keyOf(asked) === keyOf({ ...question(), row: asked.row, upto: asked.upto }) ? ask(asked, path, send) : said;
   }
 
-  async function answerTo({ text, id, revision, row, upto, files, chosen, metricChoices }, path = "/preview/drawing", send) {
+  async function answerTo({ text, id, revision, row, upto, files, chosen, metricChoices, capacityComparison }, path = "/preview/drawing", send) {
     if (blank(text)) return { answer: emptyAnswer(), read: null };
     let read = null;
     try {
       read = await readWith(send, { text, files, id, chosen });
-      return { read, answer: await send(path, { text, ...id ? { id, revision } : {}, row, ...upto == null ? {} : { upto }, ...metricChoices ? { metric_choices: true } : {}, ...read }) };
+      return { read, answer: await send(path, { text, ...id ? { id, revision } : {}, row, ...upto == null ? {} : { upto },
+        ...metricChoices ? { metric_choices: true } : {},
+        ...path === "/preview/drawing" && capacityComparison ? { capacity_comparison: capacityComparison } : {}, ...read }) };
     } catch (error) {
       // Without an answer about the text itself, the next look at the page asks again.
       return error.issues?.length ? { read, issues: error.issues } : { read, issues: [{ message: error.message, places: [] }], lost: true, stopped: error.code === "cancelled", missingRow: error.code === "row_not_found" };

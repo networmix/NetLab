@@ -8,7 +8,9 @@ A case is the network with some elements down, or with none.
 - Click a place to list its nodes, or double-click it to open it on the map. A link names its cables, and a cable the links that it carries.
 - A network with too many objects to draw has a table of its links in place of the map.
 ## Time
-- Before failure, During convergence and After convergence are parts of one time axis. An answer without time has no middle part.
+- Before failure, During convergence and After convergence are parts of one time axis. An answer without time has no middle part. After convergence is absent if the run ended before it, or if the next event came as soon as the routes were at rest.
+- The dashed line on the axis is what the network loses at the same time without this failure. With outages only means that the outages of the question are still there. If the question has no run without failures, it is the loss just before the event. That holds only until something else changes: another event or the traffic. The line ends there, and the text below says why.
+- At least marks a number that can be larger, because the run ended or was stopped before convergence.
 - Drag the marker on the axis, or press the left and right arrow keys on it. It stops where a route or a loss changes.
 - Each row below the axis is a FIB update that ended a loss, with the steps that led to it. Click it to see the path that it repaired.
 - For an event of a longer run, the strip under the title is the whole run with its losses. Click it, or press the arrows beside the title, to go to another event. Times count from the start of the event. If several events belong to one convergence period, the arrows go from period to period, and a click on an event in the list opens its time.
@@ -33,9 +35,9 @@ A question Traffic growth limit has no failure to show. Results, Tables and Grow
 - At least means that the search stopped before it found the largest scale, for example at the number in Search up to of the question.
 
 # Parts of a case {case_parts}
-- Loss starts with the limits of the question and what the case has beside each. Below stand the places where traffic is lost, the causes, and the demands that lose it with what they receive without failures.
+- Loss starts with the limits of the question and what the case has beside each. Below stand the places where traffic is lost, the causes, and the demands that lose it with what they receive at the same time without this failure.
 - For a limit of the delay, Loss says how much of the traffic has to arrive within it and names the demands that arrive too late. If the run did not keep them, Find late demands solves the case again.
-- Demands says when each demand had a working route again. Congestion only marks a demand that always had a route and lost traffic at a full link.
+- Demands says how long each demand had no working route, from the failure or repair that took it. Congestion only marks a demand that always had a route and lost traffic at a full link.
 - Path shows the way of one demand at this time and each change of it. In a loop, the shares of the paths are those by which the routers split all their traffic.
 - Nodes says what each node receives. Click a node to see its forwarding table at this time and the load of its links.
 - FIB lists the updates of all routers with the next hops before and after each, and leads to the table of one router.

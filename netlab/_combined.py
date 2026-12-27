@@ -10,7 +10,7 @@ from typing import Literal
 
 from .results import Quantity
 
-_NOTHING_TO_MEASURE = ("no_traffic", "no_change", "no_time")
+_NOTHING_TO_MEASURE = ("no_traffic", "no_change", "no_time", "not_in_interval")
 _WORDS = {
     "stopped": "stopped",
     "not_reached": "not reached",
@@ -19,6 +19,7 @@ _WORDS = {
     "no_traffic": "no traffic offered",
     "no_change": "no route changed",
     "no_time": "no time to measure",
+    "not_in_interval": "not in this interval",
 }
 
 
@@ -26,9 +27,8 @@ _WORDS = {
 class ReadingGap:
     """Why one run, case or period has no complete reading.
 
-    With ``no_traffic``, ``no_change`` and ``no_time`` there is nothing to measure: no
-    traffic was offered, no route changed, or the next event came as soon as the routes
-    were at rest. With the other kinds there is a value that nobody knows.
+    No traffic, no change, zero duration and phases outside the interval leave
+    nothing to measure. The other kinds describe a value that nobody knows.
     """
 
     kind: Literal[
@@ -39,6 +39,7 @@ class ReadingGap:
         "no_traffic",
         "no_change",
         "no_time",
+        "not_in_interval",
     ]
     reason: str | None = None
     """What the record states, such as ``budget_exceeded`` for a stopped run."""

@@ -1,5 +1,5 @@
 import { element, exactText, svgElement } from "../../dom.js";
-import { atLeastMinute, isLong, numberFormat, quantityText, timeText } from "../../quantity.js";
+import { atLeastMinute, isLong, numberFormat, timeText } from "../../quantity.js";
 import { ticks } from "../../metrics/values.js";
 import { causeName } from "../case/timeline.js";
 import { text } from "./text.js";
@@ -15,9 +15,17 @@ export function timeOnAxis({ ticks }, schedule) {
     .map(([unit, seconds]) => [unit, seconds * second])
     .find(([, size]) => span * second >= 2 * size) ?? [first?.unit];
   const clockInSeconds = first?.unit === "s" || span >= 10;
+  const step = ticks.reduce((least, { at }, i) => {
+    const gap = (at.approx - ticks[i - 1]?.at.approx) / scale;
+    return gap > 0 ? Math.min(least, gap) : least;
+  }, Infinity);
+  // Keep the fractional part of steps such as 2.5 and 0.25, and enough of
+  // a repeating step to locate the mark within one percent of that step.
+  const places = Number.isFinite(step) ? Math.min(20, Math.max(0, Math.ceil(-Math.log10(step)) + 2)) : 0;
+  const tickNumber = numberFormat({ maximumFractionDigits: places });
   return {
     unit: schedule ? null : unit,
-    ticks: ticks.map(({ at }) => schedule ? timeText(at, undefined, atLeastMinute(at)) : quantityText({ ...at, approx: at.approx / scale })),
+    ticks: ticks.map(({ at }) => schedule ? timeText(at, places, atLeastMinute(at)) : tickNumber(at.approx / scale)),
     clock(at) {
       if (at.approx === 0) return "0";
       if (last && isLong(last)) {
