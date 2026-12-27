@@ -796,6 +796,16 @@ demand is known only over time. If a run kept no `loads`, a moment after its con
 has `placement_loads`: the `question` with the same failure and, if asked with
 `loads=True`, the `loads` of its placement.
 
+`failure_demands()` finds demands of a failure by words, also those that lose nothing.
+The `leaf` of a row can be given to `failure_moment()`, whose `demands` then have this
+demand as `chosen`. Without a simulation, `loss` of a demand has `lost_path` and
+`lost_capacity`, and `reasons` their sums over all demands. The record splits a loss for a
+whole demand only, so both amounts are `None` where several of its parts lose traffic for
+both reasons. In `failure()`, `weight` is the number of draws or the chance of the case
+among all of its study, and `same_loss` counts the other failures that lose as much and
+names the `next`. `cause_sets` of a row is given if several failures leave the same
+network: each set has the places of the `causes` that failed together.
+
 A `max_scale` question has no failures in this list. `scales` of the question names
 the largest scale of each `study` in which one fits. Without `case` and `run`,
 `failure()` opens its network without failures at the largest scale that fits:

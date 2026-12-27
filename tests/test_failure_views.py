@@ -396,6 +396,33 @@ def test_the_demands_of_a_case_can_be_searched_and_cut(tmp_path):
     assert lost == pytest.approx(row["after"]["lost"])
 
 
+def test_every_demand_of_a_failure_can_be_found_and_chosen(tmp_path, small):
+    model = yaml.safe_load(_MODEL)
+    model["demands"]["big"] = {
+        "source": "A",
+        "destination": ["B", "D"],
+        "rate": 8,
+        "mode": "pairwise",
+    }
+    del model["questions"]["timed"]
+    explorer = _publish(tmp_path, model)
+    (row,) = explorer.failures()["list"]["rows"][-1:]
+    where = {"question": "static", "case": row["case"]}
+    found = explorer.failure_demands(**where, query="BIG d")
+    assert found == {
+        "rows": [{"leaf": ["big", 1], "from": ["A"], "to": ["D"]}],
+        "found": 1,
+    }
+    assert explorer.failure_demands(**where, limit=1)["found"] == 2
+    demands = explorer.failure_moment(**where, at="after", leaf=["big", 1])["demands"]
+    assert demands["rows"] == []
+    assert (demands["chosen"]["delivered"], demands["chosen"]["lost"]) == (4, 0)
+    with pytest.raises(ValueError, match="Unknown demand"):
+        explorer.failure_moment(**where, at="after", leaf=["big", 7])
+    timed = small.failure_demands("timed", run=0)
+    assert [one["leaf"] for one in timed["rows"]] == [["big", 0]]
+
+
 def test_failures_of_several_links_are_not_named_as_one(tmp_path):
     model = yaml.safe_load(_MODEL)
     del model["questions"]["timed"]

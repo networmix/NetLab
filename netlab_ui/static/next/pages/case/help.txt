@@ -21,6 +21,8 @@ A question about traffic growth has no single failure to show. Growth and Tables
 - Demands: when each demand had a working route again. What a full link drops does not count and is shown as Congestion only.
 - Path: the way of one demand at this time and each change of it. In a loop each path is split by the same weights as all other traffic.
 - Nodes: what each node receives. A click on a node opens its forwarding table at this time and the load of its links.
+- The field above the map finds nodes, places, links, cables and demands of the whole network, also a demand that loses nothing.
+- A click on a place lists its nodes, and a double click opens it on the map. A click on a link names its cables, and a click on a cable lists the links that it carries.
 - Links: what failed, and the load of each link in both directions. When the run kept no loads, Loads after convergence come from the placement answer, and the map does not show them.
 - Under the name of a failure stands how much it counts among all failures of the question, and how many others lose as much. Failures that the model gives no weight count equally. The link goes to the next of these.
 - Two names with "or" are different failures that leave the same network, so one case answers for both.

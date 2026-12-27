@@ -79,6 +79,9 @@ edits, each run is saved to a new directory, and time questions with
   boundary.
 - Case says why a failure without a simulation over time loses traffic, how much the
   failure counts among all of its question, and which other failures lose as much.
+- Case finds any node, place, link, cable or demand of the network. A place lists its
+  nodes, a link its cables, and a cable the links that it carries.
+  `RunExplorer.failure_demands` finds the demands.
 - A failed link that has others beside it is shown with its own name, on Results and Case
   and in `RunExplorer.failures`, where `parallel` marks it. A case opened from Study or
   Tables leads back to the place it was opened from.

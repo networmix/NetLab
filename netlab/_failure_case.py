@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import cached_property, partial
@@ -93,6 +93,12 @@ def _check_page(query: object, limit: object) -> None:
         raise ValueError(f"limit must be a whole number from 1 to {_FLOWS}")
     if not isinstance(query, str):
         raise ValueError("query must be text")
+
+
+def _named_by(query: str, leaf: Sequence) -> bool:
+    """Whether the name and the ends of a demand together have all the words."""
+    said = " ".join((leaf[0], *leaf[2], *leaf[3])).casefold()
+    return all(word in said for word in query.casefold().split())
 
 
 def _number(amount: Fraction | int) -> float:
@@ -1318,43 +1324,76 @@ class Failures:
         healthy: Mapping[_Leaf, Fraction],
         query: str,
         limit: int,
+        chosen: Iterable | None,
     ) -> dict:
-        """The demands that lose traffic, the greatest loss first."""
+        """The demands that lose traffic, the greatest loss first, and the chosen one."""
+        leaves = list(leaves)
         losing = [one for one in leaves if one[4] > one[5]]
         losing.sort(key=lambda one: (one[5] - one[4], one[0], one[1]))
-        words = query.casefold().split()
-        found = [
-            one
-            for one in losing
-            if not words
-            or all(
-                word in " ".join((one[0], *one[2], *one[3])).casefold()
-                for word in words
-            )
-        ]
+        found = [one for one in losing if _named_by(query, one)]
+
+        def row(one: tuple) -> dict:
+            demand, expansion, sources, destinations, offered, delivered, loss = one
+            whole = healthy.get((demand, expansion))
+            return {
+                "leaf": [demand, expansion],
+                "from": list(sources),
+                "to": list(destinations),
+                "offered": _number(offered),
+                "delivered": _number(delivered),
+                "lost": _number(offered - delivered),
+                "healthy": None if whole is None else _number(whole),
+                "loss": {
+                    why: None if rate is None else _number(rate)
+                    for why, rate in loss.items()
+                },
+            }
+
+        asked = None
+        if chosen is not None:
+            asked = next((one for one in leaves if list(one[:2]) == list(chosen)), None)
+            if asked is None:
+                raise ValueError("Unknown demand")
+        return {
+            "rows": [row(one) for one in found[:limit]],
+            "found": len(found),
+            "total": len(losing),
+            "chosen": None if asked is None else row(asked),
+        }
+
+    def demands(
+        self,
+        question: str,
+        study: int = 0,
+        *,
+        case: int | None = None,
+        run: int | None = None,
+        query: str = "",
+        limit: int = _LOSING,
+    ) -> dict:
+        """The demands of a failure with all the words, whether they lose or not."""
+        _check_page(query, limit)
+        _, one = self._find(question, study, case, run)
+        if one.case is not None:
+            leaves: list[tuple] = [
+                (leaf.demand, leaf.expansion, leaf.sources, leaf.destinations)
+                for leaf in one.leaves
+            ]
+        else:
+            course = self._course(one)
+            assert course is not None
+            leaves = [(*key, *ends) for key, ends in course.ends.items()]
+        found = [row for row in leaves if _named_by(query, row)]
         return {
             "rows": [
                 {
                     "leaf": [demand, expansion],
                     "from": list(sources),
                     "to": list(destinations),
-                    "offered": _number(offered),
-                    "delivered": _number(delivered),
-                    "lost": _number(offered - delivered),
-                    "healthy": None
-                    if (whole := healthy.get((demand, expansion))) is None
-                    else _number(whole),
-                    "loss": {
-                        why: None if rate is None else _number(rate)
-                        for why, rate in loss.items()
-                    },
                 }
-                for demand, expansion, sources, destinations, offered, delivered, loss in found[
-                    :limit
-                ]
+                for demand, expansion, sources, destinations in found[:limit]
             ],
             "found": len(found),
-            "total": len(losing),
         }
 
     @staticmethod
@@ -1396,6 +1435,8 @@ class Failures:
         ``query`` keeps the losing demands with all its words, and ``limit`` cuts them.
         """
         _check_page(query, limit)
+        if leaf is not None and (not isinstance(leaf, (list, tuple)) or len(leaf) != 2):
+            raise ValueError("leaf must be a demand and its number")
         listed, one = self._find(question, study, case, run)
         chosen = at not in ("before", "after")
         requested = _exact(at) if chosen else None
@@ -1420,7 +1461,11 @@ class Failures:
             if static.case is None and calm is not None:
                 when = calm.instants[-1]
         demands = partial(
-            self._demands, healthy=self._whole(listed), query=query, limit=limit
+            self._demands,
+            healthy=self._whole(listed),
+            query=query,
+            limit=limit,
+            chosen=leaf,
         )
         phase = at if requested is None else "during"
         if when is not None:
@@ -1455,8 +1500,8 @@ class Failures:
             return view
         # The routes of a static answer are those of its run.
         time = shown.instants[-1] if when is None else when
-        if leaf is not None:
-            key = self._leaf(shown, leaf)
+        key = None if leaf is None else self._leaf(shown, leaf)
+        if key is not None:
             old: Iterable[RecoveryPath] = ()
             if course is not None and at != "before":
                 if course.before is not None:
@@ -1503,12 +1548,9 @@ class Failures:
         }
 
     @staticmethod
-    def _leaf(course: Course, leaf: object) -> _Leaf:
-        if not isinstance(leaf, (list, tuple)) or len(leaf) != 2:
-            raise ValueError("leaf must be a demand and its number")
+    def _leaf(course: Course, leaf: Sequence) -> _Leaf | None:
+        """The demand whose path the run follows. It has one node at each end."""
         key = leaf[0], leaf[1]
         if key not in course.ends:
             raise ValueError("Unknown demand")
-        if any(len(side) != 1 for side in course.ends[key]):
-            raise ValueError("The demand has several nodes at one end")
-        return key
+        return None if any(len(side) != 1 for side in course.ends[key]) else key

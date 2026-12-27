@@ -2421,7 +2421,8 @@ class RunExplorer:
         it is lost. ``loads`` solves a static case again if they are not recorded.
         A run that kept no loads has ``placement_loads`` after convergence: the
         ``question`` with the same failure and, with ``loads``, what it places.
-        ``leaf`` adds the path of a demand with its changes, and ``node`` its FIB.
+        ``leaf`` adds the path of a demand with its changes, and its row as ``chosen``
+        of ``demands``, also when it loses nothing. ``node`` adds its FIB.
         ``demands`` has at most ``limit`` rows, those with all the words of
         ``query`` in the name or the ends of the demand. ``healthy`` of a row is
         what the demand receives without failures. ``demands`` and ``nodes`` are
@@ -2439,6 +2440,24 @@ class RunExplorer:
             node=node,
             query=query,
             limit=limit,
+        )
+
+    def failure_demands(
+        self,
+        question: str,
+        study: int = 0,
+        *,
+        case: int | None = None,
+        run: int | None = None,
+        query: str = "",
+        limit: int = 100,
+    ) -> dict:
+        """Find demands of a failure by the words of ``query``, losing traffic or not.
+
+        A row has the ``leaf`` that ``failure_moment`` takes, with its ends.
+        """
+        return self._failure_reader().demands(
+            question, study, case=case, run=run, query=query, limit=limit
         )
 
     def time_screen(self, **selection: Any) -> dict:

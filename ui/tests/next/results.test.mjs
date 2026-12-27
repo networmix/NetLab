@@ -6,6 +6,8 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/next/metrics/values.js";
 import { drawn, limiting, partsOf, up } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
+import { objectsWith } from "../../../netlab_ui/static/next/pages/case/finder.js";
+import { cableCard, groupOf, linkCard, sharedName } from "../../../netlab_ui/static/next/pages/case/objects.js";
 import { createProposal, written } from "../../../netlab_ui/static/next/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/next/pages/case/simulate.js";
 import { failureName } from "../../../netlab_ui/static/next/pages/results/page.js";
@@ -90,9 +92,9 @@ test("a demand that only congestion cuts is not without loss", () => {
 });
 
 test("the map shows the ends of a demand whose path is not recorded", () => {
-  const down = { wires: [], nodes: [], physical: [] }, demands = { rows: [{ leaf: ["bulk", 0], from: ["nyc"], to: ["den"] }] };
+  const down = { wires: [], nodes: [], physical: [] }, demands = { rows: [], chosen: { leaf: ["bulk", 0], from: ["nyc"], to: ["den"] } };
   assert.deepEqual(drawn({ down, demands }, "bulk:0", true), { down, path: { steps: [], ends: ["nyc", "den"] } });
-  assert.deepEqual(drawn({ down, demands }, "other:0", true), { down });
+  assert.deepEqual(drawn({ down, demands: { rows: [], chosen: null } }, undefined, true), { down });
   const path = { from: "nyc", to: "den", steps: [["nyc", "chi", 1]] };
   assert.deepEqual(drawn({ down, demands, path }, "bulk:0", true).path, { steps: path.steps, ends: ["nyc", "den"] });
   assert.deepEqual(drawn({ down, demands, path }, undefined, false), { down });
@@ -112,14 +114,14 @@ test("the page of the largest scale starts with the links that limit it, and say
   const corridor = (from, to, wires, load) => ({ ends: [to, from], from, to, wires, load: { approx: load }, capacity: { approx: 60 } });
   const boundary = { capacity: { approx: 100, unit: "Gb/s" }, corridor_count: 3, corridors: [corridor("Chicago", "Denver", [["c1", "chi", "den"], ["c2", "chi", "den"]], 58.75), corridor("Atlanta", "Denver", [["a1", "atl", "den"]], 0)] };
   const scale = { text: "scale 1.27", bottleneck: { text: ["bottleneck: Denver, in, 3 corridors", "100 Gb/s of capacity, 100.001 needed at 1.28"], boundary } };
-  const said = shown(limitPanel({ ...parts, scale }));
+  const said = shown(limitPanel({ ...parts, moment: { demands: null }, scale }));
   assert.match(said, /^Bottleneck: Denver, in, 3 corridors\|100 Gb\/s of capacity, 100\.001 needed at 1\.28\|/);
   assert.match(said, /Chicago → Denver58\.7560/);
   assert.match(said, /\+ 1 more pair of places$/);
   assert.deepEqual(limiting({ scale }).map(([id]) => id), ["c1", "c2", "a1"]);
   // The search can stop at its own limit, and then nothing is known to hold the traffic.
   const open = { text: "scale at least 4 (max_scale)", bottleneck: null };
-  assert.equal(shown(limitPanel({ ...parts, scale: open })), "Scale at least 4 (max_scale)");
+  assert.equal(shown(limitPanel({ ...parts, moment: { demands: null }, scale: open })), "Scale at least 4 (max_scale)");
   assert.deepEqual(limiting({ scale: open }), []);
   assert.deepEqual([{ scale }, { scale: null }].map(one => partsOf(one)[0].id), ["limit", "loss"]);
 });
@@ -138,6 +140,36 @@ test("a case without time names the reasons of its loss, also when only the whol
   assert.match(said, /Not enough capacity 2 Gb\/s, No path 8 Gb\/s/);
   assert.match(said, /A → B808No path/);
   assert.match(said, /A → D808No path or Not enough capacity/);
+});
+
+const capacity = { exact: "60/1", approx: 60, unit: "Gb/s" }, wire = (name, a, b, ...cables) => ({ identity: [name, a, b], carriers: cables.map(address => ({ address })), directions: [{ capacity }, { capacity }] });
+const stone = (address, more) => ({ address, ends: null, segments: [], segment_of: [], wires: [], length: null, ...more });
+const net = {
+  nodes: [["chi1", "Chicago"], ["chi2", "Chicago"], ["den", "Denver"], ["pod/a[1]", null], ["pod/a[2]", null]].map(([address, site]) => ({ address, site, is_leaf: true })),
+  wires: [wire("up-1", "chi1", "den", "route"), wire("up-2", "chi2", "den", "route")],
+  physical: [stone("Chicago"), stone("Denver"), stone("Omaha"), stone("east", { ends: ["Chicago", "Omaha"], segment_of: ["route"], wires: [["up-1", "chi1", "den"], ["up-2", "chi2", "den"]] }), stone("route", { ends: ["Chicago", "Denver"], segments: ["east", "west"], wires: [["up-1", "chi1", "den"], ["up-2", "chi2", "den"]] })],
+};
+
+test("the field of a case finds nodes, places, links and cables of the whole network", () => {
+  const found = typed => objectsWith(typed, net).map(([label, , { node, place, link, cable }]) => [label, node ?? place ?? link ?? cable]);
+  assert.deepEqual(found("chi"), [["chi1", "chi1"], ["chi2", "chi2"], ["Chicago", "Chicago"], ["chi1 – den", "up-1"], ["chi2 – den", "up-2"], ["east", "east"], ["route", "route"]]);
+  assert.deepEqual(found("den chi2"), [["chi2 – den", "up-2"]]);
+  // A place without nodes is a point of a cable.
+  assert.deepEqual(found("omaha"), [["east", "east"]]);
+  assert.deepEqual([found(""), found("x")], [[], []]);
+});
+
+test("a place has its nodes, a group has those of its name, and several nodes have a name together", () => {
+  assert.deepEqual([groupOf(net, "Chicago"), groupOf(net, "Omaha"), groupOf(net, "pod/a")], [["chi1", "chi2"], [], ["pod/a[1]", "pod/a[2]"]]);
+  assert.deepEqual([["pod/a[1]", "pod/a[2]"], ["pod/a[1]", "pod/b[1]"], ["S[1]", "S[10]"], ["a", "b"]].map(sharedName), ["pod/a", "pod", "S", null]);
+});
+
+test("a cable lists the links that it carries, and a link its cables and the links beside it", () => {
+  const down = { wires: [["up-1", "chi1", "den"]], physical: ["east"], nodes: [] }, link = parts.link;
+  assert.match(shown(cableCard({ network: net, down, link, name: "route" })), /EndsChicago – DenverLengthNot statedStateCut at eastSectionseast, west\|Links through it \(2\)\|chi1 – denup-1Failedchi2 – denup-2$/);
+  // Of failures that leave the same network, only one is down at a time.
+  assert.match(shown(cableCard({ network: net, down, either: true, link, name: "east" })), /StateFails alone in some draws of this case/);
+  assert.match(shown(linkCard({ network: net, down, link, name: "up-1" })), /^chi1 – den\|Nameup-1StateFailedCapacity60 Gb\/sCablesrouteBeside itchi2 – den$/);
 });
 
 const file = `failures:
