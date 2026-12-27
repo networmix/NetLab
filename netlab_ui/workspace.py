@@ -1240,15 +1240,13 @@ class Workspace:
             self._check_artifact(project, screen_plan["artifact"])
             report = screen_plan["report"]
             expected = tuple(name for name, *_ in screen_plan["records"])
+            folder = screen_plan["artifact"].relative[:-1]
             for name, location, receipt, coordinates in screen_plan["records"]:
                 plan_receipts[name] = receipt
-                path = Path(normpath(location))
-                if not path.is_relative_to(project.path) or receipt is None:
+                if receipt is None:
                     continue
                 try:
-                    artifact = self._artifact(
-                        project, path.relative_to(project.path).parts
-                    )
+                    artifact = self._artifact(project, (*folder, Path(location).name))
                 except (WorkspaceError, OSError):
                     continue
                 entry = _ScreenRecord(name, artifact, receipt)

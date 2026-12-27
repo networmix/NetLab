@@ -351,9 +351,10 @@ The workspace recognizes files by their names, and case matters:
 A record therefore needs a name such as `row.run.json`; `row.json` would open as
 a model.
 
-To resume a study, open its original project folder and choose the plan, which
-has to stay in the folder with its records. The workspace checks each record
-against the plan and shows the SHA-256 of the plan under **Details**. It does
+To resume a study, open the folder containing its plan and records, and choose
+the plan. You can move the folder with its contents. The workspace checks each
+record beside the plan against its publication receipt and shows the SHA-256 of
+the plan under **Details**. It does
 not check the original inputs. Use `netlab compare` for that, with a SHA-256 of
 the plan that you have kept separately, and always do so for a plan received
 from someone else. See [Save and reopen a study](../docs/study_plan.md).

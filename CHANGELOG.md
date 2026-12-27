@@ -117,6 +117,9 @@ edits, each run is saved to a new directory, and time questions with
   the most bandwidth, and `case.lsp_plans` has all of them. Without the plans, the
   summary of a question with meshes says that they were not recorded. See [the summary of a
   run](docs/python.md#read-the-summary-of-a-run).
+- `run_jobs(previous=…)` reuses checked answers after component price and
+  power changes when the prepared model and installed producers give the same
+  inputs to the questions. Saved studies open using the records beside their plan.
 - **Risk of a wrong forecast**: a placement with uncertain demand says in what share
   of the draws the network loses traffic, how much it loses, for each `priority` too if
   there are several, and how often each limit is broken. The same numbers are in
