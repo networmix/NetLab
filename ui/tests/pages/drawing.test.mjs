@@ -18,6 +18,17 @@ test("the nodes of a diagram never lie on each other", () => {
   }
 });
 
+test("sixty nodes with long names around one node stand apart in every window", () => {
+  const long = Array.from({ length: 60 }, (_, i) => `equipment-cross-section-long-name-${String(i).padStart(4, "0")}`), lap = (a, b) => Math.abs(a.x - b.x) < (a.width + b.width) / 2 && Math.abs(a.y - b.y) < (a.height + b.height) / 2;
+  for (const pairs of [long.slice(1).map(name => [long[0], name]), long.slice(1).map((name, i) => [long[i], name]), []]) for (const [width, height] of [[356, 250], [372, 600], [800, 393], [214, 200]]) {
+    const { grid, spots, height: whole } = arrange(items(long), between(pairs), [], width, height), all = [...spots.values()];
+    assert.deepEqual([grid, all.length], [false, 60], "the diagram with its links");
+    assert.equal(all.flatMap((a, i) => all.slice(0, i).filter(b => lap(a, b))).length, 0, `${width} × ${height}`);
+    assert.ok(all.every(a => a.x - a.width / 2 >= 11.9 && a.x + a.width / 2 <= width - 11.9 && a.y - a.height / 2 >= 0 && a.y + a.height / 2 <= whole), "inside the drawing");
+    assert.ok(whole <= Math.max(height, 60 * 62), "not higher than a list");
+  }
+});
+
 test("a diagram with enough room keeps the height of its window", () => {
   assert.equal(arrange(items(names), between(star), [], 800, 393).height, 393);
 });

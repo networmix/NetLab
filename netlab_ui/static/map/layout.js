@@ -1,9 +1,10 @@
 // Places the nodes of a diagram. The same network always gets the same picture.
 export const box = { width: 118, height: 36 };
-const most = 60;
+const most = 60, pitch = box.height + 24;
 export const diagramUsesGrid = ({ items, out }) => items.length > most || out.length > 40;
 
-/** The boxes never lie on each other, because they would hide the lines between them: the diagram becomes higher until they fit. */
+/** The boxes never lie on each other, because they would hide the lines between them. The diagram becomes higher until they fit,
+ * but not higher than a list of them. Where that is not enough, they stand in rows. */
 export function arrange(items, bundles, out, width, height) {
   const size = name => Math.max(74, Math.min(190, name.length * 7.6 + 30));
   if (diagramUsesGrid({ items, out })) {
@@ -41,9 +42,32 @@ export function arrange(items, bundles, out, width, height) {
     const span = Math.min(to - from, (high - low) * most_);
     return (from + to) / 2 + ((value - low) / (high - low) - 0.5) * span;
   };
-  for (let high = height; ; high = Math.round(high * 1.25)) {
+  const drawn = (high, spots) => ({ grid: false, height: high, spots: new Map(items.map((item, i) => [item.key, spots[i]])) });
+  for (let high = height, list = 2 * top + (n - 1) * pitch; high <= Math.max(height, list); high = Math.round(high * 1.25)) {
     const spots = spread(high);
-    if (high > height * 20 || !crowded(spots)) return { grid: false, height: high, spots: new Map(items.map((item, i) => [item.key, spots[i]])) };
+    if (!crowded(spots)) return drawn(high, spots);
+  }
+  const { high, spots } = rows();
+  return drawn(high, spots);
+
+  /** Rows of boxes with sure distances. The order from top to bottom, and in a row from left to right, is that of the free drawing. */
+  function rows() {
+    const spots = items.map(item => ({ width: size(item.label ?? item.name), height: box.height })), all = [];
+    let left = 0;
+    for (const i of points.map((_, i) => i).sort((a, b) => points[a][1] - points[b][1] || a - b)) {
+      if (!all.length || left < spots[i].width) { all.push([]); left = width - 24; }
+      all.at(-1).push(i);
+      left -= spots[i].width + 24;
+    }
+    const high = Math.max(height, 2 * top + (all.length - 1) * pitch), start = (high - (all.length - 1) * pitch) / 2;
+    all.forEach((row, at) => {
+      row.sort((a, b) => points[a][0] - points[b][0] || a - b);
+      // The row stands as near to the free places of its boxes as the window lets it, so that the lines do not all lie on one another.
+      const whole = row.reduce((sum, i) => sum + spots[i].width + 24, -24), middle = row.reduce((sum, i) => sum + fit(points[i][0], x0, x1, 0, width, Infinity), 0) / row.length;
+      let x = Math.max(12, Math.min(width - 12 - whole, middle - whole / 2));
+      for (const i of row) { Object.assign(spots[i], { x: x + spots[i].width / 2, y: start + at * pitch }); x += spots[i].width + 24; }
+    });
+    return { high, spots };
   }
 
   function spread(height) {
