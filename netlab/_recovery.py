@@ -33,9 +33,12 @@ class RouteTunnel:
 
 @dataclass(frozen=True, slots=True)
 class Route:
+    """A forwarding route, a local delivery route, or a withdrawal."""
+
     protocol: str | None
     next_hops: tuple[NextHop, ...]
     tunnels: tuple[RouteTunnel, ...] = ()
+    decapsulates: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +127,10 @@ class Recovery:
         return {
             destination: route
             for destination, route in routes.items()
-            if route.next_hops or route.tunnels
+            if route.protocol == "local"
+            or route.next_hops
+            or route.tunnels
+            or route.decapsulates
         }
 
     def _check_instant(self, at: Quantity) -> None:
@@ -204,6 +210,11 @@ class Recovery:
                 for node, table in self.initial_mesh.items()
             }
         )
+        terminals = (
+            {node: table.get((mesh, node)) for node, table in self.initial_mesh.items()}
+            if mesh is not None
+            else {}
+        )
         for change in self.changes:
             if change.instant.amount > at.amount:
                 break
@@ -211,6 +222,8 @@ class Recovery:
                 routes[change.node] = change.routes[destination]
             if mesh is not None and (mesh, destination) in change.mesh_routes:
                 routes[change.node] = change.mesh_routes[mesh, destination]
+            if mesh is not None and (mesh, change.node) in change.mesh_routes:
+                terminals[change.node] = change.mesh_routes[mesh, change.node]
 
         found: list[RecoveryPath] = []
         pending: list[
@@ -222,7 +235,7 @@ class Recovery:
             route = routes.get(node)
             if node in down:
                 found.append(RecoveryPath(path, links, share, "blackhole"))
-            elif node == destination:
+            elif route is not None and route.protocol == "local":
                 found.append(RecoveryPath(path, links, share, "delivered"))
             elif node in visited:
                 found.append(RecoveryPath(path, links, share, "loop"))
@@ -251,7 +264,12 @@ class Recovery:
                     for tunnel in route.tunnels
                 ]
                 total = sum(weight for _, weight, _ in branches)
+                if not total:
+                    found.append(RecoveryPath(path, links, share, "no_route"))
+                    continue
                 for hops, weight, tail in reversed(branches):
+                    if not weight:
+                        continue
                     branch, wires = path, links
                     portion = share * weight / total
                     for link, target in hops:
@@ -271,6 +289,13 @@ class Recovery:
                     else:
                         if tail is not None and branch[-1] != tail:
                             raise ValueError(f"Recovery tunnel did not reach {tail!r}")
+                        if tail is not None:
+                            terminal = terminals.get(tail)
+                            if terminal is None or not terminal.decapsulates:
+                                found.append(
+                                    RecoveryPath(branch, wires, portion, "no_route")
+                                )
+                                continue
                         pending.append((branch, wires, visited | {node}, portion))
         return tuple(found)
 
@@ -296,6 +321,7 @@ def _routes(
                 )
                 for tunnel in row.get("tunnels", ())
             ),
+            row.get("decapsulates", False),
         )
         destination = row["destination"]
         if "mesh" in row:
