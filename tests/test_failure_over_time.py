@@ -302,7 +302,7 @@ def test_grouped_question_preserves_selection_and_deduplicates_simultaneous_caus
 def test_proposes_missing_spf_and_uses_plain_document_values(monkeypatch):
     observed = []
 
-    def collect(request, *, controller):
+    def collect(request, *, controller, repeatable_controller):
         assert controller is None
         observed.append(
             request.time.spf_delay(request.model, request.model.domains.row("net"))
