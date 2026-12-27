@@ -21,6 +21,8 @@ LEVEL_STEP = 1 / 8
 _LEVEL_KM = 0.25
 # A line longer than this gets points between its ends, to follow the globe.
 _BEND_KM = 100
+# The maximum chord error used to subdivide a great circle in projection km.
+_BEND_ERROR_KM = 2
 # Mercator is singular at the poles. Use the nearest latitude below 90°
 # representable in radians for the finite drawing of either pole.
 _POLE = pi / 2 - 2**-52
@@ -75,11 +77,11 @@ class Plane:
         polar = np.isclose(abs(np.diff(meridian)), pi, rtol=0, atol=1e-14)
         polar &= abs(z[:-1] + z[1:]) > 1e-14
         if not polar.any():
-            return self.split(self.project(bend(vectors)))
+            return self.split(self._curve(vectors))
 
         parts, start, entry = [], 0, np.empty((0, 2))
         for at in np.flatnonzero(polar):
-            segment = self.split(self.project(bend(vectors[start : at + 1])))
+            segment = self.split(self._curve(vectors[start : at + 1]))
             segment[0] = np.vstack((entry, segment[0]))
             before, after = self.project(vectors[at : at + 2])
             pole_y = self.equator_y - EARTH_KM * asinh(
@@ -89,9 +91,40 @@ class Plane:
             parts.extend(segment)
             entry = np.array([[after[0], pole_y]])
             start = at + 1
-        segment = self.split(self.project(bend(vectors[start:])))
+        segment = self.split(self._curve(vectors[start:]))
         segment[0] = np.vstack((entry, segment[0]))
         return parts + segment
+
+    def _curve(self, vectors: np.ndarray) -> np.ndarray:
+        """Keep the extremal latitudes and subdivide as needed on the plane."""
+        import numpy as np
+
+        points = bend(_with_extremes(vectors))
+        line = self.project(points)
+        if len(points) < 2:
+            return line
+        active = np.arange(len(points) - 1)
+        # The longitudes here are local to each chord. The seam is split later.
+        for _ in range(32):
+            left, right = points[active], points[active + 1]
+            middle = along(left, right, np.full(len(active), 0.5))
+            shown = self.project(middle)
+            start = line[active]
+            chord = line[active + 1] - start
+            sample = shown - start
+            for delta in (chord, sample):
+                delta[:, 0] = (
+                    delta[:, 0] + self.around / 2
+                ) % self.around - self.around / 2
+            away = _chord_error(sample, chord) > _BEND_ERROR_KM
+            if not away.any():
+                break
+            cuts = active[away]
+            points = np.insert(points, cuts + 1, middle[away], axis=0)
+            line = np.insert(line, cuts + 1, shown[away], axis=0)
+            left = cuts + np.arange(len(cuts))
+            active = np.column_stack((left, left + 1)).ravel()
+        return line
 
     def split(self, line: np.ndarray) -> list[np.ndarray]:
         """Split a projected line where it leaves one side for the other."""
@@ -162,6 +195,49 @@ def bend(line: np.ndarray) -> np.ndarray:
     done = np.arange(len(start)) - np.repeat(np.cumsum(parts) - parts, parts)
     added = along(line[start], line[start + 1], done / parts[start])
     return np.concatenate([added, line[-1:]])
+
+
+def _with_extremes(line: np.ndarray) -> np.ndarray:
+    """Insert the point nearest a pole when it lies inside a shorter arc."""
+    import numpy as np
+
+    start, end = line[:-1], line[1:]
+    normal = np.cross(start, end)
+    sine = np.linalg.norm(normal, axis=1)
+    cosine = (start * end).sum(axis=1)
+    angle = np.arctan2(sine, cosine)
+    tangent = np.cross(normal, start)
+    at = np.arctan2(tangent[:, 2], sine * start[:, 2]) % pi
+    horizontal = np.hypot(normal[:, 0], normal[:, 1])
+    inside = (sine > 1e-14) & (horizontal > 0) & (at > 0) & (at < angle)
+    cuts = np.flatnonzero(inside)
+    if not len(cuts):
+        return line
+    # Project the pole onto the great-circle plane. This avoids subtracting
+    # nearly equal vectors when the extreme is very close to the pole.
+    x, y, z = normal[cuts].T
+    across = horizontal[cuts]
+    sign = np.sign(
+        start[cuts, 2] * np.cos(at[cuts])
+        + (tangent[cuts, 2] / sine[cuts]) * np.sin(at[cuts])
+    )
+    extreme = np.column_stack((-z * (x / across), -z * (y / across), across))
+    extreme *= (sign / sine[cuts])[:, None]
+    return np.insert(line, cuts + 1, extreme, axis=0)
+
+
+def _chord_error(samples: np.ndarray, chords: np.ndarray) -> np.ndarray:
+    """Distances of samples from the finite chords, all relative to their starts."""
+    import numpy as np
+
+    squared = (chords * chords).sum(axis=1)
+    share = np.divide(
+        (samples * chords).sum(axis=1),
+        squared,
+        out=np.zeros_like(squared),
+        where=squared > 0,
+    )
+    return np.hypot(*(samples - np.clip(share, 0, 1)[:, None] * chords).T)
 
 
 def vectors(points: ArrayLike) -> np.ndarray:

@@ -98,6 +98,44 @@ def test_an_arc_through_a_pole_follows_two_meridians():
     assert up[0, 1] > up[-1, 1] == down[0, 1] < down[-1, 1]
 
 
+@pytest.mark.parametrize("hemisphere", [1, -1])
+def test_a_near_polar_arc_keeps_its_extreme_and_follows_the_projected_curve(hemisphere):
+    from math import asinh, atan2, tan
+
+    from netlab_model import build_model
+
+    places = [(hemisphere * 80, 0), (hemisphere * 81, 179.99)]
+    plane = _plane(*places)
+    endpoints = vectors(places)
+    normal = np.cross(*endpoints)
+    latitude = atan2(np.hypot(*normal[:2]), abs(normal[2]))
+    height = hemisphere * EARTH_KM * asinh(tan(latitude))
+    (path,) = plane.lines(endpoints)
+    assert max(hemisphere * (plane.equator_y - path[:, 1])) == pytest.approx(
+        hemisphere * height, abs=1e-4
+    )
+    assert np.abs(np.diff(path[:, 0])).max() < 1000
+    model = build_model(
+        {
+            "network": {
+                "nodes": {
+                    name: {"attrs": {"lat": lat, "lon": lon}}
+                    for name, (lat, lon) in zip(("A", "B"), places, strict=True)
+                },
+                "links": {"wire": {"ends": ["A", "B"], "capacity": 10}},
+            }
+        }
+    )
+    view = preview_topology_view(model)["sites"]["map"]
+    (route,) = view["routes"]
+    (projected,) = route["paths"]
+    extreme_y = plane.equator_y - height
+    assert (min if hemisphere == 1 else max)(projected[1::2]) == pytest.approx(
+        extreme_y, abs=0.1
+    )
+    assert view["extent"][1] < extreme_y < view["extent"][3]
+
+
 # Lines
 
 

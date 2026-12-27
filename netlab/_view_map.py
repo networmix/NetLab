@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ._geography import EARTH_KM, Point, distance_km, estimate, leading, vector
 from ._lengths import Chain, Known, lengths
-from ._map import Plane, outline, simplified
+from ._map import Plane, outline, significance
 from ._view_graph import ref_json
 
 if TYPE_CHECKING:
@@ -592,9 +592,11 @@ class NetworkMap:
     def _flat(self, line: np.ndarray) -> list[float]:
         """Write a line as x, y, x, y in km, to the detail that a screen shows."""
         digits = 1 if self.width > 1000 else 3
-        return (
-            simplified(line, self.width * _LINE_DETAIL).round(digits).ravel().tolist()
-        )
+        detail = self.width * _LINE_DETAIL
+        kept = significance(line, detail) >= detail
+        height = line[:, 1]
+        kept[[height.argmin(), height.argmax()]] = True
+        return line[kept].round(digits).ravel().tolist()
 
     def capacity(
         self,

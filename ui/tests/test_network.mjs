@@ -68,6 +68,8 @@ test("small things have words of their own", () => {
   assert.deepEqual([joint(["up"]), joint(["up", "down"]), joint(["down", "down"])], ["up", "reduced", "down"]);
   assert.equal(scaleBar(1, 120).text, "100 km");
   assert.equal(scaleBar(200, 120).text, "500 m");
+  assert.equal(scaleBar(2_060_000, 110).text, "5 cm");
+  assert.equal(scaleBar(206_000_000, 110).text, "0.5 mm");
   assert.equal(insetSize({ parts: [{ network: 0, row: 0 }] }).round, true);
 });
 
