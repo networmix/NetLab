@@ -7938,10 +7938,6 @@ def check_study_run_names(
                 screen(page, f"{placed}&tab=loss")
                 table_rows = table(page, "Lost traffic by failure").locator("tbody tr")
                 expect(table_rows.first.locator("td").last).to_contain_text(worst)
-                screen(page, f"{placed}&tab=equipment")
-                expect(page.locator(".equipment-totals thead th").nth(1)).to_have_text(
-                    re.compile("^cut oneload (normal|high)")
-                )
                 screen(page, f"{placed}&tab=demands&variant=all")
                 rows = page.locator(".study-rows tbody tr")
                 expect(rows).to_have_count(2)
@@ -7966,6 +7962,23 @@ def check_study_run_names(
                 screen(page, f"{over_time}&tab=cases&variant=all")
                 expect(rows.first).to_contain_text("study-1")
                 expect(rows.first).to_contain_text(points[0])
+    # The bill of a run belongs to the report of the study.
+    source = AXES_STUDY.replace("WIDTHS", "[10]") + (
+        "  metrics: [bac, cost_power]\n  placement: q\n"
+        "  bw_levels: [0.9]\n  reliable_bw_level: 0.9\n"
+    )
+    plan = publish_study(entrypoint, root / "study-axes-cost", source)
+    with workspace(
+        browser, entrypoint, root / "study-axes-cost-ui", plan.parent
+    ) as page:
+        for width in (1280, 390):
+            page.set_viewport_size({"width": width, "height": 844})
+            address = f"study?record={plan.name}&question=q&failures=fail"
+            screen(page, f"{address}&tab=equipment")
+            expect(page.locator(".equipment-totals thead th").nth(1)).to_have_text(
+                re.compile("^cut one *load (normal|high)$")
+            )
+            fits(page)
     print(
         "PASS a study compared along one of two or three axes names the run of a number",
         flush=True,
