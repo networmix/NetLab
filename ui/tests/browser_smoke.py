@@ -3861,6 +3861,55 @@ def long_labels(page: Page, names: tuple[str, ...] = ()) -> list[dict]:
     return [line for line in lines_on(page) if is_long(line, names)]
 
 
+STATES_ON_PAGE = r"""([skipped, words]) => {
+  const found = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const named = node => node.tagName.toLowerCase() + [...node.classList].map(name => `.${name}`).join("");
+  // The arrows go from the Tab stop of a row to its other explanations.
+  const stops = node => node.tabIndex >= 0 || Boolean(node.closest("tr, li, dl, ul, .row")?.querySelector("[data-tip][tabindex='0'], a[data-tip], button[data-tip]"));
+  const explains = node => {
+    if (!node || !stops(node)) return false;
+    node.focus({ preventScroll: true });
+    const tip = document.getElementById(node.getAttribute("aria-describedby"));
+    return tip?.getAttribute("role") === "tooltip" && Boolean(tip.innerText.trim());
+  };
+  const headings = cell => {
+    const table = cell?.closest("table"), heads = table?.tHead?.rows ? [...table.tHead.rows].map(row => row.cells[cell.cellIndex]) : [];
+    return [...heads, cell?.parentElement.querySelector("th")].filter(Boolean).flatMap(one => [one, ...one.querySelectorAll("[data-tip]")]).filter(one => one.matches("[data-tip]"));
+  };
+  const nodes = [];
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) nodes.push(node);
+  const had = document.activeElement;
+  for (const node of nodes) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest(`${skipped}, select, script, style, template`) || !parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+    for (const part of node.data.split(" · ").map(one => one.trim())) {
+      // A number can follow the word: Not recorded 3%.
+      const word = words.find(one => part === one || part.startsWith(`${one} `) && !/\p{L}/u.test(part.slice(one.length)));
+      if (!word) continue;
+      // A refusal says its reason beside the word.
+      const told = parent.parentElement.querySelector(":scope > [role=alert], :scope > .problem");
+      const own = explains(parent.closest("[data-tip]")), cell = parent.closest("td, th");
+      const where = [parent.closest("section.page, dialog"), cell?.closest("table"), parent.closest("[class]"), parent].filter((one, i, all) => one && all.indexOf(one) === i).map(named).join(" ");
+      found.push({ word, where, by: own ? "itself" : headings(cell).some(explains) ? "heading" : told ? "refusal" : "" });
+    }
+  }
+  document.activeElement?.blur();
+  had?.focus?.({ preventScroll: true });
+  return found;
+}"""
+
+
+def state_words() -> list[str]:
+    """The short states that the screens share, as netlab.views.ScreenReason gives them."""
+    reasons = import_module("netlab._screen_data")._READING_REASONS
+    return sorted({state for state, _ in reasons.values()}, key=len, reverse=True)
+
+
+def states_on(page: Page, words: list[str]) -> list[dict]:
+    """Every state word on the page, and whether it or its heading explains it to a person with a keyboard."""
+    return page.evaluate(STATES_ON_PAGE, [NOT_LABELS, words])
+
+
 def fits(page: Page) -> None:
     width, content = page.evaluate("[innerWidth, document.documentElement.scrollWidth]")
     assert content <= width, f"Document is {content}px wide at {width}px"
@@ -4663,6 +4712,9 @@ def check_short_labels(
 ) -> None:
     """The main screens show labels. Their sentences are in tooltips, Help and errors.
 
+    A state word, such as Not recorded, has an explanation that Tab reaches: its own or
+    that of its column or row.
+
     It opens All answers in Results and the comparison of two studies, and shows a refusal.
     It does not see: a sentence of six words or fewer without a full stop, and a question;
     a sentence that " · " or a wide gap parts into short pieces; the text of an image or a
@@ -4724,8 +4776,9 @@ def check_short_labels(
         ("run", ".empty"),
         ("tables", "p.note"),
     )
-    names = names_in(project)
+    names, words = names_in(project), state_words()
     sentences: dict[str, set[str]] = {}
+    unexplained: dict[str, set[str]] = {}
 
     def left_behind(path: str, status: int, body: str) -> bool:
         # The next screen cancels what the last one still reads.
@@ -4750,6 +4803,10 @@ def check_short_labels(
         page.evaluate("delete window.shortLabels")
         for line in long_labels(page, names):
             sentences.setdefault(f"{line['text']} [{line['where']}]", set()).add(name)
+        for one in states_on(page, words):
+            if not one["by"]:
+                state = f"{one['word']} [{one['where']}]"
+                unexplained.setdefault(state, set()).add(name)
 
     for width in WIDTHS:
         with workspace(
@@ -4798,13 +4855,30 @@ def check_short_labels(
             planted = [line["text"] for line in long_labels(page, names)]
             assert "This note explains a value." in planted, planted
             assert "This tooltip explains a value." not in planted
-    assert not sentences, (
-        f"{len(sentences)} texts of the pages are not labels:\n"
+            page.evaluate(
+                """word => {
+              const said = document.createElement("p");
+              said.textContent = `${word} 3%`;
+              document.body.append(said);
+            }""",
+                words[0],
+            )
+            assert any(
+                one["word"] == words[0] and not one["by"]
+                for one in states_on(page, words)
+            )
+    faults = [
+        f"{len(found)} {what}:\n"
         + "\n".join(
-            f"{line}: {', '.join(sorted(at)[:3])}"
-            for line, at in sorted(sentences.items())
+            f"{one}: {', '.join(sorted(at)[:3])}" for one, at in sorted(found.items())
         )
-    )
+        for what, found in (
+            ("texts of the pages are not labels", sentences),
+            ("states have no explanation that Tab reaches", unexplained),
+        )
+        if found
+    ]
+    assert not faults, "\n".join(faults)
     print("PASS the pages show labels and keep sentences in tooltips", flush=True)
 
 
