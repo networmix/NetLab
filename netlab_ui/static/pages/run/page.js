@@ -1,6 +1,6 @@
 // The checked run at the project-relative address shared with Case.
 import { chooser, exactText } from "../../dom.js";
-import { isLong, nameText, numberFormat, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, tooltipQuantityText, unitText } from "../../quantity.js";
+import { isLong, momentText, nameText, numberFormat, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, tooltipQuantityText, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
 import { gapText, greatest, lacking, needed } from "../../metrics/reading.js";
 import { percent } from "../../metrics/values.js";
@@ -34,7 +34,7 @@ const precise = (label, ...args) => value(label, reading(...args));
 const value = (label, amount) => element("div", { role: "group", "aria-label": label },
   element("dt", {}, label), element("dd", { role: "status" }, amount));
 const span = (bounds, clock) => bounds.map(one => clock(one, bounds)).join(" – ");
-const exactly = bounds => bounds.map(tooltipQuantityText).join(" – ");
+const exactly = bounds => bounds.map(momentText).join(" – ");
 /** Moments as the clock of the run has them, with the exact ones in a tooltip. */
 const moments = (bounds, clock, rest = "") => element("span", { title: exactly(bounds) }, `${span(bounds, clock)}${rest}`);
 const timeWithReading = (bounds, clock) => {
@@ -114,7 +114,7 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
     element("td", {},
       element("a", { class: "run-event-time", title: exactly([row.start, row.end]),
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
-      index === current ? element("div", { class: "run-at", title: tooltipQuantityText(instant.at) }, text.at(clock(instant.at))) : ""),
+      index === current ? element("div", { class: "run-at", title: momentText(instant.at) }, text.at(clock(instant.at))) : ""),
     ...events.convergence && saved ? [
       element("td", { class: "number" }, combinedText(row.peak_during_reading, peaks[2 * index])),
       element("td", { class: "number run-after" }, combinedText(row.peak_after_reading, peaks[2 * index + 1])),
@@ -137,7 +137,7 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
       ...events.convergence ? [head("convergence", text.withUnit(text.convergence, "ms"))] : [], ...saved ? [head("loss", text.lost)] : []], rows, current) : "",
     events.ended.length ? element("section", { "aria-label": text.atEnd },
       element("h3", {}, text.atEnd), element("ul", { class: "run-items" },
-        ...events.ended.map(event => element("li", { title: tooltipQuantityText(event.at) }, eventText(event, events.ended))))) : "",
+        ...events.ended.map(event => element("li", { title: momentText(event.at) }, eventText(event, events.ended))))) : "",
     pages(app, state, events, "offset"));
 }
 
@@ -305,7 +305,7 @@ function maintenance(app, state, work, showVolume, clock) {
       items(item.stages, stage => element("div", {},
         element("strong", {}, `${text.stage(stage.index)} · `, stage.start ? moments([stage.start], clock) : text.pending),
         element("div", { class: "note" }, stage.gate ? text.stageGate(stage.gate.done, timeText(stage.gate.hold))
-          : tip(element("span", {}, text.scheduled(clock(stage.scheduled))), tooltipQuantityText(stage.scheduled))))))),
+          : tip(element("span", {}, text.scheduled(clock(stage.scheduled))), momentText(stage.scheduled))))))),
     tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.ended, ...amounts, text.phases, text.waits], tasks.map(task => [
       element("td", {}, element("span", { class: "run-work-name", title: task.plan }, task.plan)),
       element("td", {}, nameText(task.element)),
@@ -516,7 +516,7 @@ export function mount(host, app) {
         ...isSchedule ? [finish ? metric("work_finish", finish.late?.approx > 0
           ? text.lateBy(timeText(finish.late))
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))
-            : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${clock(deadline)}`), tooltipQuantityText(deadline)) : "" })
+            : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${clock(deadline)}`), momentText(deadline)) : "" })
           : "", data.scheduled ? "" : convergence()] : [
         metric("run_loss", reading(share, shareText, gapText(data.chart.share_status)), { label: shareLabel }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0])),
@@ -584,10 +584,11 @@ export function mount(host, app) {
     map.measure(null);
     map.show(null);
     mapRoom.replaceChildren(map.node);
+    const momentOf = instant => visit.request("/screens/record", { id: file.id, revision: data.revision,
+      view: "failure_moment", question: data.question, study: data.study, run: data.run, at: instant.at.exact });
     if (isSchedule && data.instant) {
       try {
-        const moment = await visit.request("/screens/record", { id: file.id, revision: data.revision,
-          view: "failure_moment", question: data.question, study: data.study, run: data.run, at: data.instant.at.exact });
+        const moment = await visit(momentOf(data.instant));
         const select = node => app.move({ node, at: data.instant.at.exact });
         focus = picked => { if (!picked || picked.kind === "node") select(picked?.address ?? null); };
         map.show(moment);
@@ -608,6 +609,16 @@ export function mount(host, app) {
         mapRoom.append(mapNotice(error.message));
       }
       return;
+    }
+    // The sizes on this map are of the whole range, and what is down is of the chosen moment.
+    if (data.instant) {
+      try {
+        const { down } = await visit(momentOf(data.instant));
+        map.show({ down });
+      } catch (error) {
+        if (error.name === "AbortError" || error.code === "record_changed") throw error;
+        mapRoom.append(mapNotice(error.message));
+      }
     }
     let map_losses;
     if (data.chart.has_loss) {

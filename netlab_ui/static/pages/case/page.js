@@ -27,7 +27,7 @@ import { metric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
 import { needed, numberOf, readingText } from "../../metrics/reading.js";
 import { amount, exactNumber, percent, ticks, time, volume, volumeExactly } from "../../metrics/values.js";
-import { quantityText, readableQuantityFormatter, runClock, tooltipQuantityText } from "../../quantity.js";
+import { quantityText, readableQuantityFormatter, momentText, runClock } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
 import { demandsPanel, flowName, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
@@ -158,7 +158,7 @@ export function mount(host, app) {
   /** A time from the start of the run, in the form of the run. */
   const inRun = at => known.run.text(instant(at));
   /** The same with the exact time in a tooltip. */
-  const withExact = at => element("span", { title: tooltipQuantityText(instant(at)) }, inRun(at));
+  const withExact = at => element("span", { title: momentText(instant(at)) }, inRun(at));
   /** How long the run is. */
   const lasts = at => known.run.duration(instant(at));
   /** The clock of the run, which tells all its events apart. */
@@ -223,7 +223,7 @@ export function mount(host, app) {
     const phase = now === known.seen ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.after_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
-      course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", alongRun() && !isWord(now) ? { title: tooltipQuantityText(instant(now)) } : {}, known.axis.text(onAxis(now))), walk(1, "›", text.later)) : "");
+      course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", alongRun() && !isWord(now) ? { title: momentText(instant(now)) } : {}, known.axis.text(onAxis(now))), walk(1, "›", text.later)) : "");
   }
 
   /** What the run tells of the time in the address, when it has not kept its parts. */
@@ -577,7 +577,7 @@ export function mount(host, app) {
     map.show(shows);
     // The path and the loads color the map by themselves. The colors of the network come only when they are chosen.
     const plain = !state.layer && !shows.path && !shows.loads;
-    looks = { plain, layer: state.layer ?? null, show: state.show ?? null, stacked: state.stacked ?? null };
+    looks = { plain };
     map.overlays(resultOverlays(state));
     map.layer(plain || state.layer === "none" ? null : state.layer);
     map.select(chosenObject(state));
@@ -718,7 +718,8 @@ export function mount(host, app) {
         map = createMap(element("div", {}), { network, layers: resultOverlays(state), legendBelow: true,
           drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
           const next = { layer: color === null ? looks.plain ? null : "none" : color ?? null, ...chosenOverlays({ hidden, stacked }) };
-          if (Object.entries(next).some(([key, value]) => value !== looks[key])) app.move(next, { replace: true });
+          // The address is ahead of the drawing while the page is read for the choice before.
+          if (Object.entries(next).some(([key, value]) => value !== (app.state[key] ?? null))) app.move(next, { replace: true });
         } });
       } catch (error) {
         if (error.name === "AbortError" || error.code === "record_changed") throw error;

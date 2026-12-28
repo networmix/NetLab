@@ -3078,6 +3078,39 @@ def record_with_cables(page: Page, record: str) -> None:
         expect(page.locator(".map-room .wire.failed")).to_have_count(2)
 
 
+def moments_with_cables(page: Page, record: str) -> None:
+    """What failed is drawn for itself at each moment, and the points of a road go with its cables."""
+    case, run = page.locator(".map-room"), page.locator(".run-map")
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        for choice, sound in (("", 0), ("&show=cables", 1)):
+            screen(page, f"case?record={record}&question=duct-cut&case=1{choice}")
+            expect(case.locator(".cable.failed title")).to_have_text(
+                re.compile("1 cable\\nduct: Failed$")
+            )
+            expect(case.locator(".legend")).to_contain_text("Failed cable")
+            expect(case.locator(".broken")).to_have_count(3)
+            expect(
+                case.locator(".cable:not(.failed)").filter(has_text="spare-duct")
+            ).to_have_count(sound)
+        for at, failed in (
+            ("699/1", 0),
+            ("7000000001/10000000", 1),
+            ("7000000002/10000000", 0),
+        ):
+            screen(page, f"run?record={record}&question=duct-timeline&run=0&at={at}")
+            expect(run.locator(".wire.failed")).to_have_count(2 * failed)
+            expect(run.locator(".cable")).to_have_count(failed)
+            expect(run.locator(".cable.failed")).to_have_count(failed)
+            expect(run.locator(".mark.bend")).to_have_count(failed)
+            expect(run.locator(".mark:not(.bend)")).to_have_count(3)
+        # A tooltip has the exact time where the clock and rounded seconds read alike.
+        times = page.locator(".run-event-time").evaluate_all(
+            "rows => rows.map(row => [row.textContent, row.title])"
+        )
+        assert ["0:11:40.0000001", "700.0000001 s – 700.0000002 s"] in times, times
+
+
 def check_record_with_cables(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -3090,10 +3123,50 @@ def check_record_with_cables(
     record = project / f"{name}.run.json"
     run = run_jobs([ModelJob("cut", source, record, workers=1)])["cut"]
     assert run.status == "completed", run.reason
+    roads = project / "roads.yaml"
+    model = source.read_text(encoding="utf-8")
+    # The junction has a point on the map and no name, and a second cable lies beside the one that fails.
+    for place, lat, lon in (("West", 40, -105), ("North", 41, -96), ("South", 36, -97)):
+        model = model.replace(
+            f"  {place}: {{}}\n",
+            f"  {place}: {{attrs: {{name: {place}, lat: {lat}, lon: {lon}}}}}\n",
+        )
+    model = model.replace(
+        "  Junction: {}\n",
+        "  Junction: {attrs: {lat: 39, lon: -101}}\n"
+        "  spare-duct: {ends: [West, Junction], length: 3}\n",
+    ).replace(
+        "horizon: 4\n    outages:\n      - {failures: duct-down, start: 1, end: 3}",
+        "horizon: 1000\n    outages:\n"
+        "      - {failures: duct-down, start: 700.0000001, end: 700.0000002}",
+    )
+    roads.write_text(model, encoding="utf-8")
+    run = run_jobs(
+        [
+            ModelJob(
+                "roads",
+                roads,
+                project / "roads.run.json",
+                workers=1,
+                time_outputs=TimeSelection(delivery=True, recovery=True),
+            )
+        ]
+    )["roads"]
+    assert run.status == "completed", run.reason
     with workspace(
         browser, entrypoint, root / "cables-run", project, address="/"
     ) as page:
         record_with_cables(page, record.name)
+    # A page that is left ends the reading that it began.
+    with workspace(
+        browser,
+        entrypoint,
+        root / "roads-run",
+        project,
+        address="/",
+        allow_refusal=lambda path, status, body: '"cancelled"' in body,
+    ) as page:
+        moments_with_cables(page, "roads.run.json")
     print("PASS a failure and a run of a network on cables", flush=True)
 
 
@@ -3724,6 +3797,35 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             chooser.select_option("")
             expect(column).to_have_count(0)
     print("PASS Results stand beside those of another run", flush=True)
+
+    changed = root / "results-changed"
+    changed.mkdir()
+    file = changed / "arpanet.yaml"
+    file.write_text(RESULTS_MODEL, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "results-changed-ui", changed) as page:
+        run_model(page, file.name)
+        during = page.get_by_role(
+            "group", name="Lost traffic during convergence", exact=True
+        )
+        simulate = button(during, "Simulate")
+        expect(simulate).to_be_enabled(timeout=JOB_WAIT)
+        first = opened_record(page)
+        # The form reads the file that has changed meanwhile, and Run in the header runs the text that it has now.
+        file.write_text(RESULTS_MODEL.replace("rate: 8", "rate: 7"), encoding="utf-8")
+        simulate.click()
+        save = button(page.get_by_role("dialog"), "Save and simulate")
+        expect(save).to_be_enabled(timeout=JOB_WAIT)
+        header_run = page.locator("header button[data-action=run]")
+        expect(header_run).to_be_enabled(timeout=JOB_WAIT)
+        header_run.click()
+        expect(page).not_to_have_url(
+            re.compile(re.escape(quote(first, safe="/"))), timeout=JOB_WAIT
+        )
+        expect(during).to_be_visible(timeout=JOB_WAIT)
+        record = changed / opened_record(page)
+        assert record != changed / first and record.is_file(), record
+        assert "rate: 7" in file.read_text(encoding="utf-8")
+    print("PASS Run beside the form takes the file as it is now", flush=True)
 
     timed = root / "results-timed"
     timed.mkdir()
