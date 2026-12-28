@@ -14,7 +14,7 @@ from itertools import pairwise, zip_longest
 from math import ceil, floor
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from netlab_model import Index, fraction_text, model_number, read_fraction
+from netlab_model import Index, State, fraction_text, model_number, read_fraction
 
 from ._case_limits import limits_view
 from ._case_time import static_case
@@ -657,7 +657,8 @@ class Course:
         """The routes of a node at an instant, each with what it was and its next change.
 
         What a route was is that before the event, and at the start of the run if the
-        run begins with it. ``total`` and ``changed`` count the routes to other nodes.
+        run begins with it. ``total`` and ``changed`` count the routes, also that of the
+        node to itself.
         """
         assert self.recovery is not None
         known = self.recovery
@@ -705,14 +706,26 @@ class Course:
             choices["total"] += 1
             if len(choices["leaves"]) < _LOSING:
                 choices["leaves"].append(list(leaf))
-        others = [row for row in rows if row["to"] != node]
         return {
             "node": node,
+            "asn": self._asn(node),
             "rows": visible,
-            "total": len(others),
-            "changed": sum(row["was"] is not None for row in others),
+            "total": len(rows),
+            "changed": sum(row["was"] is not None for row in rows),
             "demands": demands,
         }
+
+    def _asn(self, node: str) -> int | None:
+        """The AS of a node, or None if the model does not state it."""
+        model = self.run.model
+        assert model is not None
+        table = model.nodes
+        effective = table.get_effective("asn")
+        asn = effective.value if effective else table.get_column("asn")
+        if asn is None:
+            return None
+        row = table.addresses.index(node)
+        return asn.value_at(row) if asn.state[row] == State.STATED else None
 
     def updates(self, node: str | None = None) -> dict:
         """The FIB updates of one node, or of all, in the order of time.

@@ -335,12 +335,12 @@ test("a case calls nodes and places as the answer does and keeps the addresses i
   // Arrows stand between the nodes of a path, whose names can have spaces.
   assert.match(shown(way), /^Atlanta, GA: pop\[1\] → den\|.*Atlanta, GA: pop\[1\] → den, loop.*den → x/);
   assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den\nweb", "metro-1/pop[1] → den"]);
-  const fib = { changed: 0, total: 1, demands: {}, rows: [{ to: "metro-1/pop[1]", hops: [{ to: "metro-1/pop[2]" }], tunnels: [], was: null, protocol: "igp", next: null }] };
+  const fib = { asn: null, changed: 0, total: 1, demands: {}, rows: [{ to: "metro-1/pop[1]", hops: [{ to: "metro-1/pop[2]" }], tunnels: [], was: null, protocol: "igp", next: null }] };
   assert.match(shown(nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib, updates: { rows: [], total: 0 }, loads: [], path: null } })), /\|Atlanta, GA: pop\[3\]\|.*Atlanta, GA: pop\[1\]Atlanta, GA: pop\[2\]IGP/);
-  // The node itself has a local route and is not counted among the destinations.
-  const own = { ...fib, rows: [...fib.rows, { to: "metro-1/pop[3]", local: true, hops: [], tunnels: [], was: null, protocol: "local", next: null }] };
-  const table = shown(nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib: own, updates: { rows: [], total: 0 }, loads: [], path: null } }));
-  assert.match(table, /1 destination.*Atlanta, GA: pop\[3\]Local/);
+  // The head has the AS, the time and as many routes as the table has rows, with that of the node itself.
+  const own = { ...fib, asn: 65020, total: 2, rows: [...fib.rows, { to: "metro-1/pop[3]", local: true, hops: [], tunnels: [], was: null, protocol: "local", next: null }] };
+  const table = shown(nodesPanel({ ...all, when: "25 ms", fib: true, node: "metro-1/pop[3]", course, moment: { fib: own, updates: { rows: [], total: 0 }, loads: [], path: null } }));
+  assert.match(table, /\|AS 65020, 25 ms, 2 routes\|.*Atlanta, GA: pop\[3\]Local/);
   assert.doesNotMatch(table, /No route|First|Locallocal/);
   const updates = { total: 1, rows: [{ at: "3", node: "metro-1/pop[1]", routes: 2, changes: [{ was: { hops: [{ to: "metro-2/pop[1]", link: "x" }], tunnels: [] }, now: { hops: [], tunnels: [] }, routes: 2, to: ["metro-1/pop[2]", "metro-2/pop[1]"] }] }] };
   const updated = nodesPanel({ ...all, fib: true, course, moment: { fib: null, updates, nodes: [], node_list: { names: [], total: 0 } } });

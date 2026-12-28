@@ -498,7 +498,7 @@ export function mount(host, app) {
         ...!state.node && state.place && !collection ? [element("p", { class: "note", role: "status" }, text.placeNeedsMap(state.place))] : [],
         ...nodesPanel({ ...all, collection }),
       ],
-      fib: () => nodesPanel({ ...all, collection, fib: true }),
+      fib: () => nodesPanel({ ...all, collection, fib: true, when: moment.phase === "before" ? inWords(now) : known.axis.text(onAxis(now)) }),
       links: () => linksPanel({ ...all, network: details, chosen, wire, wireGroup: readWireGroup(state.wire_group), cable: state.cable, inventory: known.inventory, detailError: address || state.cable ? known.detailError ?? known.detailTooLarge : null, either: failure.row.cause_sets && failureName(withNames(failure.row, known.names ?? addresses)), compute: () => app.move({ loads: 1, layer: "utilization" }) }),
     };
     return panels[tab]();
@@ -553,10 +553,9 @@ export function mount(host, app) {
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
 
-  /** Whether the part below the tabs is of the whole failure: when all demands recovered, and the updates of all FIBs. */
-  const isOfAll = tab => tab === "demands" || tab === "fib" && !app.state.node;
-  /** The time that the part below the tabs is of. */
-  const said = now => known.failure.time && !isOfAll(chosenTab(partsOf(known.failure), app.state)) && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(known.axis.text(onAxis(now))))] : [];
+  /** The time that the part below the tabs is of. The recovery of all demands and the updates of all FIBs are of the whole
+   * failure, and the FIB of a node has the time in its head. */
+  const said = now => known.failure.time && !["demands", "fib"].includes(chosenTab(partsOf(known.failure), app.state)) && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(known.axis.text(onAxis(now))))] : [];
 
   function drawPanel(state, now) {
     scene.panel.replaceChildren(...said(now), ...panel(state, now));

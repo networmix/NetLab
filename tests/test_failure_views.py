@@ -651,10 +651,11 @@ def test_the_network_before_during_and_after(small):
     (row,) = [one for one in after["fib"]["rows"] if one["to"] == "D"]
     assert row["hops"] == [{"to": "C", "link": "ac"}]
     assert row["was"]["hops"] == [{"to": "B", "link": "ab"}]
-    # A node has a route to itself, which is not one of its destinations.
+    # A node has a route to itself, which counts as every row of the table does.
     (own,) = [one for one in after["fib"]["rows"] if one["to"] == "A"]
     assert (own["local"], own["hops"], row["local"]) == (True, [], False)
-    assert after["fib"]["total"] == len(after["fib"]["rows"]) - 1
+    assert after["fib"]["total"] == len(after["fib"]["rows"])
+    assert after["fib"]["asn"] is None
     # An update tells the next hops that it took away and those that it wrote.
     updates = [one for one in after["updates"]["rows"] if one["node"] == "A"]
     moved = [
@@ -1214,6 +1215,7 @@ def test_demands_with_the_same_ends_are_told_apart_in_every_answer(tmp_path):
     }
     for question in model["questions"].values():
         question["demands"] = "**"
+    model["network"]["nodes"]["A"] = {"asn": 65020}
     explorer = _publish(tmp_path, model, **_ALL)
     labels = {("gold", 0): "gold", ("rest", 0): None, ("rest", 1): "rest"}
 
@@ -1232,8 +1234,11 @@ def test_demands_with_the_same_ends_are_told_apart_in_every_answer(tmp_path):
         for one in view["demands"]["rows"]:
             assert one["label"] == labels[tuple(one["leaf"])]
     assert view["path"]["label"] == "gold"
-    whole = explorer.failure_moment("timed", **timed, at="after", demand="rest")
+    whole = explorer.failure_moment(
+        "timed", **timed, at="after", demand="rest", node="A"
+    )
     assert whole["demands"]["whole"]["count"] == 2
+    assert whole["fib"]["asn"] == 65020
 
 
 def test_parts_of_one_demand_with_the_same_ends_have_their_numbers():

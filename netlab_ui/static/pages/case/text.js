@@ -84,7 +84,7 @@ export const text = {
   nodes: { title: "Traffic to each node", node: "Node", received: "Delivered", offered: "Offered", all: "All nodes", updates: "FIB updates", none: "No FIB updates", unknown: "FIBs are not recorded", notRecorded: "Received traffic is not recorded", several: "No demand ends at a single node", more: n => many(n, "more node"), of: name => `Links of ${name}`, routes: n => many(n, "destination") },
   fib: {
     title: "Forwarding table", destination: "Destination", next: "Next hop", protocol: "Protocol", update: "Next update", was: hops => `was ${hops}`, noRoute: "No route", local: "Local", tunnel: "Tunnel",
-    protocols: { igp: "IGP", open_r: "Open/R", bgp: "BGP" }, changed: (n, all) => `${n} of ${many(all, "route")} changed`, first: n => `First ${n}`, more: n => `${many(n, "more demand")} for this destination`,
+    protocols: { igp: "IGP", open_r: "Open/R", bgp: "BGP" }, as: n => `AS ${n}`, routes: n => many(n, "route"), changed: (n, all) => `${n} of ${many(all, "route")} changed`, first: n => `First ${n}`, more: n => `${many(n, "more demand")} for this destination`,
   },
   links: { failed: n => `Failed links (${n})`, link: "Link", from: "From", to: "To", inventory: n => `Network links (${n.toLocaleString("en-US")})`, previous: "Previous links", next: "Next links",
     load: "Load", capacity: "Capacity", utilization: "Utilization", unknown: "Loads are not recorded", compute: "Compute loads", settled: "Loads after convergence", source: question => `From the placement answer ${question}`, show: "Show loads", more: n => many(n, "more direction"), others: n => many(n, "more link") },

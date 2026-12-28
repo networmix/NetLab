@@ -166,7 +166,7 @@ export function pathPanel({ course, moment, units, link, now, clock, update, nam
   ];
 }
 
-export function nodesPanel({ clock, fib: tables = false, moment, units, link, node, collection, course, find, words, names: called = addresses }) {
+export function nodesPanel({ clock, when, fib: tables = false, moment, units, link, node, collection, course, find, words, names: called = addresses }) {
   const { fib, updates } = moment, routes = Boolean(course?.routes);
   // The changes of the forwarding tables, and the nodes that have one.
   if (tables && !node) return [...collection ? placeHead({ link, ...collection, names: called }) : [], ...updated(updates, link, clock, true, called), ...tablesOf()];
@@ -195,8 +195,7 @@ export function nodesPanel({ clock, fib: tables = false, moment, units, link, no
   const hop = one => element("a", { href: link({ node: one.to }) }, called.show(one.to));
   const plain = hops => hopsOf(hops, called);
   const ways = row => row.tunnels.length ? row.tunnels.map(one => element("div", {}, `${text.fib.tunnel} `, element("small", {}, list(one.links)))) : row.hops.length ? join(row.hops.map(hop)) : row.local ? [text.fib.local] : [element("strong", {}, text.fib.noRoute)];
-  // The node itself is in the table and is not one of the destinations that are counted.
-  const path = moment.path, others = fib.rows.filter(row => row.to !== node).length;
+  const path = moment.path;
   const toDemand = (leaf, label) => element("a", { href: link({ ...demandAddress(leaf), tab: "path" }), title: leaf[0] }, label);
   function destination(to) {
     if (path?.from === node && path.to === to) return [toDemand(path.leaf, called.show(to)), path.label ? ` (${path.label})` : ""];
@@ -209,13 +208,13 @@ export function nodesPanel({ clock, fib: tables = false, moment, units, link, no
       ...leaves.map(leaf => element("div", {}, toDemand(leaf, demandLabel(leaf, names.get(leaf[0]).length > 1)))),
       total > leaves.length ? note(text.fib.more(total - leaves.length)) : "")];
   }
-  return [back, element("h3", {}, called.show(node)), note(fib.changed ? text.fib.changed(fib.changed, fib.total) : text.nodes.routes(fib.total)),
+  return [back, element("h3", {}, called.show(node)), note([fib.asn === null ? null : text.fib.as(fib.asn), when, fib.changed ? text.fib.changed(fib.changed, fib.total) : text.fib.routes(fib.total)].filter(Boolean).join(", ")),
     table(text.fib.title, heads(text.fib.destination, text.fib.next, text.fib.protocol, number("th", text.fib.update)), fib.rows.map(row => {
       return element("tr", { class: row.was ? "changed" : null }, element("td", {}, ...destination(row.to), row.mesh ? element("small", {}, ` ${row.mesh}`) : ""),
         element("td", {}, ...ways(row), row.was ? element("small", { class: "was" }, text.fib.was(plain(row.was))) : ""), element("td", {}, row.local ? "" : text.fib.protocols[row.protocol] ?? row.protocol ?? ""),
         number("td", row.next ? element("a", { href: link({ at: row.next }) }, clock(row.next)) : ""));
     })),
-    fib.total > others ? note(text.fib.first(others)) : "", ...updated(updates, link, clock, false, called), ...links];
+    fib.total > fib.rows.length ? note(text.fib.first(fib.rows.length)) : "", ...updated(updates, link, clock, false, called), ...links];
 }
 
 /** The next hops of a route in one line. */
