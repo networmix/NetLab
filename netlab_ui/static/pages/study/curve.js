@@ -7,7 +7,8 @@ import { hue } from "./names.js";
 import { text } from "./text.js";
 
 const high = 264, right = 12, top = 12, base = top + high;
-const percent = (share, digits = 6) => `${Number((100 * share).toPrecision(digits))}%`;
+/** A round share on an axis. */
+export const percent = (share, digits = 6) => `${Number((100 * share).toPrecision(digits))}%`;
 const nines = share => -Math.log10(1 - share);
 
 /** The step [cases, low, median, high] that holds at a share of the cases. */

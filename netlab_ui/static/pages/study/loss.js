@@ -6,6 +6,7 @@ import { tip, tipRow } from "../../frame/tips.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { ticks } from "../../metrics/values.js";
 import { quantityText } from "../../quantity.js";
+import { percent, tickLabels } from "./curve.js";
 import { bar } from "./marks.js";
 import { elementName, over, same } from "./names.js";
 import { text } from "./text.js";
@@ -20,6 +21,7 @@ export function profile(answer, variant, width) {
   const { limit } = data, labels = text.profile, across = Math.min(width, 940), margin = 52, to = across - 12;
   const title = labels.title(variant.label), bottom = 164, range = bottom - 15;
   const marks = ticks(Math.max(...data.bars.map(one => one.height.approx), limit?.value.approx ?? 0), 3).filter(one => one <= 1);
+  const markLabels = tickLabels(marks, percent);
   const max = Math.max(marks.at(-1), ...data.bars.map(one => one.height.approx));
   const y = value => bottom - value * range / max;
   const x = value => margin + value * (to - margin);
@@ -35,7 +37,7 @@ export function profile(answer, variant, width) {
   });
   const tick = (value, label) => svg("g", {}, svg("line", { x1: margin, x2: to, y1: y(value), y2: y(value) }),
     svg("text", { x: margin - 6, y: y(value) + 3, "text-anchor": "end" }, label));
-  const parts = [...marks.map(one => tick(one, share({ approx: one }))), ...bars];
+  const parts = [...marks.map((one, i) => tick(one, markLabels[i])), ...bars];
   if (limit) {
     const at = y(limit.value.approx);
     parts.push(svg("line", { class: "limit", x1: margin, x2: to, y1: at, y2: at }, svg("title", {}, limit.text)));

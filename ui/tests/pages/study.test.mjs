@@ -371,7 +371,7 @@ test("a column is as high as the loss of its own traffic and says how it counts 
     `Offered ${offered} Gb/s, ${quantityText(share(ratio), "ratio")} the average, so its loss counts ${quantityText(share(ratio), "ratio")} in Lost traffic`].join("\n");
   assert.deepEqual(mixed.find("title").map(one => one.textContent), [said(0.542, 800, 4 / 3), said(0.25, 400, 2 / 3)]);
   // The scale has round numbers and nothing above the whole traffic.
-  assert.deepEqual(mixed.find("text").map(one => one.textContent).slice(0, 4), [0, 0.2, 0.4, 0.6].map(one => quantityText(share(one), "percent")));
+  assert.deepEqual(mixed.find("text").map(one => one.textContent).slice(0, 4), ["0%", "20%", "40%", "60%"]);
   const [whole] = shown([bar(1, 600, 1)]).find("title");
   assert.doesNotMatch(whole.textContent, /Offered/);
   // What the total is of, and the limit of the question, whose draws may not be there.
