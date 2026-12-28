@@ -599,6 +599,7 @@ def test_the_study_screen_gives_the_same_counts(tmp_path):
             assert row["limits"][name["key"]]["value"]["count"] == count
     assert any("40 of 40 draws between 0.5 and 0.6" in note for note in block["notes"])
     assert block["notes"][0] == "Uncertain demand: gold, bulk lognormal, sigma 0.5, 0.6"
+    assert block["sample"] == {"draws": 80, "confidence": "95%"}
     # Only the first seed remains in common. Its volume is the median, while
     # the probabilities still count every draw of each variant.
     partial = ScreenStudy.from_summaries(

@@ -44,6 +44,7 @@
 .study .study-toolbar:last-child > button:last-child { margin-inline-start: 0; }
 .study .study-detail-links { margin-block: var(--space-4); }
 .study .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+.study .study-list .screen-scroll { min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; }
 .study .study-rows { width: 100%; }
 .study .study-rows tbody th { min-width: 10ch; overflow-wrap: anywhere; }
 .study .study-rows tbody th small { display: block; color: var(--muted); }
@@ -176,6 +177,7 @@
 .curves .band { opacity: .16; }
 .loss-keys .loss-key { display: inline-block; width: 20px; margin-inline-end: var(--space-1); border-bottom: 2px solid currentColor; vertical-align: middle; }
 .loss-keys .loss-key.upper { border-bottom-style: dashed; }
+.loss-keys .loss-key.seeds { border-bottom-width: 1px; }
 /* The filled loss is the darker one of the two on a dark page too, where the line has to stand out. */
 .timed-loss { --after: light-dark(var(--lost), var(--lost-line)); --during: light-dark(var(--lost-line), var(--lost)); }
 .timed-loss .after { fill: var(--after); background: var(--after); }
@@ -238,8 +240,6 @@
     background: var(--surface);
   }
   .study .equipment-scale { display: none; }
-  .study .screen-bar-scale { inline-size: 14px; margin-inline-start: var(--space-1); }
-  .study .study-rows td:has(.screen-bar-scale) { white-space: normal; }
   .study-runs, .study-run-controls { inline-size: 100%; }
   .study-runs .picker { display: grid; grid-template-columns: 6rem minmax(0, 1fr); }
   .study .study-runs select, .study .study-runs:has(.picker + .picker) select { inline-size: 100%; max-inline-size: none; }

@@ -8,7 +8,7 @@ import { ticks } from "../../metrics/values.js";
 import { axisPercent, quantityText } from "../../quantity.js";
 import { tickLabels } from "./curve.js";
 import { bar } from "./marks.js";
-import { elementName, over, same } from "./names.js";
+import { elementName, over, same, stateTip } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.loss;
@@ -30,10 +30,12 @@ export function profile(answer, variant, width) {
     const start = x(at), base = one.path?.approx ?? 0;
     at += one.width.approx;
     const size = x(at) - start, value = one.height.approx;
-    return svg("g", {}, svg("title", {}, [labels.bar(one.kinds.join(", "), share(one.width), share(one.height)),
-      ...one.traffic_ratio.approx === 1 ? [] : [labels.counts(quantityText(one.offered, "number", true), quantityText(one.traffic_ratio, "ratio"))]].join("\n")),
+    const label = labels.bar(one.kinds.join(", "), share(one.width), share(one.height));
+    const detail = one.traffic_ratio.approx !== 1 ? labels.counts(quantityText(one.offered, "number", true), quantityText(one.traffic_ratio, "ratio")) : "";
+    return tip(svg("g", { "aria-label": label },
       svg("rect", { class: one.path ? "capacity" : "undivided", x: start, y: y(value), width: size, height: y(base) - y(value) }),
-      ...base ? [svg("rect", { class: "no-path", x: start, y: y(base), width: size, height: bottom - y(base) })] : []);
+      ...base ? [svg("rect", { class: "no-path", x: start, y: y(base), width: size, height: bottom - y(base) })] : []),
+    [label, detail].filter(Boolean).join("\n"));
   });
   const tick = (value, label) => svg("g", {}, svg("line", { x1: margin, x2: to, y1: y(value), y2: y(value) }),
     svg("text", { x: margin - 6, y: y(value) + 3, "text-anchor": "end" }, label));
@@ -52,10 +54,12 @@ export function profile(answer, variant, width) {
       svg("text", { x: margin, y: 179 }, "0%"), svg("text", { x: to, y: 179, "text-anchor": "end" }, "100%")),
     element("p", { class: "keys" }, ...[
       ["capacity", labels.capacity], ["no-path", labels.path], ...data.bars.some(one => !one.path) ? [["undivided", labels.undivided]] : [],
-      ...data.unanswered.approx ? [["unknown", labels.unanswered(share(data.unanswered))]] : [],
+      ...data.unanswered.approx ? [["unknown", tip(element("span", {}, labels.unanswered(share(data.unanswered))), labels.unansweredTip)]] : [],
       ...limit ? [["limit", limit.text]] : [],
     ].map(([kind, label]) => element("span", {}, element("i", { class: kind }), label))),
-    element("p", { class: "note" }, data.unanswered.approx ? labels.answered(share(data.total), share(data.answered)) : labels.area(share(data.total), found.runs.used)), over(found.runs));
+    element("p", { class: "note" }, data.unanswered.approx
+      ? tip(element("span", {}, labels.answered(share(data.total), share(data.answered))), labels.answeredTip)
+      : tip(element("span", {}, labels.area(share(data.total), found.runs.used)), labels.areaTip)), over(found.runs));
 }
 
 /** `caseLink` gives the address of a case from its reference, and `all` asks for every failed element. */
@@ -64,13 +68,13 @@ export function sources(answer, variant, caseLink, all) {
   if (!found) return "";
   if (found.reason === "no-offered-traffic") {
     return element("section", { class: "sources" }, element("h2", {}, words.title),
-      over(found.runs), element("p", {}, "No traffic offered"));
+      over(found.runs), element("p", {}, stateTip(found)));
   }
   const { used, planned } = found.runs, together = planned > 1 && used === planned ? words.together(answer.point_label) : null;
   const figure = (name, value) => element("div", { class: "metric" }, element("div", { class: "metric-name" }, name), element("div", { class: "metric-value" }, value));
   const head = element("div", { class: "figures" }, metric("lost_volume_ratio", share(found.lost_share), { below: words.whole(quantityText(found.lost), quantityText(found.offered, "number", true), together) }),
-    found.path && some(found.lost_share) ? metric("lost_path", share(found.path)) : "", some(found.no_failure) ? figure(words.noFailure, share(found.no_failure)) : "",
-    some(found.unknown) ? figure(words.unknown, share(found.unknown)) : "", some(found.unanswered) ? figure(words.unanswered, share(found.unanswered)) : "");
+    found.path && some(found.lost_share) ? metric("lost_path", share(found.path)) : "", some(found.no_failure) ? figure(tip(element("span", {}, words.noFailure), words.noFailureTip), share(found.no_failure)) : "",
+    some(found.unknown) ? figure(tip(element("span", {}, words.unknown), words.noCauseTip), share(found.unknown)) : "", some(found.unanswered) ? figure(tip(element("span", {}, words.unanswered), words.unansweredTip), share(found.unanswered)) : "");
   const worst = row => {
     const href = caseLink(row.worst.ref), shown = share(row.worst.value);
     return href ? element("a", { href, "aria-label": `${shown}, ${words.open(row.label)}` }, shown) : shown;
@@ -80,7 +84,10 @@ export function sources(answer, variant, caseLink, all) {
     element("thead", {}, element("tr", {}, ...names.map((one, i) => element("th", { scope: "col", class: i ? "number" : null }, one)))),
     element("tbody", {}, ...found.rows.map(row => element("tr", {}, element("th", { scope: "row" }, ...elementName(row, found.rows)),
       element("td", { class: "number" }, share(row.share), bar(row.share.approx, row.alone.approx)), element("td", { class: "number" }, share(row.alone)), element("td", { class: "number" }, share(row.cases)), element("td", { class: "number" }, worst(row)))))))
-    : element("p", {}, some(found.lost) ? words.noCause : some(found.unanswered) ? words.answered : words.none), found.count > found.rows.length ? element("p", { class: "note" }, `${words.first(found.rows.length, found.count)} `, button(words.every, all, { class: "quiet", "data-action": "sources" })) : "");
+    : element("p", {}, some(found.lost) ? some(found.unknown) ? tip(element("span", {}, words.unknown), words.noCauseTip)
+        : tip(element("span", {}, words.noFailure), words.noFailureTip)
+      : some(found.unanswered) ? tip(element("span", {}, words.answered(found.case_coverage.used, found.case_coverage.total)), words.answeredTip)
+        : tip(element("span", {}, words.none), words.noneTip)), found.count > found.rows.length ? element("p", { class: "note" }, `${words.first(found.rows.length, found.count)} `, button(words.every, all, { class: "quiet", "data-action": "sources" })) : "");
 }
 
 /** How often every variant loses traffic and breaks a limit, by the priority of the traffic. */
@@ -97,8 +104,13 @@ export function often({ draw_losses: found, point_count: points, point_label: la
   const cell = (one, row) => one ? tip(element("span", {}, one.value ? share(one.value) : one.text, part(one, row), fewer(one, row)), one.note) : "–";
   const level = ({ key }) => key.startsWith("satisfied:") ? ` ${words.level(`${Number((100 * key.slice(10)).toPrecision(6))}%`)}` : "";
   const head = one => element("th", { scope: "col", class: "number" }, one.note ? tip(element("span", { class: "metric-label" }, one.label, level(one)), one.note) : one.label, one.over && points > 1 ? element("small", {}, ` ${text.taken[one.over](label)}`) : "");
-  return element("section", { class: "often" }, element("h2", {}, words.often), element("p", { class: "note" }, found.notes.join(" · ")), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.often },
+  const { draws, confidence } = found.sample ?? {};
+  const sample = [draws == null ? "" : words.countDraws(draws), confidence ? words.intervals(confidence) : ""].filter(Boolean).join(" · ");
+  return element("section", { class: "often" },
+    element("h2", {}, tip(element("span", {}, words.often), found.notes.join("\n"), { scroll: true })),
+    sample ? element("p", { class: "note" }, sample) : "", element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.often },
     element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.variant), ...used.map(head))),
-    element("tbody", {}, ...lines.map(({ row, line }) => tipRow(element("tr", {}, element("th", { scope: "row" }, row.label, line?.priority == null ? "" : element("small", {}, ` ${words.priority(line.priority)}`), line ? over(row.runs) : ""),
-      ...line ? used.map(one => element("td", { class: "number" }, cell(one.of(line, row), row))) : [element("td", { colspan: used.length }, row.reason)])))))));
+    element("tbody", {}, ...lines.map(({ row, line }) => tipRow(element("tr", {}, element("th", { scope: "row" }, row.label, line?.priority == null ? "" : element("small", {}, ` ${words.priority(line.priority)}`), line ? over(row.runs) : "",
+      line && draws == null && row.draws != null ? element("small", {}, ` ${words.countDraws(row.draws)}`) : ""),
+      ...line ? used.map(one => element("td", { class: "number" }, cell(one.of(line, row), row))) : [element("td", { colspan: Math.max(1, used.length) }, stateTip(row))])))))));
 }

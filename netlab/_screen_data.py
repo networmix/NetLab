@@ -139,6 +139,15 @@ _READING_REASONS = {
         "No measured draws",
         "No weighted draws have the required measurements.",
     ),
+    "question-unanswered": (_NOT_RECORDED, "This question has no recorded answer."),
+    "loss-volume-unmeasured": (
+        "Not recorded",
+        "The exact lost volume is unknown for this share of cases.",
+    ),
+    "series-unmeasured": (
+        "No values",
+        "This share of cases has no measured value.",
+    ),
     "loss-unavailable": (
         _NOT_RECORDED,
         "Loss over the measured window is unavailable.",
@@ -332,6 +341,10 @@ _PRINTED_REASONS = {
     "healthy-delivery-unavailable": "The selected records do not give this reading.",
     "zero-healthy-delivery": "The selected records do not give this reading.",
 }
+
+
+def _stop_reason(reason: str) -> ScreenReason:
+    return {**_gap_reason("stopped", reason), "reason": reason}
 
 
 def _reading_message(reason: str) -> str:

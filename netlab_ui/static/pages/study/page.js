@@ -22,7 +22,7 @@ import { added, limits, sidesKey, tightest } from "./growth.js";
 import { often, profile, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
 import { drawing, growthRow, growthRows, mapTarget, readMap } from "./maps.js";
-import { over, readKey, same, written } from "./names.js";
+import { over, readKey, same, stateTip, written } from "./names.js";
 import { behind, fileOf, finished, holds, isStudy, planOf } from "./running.js";
 import { axisAddress, axisSelection } from "./selection.js";
 import { designOf, isRowsTab, listOf, rowsPanel, rowsQuery } from "./rows.js";
@@ -442,7 +442,7 @@ export function mount(host, app) {
       : answer.missing_selection && !isRowsTab(tab)
         ? [element("p", { class: "note", role: "status" }, text.noSelectedRecords(answer.missing_selection))]
       : unanswered && tab !== "equipment" && (tab !== "overview" || !variants.length)
-        ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
+        ? [element("p", { class: "note", role: "status" }, tab === "overview" ? currentQuestion.reason : stateTip(currentQuestion))]
       : variants.length ? view() : state.axis_values ? [element("p", { class: "note", role: "status" }, text.noAxisRows)] : [];
     const grown = currentQuestion?.scaled_by && currentQuestion.panel !== "growth"
       ? tip(element("small", { class: "note study-grown" }, text.grown), text.grownTip(currentQuestion.scaled_by)) : "";
@@ -484,7 +484,8 @@ export function mount(host, app) {
     function readingRows() {
       if (rowError) return [element("p", { role: "alert" }, rowError),
         button(text.studyRows.reload, () => app.move(resetRows))];
-      if (answer.missing_selection && rows) return [element("p", { class: "note", role: "status" }, text.noSelectedRecords(rows.runs.planned))];
+      if (answer.missing_selection && rows) return [element("p", { class: "note", role: "status" },
+        tip(element("span", {}, text.few(0, rows.runs.planned)), text.noSelectedRecords(rows.runs.planned)))];
       return [element("section", { class: "study-list" }, ...rowsPanel(rows, state, {
         timed: currentQuestion?.panel === "time",
         narrow: roomOf() < 600,
@@ -725,7 +726,8 @@ export function mount(host, app) {
 
     function loss() {
       if (answer.timed_overview?.length) return overTime(true);
-      if (!answer.sources.length && !answer.draw_losses) return [element("p", { class: "note" }, text.loss.noAnswer(answer.question))];
+      if (!answer.sources.length && !answer.draw_losses) return [element("p", { class: "note" },
+        tip(element("span", {}, text.loss.noAnswer), text.loss.noAnswerTip(answer.question)))];
       return [choiceOf(variants, chosen), mapRoom(false), sources(answer, chosen, link, () => app.move({ failed: "all" })), often(answer)];
     }
 

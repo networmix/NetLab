@@ -1,6 +1,7 @@
 // The metrics of a comparison: their names, their order on the page and which of them wait behind "More metrics".
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { element } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
 import { percent, pointsText, quantityText } from "../../quantity.js";
 import { text } from "./text.js";
@@ -81,6 +82,11 @@ export const hue = at => `var(--variant-${at < hues ? at + 1 : "more"})`;
  */
 export function over({ used, planned }, words = text.few) {
   return used < planned ? element("small", { class: "few" }, ` ${words(used, planned)}`) : "";
+}
+
+/** The API supplies both the visible state and its explanation. */
+export function stateTip({ state, message }, label = state) {
+  return tip(element("span", {}, label), message);
 }
 
 /** The name of a failed element among `rows`. Parallel links have one label, so their addresses tell them apart. */

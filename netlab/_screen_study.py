@@ -980,9 +980,23 @@ def _series(
         weight_kind=kind,
         total_weight=_quantity(total),
         no_traffic_share=_share(without_traffic, total + without_traffic),
+        **(
+            {"no_traffic_state": _reading_reason("no-offered-traffic")}
+            if without_traffic
+            else {}
+        ),
         measured_weight=_quantity(measured),
         unmeasured_weight=_quantity(total - measured),
         unmeasured_share=_share(total - measured, total),
+        **(
+            {
+                "unmeasured_state": _reading_reason(
+                    "loss-volume-unmeasured" if timed_loss else "series-unmeasured"
+                )
+            }
+            if total > measured
+            else {}
+        ),
         points=result,
         steps=[] if timed_loss else _steps(weights, descending),
         **(
@@ -994,6 +1008,11 @@ def _series(
             weight=_quantity(judgments[True]),
             unmeasured_weight=_quantity(judgments[None]),
             unmeasured_share=_share(judgments[None], total),
+            **(
+                {"unmeasured_state": _reading_reason("threshold-undecided")}
+                if unresolved
+                else {}
+            ),
             share=share,
             **(
                 {"runs": runs_view(len(decided_runs), planned)}
@@ -1243,6 +1262,8 @@ def _attribution(
                 rows=part_rows,
             )
             focused["status"] = "ready"
+            if not part_rows and unresolved_groups[kinds]:
+                focused.update(_reading_reason("threshold-undecided"))
     return cells, focused, unknown
 
 

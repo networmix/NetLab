@@ -3774,7 +3774,7 @@ def check_study_growth(
             ).to_be_visible()
             open_study_view(page, "Loss")
             expect(
-                page.get_by_role("heading", name="What loses the traffic")
+                page.get_by_role("heading", name="Lost traffic by failure")
             ).to_be_visible()
             expect(link(page, "Equipment")).to_be_hidden()
             open_study_view(page, "Growth")
@@ -4439,7 +4439,11 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     plan = publish_study(entrypoint, root / "study", GROUPED_STUDY)
     for width in WIDTHS:
         with workspace(
-            browser, entrypoint, root / f"study-{width}", plan.parent
+            browser,
+            entrypoint,
+            root / f"study-{width}",
+            plan.parent,
+            touch=width == 390,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             open_file(page, plan.name)
@@ -4465,7 +4469,35 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             baseline = page.get_by_role("combobox", name="Baseline", exact=True)
             baseline.select_option(label="large")
             expect(baseline.locator("option:checked")).to_have_text("large")
+            for name in ("Cases", "Demands"):
+                link(page.locator(".study-navigation"), name).click()
+                scroller = page.get_by_role("region", name=name, exact=True)
+                cells = scroller.locator("tbody tr").first.locator("td")
+                expect(cells.last).to_be_visible()
+                bars = scroller.locator(".screen-bar-scale")
+                if width == 390:
+                    expect(bars).to_have_count(0)
+                else:
+                    expect(bars.first).to_be_visible()
+                scroller.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+                expect(cells.last).to_be_in_viewport()
+                assert cells.last.evaluate(
+                    "el => el.getBoundingClientRect().right <= el.closest('[role=region]').getBoundingClientRect().right + 1"
+                )
+                fits(page)
             open_study_view(page, "Loss")
+            coverage = page.locator(".study-map-room [data-tip]").filter(
+                has_text=re.compile(r"\d+ of \d+ on the map")
+            )
+            expect(coverage).to_be_visible()
+            if width == 390:
+                coverage.tap()
+            else:
+                coverage.hover()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "it shows the largest participation"
+            )
+            page.keyboard.press("Escape")
             worst = link(page, re.compile("Open the case with the largest loss")).first
             expect(worst).to_be_visible()
             loss = page.url
