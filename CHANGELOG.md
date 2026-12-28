@@ -501,7 +501,8 @@ and with `random_failures` over time.
   Incomplete readings carry their coverage and reason. A positive maximum from
   incomplete readings is a lower bound. Cases names each time run and its seed.
   A loss after convergence is that of the placement of the same failure, if the run has
-  one, as on **Case**. The loss at the end of the simulation has a name of its own.
+  one, as on **Case**, also if the run stopped early. The loss at the end of the
+  simulation has a name of its own.
 - **Study selections**: Cases and Demands follow the active batch. Changing a
   question clears the Distribution limit. A baseline ratio reports its own pairs
   and is unavailable if the baseline is zero against a nonzero value.

@@ -250,6 +250,8 @@ def time_part(row: Observation, key: str) -> tuple[PartReading, str | None]:
     """The known amount of a time observation, with its missing context."""
     gap = row.time_gap
     item = row.readings.get("recorded_loss" if gap and key == "loss" else key)
+    if key == "loss_after" and item and item.reason != "incomplete-horizon":
+        gap = None  # A placement gives it, so it does not matter where the run stopped.
     offered = row.readings.get("loss_share")
     if key != "convergence" and offered and offered.reason == "no-offered-traffic":
         return PartReading(None, ReadingGap("no_traffic")), "no-offered-traffic"
@@ -685,11 +687,12 @@ def _timed(
                     observed["time_with_loss"] = Reading(
                         read_fraction(measured["time"]["exact"]), run["time_unit"]
                     )
-            # A placement of the same failure answers for the network after convergence.
+            observed["loss_after"] = observed["loss_simulated"]
+        if placed is not None:
+            # A placement of the same failure answers for the network after convergence,
+            # also if the run stopped before.
             observed["loss_after"] = (
-                observed["loss_simulated"]
-                if placed is None
-                else Reading(placed.share)
+                Reading(placed.share)
                 if placed.offered
                 else Reading(None, reason="no-offered-traffic")
             )

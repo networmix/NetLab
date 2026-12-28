@@ -505,3 +505,14 @@ test("a loss at the end of the simulation has its own name beside another one af
   assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
   assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
 });
+
+test("a stopped run keeps its loss after convergence with the mark of the stop", () => {
+  const known = { value: { exact: "1/12", approx: 1 / 12, unit: null }, bound: "exact", known: 2, failure_total: 2, positive: 2, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } };
+  const cut = { ...known, value: null, bound: null, known: 0, positive: 0, gaps: [{ kind: "stopped", count: 2 }], complete: false, case_ref: undefined };
+  const row = { variant_key: "a", metrics: { loss_after: known, loss_during: cut, loss_simulated: cut, loss_at_end: cut, loss: cut, convergence: cut }, stopped: [{ count: 2, reason: "budget_exceeded" }], series: { loss_after: [], loss_during: [] }, runs: null };
+  const variant = { variant_key: "a", label: "a", rows: [] };
+  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
+  const line = name => table.find("tr").find(one => one.textContent.startsWith(name)).textContent;
+  assert.equal(line("Lost traffic after convergence"), "Lost traffic after convergenceup to 8.33%2 of 2 failures2 stopped");
+  assert.equal(line("Lost traffic during convergence"), "Lost traffic during convergence–2 stopped");
+});
