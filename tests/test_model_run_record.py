@@ -526,6 +526,37 @@ def test_unbounded_failure_leaves_the_worst_finite_loads_and_names_its_case(tmp_
     )
 
 
+def test_scale_case_before_address_keeps_its_own_traffic_and_failure(tmp_path):
+    from netlab.views import RunExplorer
+
+    job = ModelJob(
+        "mixed", _mixed_scale_model(), tmp_path / "mixed.run.json", workers=1
+    )
+    run_jobs([job])
+    explorer = RunExplorer(read_run(job.output))
+
+    moment = explorer.failure_moment("most", case=1, at="before")
+    (destination,) = moment["nodes"]
+    assert (destination["node"], destination["offered"]) == ("D", 2)
+
+    for case in (1, 2):
+        assert not explorer.failure("most", case=case)["has_before"]
+        assert explorer.failure("most", case=case)["reference"] is None
+        before = explorer.failure_moment("most", case=case, at="before", loads=True)
+        after = explorer.failure_moment("most", case=case, at="after", loads=True)
+        assert before == after
+        assert after["reference"] is None
+
+    healthy = explorer.failure("most")
+    assert healthy["is_healthy"]
+    assert healthy["scale"]["factor"]["exact"] == "1/1"
+    assert not healthy["has_before"]
+    reference = explorer.failure_moment("most", at="before", loads=True)
+    (destination,) = reference["nodes"]
+    assert (destination["node"], destination["offered"]) == ("D", 4)
+    assert reference["loads"]
+
+
 def test_a_case_where_every_multiple_fits_sets_no_limit(tmp_path):
     record = _open_scale(tmp_path)
     answer = _answer(json.loads((tmp_path / "open.json").read_text()), "most")

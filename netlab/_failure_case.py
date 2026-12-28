@@ -1888,8 +1888,9 @@ class Failures:
         }
         reference = self._reference(listed, one, course)
         view["reference"] = None if reference is None else reference.view()
-        view["has_before"] = listed.healthy is not None or (
-            course is not None and course.before is not None
+        view["has_before"] = listed.type != "max_scale" and (
+            listed.healthy is not None
+            or (course is not None and course.before is not None)
         )
         # Without an earlier state, a draw has only the network at the mean demand beside it.
         view["before_mean_demand"] = (
@@ -2587,7 +2588,8 @@ class Failures:
     ) -> Reference | None:
         """The same network at the same moment without what failed here."""
         healthy = listed.healthy
-        if one.healthy:
+        # A separate scale search can place a different amount of traffic.
+        if one.healthy or listed.type == "max_scale":
             return None
         if course is None or not course.instants:
             return None if healthy is None else Reference("static", healthy=healthy)
@@ -2758,6 +2760,8 @@ class Failures:
         ):
             raise ValueError("Choose a whole demand by name or a single expansion.")
         listed, one = self._find(question, study, case, run)
+        if listed.type == "max_scale" and at == "before" and not one.healthy:
+            at = "after"
         chosen = at not in ("before", "after")
         requested = _exact(at) if chosen else None
         course = self._course(one, at if chosen else event)

@@ -196,7 +196,8 @@ export function mount(host, app) {
     if (last?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
   }
-  const momentOf = state => state.at ?? pointed(state.event) ?? usual();
+  const momentOf = state => known.failure.scale && state.at === "before"
+    ? usual() : state.at ?? pointed(state.event) ?? usual();
   const worst = () => known.failure.time.worst_at ?? instants()[0].exact;
   /** The last instant at which something changed, up to a time. The network stays as it was then. */
   const before = when => (instants().findLast(one => one.at <= when) ?? instants()[0]).exact;
@@ -222,10 +223,10 @@ export function mount(host, app) {
 
   /** The time that is shown. Nobody knows the phase of a time that the server is still asked for, unless it is a word. */
   function phases(now) {
-    const { time: course, is_healthy: healthy, row } = known.failure;
+    const { time: course, is_healthy: healthy, row, scale } = known.failure;
     const run = row.failure && course && !several() ? recordedRun(app.state, course) : null;
     const open = run ? element("a", { href: app.href(run.page, run.state) }, text.openRun) : "";
-    if (healthy || row.failure && !course) return open;
+    if (healthy || scale || row.failure && !course) return open;
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
     const phase = now === known.seen ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];

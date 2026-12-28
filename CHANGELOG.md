@@ -378,6 +378,8 @@ and with `random_failures` over time.
   lost, which limits the case breaks, how much the failure counts and which others lose as
   much, and finds any object of the network. The network without failures opens at the
   largest scale of a `max_scale` question, with the links that hold it.
+  A `max_scale` failure opens at the scale found with that failure. A saved address
+  for the moment before the failure opens the same state.
   When a demand needs several simultaneous forwarding updates to recover,
   each of those routers counts it. Loss stands beside that of the same network
   at the same time without the failure, with the outages and works of the question.

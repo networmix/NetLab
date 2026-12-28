@@ -2671,6 +2671,8 @@ class RunExplorer:
         what the demand receives without failures. ``demands`` and ``nodes`` are
         ``None`` if the run did not record them. A failed static calculation has
         the network and its recorded ``failure`` reason, with no measurements.
+        For a failure of a ``max_scale`` question, ``at="before"`` opens the
+        failure at its own scale, as ``at="after"`` does.
         """
         failures = self._failure_reader()
         answer = failures.moment(

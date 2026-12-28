@@ -1088,9 +1088,11 @@ the largest scale that fits: `is_healthy` is true, and `scale` has the `factor`,
 traffic goes `from` and `to`. For a drawing its `boundary` also has the `nodes` of all
 places on the named side and all `wires` across. Pass `study` and `case` to open a
 particular failure case. If the search has no finite result, `scale.factor` is
-`None` and `scale.text` explains the recorded stop. `failure_moment()` with
-`at="before"` gives the healthy placement's loads and demands when a finite
-scale fits. The record of a scale that does not fit has only totals.
+`None` and `scale.text` explains the recorded stop. For a selected failure,
+`failure_moment()` gives its own loads and demands at `at="after"` or
+`at="before"`. To see the network without failures at its own largest scale,
+omit `case` and `run` and use `at="before"`. The record of a scale that does not
+fit has only totals.
 
 #### Records without answers and large networks
 
