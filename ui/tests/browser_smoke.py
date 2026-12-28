@@ -3024,6 +3024,25 @@ def record_with_cables(page: Page, record: str) -> None:
         page.goto(f"{address}#/case?record={record}&question=duct-cut&case=1")
         expect(page.get_by_role("heading", name="duct fails")).to_be_visible()
         expect(page.locator(".map-room .wire.failed")).to_have_count(2)
+        # The map draws the cable that failed, and the others only when Layers shows them. The legend names what is drawn.
+        lines, legend = (
+            page.locator(".map-room .cable"),
+            page.locator(".map-room .legend"),
+        )
+        expect(lines).to_have_count(1)
+        expect(lines).to_have_class(re.compile(r"\bfailed\b"))
+        expect(legend).to_contain_text("Failed cable")
+        expect(legend).not_to_contain_text("Cables")
+        for choice in ("show=cables", None):
+            button(page, "Layers").click()
+            page.get_by_role("checkbox", name="Cables", exact=True).click()
+            if choice:
+                expect(page).to_have_url(re.compile(choice))
+                expect(legend).to_contain_text("Cables")
+                assert lines.count() > 1
+            else:
+                expect(page).not_to_have_url(re.compile("show="))
+                expect(lines).to_have_count(1)
         parts = page.get_by_role("navigation", name="Parts of the case")
         link(parts, "Loss").click()
         # The record of a placement has no paths, and the map marks the ends.
