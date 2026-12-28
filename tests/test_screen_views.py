@@ -1011,15 +1011,19 @@ def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(chec
             "no-delivered-paths": 1,
         }
         assert "No traffic reached a destination" in value["recording"]["message"]
-        assert (
-            "The selected records do not contain this reading"
-            in value["recording"]["message"]
-        )
+        assert "Not recorded" in value["recording"]["message"]
         assert {
-            item["reason"]: item["state"] for item in value["recording"]["omissions"]
+            item["reason"]: (item["state"], item["message"])
+            for item in value["recording"]["omissions"]
         } == {
-            "not-recorded": "Not recorded",
-            "no-delivered-paths": "No delivered paths",
+            "not-recorded": (
+                "Not recorded",
+                "The selected records do not contain this reading.",
+            ),
+            "no-delivered-paths": (
+                "No delivered paths",
+                "No traffic reached a destination.",
+            ),
         }
 
     assert_partial(plain["summary"]["p99"])
@@ -1060,10 +1064,7 @@ def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(chec
         assert record[key] == "1.5"
         assert record[f"{key} recording"] == "1 of 3 cases"
         assert "No traffic reached a destination" in record[f"{key} reason"]
-        assert (
-            "The selected records do not contain this reading"
-            in record[f"{key} reason"]
-        )
+        assert "Not recorded" in record[f"{key} reason"]
 
 
 def test_table_refuses_a_mixed_unit_filter_and_exports_row_units(checked):
