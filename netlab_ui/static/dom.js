@@ -1,4 +1,4 @@
-import { unitText } from "./quantity.js";
+export { exactText } from "./quantity.js";
 
 const svgNamespace = "http://www.w3.org/2000/svg";
 
@@ -17,15 +17,6 @@ export function element(tag, attributes = {}, ...children) {
 export function svgElement(tag, attributes = {}, ...children) {
   return populate(document.createElementNS(svgNamespace, tag), attributes, children);
 }
-
-export function exactText(quantity, showUnit = true) {
-  if (quantity == null) return "Unavailable";
-  const { exact, unit } = quantity;
-  const amount = exact.endsWith("/1") ? exact.slice(0, -2) : exact;
-  const units = unitText(unit);
-  return showUnit && units ? `${amount} ${units}` : amount;
-}
-
 
 // A labelled list of [value, text] options.
 export function chooser(label, focus, options, chosen, onChoose) {

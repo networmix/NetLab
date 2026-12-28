@@ -443,6 +443,21 @@ test("a comparable median says once how the rows rounded their traffic", () => {
   assert.equal(result.textContent.split("Amounts rounded by 1/4 and 1/2 Gb/s").length, 2);
 });
 
+test("timed medians display close values distinctly within and across studies", () => {
+  const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };
+  const cell = (approx, key = variant) => ({
+    variant: key, median: { approx, exact: `${approx}/1`, unit: "kb" }, points: [point("first", true)], runs,
+  });
+  const second = { type: "str", value: "b" };
+  const result = comparison({
+    variants: [{ variant, label: "a" }, { variant: second, label: "b" }],
+    metrics: [{ metric: "loss", question_type: "loss_over_time", label: "Lost volume", units: ["kb"],
+      variants: [cell(4836), cell(4844, second)] }],
+    other: { metrics: [{ metric: "loss", units: ["kb"], variants: [{ ...cell(4841), comparable: true }] }] },
+  }, { wide: true, every: true, choose() {} });
+  assert.match(result.textContent, /4\.836 Mb.*vs 4\.841 Mb.*4\.844 Mb/);
+});
+
 test("an incomparable median stays on its own plan and both offers are visible", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };
   const cell = { variant, median: { approx: 1 }, text: "1", points: [point("first", true)], runs };

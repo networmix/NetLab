@@ -445,6 +445,7 @@ export function mount(host, app) {
       ...(data.breakdown?.rows.flatMap(row => [row.lost, row.alone]) ?? []),
       ...data.work.tasks.flatMap(task => [task.lost, task.alone])]);
     const showVolume = value => showVolumeReadings([{ value }])[0];
+    const totalLost = readableReadingFormatter([data.lost_reading?.value])([data.lost_reading])[0];
     const table = () => eventTable(app, pinned, data, clock, showVolumeReadings);
     const detail = element("div", { class: "run-details", tabindex: "-1" },
       data.scheduled ? element("details", { open: detailsOpen ? "" : null }, element("summary", {}, text.parts),
@@ -478,7 +479,7 @@ export function mount(host, app) {
       zoomed ? element("p", { class: "note", title: [data.start, data.end].map(amount => exactText(amount)).join(" – ") },
         `${text.interval} · ${span([data.start, data.end], clock)}`) : "",
       element("div", { class: "figures" },
-        metric("lost_volume", combinedText(data.lost_reading, showVolumeReadings([data.lost_reading])[0])),
+        metric("lost_volume", combinedText(data.lost_reading, totalLost)),
         ...isSchedule ? [finish ? metric("work_finish", finish.late?.approx > 0
           ? text.lateBy(timeText(finish.late))
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))

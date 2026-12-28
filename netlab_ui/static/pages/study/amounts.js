@@ -1,7 +1,6 @@
-import { exactText } from "../../dom.js";
 import { element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
-import { absent, runClock, scaleReading } from "../../quantity.js";
+import { absent, runClock, scaleReading, tooltipQuantityText } from "../../quantity.js";
 
 /** A time row uses the clock of the longest run, including when its runs use different time units. */
 export function studyClock(horizons, moments) {
@@ -14,4 +13,4 @@ export function studyClock(horizons, moments) {
   return value => clock.text(converted(value));
 }
 
-export const amountTip = (value, label) => value?.exact ? tip(element("span", {}, label), exactText(value)) : label;
+export const amountTip = (value, label) => value?.exact ? tip(element("span", {}, label), tooltipQuantityText(value)) : label;

@@ -1,11 +1,10 @@
 // Cases and Demands use the checked table order for the screen, links and CSV.
 import { dataTable } from "../../data-table.js";
-import { exactText } from "../../dom.js";
 import { button, element, input } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { percent } from "../../metrics/values.js";
-import { absent, readableReadingFormatter, unitText } from "../../quantity.js";
+import { absent, readableReadingFormatter, unitText, tooltipQuantityText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { number, over } from "./names.js";
 import { axisSelection } from "./selection.js";
@@ -106,7 +105,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     if (absent(value)) return {};
     if (key === "occurrences" && !absent(row.total_occurrences)) return {
       text: number(value.approx, 12),
-      title: words.occurrences(exactText(value), exactText(row.total_occurrences)),
+      title: words.occurrences(tooltipQuantityText(value), tooltipQuantityText(row.total_occurrences)),
     };
     if (key === "lost" && losses.has(row)) return {
       control: amountTip(value, row.loss_bound === "at_least" ? text.timed.atLeast(losses.get(row)) : losses.get(row)),
@@ -115,13 +114,13 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       const { start, end, horizon } = row.time_stop;
       const values = [start, end, horizon];
       const clock = studyClock([horizon], values);
-      return { control: tip(element("span", {}, values.map(clock).join(" / ")), values.map(one => exactText(one)).join(" / ")) };
+      return { control: tip(element("span", {}, values.map(clock).join(" / ")), values.map(one => tooltipQuantityText(one)).join(" / ")) };
     }
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
     const amount = number(value.approx) + units;
     return {
       text: column.kind === "metric" ? column.display === "percent" ? percent(value.approx) : amount : undefined,
-      title: key === "path_share" && !absent(row.path) ? `${exactText(value)} · ${exactText(row.path)}` : value.exact ? exactText(value) : undefined,
+      title: key === "path_share" && !absent(row.path) ? `${tooltipQuantityText(value)} · ${tooltipQuantityText(row.path)}` : value.exact ? tooltipQuantityText(value) : undefined,
       bar: (cases ? key === "loss_share" : key === "loss") ? row.loss_bar : undefined,
       href: key === "most" && row.most_case_ref && value.approx > 0 ? open(row.most_case_ref, row) : null,
     };

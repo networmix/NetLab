@@ -1,8 +1,8 @@
-import { exactText, svgElement as svg } from "../../dom.js";
+import { svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { greatest } from "../../metrics/reading.js";
-import { quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
+import { quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { swatch } from "./marks.js";
 import { over } from "./names.js";
@@ -77,7 +77,7 @@ function stoppedRuns(rows, variants, link) {
         if (start) {
           const clock = studyClock([horizon], [start, end, horizon]);
           coverage = tip(element("span", {}, ` · ${words.covered(clock(start), clock(end), clock(horizon))}`),
-            words.covered(exactText(start), exactText(end), exactText(horizon)));
+            words.covered(tooltipQuantityText(start), tooltipQuantityText(end), tooltipQuantityText(horizon)));
         }
         return element("li", {}, words.stopReason(group.count, group.reason), coverage, " · ", caseLink(group, link, variant));
       })))];
@@ -88,8 +88,9 @@ const isPhase = key => key.startsWith("loss_");
 
 function maximumTexts(key, rows) {
   const readings = rows.map(row => row?.metrics[key]);
-  return isPhase(key) ? quantityReadingTexts(readings, { display: "percent" })
-    : readableReadingFormatter(readings.map(reading => reading?.value))(readings);
+  if (isPhase(key)) return quantityReadingTexts(readings, { display: "percent" });
+  const maxima = readings.map(reading => reading?.bound === "exact" ? { ...reading, bound: "at_most" } : reading);
+  return readableReadingFormatter(readings.map(reading => reading?.value))(maxima);
 }
 
 function reading(key, row, link, value, variant) {
@@ -108,7 +109,7 @@ function reading(key, row, link, value, variant) {
   if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
   const shown = bound === "at_least" ? words.atLeast(value) : greatest(value, maximum.approx);
   return [element("span", { class: "timed-reading" },
-    element("strong", {}, caseLink(measured, link, variant, shown, exactText(maximum))),
+    element("strong", {}, caseLink(measured, link, variant, shown, tooltipQuantityText(maximum))),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
     phase ? element("small", {}, words.failures(positive, known)) : "",
     ...notes)];

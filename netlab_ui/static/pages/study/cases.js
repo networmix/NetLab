@@ -2,7 +2,7 @@
 import { button, element, input, segmented, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
-import { absent, numberFormat, quantityReadingTexts, quantityText, unitText } from "../../quantity.js";
+import { absent, exactInputText, numberFormat, quantityReadingTexts, quantityText, readableReadingFormatter, unitText, volumeInUnit } from "../../quantity.js";
 import { curves } from "./curve.js";
 import { lossCurves, saveLossCurve } from "./loss-curve.js";
 import { swatch } from "./marks.js";
@@ -59,18 +59,35 @@ export function distribution(found, variants, { width, move, table, every, point
   const bounded = shown.curve === "loss_bounds";
   const number = value => quantityText({ approx: value }, display);
   const tick = (value, digits) => `${numberFormat({ maximumSignificantDigits: digits })(display === "percent" ? 100 * value : value)}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
-  const name = unitText(unit) || (display === "percent" ? "%" : display === "ratio" ? "×" : "");
+  const unitKey = one => JSON.stringify(one.points[0]?.value.unit);
+  const valuesByUnit = new Map();
+  if (bounded) {
+    for (const one of shown.series) {
+      if (!one.points.length) continue;
+      const key = unitKey(one);
+      if (!valuesByUnit.has(key)) valuesByUnit.set(key, []);
+      for (const point of one.points) valuesByUnit.get(key).push(point.value);
+    }
+  }
+  const axes = new Map([...valuesByUnit].map(([key, values]) => [key, readableReadingFormatter(values)]));
+  const axis = axes.get(JSON.stringify(unit));
+  const fieldUnit = axis?.convert({ value: { approx: 0, unit } }).value.unit ?? unit;
+  const name = unitText(fieldUnit) || (display === "percent" ? "%" : display === "ratio" ? "×" : "");
   const pooled = shown.series.filter(one => one.seed === null), weights = [...new Set(pooled.map(one => one.weight_kind))];
 
   const known = new Map(metrics.filter(one => one.distribution).map(one => [one.distribution, one.label]));
   const metric = select([...known], shown.metric);
   metric.addEventListener("change", () => move({ metric: metric.value, limit: null, kind: null }));
-  const box = input({ inputmode: "decimal", size: 8, placeholder: words.noLimit, "aria-label": words.limit, value: limit?.input ?? "" });
+  const entered = axis && limit ? exactInputText(volumeInUnit(limit, fieldUnit)) : limit?.input ?? "";
+  const box = input({ inputmode: "decimal", size: 8, placeholder: words.noLimit, "aria-label": words.limit, value: entered });
   const problem = element("span", { class: "problem", role: "alert" });
   box.addEventListener("change", () => {
     const exact = readLimit(box.value, display), empty = !box.value.trim();
     problem.textContent = exact || empty ? "" : words.number;
-    if (exact || empty) move({ metric: shown.metric, kind: null, limit: empty ? "none" : JSON.stringify([shown.curve === "at_or_above" ? "ge" : "le", exact, unit]) });
+    if (exact || empty) {
+      const source = axis && exact ? volumeInUnit({ exact, unit: fieldUnit }, unit).exact : exact;
+      move({ metric: shown.metric, kind: null, limit: empty ? "none" : JSON.stringify([shown.curve === "at_or_above" ? "ge" : "le", source, unit]) });
+    }
   });
   const picker = (label, control, after = "") => element("label", { class: "picker" }, element("span", {}, label), control, after);
 
@@ -102,7 +119,7 @@ export function distribution(found, variants, { width, move, table, every, point
     const lines = series.filter(one => one.points.length).map(bounds);
     if (!lines.length) return [];
     const thin = seeds.filter(one => one.points.length).map(bounds);
-    const groups = new Map(), unitKey = one => JSON.stringify(one.points[0].value.unit);
+    const groups = new Map();
     for (const one of lines) {
       const key = unitKey(one);
       groups.set(key, [...groups.get(key) ?? [], one]);
@@ -110,7 +127,7 @@ export function distribution(found, variants, { width, move, table, every, point
     return [element("div", { class: "study-toolbar" }, element("p", { class: "note" }, text.lossCurve.scope),
       button(text.studyRows.csv, () => saveLossCurve(record, found.selection, [...lines, ...thin]),
         { disabled: found.progress.running ? "" : null })), ...Array.from(groups, ([key, group]) => lossCurves(group,
-      thin.filter(one => unitKey(one) === key), width, JSON.stringify(limit?.unit) === key ? limit.approx : null))];
+      thin.filter(one => unitKey(one) === key), width, JSON.stringify(limit?.unit) === key ? limit.approx : null, axes.get(key)))];
   }
 
   const shareTexts = shares => quantityReadingTexts(shares.map(value => ({ value, bound: value.bound })), { display: "percent" })

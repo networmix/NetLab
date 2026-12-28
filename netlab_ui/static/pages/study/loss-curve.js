@@ -1,5 +1,5 @@
-import { element, exactText, svgElement as svg } from "../../dom.js";
-import { numberFormat, quantityReadingTexts, quantityText, readableReadingFormatter, unitText } from "../../quantity.js";
+import { element, svgElement as svg } from "../../dom.js";
+import { numberFormat, quantityReadingTexts, quantityText, unitText, tooltipQuantityText } from "../../quantity.js";
 import { tickLabels } from "./curve.js";
 import { hue } from "./names.js";
 import { text } from "./text.js";
@@ -23,10 +23,9 @@ function atVolume(points, volume) {
 }
 
 /** Each variant has its own area on the same pair of axes. */
-export function lossCurves(lines, seeds, width, limit) {
+export function lossCurves(lines, seeds, width, limit, format) {
   const amounts = new Map(lines.flatMap(line => line.points.map(({ value }) => [value.exact, value])));
   const volumes = [...amounts.values()].sort(exactOrder);
-  const format = readableReadingFormatter([...volumes, ...seeds.flatMap(line => line.points.map(point => point.value))]);
   const key = side => element("span", {}, element("i", { class: `loss-key ${side}`, "aria-hidden": "true" }), words[side]);
   return element("div", {},
     element("p", { class: "keys loss-keys" }, key("lower"), key("upper"), seeds.length ? element("span", {}, words.seeds) : ""),
@@ -86,7 +85,7 @@ function lossCurve(pooled, seeds, volumes, width, limit, format) {
       { value: lower, bound: "at_least" }, { value: upper, bound: "at_most" },
     ], { display: "percent" }));
     const [label] = format([{ value: volume }]);
-    box.replaceChildren(element("strong", {}, words.at(label)), element("span", {}, exactText(volume)),
+    box.replaceChildren(element("strong", {}, words.at(label)), element("span", {}, tooltipQuantityText(volume)),
       element("span", {}, `${pooled.name} ${share}`));
     box.hidden = false;
     box.style.left = `${Math.max(0, Math.min(position + 10, width - box.offsetWidth))}px`;
