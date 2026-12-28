@@ -26,6 +26,7 @@ const lowMap = 480;
  * Makes a map in a host. `layers` is { color, hidden }: the id of the coloring, null for none and undefined for the
  * one that fits, and the ids of the overlays that are off. With `stacked` the links stand above the map with its cables. `edit` makes the drawing one that a person changes:
  * onLink(from, to) after a line is pulled, onEmpty({ spot, x, y }) after a click beside everything,
+ * onLook() when looking around (it can consume a click beside everything), onDraw() after the marks are placed,
  * legendAction(layer) adds an editing control to the active legend. An optional overlay shares the map's canvas
  * and keeps labels out of the area that it occupies.
  */
@@ -39,6 +40,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const viewport = element("div", { class: "viewport" }, root), fallback = element("div", { class: "map-unavailable", hidden: true });
   const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback, ...(overlay ? [overlay] : []));
   const foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
+  tools.addEventListener("click", () => edit?.onLook?.());
   host.append(node);
 
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
@@ -398,8 +400,15 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   function drawCrumbs() {
     crumbs.hidden = !at.length;
     if (!at.length) { crumbs.replaceChildren(); return; }
-    const steps = at.map(({ name }, i) => [name, at.slice(0, i + 1)]);
-    const inside = steps.flatMap(([name, path], i) => [element("span", { "aria-hidden": "true" }, "›"), i === steps.length - 1 ? element("strong", {}, name) : button(name, () => go(path), { class: "quiet" })]);
+    // A blueprint holder often bears the name of its place. The separator can still open that place.
+    const repeatsPlace = i => edit && at[i]?.kind === "place" && at[i + 1]?.kind === "node" && at[i].name === at[i + 1].name;
+    const inside = at.flatMap(({ name }, i) => {
+      if (repeatsPlace(i)) return [];
+      const path = at.slice(0, i + 1);
+      const separator = repeatsPlace(i - 1) ? button("›", () => go(path.slice(0, -1)),
+        { class: "quiet", title: text.backTo(name), "aria-label": text.backTo(name) }) : element("span", { "aria-hidden": "true" }, "›");
+      return [separator, i === at.length - 1 ? element("strong", {}, name) : button(name, () => go(path), { class: "quiet" })];
+    });
     keepFocus(crumbs, () => crumbs.replaceChildren(button(text.all, () => go([]), { class: "quiet" }), ...inside));
   }
 
@@ -437,6 +446,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     if (focused) [...node.querySelectorAll("[data-key]")].find(one => one.dataset.key === focused)?.focus({ preventScroll: true });
     returning = false;
     if (seeking) { seeking = false; reveal(); }
+    edit?.onDraw?.();
   }
   function redraw() { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); }
   const paintState = drawingFallback ? redraw : draw;
@@ -520,6 +530,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     if (done.start) { last = { key: done.start.key, time: event.timeStamp, at: [event.clientX, event.clientY] }; pick(done.start); }
     else if (done.line) pick(done.line);
     else {
+      if (edit?.onLook?.()) return;
       if (chosen) { chosen = null; draw(); onSelect(null, null); return; }
       edit?.onEmpty({ spot: flat() || isStacked() ? null : toWorld(done.x, done.y), x: done.x, y: done.y });
     }
@@ -529,6 +540,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   root.addEventListener("wheel", event => {
     if (flat()) return;
     event.preventDefault();
+    edit?.onLook?.();
     zoomBy(Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0022)), ...flatPoint(...where(event)));
   }, { passive: false });
   // With the keyboard the focus can go to what lies outside the drawing. An SVG element that listens for the focus becomes
@@ -603,6 +615,10 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       draw();
     },
     point: spot => onPlane(stack().links, toScreen(spot)),
+    bounds(object) {
+      const key = drawnOf(now, object)?.key;
+      return key && marks.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
+    },
     /** What the drawing shows now: { at, items, bundles, cables, out, mappable }. */
     get level() { return now; },
     get index() { return index; },

@@ -94,7 +94,7 @@ export const text = {
   },
   settings: { idle: "Steps not used", every: "All", none: "None", values: "Values", runs: "Runs", baseline: "Compare with", empty: "This model has no settings yet.", attribute: name => `${name} (attribute)` },
   times: {
-    title: "Times", open: "Times…", examples: "Values without a note are examples.", stated: expression => expression ? `From the model: ${expression}` : "From the model", entered: "Entered here", has: value => value === true ? "on" : value === false ? "off" : value, changed: had => `Entered here, ${had} in the model`,
+    title: "Times for the simulation", open: "Times…", examples: "Values without a note are examples.", stated: expression => expression ? `From the model: ${expression}` : "From the model", entered: "Entered here", has: value => value === true ? "on" : value === false ? "off" : value, changed: had => `Entered here, ${had} in the model`,
     replaces: (expression, runs) => `Entered here in place of ${expression}${runs > 1 ? ` for all ${runs} runs of the study` : ""}`, fixed: file => file ? `From ${file}, to change there` : "From the model, to change in YAML",
     switchover: "Tunnel heads do not switch over by themselves in a simulation, so this is turned off in the model.", notice: "Failure detection", compute: "SPF delay", decide: "BGP decision process", period: "Controller period", apply: "Controller delay", install: "FIB update",
     follow: "Simulated time", repair: "Local repair", missing: n => `Link delay, ${count(n, "link")} without it`, own: (n, one) => `${count(n, one)} with another value`, go: "Use", preview: "Changes to the model",

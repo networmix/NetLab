@@ -1,6 +1,6 @@
 // Asks for the times that a question about loss during recovery needs, and writes them into the model.
 import { tupleKey } from "../../identity.js";
-import { button, changePreview, dialog, element, form, input } from "../../frame/controls.js";
+import { button, changePreview, element, form, input } from "../../frame/controls.js";
 import { changes, common, domainAt, needDomain } from "../../editing/changes.js";
 import { addedLines, Draft } from "../../editing/draft.js";
 import { amount, unused } from "./parts.js";
@@ -51,7 +51,7 @@ export function timesOf(draft, view) {
   };
 }
 
-/** The fields for these times. Model shows them in a dialog of their own, and Case in the one of Simulate. */
+/** The fields for these times. Model shows them in a card of their own, and Case in Simulate. */
 export function timesForm(draft, view) {
   const { unit, start, about, repair, setAdmission, setSwitchover, facts } = timesOf(draft, view), above = ["follow", "delay"];
   const kind = name => name === "follow" ? "question" : ["compute", "decide", "period", "apply"].includes(name) ? "domain" : "node";
@@ -112,13 +112,11 @@ export function askTimes(desk, failures) {
   }
   showChanges();
   for (const control of times.controls) control.addEventListener("input", showChanges);
-  const sheet = dialog(words.title, form("model", [...times.nodes, preview], words.go, [button(text.cancel, () => sheet.close())], async () => {
+  const body = form("model", [...times.nodes, preview], words.go, [button(text.cancel, desk.forms.leave)], () => {
     const { values, problem } = times;
     if (problem) return problem;
     if (desk.source.text !== asked) return text.moved;
-    const said = await desk.change(draft => write(draft, values));
-    if (said) return said;
-    sheet.close();
-    return null;
-  }));
+    return desk.forms.changeCard(draft => write(draft, values));
+  });
+  desk.forms.card(words.title, body, { times: true });
 }

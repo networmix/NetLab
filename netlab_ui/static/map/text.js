@@ -7,7 +7,7 @@ const many = (n, one) => `${count(n)} ${one}${n === 1 ? "" : "s"}`;
 const measured = (value, unit) => unit ? `${number(value)} ${unit}` : number(value);
 
 export const text = {
-  title: "Network", all: "All places", noPlace: "No place", more: n => `+ ${n}`,
+  title: "Network", all: "All places", backTo: name => `Back to ${name}`, noPlace: "No place", more: n => `+ ${n}`,
   bare: n => many(n, "empty place"), undrawn: n => `${many(n, "link")} not drawn`,
   gridHint: "Select a node or group to see its links.",
   between: (a, b) => `${a} – ${b}`, along: (a, b) => `${a} → ${b}`,
