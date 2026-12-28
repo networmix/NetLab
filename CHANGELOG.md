@@ -631,6 +631,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Unit of site capacities**: the map left it out if the model states no unit of rate.
 - **Warnings in Python**: `Run.warnings` of `netlab.run` was empty for link ends without a
   pair, which a saved run reported.
+- **NetLab could not do this**: the workspace could answer so when it ended one reading
+  process while it started another. Large studies do both often.
 
 ## [0.11.0] - 2026-12-24
 

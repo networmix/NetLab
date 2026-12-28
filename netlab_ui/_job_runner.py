@@ -16,7 +16,13 @@ from typing import TYPE_CHECKING, Any
 
 from ._inspection import study_rows
 from ._project_files import ProjectFiles
-from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
+from ._worker_limits import (
+    PROCESS_MEMORY,
+    check_worker,
+    close_worker,
+    enter_worker,
+    stop_worker,
+)
 from .errors import WorkspaceError
 
 if TYPE_CHECKING:
@@ -187,5 +193,4 @@ def run_batch(
             if process.is_alive():
                 stop.close()
                 process.join(2)
-            stop_worker(process)
-            process.close()
+            close_worker(process)

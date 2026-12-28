@@ -1,5 +1,6 @@
 """Warm readers reuse processes and keep failures local to one request."""
 
+import os
 import pickle
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -7,8 +8,8 @@ from dataclasses import dataclass
 from multiprocessing import active_children
 from os import getpid
 from pathlib import Path
-from threading import Barrier, Event
-from time import sleep
+from threading import Barrier, Event, Thread, current_thread
+from time import monotonic, sleep
 from types import SimpleNamespace
 from weakref import ref
 
@@ -68,6 +69,52 @@ def test_reuses_worker_and_recovers_after_exit(readers, tmp_path):
         ask(readers, tmp_path, "die")
     assert error.value.code == "failed"
     assert ask(readers, tmp_path) != pid
+
+
+def test_a_reader_closes_while_another_process_starts(readers, tmp_path, monkeypatch):
+    pid = ask(readers, tmp_path)
+    killpg, waitpid = os.killpg, os.waitpid
+    # Starting a process first collects every finished one, as active_children does.
+    starting = Thread(target=active_children)
+    collected = Event()
+
+    def collect(child, flags):
+        if current_thread() is not starting or child != pid:
+            return waitpid(child, flags)
+        found = waitpid(child, 0)
+        collected.set()
+        sleep(0.2)  # The other thread has the exit code and has not stored it yet.
+        return found
+
+    def kill(group, signal):
+        killpg(group, signal)
+        if group == pid:
+            starting.start()
+            assert collected.wait(timeout=10)
+
+    monkeypatch.setattr(os, "waitpid", collect)
+    monkeypatch.setattr(os, "killpg", kill)
+    # Another memory limit replaces the idle reader.
+    assert ask(readers, tmp_path, memory=inspection.SCREEN_MEMORY) != pid
+    starting.join()
+
+
+def test_a_reader_with_a_lost_exit_code_holds_the_pool_for_a_short_time(
+    readers, tmp_path, monkeypatch
+):
+    pid = ask(readers, tmp_path)
+    killpg = os.killpg
+
+    def kill(group, signal):
+        killpg(group, signal)
+        if group == pid:
+            os.waitpid(pid, 0)  # Nobody can read the exit code after this.
+
+    monkeypatch.setattr(os, "killpg", kill)
+    begun = monotonic()
+    second = ask(readers, tmp_path, memory=inspection.SCREEN_MEMORY)
+    assert second != pid and monotonic() - begun < 5
+    assert ask(readers, tmp_path, memory=inspection.SCREEN_MEMORY) == second
 
 
 def test_idle_pool_shrinks_but_keeps_three_workers(tmp_path, monkeypatch):

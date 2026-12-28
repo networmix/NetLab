@@ -14,6 +14,7 @@ import sys
 from contextlib import suppress
 from functools import cache
 from pathlib import Path
+from time import monotonic, sleep
 from typing import Any
 
 from .errors import WorkspaceError
@@ -22,6 +23,7 @@ PROCESS_MEMORY = 3 * 1024**3
 # Generating a map from the Census archives holds the roads of the whole country.
 CENSUS_MEMORY = 12 * 1024**3
 _MAX_GROUP_PROCESSES = 16
+_EXIT_CODE_SECONDS = 1
 
 
 def enter_worker(memory: int = PROCESS_MEMORY) -> None:
@@ -140,3 +142,19 @@ def stop_worker(process: Any) -> None:
         if process.is_alive():
             process.kill()
         process.join()
+
+
+def close_worker(process: Any) -> None:
+    """Stop a process and release it, without an error if its exit code is missing."""
+    stop_worker(process)
+    # Another thread that starts a process also collects finished ones. Until it
+    # stores the exit code, this process counts as running and close() refuses.
+    # Callers can hold the lock of a pool, so the wait is short. A process whose code
+    # comes later is released when another one starts. If the code is lost, Python
+    # keeps the ended process in its list of children, with two open descriptors.
+    until = monotonic() + _EXIT_CODE_SECONDS
+    while process.is_alive():
+        if monotonic() >= until:
+            return
+        sleep(0.001)
+    process.close()
