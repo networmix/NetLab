@@ -12,7 +12,7 @@ import { readState } from "../../../netlab_ui/static/map/state.js";
 import { metricText } from "../../../netlab_ui/static/metrics/text.js";
 import { greatest, readingText } from "../../../netlab_ui/static/metrics/reading.js";
 import { exactNumber, percent, ticks, time, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
-import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
+import { beside, drawn, limiting, mount as casePage, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { text as caseText } from "../../../netlab_ui/static/pages/case/text.js";
 import { text as studyText } from "../../../netlab_ui/static/pages/study/text.js";
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
@@ -635,6 +635,49 @@ test("Results begin with the kinds of failure, and all that is said in words is 
     [["details", undefined, "1 warning"], ["details", undefined, "All answers"]]);
   const cells = classed(host, "losses")[0].children[1].children.map(row => row.children[1]);
   assert.deepEqual(cells.map(one => [one.textContent, one.attributes.class.includes("strong")]), [["25.0%", true], ["0", false]]);
+});
+
+test("Results shows a recorded failure beside a measured zero", async () => {
+  const failure = "Capacity sharing did not settle on A–B";
+  const range = list("fit", "link", 2);
+  const row = { ...lost("A–B", 0), failure, after: null, readings: { after: cut(null, "not_recorded") } };
+  const { host: resultsHost } = await results({
+    questions: [question("fit")], lists: [range],
+    list: { ...range, rows: [row, { ...lost("B–C", 0), case: 2 }], found: 2, rest: null },
+  });
+  const cells = classed(resultsHost, "losses")[0].children[1].children.map(one => one.children[1]);
+  assert.deepEqual(cells.map(one => one.textContent), [failure, "0"]);
+  const failedCase = tagged(resultsHost, "a").find(one => one.textContent === "A–B");
+  assert.equal(readAddress(failedCase.attributes.href).state.case, "1");
+});
+
+test("Case opens a failed calculation without figures and keeps the next address", async () => {
+  const failure = "Capacity sharing did not settle on A–B";
+  const range = list("fit", "link", 2);
+  const row = { ...lost("A–B", 0), failure, after: null, readings: { after: cut(null, "not_run") } };
+  const host = new Node("section"), requests = [];
+  const app = { state: { record: "a.run.json", question: "fit", case: "1" }, href: writeAddress };
+  const visit = async work => work;
+  visit.record = { kind: "run", id: "a", revision: "one" };
+  visit.request = async (_path, body) => {
+    requests.push(body);
+    if (body.view === "record_status") return { notice: null };
+    if (body.view === "failure") return {
+      ...range, row, rank: 0, list: { question: "fit", study: 0 }, time: null,
+      next: { question: "fit", study: 0, case: 2 },
+    };
+    if (body.view === "failure_moment") return {
+      failure, phase: "after", nodes: null, node_list: { names: ["A", "B"], total: 2 },
+    };
+    throw new Error("No drawing in this test");
+  };
+  await casePage(host, app).show(app.state, visit);
+  assert.equal(requests.find(one => one.view === "failure_moment").at, "after");
+  assert.ok(host.textContent.includes(failure));
+  assert.ok(tagged(host, "a").some(one => one.textContent === "A"));
+  assert.equal(classed(host, "figures").length, 0);
+  const next = tagged(host, "a").find(one => one.attributes["aria-label"] === "Next failure");
+  assert.equal(readAddress(next.attributes.href).state.case, "2");
 });
 
 test("times and rates stand in a readable unit, and a failure says how much of it was simulated", async () => {

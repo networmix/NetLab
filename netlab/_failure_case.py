@@ -922,7 +922,7 @@ class Reference:
     def leaves(self, at: Fraction | None) -> dict[_Leaf, Fraction]:
         """What each leaf delivers at that moment."""
         if self.healthy is not None:
-            if self.healthy.case is None:
+            if self.healthy.case is None or self.healthy.refusal is not None:
                 return {}
             return {
                 (leaf.demand, leaf.expansion): leaf.delivered.amount
@@ -1121,10 +1121,9 @@ class Failures:
 
         Without its route changes, a run is one whole until a time is named.
         """
-        followed = None if failure is None else failure.timed
-        if followed is None:
+        if failure is None or failure.refusal is not None or failure.timed is None:
             return None
-        assert failure is not None
+        followed = failure.timed
         if failure.case is not None and followed.start == followed.end:
             # The run stopped before it covered any time, and the placement answers.
             return None
@@ -1338,6 +1337,7 @@ class Failures:
         fullest = named["fullest"]
         return {
             "case": one.position,
+            "failure": one.refusal,
             "causes": named["causes"][one.position],
             "cause_sets": self._sets(one),
             "draw": self._draw(listed, one),
@@ -2388,9 +2388,17 @@ class Failures:
             }
         )
 
-    def _static(self, one: Failure, recompute: bool, demands: _Reader) -> dict:
+    def _static_traffic(self, one: Failure, demands: _Reader) -> dict:
         case = one.case
         assert case is not None
+        if (refusal := case.failure) is not None:
+            return {
+                "failure": refusal.message,
+                "nodes": None,
+                "demands": None,
+                "places": None,
+                "reasons": None,
+            }
         leaves = one.leaves
         reasons = self._reasons(case)
         losing = Counter(
@@ -2404,7 +2412,7 @@ class Failures:
                 return dict.fromkeys(found, leaf.offered.amount - leaf.delivered.amount)
             return dict(found if losing[leaf.demand] == 1 else dict.fromkeys(found))
 
-        view: dict[str, Any] = {
+        return {
             "nodes": self._nodes(
                 (leaf.destinations, leaf.offered.amount, leaf.delivered.amount)
                 for leaf in leaves
@@ -2429,10 +2437,14 @@ class Failures:
                 )
             },
         }
+
+    def _static(self, one: Failure, recompute: bool, demands: _Reader) -> dict:
+        case = one.case
+        assert case is not None
         refusal = self.run._why_no_loads(case)
         recompute = recompute and refusal is None
         loads = self._case_loads(case) if case.has_loads or recompute else None
-        return view | {
+        return self._static_traffic(one, demands) | {
             **self._filled(case_fullest(case), utilization(case)),
             "loads": loads,
             "loads_recorded": case.has_loads,
@@ -2647,15 +2659,18 @@ class Failures:
         """The demands of a failure with all the words, whether they lose or not."""
         _check_page(query, limit)
         _, one = self._find(question, study, case, run)
-        if one.case is not None:
+        if one.case is not None and one.case.failure is None:
             leaves: list[tuple] = [
                 (leaf.demand, leaf.expansion, leaf.sources, leaf.destinations)
                 for leaf in one.leaves
             ]
         else:
             course = self._course(one)
-            assert course is not None
-            leaves = [(*key, *ends) for key, ends in course.ends.items()]
+            leaves = (
+                []
+                if course is None
+                else [(*key, *ends) for key, ends in course.ends.items()]
+            )
         found = [row for row in leaves if _named_by(query, row, self.called)]
         return {
             "rows": [

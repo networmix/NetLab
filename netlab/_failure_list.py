@@ -393,16 +393,22 @@ class Failure:
         return self.case.leaves
 
     @property
+    def refusal(self) -> str | None:
+        """The recorded reason that the static calculation has no answer."""
+        failure = None if self.case is None or self.by_run else self.case.failure
+        return None if failure is None else failure.message
+
+    @property
     def after(self) -> Loss | None:
         """The loss of the case itself. Only without a placement a run answers for it."""
-        if self.static is not None or self.timed is None:
+        if self.static is not None or self.timed is None or self.refusal is not None:
             return self.static
         return self.timed.after
 
     @property
     def simulated(self) -> Loss | None:
         """The loss at the end of the run that stands beside a placement."""
-        if self.static is None or self.timed is None:
+        if self.timed is None or (self.static is None and self.refusal is None):
             return None
         return self.timed.after
 
@@ -430,6 +436,8 @@ class Failure:
         if name == "after":
             if self.static is not None:
                 return self.static.reading
+            if (refusal := self.refusal) is not None:
+                return PartReading(None, ReadingGap("not_run", refusal))
             if self.timed is None:
                 return PartReading(None, ReadingGap("not_recorded"))
             return self.timed.loss_after
@@ -443,7 +451,7 @@ class Failure:
             return PartReading(
                 cast(Fraction | None, found.value), unknown[0] if unknown else None
             )
-        if name == "simulated" and self.static is None:
+        if name == "simulated" and self.static is None and self.refusal is None:
             return None
         if self.timed is None:
             return PartReading(None, ReadingGap("not_run"))

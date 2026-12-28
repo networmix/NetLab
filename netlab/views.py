@@ -2605,7 +2605,8 @@ class RunExplorer:
         needs the route changes is not recorded. What the run did not record is ``None``.
         ``fullest`` in ``row`` is the fullest link of the placement, or of the run once its
         routes are at rest, and ``utilization`` its share or the ``gap`` that says why
-        there is none. ``failure_group`` is the key of a
+        there is none. ``failure`` in ``row`` gives the recorded reason when the
+        static calculation failed. ``failure_group`` is the key of a
         group of alike failures, as in a row of the table of demands. ``group`` then
         names its nodes and wires.
 
@@ -2665,7 +2666,8 @@ class RunExplorer:
         ``demands`` has at most ``limit`` rows, those with all the words of
         ``query`` in the name or the ends of the demand. ``healthy`` of a row is
         what the demand receives without failures. ``demands`` and ``nodes`` are
-        ``None`` if the run did not record them.
+        ``None`` if the run did not record them. A failed static calculation has
+        the network and its recorded ``failure`` reason, with no measurements.
         """
         failures = self._failure_reader()
         answer = failures.moment(

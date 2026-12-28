@@ -1,0 +1,38 @@
+units: {rate: Gb/s, resolution: 1}
+physical:
+  A: {}
+  B: {}
+  first: {ends: [A, B]}
+  second: {ends: [A, B]}
+network:
+  nodes:
+    n0: {location: A}
+    n1: {location: B}
+    n2: {}
+    n3: {}
+    n4: {}
+    n5: {}
+  links:
+    e0: {ends: [n0, n1], capacity: 2, via: {first: 1, second: 1}}
+    e1: {ends: [n1, n2], capacity: 1000}
+    e2: {ends: [n1, n5], capacity: 1000}
+    e3: {ends: [n2, n3], capacity: 2}
+    e4: {ends: [n3, n0], capacity: 1000}
+    e5: {ends: [n3, n5], capacity: 1000}
+    e6: {ends: [n4, n0], capacity: 1000}
+    e7: {ends: [n4, n2], capacity: 1000}
+domains:
+  net:
+    nodes: '**'
+    forwarding:
+      admission: none
+      routing: pinned
+      routes:
+        one: {nodes: [n4, n0, n1, n2, n3, n5], weight: 1}
+        two: {nodes: [n4, n2, n3, n0, n1, n5], weight: 2}
+demands:
+  d: {source: n4, destination: n5, rate: 3}
+failures:
+  cut: {physical: [first, second], any: 1}
+questions:
+  fit: {type: placement, demands: d, failures: cut}

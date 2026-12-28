@@ -189,10 +189,11 @@ export function mount(host, app) {
     const { row, time: course, is_healthy: healthy } = known.failure;
     // A run that was stopped at its start shows only the network that the failure finds.
     if (healthy || course && !instants().length) return "before";
+    if (!course) return "after";
     // A run that ended before convergence has nothing after it, and an event can come as soon as the routes are at rest.
-    if (course && !course.after_at) return row.during?.lost > 0 || row.readings.during?.gap?.kind === "not_recorded" ? worst() : instants().at(-1).exact;
+    if (!course.after_at) return row.during?.lost > 0 || row.readings.during?.gap?.kind === "not_recorded" ? worst() : instants().at(-1).exact;
     const last = row.simulated ?? row.after;
-    if (!course || last?.lost > 0) return row.after ? "after" : worst();
+    if (last?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
   }
   const momentOf = state => state.at ?? pointed(state.event) ?? usual();
@@ -217,7 +218,7 @@ export function mount(host, app) {
   /** The time that is shown. Nobody knows the phase of a time that the server is still asked for, unless it is a word. */
   function phases(now) {
     const { time: course, is_healthy: healthy } = known.failure;
-    if (healthy) return "";
+    if (healthy || known.failure.row.failure) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
     const phase = now === known.seen ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
@@ -323,6 +324,7 @@ export function mount(host, app) {
   const figure = (reading, write, options) => numberOf(reading) === null ? element("small", {}, readingText(reading, write, options)) : readingText(reading, write, options);
   function figures(now) {
     const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, readings } = row, last = simulated ?? after;
+    if (row.failure) return element("p", { class: "note", role: "status" }, row.failure);
     const placed = highest(now), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
     if (whole) return element("div", { class: "figures" }, metric(least, figure(readings.after, percent)), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
@@ -352,6 +354,7 @@ export function mount(host, app) {
   /** What else is known of this case. It opens on demand and stays open. */
   function more() {
     const { row, time: course, units, weight, same_loss: same, demand_factors: factors, kind, stretch_share: share } = known.failure, one = caseWord(kind);
+    if (row.failure) return "";
     const to = found => app.href("case", { record: app.state.record, ...place(found), ...pick(app.state, kept) });
     const span = ({ start, end }) => text.span(known.axis.text(start), known.axis.text(end));
     const facts = [
@@ -449,7 +452,7 @@ export function mount(host, app) {
     const details = known.details, wire = address && details?.wires.find(one => chosen(one.identity));
     const panels = {
       limit: () => limitPanel({ ...all, scale: failure.scale, chosen }),
-      loss: () => [
+      loss: () => moment.failure ? [] : [
         ...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }),
         ...lossPanel({ ...all, chosen: demandChoice(state), without: withoutName(moment.reference) }),
         workReadings(failure.time?.works ?? [], failure.time?.work_unknown),

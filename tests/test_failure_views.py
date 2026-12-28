@@ -126,6 +126,46 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     assert "1.25" in " ".join(line["text"] for line in view["questions"][2]["text"])
 
 
+def test_a_measured_run_does_not_replace_a_failed_placement(tmp_path):
+    solved = _publish(tmp_path, yaml.safe_load(_MODEL), **_ALL)
+    result = solved.failures(question="static")
+    case = result["list"]["rows"][-1]["case"]
+    path = tmp_path / "failures.run.json"
+    record = json.loads(path.read_text())
+    question = next(one for one in record["questions"] if one["name"] == "static")
+    document = question["observation"]["document"]
+    cases = document["answers"][0]["result"]["studies"][0]["cases"]
+    keep = ("index", "down", "drop", "circuits", "causes", "cause_weights", "chance")
+    reason = "No stable forwarding"
+    cases[case] = {field: cases[case][field] for field in keep}
+    cases[case]["failed"] = {"kind": "reaction", "message": reason, "in_source": True}
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    record["content_sha256"] = _content_digest(record)
+    path.write_text(json.dumps(record))
+    run = read_run(path)
+    explorer = RunExplorer(run)
+    static = explorer.failures(question="static")
+    assert static["lists"][0]["time_questions"] == ["timed"]
+    assert static["lists"][0]["summary"]["after"]["known"] == 3
+    item = next(row for row in static["list"]["rows"] if row["case"] == case)
+    assert (
+        item["after"] is None and item["readings"]["after"]["gap"]["reason"] == reason
+    )
+    assert item["simulated"]["share"] == 0
+    shown = explorer.failure("static", case=case)
+    assert shown["time"] is None
+    assert explorer.failure_moment("static", case=case, at="after")["failure"] == reason
+
+    (timed,) = (
+        index
+        for index, followed in enumerate(run["timed"].time_studies[0].runs)
+        if followed._row["case"]["causes"] == cases[case]["causes"]
+    )
+    page = explorer.failure("timed", run=timed)
+    assert page["time"] is not None
+    assert page["row"]["failure"] is None and page["row"]["after"]["share"] == 0
+
+
 def test_a_list_can_be_searched_and_cut(small):
     found = small.failures(query="d b")["list"]
     assert (found["found"], len(found["rows"])) == (1, 1)

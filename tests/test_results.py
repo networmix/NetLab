@@ -17,7 +17,7 @@ from netlab import ModelJob, StaticSelection, read_run, run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.results import Batch, Leaf, Pair, Quantity
-from netlab.views import ScreenStudy, case_screen_view, table_view
+from netlab.views import RunExplorer, ScreenStudy, case_screen_view, table_view
 from tests.record_samples import cases_of, units
 from tests.test_run_model import DIAMOND
 
@@ -578,6 +578,49 @@ def test_recorded_failure_is_distinct_from_a_measured_zero(tmp_path):
         screen = case_screen_view(study, ref=ref, load=lambda _, run=result: run)
         assert screen["loads"]["message"] == no_loads
         assert result._why_no_loads(failed) == no_loads
+
+
+def test_failed_solver_case_keeps_its_reason_and_network(tmp_path):
+    source = _DATA / "crossing_tunnels.yaml"
+    job = ModelJob(
+        "crossing",
+        yaml.safe_load(source.read_text()),
+        tmp_path / "crossing.json",
+        workers=1,
+    )
+    run_jobs((job,))
+    result = read_run(job.output)
+    healthy, first, second = result["fit"].cases
+    assert healthy.delivered["d"].amount == 2
+    assert first.failure is not None and second.failure is not None
+    assert first.failure.kind == second.failure.kind == "loss_iteration"
+    explorer = RunExplorer(result)
+    results = explorer.failures(question="fit")
+    first_row, second_row = results["list"]["rows"]
+    for row in (first_row, second_row):
+        assert row["after"] is None
+        assert row["readings"]["after"]["value"] is None
+    losses = results["lists"][0]["summary"]["after"]
+    assert losses["known"] == 0 and losses["total"] == 2 and losses["value"] is None
+
+    page = explorer.failure("fit", case=first_row["case"])
+    moment = explorer.failure_moment(
+        "fit", case=first_row["case"], at="after", loads=True
+    )
+    assert moment["failure"] == first.failure.message == page["row"]["failure"]
+    assert first_row["readings"]["after"]["gap"]["reason"] == first.failure.message
+    assert moment["down"]["physical"] == ["first"]
+    assert all(moment[name] is None for name in ("loads", "demands", "nodes", "places"))
+    assert not moment["can_compute_loads"]
+    assert explorer.failure_demands("fit", case=first_row["case"], query="d") == {
+        "rows": [],
+        "found": 0,
+    }
+    assert page["next"]["case"] == second_row["case"]
+    assert (
+        explorer.failure_moment("fit", case=page["next"]["case"], at="after")["failure"]
+        == second.failure.message
+    )
 
 
 def test_drawn_static_trace_keeps_zero_weight_reference(tmp_path):
