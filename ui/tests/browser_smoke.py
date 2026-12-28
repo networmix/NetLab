@@ -6703,7 +6703,10 @@ def check_draft_recovery(
                 "aria-label", previous
             )
             status = page.locator("footer.status")
-            expect(status).to_contain_text(re.compile(r"✓ No errors\s*Saved"))
+            expect(status).to_contain_text(
+                re.compile(r"✓ No errors\s*Saved"), use_inner_text=True
+            )
+            expect(button(status, "More model status")).to_have_count(0)
             edited = (
                 MODEL.replace("A: {}, B: {}", "A: {}, B: {}, C: {}")
                 .replace("capacity: 10, metric: 1}", "capacity: 12, metric: 1}")
