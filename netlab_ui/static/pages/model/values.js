@@ -137,6 +137,9 @@ for (const name of ["roles", "pairs", "inside"]) special[name] = equipment;
 
 /** The word for a choice that the file names. */
 export const readable = one => words.choices[one] ?? String(one)[0].toUpperCase() + String(one).slice(1).replaceAll("_", " ");
+/** What NetLab-Model takes for a field that is not in the file, where it says so in words, or null where it can refuse the model without the field. */
+export const without = spec => !spec.without || /refused|required/.test(spec.without) ? null
+  : spec.without.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, name => { const choice = words.choices[name]; return choice ? choice[0].toLowerCase() + choice.slice(1) : name; });
 const plain = value => value === undefined || typeof value !== "object" || Array.isArray(value) && value.every(one => typeof one !== "object");
 const standard = spec => spec.standard == null ? words.unset : words.standard(typeof spec.standard === "boolean" ? spec.standard ? words.yes : words.no : readable(spec.standard));
 

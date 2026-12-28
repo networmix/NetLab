@@ -38,7 +38,7 @@ export function readFields(list) {
   for (const { path, label, types, allowed, unit, default: standard, unwritten, question_types: questions, description } of list) {
     const steps = path.split("."), node = steps.reduce(under, root);
     // What is not scaled is taken once.
-    Object.assign(node, { label: steps.length === 2 && special[steps[0]]?.[steps[1]] || (labels[node.name] ?? label), types, allowed, unit, standard: standard ?? (unwritten === "no scaling" ? "1" : standard), needed: unwritten === "refused", questions, about: description });
+    Object.assign(node, { label: steps.length === 2 && special[steps[0]]?.[steps[1]] || (labels[node.name] ?? label), types, allowed, unit, standard: standard ?? (unwritten === "no scaling" ? "1" : standard), without: unwritten, needed: unwritten === "refused", questions, about: description });
   }
   const kind = name => root.fields.get(name)?.fields ?? new Map(), shared = kind("generic");
 

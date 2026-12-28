@@ -194,4 +194,5 @@ dialog .menu-list .choice { padding: 0 var(--space-2); }
 .model .settings dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--space-1) var(--space-3); margin: 0; overflow-wrap: anywhere; }
 .model .settings dt, .model .settings .standard, .model .settings small { color: var(--muted); }
 .model .settings dd { margin: 0; }
+.model .settings .standard > small { margin-inline-start: var(--space-1); }
 .model .settings .options { display: grid; }

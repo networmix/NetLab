@@ -16,7 +16,7 @@ import { mix, whatFails } from "./failures.js";
 import { entry } from "./entry.js";
 import { clean, unitChoices, unused } from "./parts.js";
 import { askTimes } from "./times.js";
-import { choice, control, raw } from "./values.js";
+import { choice, control, raw, without } from "./values.js";
 import { text } from "./text.js";
 
 const words = text.record, isMap = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -94,7 +94,7 @@ export function createRecord(desk) {
     const one = (now, change) => control(spec, now, change, namesFor(spec)), count = found(path);
     // The number is that of the variant on the page.
     const varied = desk.compare.varied(value, (now, change, option) => { const each = one(now, next => next === undefined ? words.needValue : change(next)); return count && desk.compare.shows(value, option) ? element("div", {}, each, count) : each; }), node = varied ?? one(value, set), unit = unitFor(spec, path), problems = desk.problems(path);
-    const name = tip(element("span", { class: "name" }, spec.label), spec.about ?? "", { lines: spec.standard == null ? [] : [[words.default, String(spec.standard)]] });
+    const name = tip(element("span", { class: "name" }, spec.label), spec.about ?? "", { lines: [spec.standard ?? without(spec)].filter(one => one != null).map(one => [words.default, String(one)]) });
     const more = value === undefined ? "" : button("⋯", event => choose(event.currentTarget, spec.label, [
       ...spec.needed ? [] : [[words.reset, () => set(undefined)]], [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).key.range[0]))], ...desk.compare.items(path, value, spec.label, spec.types),
     ]), { class: "more", "aria-label": words.more(spec.label), "aria-haspopup": "menu" });

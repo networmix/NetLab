@@ -28,6 +28,16 @@ test("every part is listed with its values in the words and units of the panel",
   assert.deepEqual(at(parts, "failures/mix"), { "75%": ["1 × links"], "25%": ["1 × nodes"] });
 });
 
+test("a field that the file leaves out has the default that NetLab-Model states", async () => {
+  const text = source.replace(", failures: mix, iterations: 2500, seed: 1", ""), draft = new Draft(text), parts = settingsOf(draft, modelView(await drawing(text), draft), schema, true);
+  const asked = at(parts, "questions/q");
+  assert.deepEqual([asked.Failures, asked["Random cases"], asked["Random seed"], asked["Traffic scale"]], [["the healthy case only", true], ["an exact study", true], ["an exact study", true], ["1", true]]);
+  assert.deepEqual(at(parts, "domains/net").Allocation, ["equal under shortest paths or pinned", true], "a condition is said in the words of the choices");
+  assert.deepEqual([at(parts, "domains/net")["Source allocation"], at(parts, "demands/d").Priority], [undefined, undefined], "a rule for several cases is in the tooltip of the field");
+  // Without a mode this demand is accepted, but another one may be refused: that is no default.
+  assert.equal(at(parts, "demands/d").Mode, undefined);
+});
+
 test("a value that differs between runs is shown for each variant", async () => {
   const text = `${source.replace("load: 1200, ", "")}study: {vars: {growth: {Today: {load: 1}, Later: {load: 2}}}}\n`, draft = new Draft(text);
   const { rows } = await studied(text), parts = settingsOf(draft, modelView({ ...await drawing(source), rows }, draft), schema, true);

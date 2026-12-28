@@ -1,6 +1,6 @@
 # The model {model}
 - The outline on the left lists all parts of the model. `+` beside a heading adds a part. On a narrow screen, Outline is a tab in the header.
-- The middle shows the network on a map or as a diagram. Settings lists every setting of the model on one page, with its variants, and the defaults in gray. Click a heading to change a setting.
+- The middle shows the network on a map or as a diagram. Settings lists every setting of the model on one page, with its variants, and marks the defaults. Click a heading to change a setting.
 - The panel on the right has the properties of what you select in the outline or on the map.
 - YAML beside Outline has the text of the model. A change in the text is seen on the screen, and a change on the screen keeps the comments and the order of the file.
 ## Changes and mistakes

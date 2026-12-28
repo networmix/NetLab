@@ -6,11 +6,12 @@ import { fieldsFor, stepOf, steps, stepsOf } from "../../editing/steps.js";
 import { axesOf, axisOf, placesOf, valueIn, variableOf } from "../../editing/vary.js";
 import { flow } from "../../editing/yaml.js";
 import { studyFields } from "./compare.js";
-import { readable } from "./values.js";
+import { readable, without } from "./values.js";
 import { nameIn } from "./failures.js";
 import { text } from "./text.js";
 
 const words = text.record, isMap = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const longRule = 40;  // A longer default is a rule for several cases. It stands in the tooltip of the field.
 const exact = value => Number(value.toPrecision(12)), number = value => exact(value).toLocaleString("en-US", { maximumFractionDigits: 12 });
 
 /** The parts of a model: [{ title, address, rows }], and the equipment as { title, table }. A row is [name, value] or [name, value, true] for a value that is not in the file. A value is a text, or [option, value] for each variant. */
@@ -41,6 +42,13 @@ export function settingsOf(draft, view, schema, checked) {
   /** The name of an attribute in a list. One that has the name of a field of the record is said to be an attribute. */
   const labelOf = (name, specs, label = name) => specs.some(one => one.name === name || one.label.toLowerCase() === label.toLowerCase()) ? text.settings.attribute(label) : label;
 
+  /** The default of a field, or null where there is none to list. */
+  function defaultOf(spec) {
+    if (spec.standard != null) return said(spec, spec.standard);
+    const rule = without(spec);
+    return rule?.length < longRule ? rule : null;
+  }
+
   /** What a record states, and the usual fields that it leaves at their defaults. */
   function rows(specs, value) {
     const has = isMap(value) ? value : {}, known = new Set(specs.map(one => one.name)), found = [];
@@ -48,7 +56,7 @@ export function settingsOf(draft, view, schema, checked) {
       const now = has[spec.name], inner = spec.inner ?? schema.inside(spec);
       if (spec.types.includes("record") && inner.length && isMap(now)) found.push(...rows(inner, now));
       else if (now !== undefined) found.push([spec.label, said(spec, now)]);
-      else if (spec.common && spec.standard != null) found.push([spec.label, said(spec, spec.standard), true]);
+      else if (spec.common) { const standard = defaultOf(spec); if (standard !== null) found.push([spec.label, standard, true]); }
     }
     for (const [name, one] of Object.entries(has)) {
       if (known.has(name)) continue;
@@ -107,7 +115,7 @@ export function settingsOf(draft, view, schema, checked) {
 export function paintSettings(host, parts, open) {
   const value = one => Array.isArray(one) ? element("span", { class: "options" }, ...one.map(([name, each]) => element("span", {}, element("small", {}, name), " ", value(each)))) : one, top = host.scrollTop;
   const link = (title, address) => button(title, () => open(address), { class: "quiet", "data-address": address });
-  const list = rows => element("dl", {}, ...rows.flatMap(([name, one, standard]) => [element("dt", {}, name), element("dd", { class: standard ? "standard" : null, title: standard ? words.default : null }, value(one))]));
+  const list = rows => element("dl", {}, ...rows.flatMap(([name, one, standard]) => [element("dt", {}, name), element("dd", { class: standard ? "standard" : null }, value(one), ...standard && one !== text.settings.standard ? [" ", element("small", {}, text.settings.standard)] : [])]));
   const table = ({ columns, rows }) => element("table", {}, element("thead", {}, element("tr", {}, element("td", {}), ...columns.map(([label, unit]) => element("th", { scope: "col" }, label, unit ? element("small", {}, ` ${unit}`) : "")))),
     element("tbody", {}, ...rows.map(([name, address, all]) => element("tr", {}, element("th", { scope: "row" }, link(name, address)), ...all.map(one => element("td", {}, value(one)))))));
   host.replaceChildren(element("div", {}, ...parts.length ? parts.map(one => element("section", { class: one.table ? "whole" : null }, element("h3", {}, one.address ? link(one.title, one.address) : one.title), one.table ? table(one.table) : list(one.rows))) : [element("p", { class: "note" }, text.settings.empty)]));
