@@ -44,12 +44,22 @@ test("readable quantities use one display unit without changing the original amo
 });
 
 test("a rounded display amount promotes the whole group to the next unit", () => {
-  assert.deepEqual(readableQuantities([quantity("9999/10", 999.9, "Mb"), quantity("350/1", 350, "Mb")]),
-    ["1 Gb", "0.35 Gb"]);
-  assert.deepEqual(readableQuantities([quantity("9994/10", 999.4, "Mb")]), ["999 Mb"]);
+  assert.deepEqual(readableQuantities([quantity("99996/10", 9999.6, "Mb"), quantity("350/1", 350, "Mb")]),
+    ["10 Gb", "0.35 Gb"]);
+  assert.deepEqual(readableQuantities([quantity("99994/10", 9999.4, "Mb")]), ["9,999 Mb"]);
   assert.deepEqual(readableQuantities([quantity("-1999/2", -999.5, "Mb/s")]), ["−1 Gb/s"]);
   assert.deepEqual(readableQuantities([quantity("9999/10", 999.9, "ms")]), ["1 s"]);
   assert.deepEqual(readableQuantities([quantity("9999/10", 999.9, "Eb")]), ["1,000 Eb"]);
+});
+
+test("volumes stay in the unit of the model up to four digits, and the largest chooses the unit of all", () => {
+  const over = (approx, rate, time) => quantity(`${approx}/1`, approx, [rate, time]);
+  assert.deepEqual(readableQuantities([over(2318772, "Gb/s", "ms"), over(1858000, "Gb/s", "ms"), over(13800, "Gb/s", "ms")]), ["2,319 Gb", "1,858 Gb", "13.8 Gb"]);
+  assert.deepEqual(readableQuantities([over(23187720, "Gb/s", "ms"), over(1858000, "Gb/s", "ms")]), ["23.2 Tb", "1.86 Tb"]);
+  assert.deepEqual([9999, 10000].map(size => readableQuantities([over(size, "Gb/s", "s")])[0]), ["9,999 Gb", "10 Tb"]);
+  assert.deepEqual(readableQuantities([quantity("99997/10", 9999.7, "kb")]), ["10 Mb"]);
+  assert.deepEqual(readableQuantities([over(906549, "Gb/s", "ms"), quantity("2318772/1", 2318772, "Mb")]), ["907 Gb", "2,319 Gb"]);
+  assert.deepEqual(readableQuantities([over(12, "Gb/s", "ms")]), ["0.012 Gb"]);
 });
 
 test("a compared volume keeps its smaller readings legible", () => {
@@ -60,15 +70,15 @@ test("a compared volume keeps its smaller readings legible", () => {
 test("compared quantities get enough digits to tell different readings apart", () => {
   const volume = (value, unit) => quantity(`${value}/1`, value, unit);
   assert.deepEqual(readableQuantities([volume(2318772, "Mb"), volume(2315400, "Mb"), volume(906549, "Mb")]),
-    ["2.319 Tb", "2.315 Tb", "0.907 Tb"]);
+    ["2,319 Gb", "2,315 Gb", "907 Gb"]);
   assert.deepEqual(readableQuantities([volume(4836, "kb"), volume(4841, "kb"), quantity("9672/2", 4836, "kb")]),
-    ["4.836 Mb", "4.841 Mb", "4.836 Mb"]);
+    ["4,836 kb", "4,841 kb", "4,836 kb"]);
   const values = [volume(4836, "kb"), volume(4841, "kb")];
   const format = readableReadingFormatter(values);
   assert.deepEqual(format([{ value: values[1], bound: "at_least" }, { value: values[0] }]),
-    ["4.841 Mb", "4.836 Mb"]);
+    ["4,841 kb", "4,836 kb"]);
   assert.deepEqual(format([{ value: values[0] }, { value: values[0], bound: "at_most" }, { value: values[1] }]),
-    ["4.836 Mb", "4.836 Mb", "4.841 Mb"]);
+    ["4,836 kb", "4,836 kb", "4,841 kb"]);
 });
 
 test("tooltips round decimal readings while fields keep their exact values", () => {
@@ -107,14 +117,14 @@ test("a rounded share does not claim all or nothing", () => {
   assert.equal(quantityText(quantity("1/1", 1), "percent"), "100%");
   assert.equal(quantityText(quantity("99999/100000", 0.99999), "percent"), "99.999%");
   assert.equal(quantityText(quantity("1/100000", 0.00001), "percent"), "0.001%");
-  assert.equal(quantityText(quantity("0/1", 0), "percent"), "0");
+  assert.equal(quantityText(quantity("0/1", 0), "percent"), "0%");
   assert.equal(quantityText(quantity("851/1250", 0.6808), "percent"), "68.1%");
 });
 
 test("a share has one decimal place, and more only near nothing or all or beside one that would read alike", () => {
   // The same share reads alike whether an answer carries its fraction or a number with the noise of a sum.
   assert.deepEqual([quantity("451/2000", 0.2255), { approx: 0.2255 }, 0.2255, 0.1 + 0.1255 - 1e-17].map(percent), Array(4).fill("22.6%"));
-  assert.deepEqual([0, 1.75e-7, 0.00052, 0.001, 0.0014, 0.998, 0.99952, 1 + 2e-16, 1.2].map(percent), ["0", "0.000018%", "0.052%", "0.1%", "0.1%", "99.8%", "99.952%", "100%", "120.0%"]);
+  assert.deepEqual([0, 1.75e-7, 0.00052, 0.001, 0.0014, 0.998, 0.99952, 1 + 2e-16, 1.2].map(percent), ["0%", "0.000018%", "0.052%", "0.1%", "0.1%", "99.8%", "99.952%", "100%", "120.0%"]);
   // What the last place cannot tell from nothing or all says so.
   assert.deepEqual([1e-9, 1 - 1e-9].map(percent), ["<0.000001%", ">99.999999%"]);
   assert.deepEqual([null, undefined, NaN].map(percent), ["–", "–", "–"]);

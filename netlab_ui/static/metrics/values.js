@@ -1,5 +1,5 @@
 // How numbers of NetLab's answers are written on the pages of the results.
-import { numberFormat, readableQuantities, unitText } from "../quantity.js";
+import { numberFormat } from "../quantity.js";
 
 const amountText = numberFormat({ maximumSignificantDigits: 4 });
 const timeText = numberFormat({ maximumSignificantDigits: 7 });
@@ -8,12 +8,7 @@ export const amount = (value, unit) => unit ? `${amountText(value)} ${unit}` : a
 /** A time of a run. It keeps more digits, because close steps have to differ. */
 export const time = (value, unit) => unit ? `${timeText(value)} ${unit}` : timeText(value);
 
-/** A rate that lasts a time, in a unit of its size: 133300 of Gb/s and ms are 133 Gb. */
-export function volume(value, rate, unit) {
-  const over = [rate, unit];
-  return rate?.endsWith("/s") && ["s", "ms"].includes(unit) && unitText(over) ? readableQuantities([{ approx: value, unit: over }])[0] : volumeExactly(value, rate, unit);
-}
-/** The same with all its digits, for a tooltip. */
+/** A rate that lasts a time, with all its digits for a tooltip. */
 export const volumeExactly = (value, rate, unit) => `${exactNumber(value)} ${rate?.endsWith("/s") && unit === "s" ? rate.slice(0, -2) : [rate, unit].filter(Boolean).join(" × ")}`.trim();
 
 /** Round numbers from 0 to at least `end`, at most `most` steps apart. */

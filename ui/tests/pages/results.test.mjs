@@ -11,8 +11,8 @@ import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { metricText } from "../../../netlab_ui/static/metrics/text.js";
 import { greatest, readingText } from "../../../netlab_ui/static/metrics/reading.js";
-import { exactNumber, ticks, time, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
-import { percent } from "../../../netlab_ui/static/quantity.js";
+import { exactNumber, ticks, time, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
+import { percent, readableQuantities } from "../../../netlab_ui/static/quantity.js";
 import { beside, drawn, limiting, mount as casePage, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { text as caseText } from "../../../netlab_ui/static/pages/case/text.js";
 import { text as studyText } from "../../../netlab_ui/static/pages/study/text.js";
@@ -82,12 +82,13 @@ test("a completed model without questions opens the questions control", () => {
 });
 
 test("a small loss is not zero, and an almost full link is not full", () => {
-  assert.deepEqual([0, 1e-9, 0.001, 0.2236, 0.99999, 1, 1.2].map(percent), ["0", "<0.000001%", "0.1%", "22.4%", "99.999%", "100%", "120.0%"]);
+  assert.deepEqual([0, 1e-9, 0.001, 0.2236, 0.99999, 1, 1.2].map(percent), ["0%", "<0.000001%", "0.1%", "22.4%", "99.999%", "100%", "120.0%"]);
 });
 
 test("a rate over seconds is an amount of data, and over another unit the product is named", () => {
+  const volume = (approx, ...unit) => readableQuantities([{ approx, unit }])[0];
   assert.equal(volume(24, "Gb/s", "s"), "24 Gb");
-  assert.equal(volume(24, "Gb/s", "ms"), "24 Mb");
+  assert.equal(volume(24, "Gb/s", "ms"), "0.024 Gb");
   assert.equal(volume(133300, "Gb/s", "ms"), "133 Gb");
   assert.equal(volume(24, "b/s", "ms"), "24 b/s × ms");
   assert.equal(volumeExactly(133300.25, "Gb/s", "ms"), "133300.25 Gb/s × ms");
@@ -605,7 +606,7 @@ test("two losses of one failure get the digits that tell them apart, and those o
   const one = list("cut", "link", 3);
   const { host } = await results({ questions: [question("cut")], lists: [one], list: { ...one, rows: [row("a", 0.2251, 0.2254), row("b", 0.2252, 0.4), row("c", 0, 0.0005)], found: 3 } });
   const shown = tagged(tagged(host, "tbody")[0], "tr").map(line => tagged(line, "td").slice(0, 2).map(cell => cell.textContent));
-  assert.deepEqual(shown, [["22.54%", "22.51%"], ["40.0%", "22.5%"], ["0.05%", "0"]]);
+  assert.deepEqual(shown, [["22.54%", "22.51%"], ["40.0%", "22.5%"], ["0.05%", "0%"]]);
 });
 
 test("Results capitalizes its words and keeps the spelling of names and keywords", async () => {
@@ -643,7 +644,7 @@ test("Results begin with the kinds of failure, and all that is said in words is 
   assert.deepEqual(shown.slice(-2).map(one => [one.tag, one.attributes.open, one.children[0].textContent]),
     [["details", undefined, "1 warning"], ["details", undefined, "All answers"]]);
   const cells = classed(host, "losses")[0].children[1].children.map(row => row.children[1]);
-  assert.deepEqual(cells.map(one => [one.textContent, one.attributes.class.includes("strong")]), [["25.0%", true], ["0", false]]);
+  assert.deepEqual(cells.map(one => [one.textContent, one.attributes.class.includes("strong")]), [["25.0%", true], ["0%", false]]);
 });
 
 test("Results shows failed calculations beside a measured zero", async () => {
@@ -734,7 +735,7 @@ test("the loss with outages only is one figure if all rows have it, and else sta
     return [figure?.children[1].textContent ?? null, ...classed(host, "losses")[0].children[1].children.map(row => row.children[1].textContent)];
   };
   assert.deepEqual(await names(0.25, 0.25), ["25.0%", "50.0%", "50.0%"]);
-  assert.deepEqual(await names(0.25, 0), [null, "50.0%25.0% with outages only", "50.0%0 with outages only"]);
+  assert.deepEqual(await names(0.25, 0), [null, "50.0%25.0% with outages only", "50.0%0% with outages only"]);
 });
 
 test("without any loss the fullest link stands for each failure, and what was not recorded is no zero", async () => {
@@ -746,16 +747,16 @@ test("without any loss the fullest link stands for each failure, and what was no
     return { figure: metric?.children.slice(1).map(one => one.textContent).filter(Boolean) ?? null, rows: body.children.map(row => row.children.slice(1, 3).map(one => one.textContent)), over: classed(host, "over").length, key: classed(host, "key").map(one => one.textContent) };
   };
   assert.deepEqual(await shown([full(0.972, 2, true), full(0.5, 0, false), full(0, 7, false), null], full(0.972, 2, true), true, 0.9),
-    { figure: ["up to 97.2%", "x – y"], rows: [["x → y and 2 more", "97.2%"], ["x – y", "50.0%"], ["–", "0"], ["", "–"]], over: 2, key: ["above the limit of 90.0%"] });
+    { figure: ["up to 97.2%", "x – y"], rows: [["x → y and 2 more", "97.2%"], ["x – y", "50.0%"], ["–", "0%"], ["", "–"]], over: 2, key: ["above the limit of 90.0%"] });
   assert.deepEqual(await shown([full(0.95)], full(0.95), true), { figure: ["up to 95.0%", "x – y"], rows: [["x – y", "95.0%"]], over: 0, key: [] });
-  assert.deepEqual((await shown([full(0)], full(0), true)).figure, ["0"]);
+  assert.deepEqual((await shown([full(0)], full(0), true)).figure, ["0%"]);
   assert.deepEqual((await shown([full(0.5), null], full(0.5), "some")).figure, ["at least 50.0%", "x – y"]);
   // Two nodes do not name one of several links between them.
   const second = { ...full(0.6), label: "x-y-2" };
   assert.deepEqual(await shown([second, { ...second, ties: 1 }], second, true),
     { figure: ["up to 60.0%", "x – y · x-y-2"], rows: [["x – y · x-y-2", "60.0%"], ["x → y · x-y-2 and 1 more", "60.0%"]], over: 0, key: [] });
   const missing = await shown([null], null, "some");
-  assert.deepEqual([missing.figure, missing.rows], [["Not recorded"], [["0", ""]]]);
+  assert.deepEqual([missing.figure, missing.rows], [["Not recorded"], [["0%", ""]]]);
   assert.equal((await shown([null], null, null)).figure, null);
 });
 
@@ -1129,7 +1130,7 @@ test("the greatest of several measured values reads as its own row, and only an 
   assert.equal(readingText({ ...share(), value: { exact: "35/36", approx: 35 / 36 }, bound: "at_least" }, { largest: true }), "at least 97.2%");
   assert.equal(greatest(time(18.000004, "ms"), 18.000004), "up to 18 ms");
   // These say themselves on which side the value is, and nothing is no greatest value.
-  assert.deepEqual([1e-9, 1 - 1e-9, 0].map(value => greatest(percent(value), value)), ["<0.000001%", ">99.999999%", "0"]);
+  assert.deepEqual([1e-9, 1 - 1e-9, 0].map(value => greatest(percent(value), value)), ["<0.000001%", ">99.999999%", "0%"]);
 });
 
 test("a run of an earlier model says so and leads to the run of the model as it is now", async () => {

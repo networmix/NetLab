@@ -26,8 +26,8 @@ import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
 import { needed, numberOf, readingText } from "../../metrics/reading.js";
-import { amount, exactNumber, ticks, time, volume, volumeExactly } from "../../metrics/values.js";
-import { momentText, percent, quantityText, readableQuantityFormatter, runClock } from "../../quantity.js";
+import { amount, exactNumber, ticks, time, volumeExactly } from "../../metrics/values.js";
+import { momentText, percent, quantityText, readableReadingFormatter, runClock } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
 import { demandsPanel, flowName, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
@@ -284,9 +284,16 @@ export function mount(host, app) {
   const eventList = ({ events }, names) => element("ul", { class: "events", "aria-label": text.history.name }, ...events.map(one =>
     element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, withExact(one.at), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));
 
+  /** All volumes of the page in one unit. */
+  function volumes() {
+    const { time: course, units } = known.failure, volume = numberOf(course.volume);
+    return readableReadingFormatter([volume === null ? null : { approx: volume, unit: [units.rate, units.time] },
+      ...(course.works ?? []).flatMap(row => [row.lost, row.alone]), course.work_unknown]);
+  }
+
   function workReadings(works, unknown) {
     if (!works.length && !(unknown?.approx > 0)) return "";
-    const show = readableQuantityFormatter([...works.flatMap(row => [row.lost, row.alone]), unknown]);
+    const format = volumes(), show = value => format([{ value }])[0];
     const amount = item => element("td", { class: "number", title: item && exactText(item) },
       item == null ? runText.notRecorded : item.approx === 0 ? "0" : show(item));
     return element("section", { class: "event-works" },
@@ -345,7 +352,7 @@ export function mount(host, app) {
     if (whole && !row.failure) return element("div", { class: "figures" }, metric(least, placedLoss), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
-      readingText(course.volume, { write: one => volume(one, units.rate, units.time), unit: [units.rate, units.time] }))) : "";
+      readingText(course.volume, { format: volumes(), unit: [units.rate, units.time] }))) : "";
     const settled = metric("loss_after", row.failure || row.traffic_changes === false ? placedLoss : tip(element("span", {}, placedLoss), placedTraffic(row.traffic_changes)));
     const during = stands() && !course ? "" : metric("loss_before", known.failure.ask && (!row.failure || !course) ? known.follow = followButton() : figure(readings.during));
     // An event of a run is told in the order of time, and a failure by what it leaves.

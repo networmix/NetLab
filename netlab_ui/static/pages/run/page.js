@@ -17,8 +17,6 @@ import { lossChart, lossLegend, timeOnAxis } from "./chart.js";
 import { text } from "./text.js";
 
 const sections = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
-const volume = quantity => readableQuantities([quantity])[0];
-const recordedVolume = quantity => quantity == null ? text.notRecorded : volume(quantity);
 const reading = (amount, shown, missing = text.notRecorded) => amount
   ? element("span", { title: tooltipQuantityText(amount) }, shown) : missing;
 const combinedText = (combined, shown, { largest = false } = {}) => {
@@ -223,7 +221,7 @@ const trackKey = (labels, shown, attribute, title) => {
     element("span", {}, element("i", { [attribute]: kind, "aria-hidden": "true" }), label))) : "";
 };
 
-function schedule(data, choose, clock) {
+function schedule(data, choose, clock, showVolume) {
   const { deadline } = data.chart;
   const { instant } = data;
   const points = data.chart.positions;
@@ -255,8 +253,8 @@ function schedule(data, choose, clock) {
   const lines = instant?.span ? [
     [text.interval, timeWithReading(instant.span, clock)],
     [text.time, timeWithReading([instant.at], clock)],
-    ...loss?.lost ? [[text.lost, volume(loss.lost)]] : [],
-    ...loss?.offered ? [[text.offeredVolume, volume(loss.offered)]] : [],
+    ...loss?.lost ? [[text.lost, showVolume(loss.lost)]] : [],
+    ...loss?.offered ? [[text.offeredVolume, readableQuantities([loss.offered])[0]]] : [],
     ...loss?.peak_share ? [[text.intervalPeak, `${percent(loss.peak_share)} · ${timeWithReading([loss.peak_at], clock)}`]] : [],
   ] : [];
   const band = selection ? element("div", { class: "run-interval", "aria-hidden": "true" }, element("span")) : "";
@@ -467,12 +465,12 @@ export function mount(host, app) {
         control.disabled = false;
       }
     };
-    const showVolumeReadings = readableReadingFormatter([data.lost, ...data.chart.causes.map(row => row.volume),
+    const showVolumeReadings = readableReadingFormatter([data.lost, data.lost_reading?.value, ...data.chart.causes.map(row => row.volume),
       ...data.events.rows.map(row => row.lost), data.breakdown?.unknown, data.breakdown?.no_failure,
       ...(data.breakdown?.rows.flatMap(row => [row.lost, row.alone]) ?? []),
       ...data.work.tasks.flatMap(task => [task.lost, task.alone])]);
     const showVolume = value => showVolumeReadings([{ value }])[0];
-    const totalLost = readableReadingFormatter([data.lost_reading?.value])([data.lost_reading])[0];
+    const totalLost = showVolumeReadings([data.lost_reading])[0];
     const table = () => eventTable(app, pinned, data, clock, showVolumeReadings);
     const detail = element("div", { class: "run-details", tabindex: "-1" },
       data.scheduled ? element("details", { open: detailsOpen ? "" : null }, element("summary", {}, text.parts),
@@ -484,7 +482,7 @@ export function mount(host, app) {
     const listLink = toList(app, pinned, data.list);
     const lead = several || state.above ? listLink : "";
     const { figure: chart, drawnCauses } = lossChart(data, zoom, choose, axis, visit.signal);
-    const course = isSchedule ? schedule(data, choose, clock) : null;
+    const course = isSchedule ? schedule(data, choose, clock, showVolume) : null;
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
     const lossChoices = () => breakdownChoice(app, data.breakdown, data.traffic_saved ? exportLoss : null);
     const finish = data.work.finish;
@@ -532,7 +530,7 @@ export function mount(host, app) {
           data.traffic_saved ? disclosure(text.range, element("div", {},
             range(data, zoom),
             element("dl", { class: "run-values" }, value(text.covered, moments(data.covered, clock)),
-              precise(text.peak, data.chart.peak, recordedVolume(data.chart.peak)),
+              precise(text.peak, data.chart.peak, readableQuantities([data.chart.peak])[0]),
               data.stable_from == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable_from, clock(data.stable_from))))) : ""),
         mapRoom, isSchedule ? annotations : "", isSchedule && showBreakdown ? element("div", { class: "run-schedule-loss" },
           lossChoices(), lossBreakdown(app, pinned, data.breakdown, showVolume)) : "", detail),

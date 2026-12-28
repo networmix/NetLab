@@ -42,14 +42,17 @@ export const greatest = (shown, value) => value > 0 && !/^[<>]/.test(shown) ? `u
 /** A value, `at least` a value if it can be larger, or why there is none. `largest` tells that it is the greatest of several. */
 export const readingText = (reading, options) => readingTexts([reading], options)[0];
 
-/** The same for the readings that a reader compares in one row: shares, or numbers of a `unit` that `write` writes. */
-export function readingTexts(readings, { largest = false, write, unit } = {}) {
+/**
+ * The same for the readings that a reader compares in one row: shares, numbers of a `unit` that `write` writes, or
+ * quantities that `format` writes in the unit that it has chosen.
+ */
+export function readingTexts(readings, { largest = false, write, format, unit } = {}) {
   const converted = readings.map(reading => {
     if (numberOf(reading) === null) return reading;
     const { value } = reading;
     return { ...reading, value: typeof value === "number" ? { approx: value, unit } : { ...value, unit: value.unit ?? unit } };
   });
-  const shown = quantityReadingTexts(converted, write ? { showUnit: true, digits: 7,
+  const shown = format ? format(converted) : quantityReadingTexts(converted, write ? { showUnit: true, digits: 7,
     writeExact: value => value?.approx == null ? quantityText(value, "number", true) : write(value.approx) } : { display: "percent" });
   return converted.map((reading, i) => !reading ? "–" : numberOf(reading) === null ? lacking(reading)
     : reading.bound === "at_least" ? `at least ${shown[i]}` : reading.bound === "at_most" ? `up to ${shown[i]}` : largest ? greatest(shown[i], numberOf(reading)) : shown[i]);

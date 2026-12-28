@@ -126,8 +126,8 @@ test("the kinds of failure have rows for the variants where columns do not fit",
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
     failure_kinds: [{ variant: "a", variant_key: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }, { variant: "d", variant_key: "d", kinds: ["cut"], label: "cut", weight_kind: "chance", share: { reason: "threshold-undecided" } }] };
   const drawn = width => distribution(found, variants, { width, move() {}, table: query => `#${query}` });
-  assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.0%00Threshold undecided", "All25.0%25.0%25.0%≥ 25.0%"]);
-  assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.0%", "b0", "c0", "dThreshold undecided", "All", "a25.0%", "b25.0%", "c25.0%", "d≥ 25.0%"]);
+  assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.0%0%0%Threshold undecided", "All25.0%25.0%25.0%≥ 25.0%"]);
+  assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.0%", "b0%", "c0%", "dThreshold undecided", "All", "a25.0%", "b25.0%", "c25.0%", "d≥ 25.0%"]);
   assert.equal(drawn(800).find("a")[0].attributes.href, "#cut a");
 });
 
@@ -149,10 +149,10 @@ test("the Distribution axis, Limit, and failure tables use the same lost volume"
   const page = distribution(found, [{ label: "a", variant_key: "a", rows: [] }], { width: 800, move() {}, table: value => value });
   const picker = page.find("label").find(one => one.find("input").length);
   const field = picker.find("input")[0].attributes.value, axis = page.find("svg").find(one => one.attributes.class === "curves loss-bounds").find("text").at(-1).textContent;
-  assert.equal(axis, "Lost volume (Mb)");
-  assert.equal(picker.find("span").at(-1).textContent, "Mb");
-  assert.equal(field, "3.6");
-  const heading = `Cases with loss > ${field} Mb, all demands`;
+  assert.equal(axis, "Lost volume (kb)");
+  assert.equal(picker.find("span").at(-1).textContent, "kb");
+  assert.equal(field, "3600");
+  const heading = `Cases with loss > ${field} kb, all demands`;
   assert.equal(page.find("caption")[0].textContent, heading);
   assert.equal(page.find("table")[0].attributes["aria-label"], heading);
   assert.equal(page.find("table")[1].find("th")[1].textContent, heading);
@@ -171,7 +171,7 @@ test("a kind of failure opens its elements, and says when there are more", () =>
   assert.match(page.find("section").at(-1).textContent, /3 of 3 runs/);
   assert.match(page.textContent, /0 of 3 runs with measured values/);
   assert.deepEqual([inside(false).length, inside(true).length], [20, 21]);
-  assert.deepEqual(inside(false).slice(0, 3).map(one => one.textContent), ["A – 1 x025.0%0100%", "A – 1 x125.0%0100%", "A – 225.0%0100%"]);
+  assert.deepEqual(inside(false).slice(0, 3).map(one => one.textContent), ["A – 1 x025.0%0%100%", "A – 1 x125.0%0%100%", "A – 225.0%0%100%"]);
   assert.deepEqual(asked({ kind: JSON.stringify(["b", "chance", kinds]) }, { question: "q" }).focus, found.participants.focus);
 });
 
@@ -447,7 +447,7 @@ test("descriptive readings use enough precision to distinguish the variants", ()
     } }] }],
   }));
   const shown = readingTable(variants).flatMap(one => one.find("dd").map(cell => cell.textContent));
-  assert.deepEqual(shown, ["4.836 Mb", "4.839 Mb", "4.842 Mb"]);
+  assert.deepEqual(shown, ["4,836 kb", "4,839 kb", "4,842 kb"]);
 });
 
 test("side-by-side readings keep each number under its own case and plan", () => {
@@ -556,7 +556,7 @@ test("timed medians display close values distinctly within and across studies", 
       variants: [cell(4836), cell(4844, second)] }],
     other: { metrics: [{ metric: "loss", units: ["kb"], variants: [{ ...cell(4841), comparable: true }] }] },
   }, { wide: true, every: true, choose() {} });
-  assert.match(result.textContent, /4\.836 Mb.*vs 4\.841 Mb.*4\.844 Mb/);
+  assert.match(result.textContent, /4,836 kb.*vs 4,841 kb.*4,844 kb/);
 });
 
 test("another study increases share precision within each variant and keeps a small difference signed", () => {
@@ -626,13 +626,13 @@ test("a convergence time that needs recorded routes says how to have it", () => 
   const row = { variant_key: "a", metrics: { loss_after: zero, loss_during: known, loss_simulated: zero, loss: wholeRun, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
   const variant = { variant_key: "a", label: "a", rows: [{ revision: "rev", record: "r.run.json", seed: { type: "int", value: "13" } }] };
   const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, (_, row) => row?.several_events ? "#/run" : "#/case", false);
-  const zeroLink = table.find("a").find(one => one.textContent === "0");
+  const zeroLink = table.find("a").find(one => one.textContent === "0%");
   assert.equal(zeroLink.attributes.href, "#/case");
   const runLink = table.find("a").find(one => one.attributes.href === "#/run");
   assert.equal(runLink.textContent, "up to 4 Gb");
   assert.match(runLink.attributes.title, /Run 0$/);
   assert.match(zeroLink.attributes.title, /Seed 13 · r\.run\.json · Case 0/);
-  assert.doesNotMatch(table.textContent, /up to 0\b|r\.run\.json|case 0/i);
+  assert.doesNotMatch(table.textContent, /up to 0%|r\.run\.json|case 0/i);
   const line = table.find("tr").find(one => one.textContent.startsWith("Convergence time"));
   assert.equal(line.textContent, `Convergence time–${needs}`);
 });
@@ -668,7 +668,7 @@ test("timed comparisons share the quantity unit and use the longest run's clock"
   const own = { values: { lost_volume: amount(2318772, ["Gb/s", "ms"]), stable_from: amount(928, "ms") }, horizon: amount(10000, "ms") };
   const other = { values: { lost_volume: amount(906550, "Mb"), stable_from: amount(2568801348, "ms") }, horizon: amount(31536000000, "ms") };
   const result = pairedReadings([{ variant: "one", own, other, keys: Object.keys(own.values) }], "First", "Other");
-  assert.deepEqual(result.find("td").slice(1).map(one => one.textContent), ["2.32 Tb", "0.907 Tb", "0:00:00.928", "29 d 17:33:21"]);
+  assert.deepEqual(result.find("td").slice(1).map(one => one.textContent), ["2,319 Gb", "907 Gb", "0:00:00.928", "29 d 17:33:21"]);
   assert.ok(result.find("td").slice(1).every(one => one.find("span")[0].dataset.tip === ""));
 });
 
@@ -679,6 +679,6 @@ test("Study Cases shares the display unit down the lost volume column", () => {
     rows: [{ lost: lost(2318772), loss_bound: "exact" }, { lost: lost(906550), loss_bound: "at_least" }] };
   const parts = rowsPanel(found, { tab: "cases" }, { timed: true, find() {}, move() {} });
   const table = parts.flatMap(one => one instanceof Node ? one.find("table") : [])[0];
-  assert.deepEqual(table.find("td").map(one => one.textContent), ["2.32 Tb", "at least 0.906 Tb"]);
+  assert.deepEqual(table.find("td").map(one => one.textContent), ["2,319 Gb", "at least 906 Gb"]);
   assert.ok(table.find("td").every(one => one.find("span")[0].dataset.tip === ""));
 });

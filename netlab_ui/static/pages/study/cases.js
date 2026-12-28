@@ -184,7 +184,7 @@ export function distribution(found, variants, { width, move, table, every, point
       const own = rows.filter(row => row.variant_key === one.variant_key), cell = own.find(row => key(row) === id);
       if (one.no_traffic_share?.exact === "1/1") return words.noTraffic;
       if (cell) return linked(cell.share, cell.table_query, captions.get(cell.share));
-      return absent(one.past.share) && one.past.share.reason !== "threshold-undecided" || own.some(row => !row.kinds) ? words.unknown : "0";
+      return absent(one.past.share) && one.past.share.reason !== "threshold-undecided" || own.some(row => !row.kinds) ? words.unknown : "0%";
     };
     const name = one => [swatch(at(one)), variants[at(one)].label, decisionCoverage(one)];
     const lines = [...[...kinds].map(([id, label]) => ({
