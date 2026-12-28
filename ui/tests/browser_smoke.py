@@ -8935,6 +8935,35 @@ questions:
             cell = row.locator("td").last
             cell.tap() if touch else cell.click()
             expect(page).to_have_url(re.compile("demand="))
+
+            demands = (
+                "study?record=falls.run.json&question=placed&failures=cut&tab=demands"
+            )
+            screen(page, demands)
+            number = (
+                table(page, "Demands").locator('a[data-tip][href^="#/case?"]').first
+            )
+            tip = page.get_by_role("tooltip")
+            expect(number).to_be_visible()
+            if touch:
+                # Sorting closes the explanation. The next tap starts the sequence again.
+                number.tap()
+                expect(page).to_have_url(re.compile(r"#/study\?"))
+                expect(tip).to_contain_text("Offered")
+                button(page, re.compile("Most lost in one case")).tap()
+                expect(page).to_have_url(re.compile(r"[?&]sort=most(?:&|$)"))
+                expect(tip).to_have_count(0)
+                number.tap()
+                expect(tip).to_contain_text("Offered")
+                number.tap()
+            else:
+                number.hover()
+                expect(tip).to_contain_text("Offered")
+                number.click()
+            expect(page).to_have_url(re.compile(r"#/case\?"))
+            screen(page, demands)
+            number.press("Enter")
+            expect(page).to_have_url(re.compile(r"#/case\?"))
     print("PASS a touch explains a number in a row that opens", flush=True)
 
 

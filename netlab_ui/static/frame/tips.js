@@ -12,10 +12,13 @@ let timer = null, resting = null, frame = null, openTopic = () => {};
 /** Help calls this to open its topics from tooltips. */
 export const onHelp = action => { openTopic = action; };
 
-/** Gives a node an explanation. `lines` are pairs of a name and a value below it, `topic` is the page of Help, and `scroll` allows a long list. */
-export function tip(node, said, { lines = [], topic, scroll = false } = {}) {
+/**
+ * Gives a node an explanation. `lines` are pairs of a name and a value below it, `topic` is the page of Help, and
+ * `scroll` allows a long list. A link on a `number` explains itself on the first tap and opens on the second.
+ */
+export function tip(node, said, { lines = [], topic, scroll = false, number = false } = {}) {
   if (!said && !lines.length) return node;
-  notes.set(node, { said, lines, topic, scroll });
+  notes.set(node, { said, lines, topic, scroll, number });
   node.dataset.tip = "";
   if (!node.matches(own)) node.tabIndex = 0;
   return node;
@@ -150,15 +153,22 @@ function leave() {
   follow();
 }
 
-function point(node) {
+function point(node, tapped = false) {
   moved();
-  if (pointed?.node === node || !node.isConnected || node.closest("[hidden]")) return;
+  if (pointed?.node === node) {
+    if (tapped) pointed.tapped = true;
+    return;
+  }
+  if (!node.isConnected || node.closest("[hidden]")) return;
   leave();
-  if (focused?.node === node) {
+  if (!tapped && focused?.node === node) {
     focused.closed = false;
     focused.position = null;
     watch();
-  } else pointed = open(node, "tip");
+  } else {
+    if (focused?.node === node) focused = drop(focused);
+    pointed = { ...open(node, "tip"), tapped };
+  }
   follow();
 }
 
@@ -174,6 +184,24 @@ export function watchTips() {
   new MutationObserver(() => {
     if (gone(pointed?.node) || gone(focused?.node) || gone(resting)) dropDetachedTips();
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  // Use pointerdown to identify touch even when the browser reports the ensuing click as a MouseEvent.
+  let pressedNumber = null;
+  document.addEventListener("pointerdown", event => {
+    pressedNumber = null;
+    if (event.pointerType !== "touch") return;
+    const node = held(event);
+    if (node?.matches("a[href]") && notes.get(node).number) pressedNumber = node;
+    if (pointed?.tapped && pressedNumber !== pointed.node && !inBox(event.target)) leave();
+  }, true);
+  document.addEventListener("pointercancel", () => { pressedNumber = null; }, true);
+  document.addEventListener("click", event => {
+    const node = pressedNumber;
+    pressedNumber = null;
+    if (!node || !event.detail || held(event) !== node || pointed?.node === node && pointed.tapped) return;
+    event.preventDefault();
+    event.stopPropagation();
+    point(node, true);
+  }, true);
   document.addEventListener("pointerover", event => {
     if (event.pointerType === "touch") return;
     moved();
