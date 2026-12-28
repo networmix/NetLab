@@ -163,9 +163,11 @@ If a question has several failure studies, name the one to read: `failure_study`
 placement, `max_scale_study` for a maximum scale and `time_study` for a time question.
 For `bac` and `cost_power`, NetLab infers the name when the placement question has one
 failure study. The resolved questions and failure studies must have the same names in
-every variant. To vary a failure study, keep its name and use `vars` to change its
-contents. A name must select exactly one study, so a name that several maintenance
-states share is refused. To look at such
+every variant. The Model page can check up to 40 rows in advance, and during a run
+NetLab compares the names as it builds each row's model, using the report's explicit
+failure study name across all rows when one is given. To vary a failure study, keep its
+name and use `vars` to change its contents. A name must select exactly one study, so a
+name that several maintenance states share is refused. To look at such
 states separately, read the cases by `study`, `state` and `index`. If the question
 itself was refused, its metrics are not established and give the reason of the refusal.
 The report then checks only that the named study is a failure set or policy of the
