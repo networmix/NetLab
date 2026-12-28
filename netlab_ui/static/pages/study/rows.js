@@ -5,7 +5,7 @@ import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { absent, momentText, percent, readableReadingFormatter, runClock, tooltipQuantityText, unitText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
-import { number, over, stateTip } from "./names.js";
+import { number, over, stateTip, variantHeading } from "./names.js";
 import { axisSelection } from "./selection.js";
 import { text } from "./text.js";
 
@@ -130,7 +130,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       text: row.from && row.to ? `${row.from} → ${row.to}${row.label ? ` (${row.label})` : ""}` : row.demand,
       title: row.demand,
     };
-    if (key === "variant") return { text: row.variant_label };
+    if (key === "variant") return { control: element("span", { class: "row-variant" }, variantHeading(found.axis, { label: row.variant_label })) };
     if (key === "time_status" && row.time_status_detail) return { control: stateTip(row.time_status_detail) };
     const evidence = value?.recording;
     const recording = evidence?.omissions?.length ? tip(element("span", {}, evidence.label), null, {
