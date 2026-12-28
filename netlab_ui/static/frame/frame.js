@@ -289,6 +289,7 @@ export async function openFrame(root, { transport, files, pages }) {
             else if (stage.shown === target) remember(target);
           }
           showPage();
+          if (showsVersions.has(next.id)) inputVersions.offer(visit);
           const showing = made.show(state, visit, { again });
           // Also what the page has just drawn, because it has no new answer yet.
           if (before) leaveNumbers(made.node, numbers, before, state);

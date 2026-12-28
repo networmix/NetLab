@@ -96,6 +96,7 @@ async function askInputs(visit, file, more) {
   }
 }
 
+const unchanged = JSON.stringify([]);
 const ofModel = (file, change) => change.name === file.source?.name;
 
 /**
@@ -182,6 +183,17 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
     return item.change.can_compare ? [difference(visit, item)] : [];
   }
 
+  const restoring = (visit, file) => restore && (file.source || file.kind === "plan") ? [restoreButton(visit, file)] : [];
+
+  /** What does not wait for the comparison of the inputs. It is there with the page, so that the answer moves nothing. */
+  function offer(visit) {
+    clear();
+    if (!visit.record) return;
+    current = visit;
+    shown = unchanged;
+    show("", restoring(visit, visit.record), null, { beside: true });
+  }
+
   async function read(visit) {
     const files = [visit.record, visit.compared].filter(Boolean), mine = {};
     if (visit.signal.aborted || !files.length) return;
@@ -198,7 +210,7 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
       if (shown === key) return;
       shown = key;
       details?.close();
-      const [file] = files, use = restore && (file.source || file.kind === "plan") ? [restoreButton(visit, file)] : [];
+      const [file] = files, use = restoring(visit, file);
       if (!changes.length) { show("", use, null, { beside: true }); return; }
       const differ = (count, more) => `${count} ${more}${count === 1 ? "input" : "inputs"} changed or unavailable`;
       function expand() {
@@ -231,11 +243,11 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
       visit.modelRead?.(() => null);
       if (isRecordChange(error)) throw error;
       shown = null;
-      show("Input versions unavailable", restore && (files[0]?.source || files[0]?.kind === "plan") ? [restoreButton(visit, files[0])] : []);
+      show("Input versions unavailable", restoring(visit, files[0]));
     }
   }
 
-  return { root, clear, read };
+  return { root, clear, offer, read };
 }
 
 /** The notice about the run itself, regardless of the kind of answer a page reads. */

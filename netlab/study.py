@@ -17,6 +17,7 @@ from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from ._draws import Draws, compare_draws, draws_demand, read_draws
+from ._run_course import NEEDS_RECOVERY
 from ._study_records import StudyRecords
 from .failure_law import _resolved_law
 from .inputs import _init_input_staging, _SourceVersions
@@ -59,7 +60,7 @@ from .metrics.model import (
     equipment_totals,
 )
 from .metrics.path_stretch import STRETCH_REFERENCE
-from .metrics.time import NEEDS_RECOVERY, TIME_METRICS_VERSION
+from .metrics.time import TIME_METRICS_VERSION
 from .metrics.work import (
     FINISH_FIELDS,
     FINISH_METRICS_VERSION,

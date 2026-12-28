@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
@@ -56,6 +56,9 @@ class ConvergencePeriod:
 
         Events that overlap share a period, but each has its own time.
         """
+        return explained(self._lasted(run), run)
+
+    def _lasted(self, run: TimeRun) -> PartReading:
         gap = convergence_gap(run, self.end.amount) if self.settled is None else None
         if gap is not None and gap.kind == "interrupted":
             return PartReading(None, gap)
@@ -82,6 +85,27 @@ def convergence_reading(lasted: Quantity | None, gap: ReadingGap | None) -> Part
     return PartReading(
         None, gap or ReadingGap("no_change" if lasted is None else "no_delay")
     )
+
+
+NEEDS_RECOVERY = (
+    "Routing changes are not recorded: set recovery: true under study.time_outputs"
+)
+"""Why a convergence time is not known, and how to have it. Every page and text says it."""
+
+
+def explained(part: PartReading, run: TimeRun) -> PartReading:
+    """A convergence time whose gap says what an unknown one had to record."""
+    if part.gap is None or part.gap.kind != "not_recorded" or run.recovery is not None:
+        return part
+    return PartReading(None, ReadingGap("not_recorded", NEEDS_RECOVERY))
+
+
+def convergence_reason(gaps: Iterable[ReadingGap]) -> str | None:
+    """Why convergence times are unknown or only bounds, in one line, if they are."""
+    found = tuple(gaps)
+    if any(gap.reason == NEEDS_RECOVERY for gap in found):
+        return NEEDS_RECOVERY
+    return "; ".join(map(str, found)) or None
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,7 +353,7 @@ def spans_without_recovery(
             for index in acting
         )
     )
-    unknown = PartReading(None, ReadingGap("not_recorded"))
+    unknown = PartReading(None, ReadingGap("not_recorded", NEEDS_RECOVERY))
     unfinished = unknown if gap is None else PartReading(None, gap)
 
     def since(start: Fraction, end: Fraction) -> tuple[Fraction | None, PartReading]:
@@ -339,7 +363,13 @@ def spans_without_recovery(
                 return None, unfinished if last else unknown
             why = gap if last and gap is not None else ReadingGap("no_change")
             return None if last and gap else start, PartReading(None, why)
-        alone = proven and len(causes) < 2 and (changed is None or changed >= start)
+        alone = (
+            proven
+            and len(causes) < 2
+            # Without an event the controller moved the tunnels by itself.
+            and (bool(causes) or not controlled)
+            and (changed is None or changed >= start)
+        )
         first = several and start == causes[0] and gap is None
         if alone or first or several and changed is None and gap is None:
             rest = start if changed is None else changed
@@ -430,12 +460,12 @@ def routing_periods(
         last = at if cause is None else min(cause, at)
         return at - causes[max(0, bisect_right(causes, last) - 1)]
 
-    changes: list[tuple[Fraction, Fraction, Fraction | None]] = []
+    changes: list[tuple[Fraction, Fraction, Fraction]] = []
     observed: set[tuple[Fraction, Fraction]] = set()
     for change in recovery.changes:
         at = change.instant.amount
         if (controller := change.controller) is not None:
-            origin, delay = at, None
+            origin, delay = at, Fraction(0)
             if controller.events is not None:
                 first, last = controller.events
                 origin = last.amount
@@ -478,8 +508,7 @@ def routing_periods(
     for origin, at, delay in changes:
         index = bisect_right(cuts, origin) - 1
         latest[index] = max(latest.get(index, at), at)
-        if delay is not None:
-            delays[index] = max(delays.get(index, delay), delay)
+        delays[index] = max(delays.get(index, delay), delay)
     recorded = {at for _, at, _ in changes}
     # Only the routes to destinations with traffic are recorded. The run knows when the
     # last of all routes changed, or at least the last table.

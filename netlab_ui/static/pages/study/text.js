@@ -7,7 +7,7 @@ export const text = {
     convergence: "Convergence time", loss: "Lost volume", loss_at_end: "Lost traffic at the end",
     peak_loss: "Peak loss rate", time_with_loss: "Time with loss", worst: "Worst case by lost volume",
     worstRecorded: "Largest lost volume among complete cases",
-    reasons: { "not-recorded": "Not recorded", "did-not-converge": "Did not converge", "no-time-after-convergence": "No interval after convergence", "no-route-changed": "No route changed", "no-time-to-converge": "No time elapsed", "no-offered-traffic": "No traffic offered", "mixed-units": "Mixed units" },
+    reasons: { "not-recorded": "Not recorded", "did-not-converge": "Did not converge", "no-time-after-convergence": "No interval after convergence", "no-route-changed": "No route changed", "no-time-elapsed": "No time elapsed", "no-offered-traffic": "No traffic offered", "mixed-units": "Mixed units" },
     stoppedReading: "Stopped",
     uncomputed: count => `${count} ${count === 1 ? "run" : "runs"} not computed yet`,
     unavailable: count => `${count} ${count === 1 ? "run" : "runs"} without records`,

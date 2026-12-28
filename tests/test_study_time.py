@@ -13,11 +13,15 @@ import yaml
 
 import netlab
 from netlab import ModelJob, read_run, run_jobs
+from netlab._diff_text import diff_text
+from netlab._failure_list import Followed
+from netlab._run_course import NEEDS_RECOVERY
+from netlab._screen_run import time_run_view
 from netlab._screen_study import ScreenStudy
 from netlab._screen_variants import variants_view
 from netlab.jobs import _publish, _run_job
-from netlab.metrics.time import NEEDS_RECOVERY
 from netlab.results import Quantity, TimeSelection
+from netlab.views import timeline_view
 
 MODEL = Path(__file__).parent / "data/models/timed_outage.yaml"
 REPORT = {"metrics": ["time_metrics"], "loss_over_time": "/timed"}
@@ -107,7 +111,11 @@ def test_convergence_counts_from_the_event_or_says_what_it_needs(tmp_path, recov
     authored["questions"]["timed"]["horizon"] = 8
     report = {**REPORT, "time_outputs": TimeSelection(recovery=recovery)}
     job = ModelJob(
-        "time", authored, tmp_path / "time.json", workers=1, **netlab.readings(report)
+        "time",
+        authored,
+        tmp_path / "time.run.json",
+        workers=1,
+        **netlab.readings(report),
     )
     run_jobs([job])
     record = read_run(job.output)
@@ -128,6 +136,50 @@ def test_convergence_counts_from_the_event_or_says_what_it_needs(tmp_path, recov
         assert study.largest_convergence is None
         assert reading["reasons"] == {"largest_convergence": NEEDS_RECOVERY}
         assert (shown["value"], shown["needs"]) == (None, NEEDS_RECOVERY)
+        assert run.convergence.gap.reason == NEEDS_RECOVERY
+        timed = record["timed"]
+        for told in (timeline_view(timed, 0, 0), *netlab.answer_readings(timed)):
+            assert told["convergence_reason"] == NEEDS_RECOVERY
+        (gap,) = time_run_view(record, question="timed")["convergence_reading"]["gaps"]
+        assert (gap["kind"], gap["reason"]) == ("not_recorded", NEEDS_RECOVERY)
+        report = netlab.diff(job.output, job.output)
+        ((pair,),) = (group["pairs"] for group in report["groups"])
+        (answer,) = [one for one in pair["answers"] if one["question"] == "timed"]
+        compared = answer["metrics"]["largest.convergence"]
+        assert compared == dict(
+            before=None, after=None, delta=None, reason=NEEDS_RECOVERY
+        )
+        assert NEEDS_RECOVERY in diff_text(report)
+
+
+def test_routes_that_change_without_delay_took_no_time(tmp_path):
+    pytest.importorskip("netlab_sim.frontend")
+    authored = yaml.safe_load(MODEL.read_text())
+    authored["questions"]["timed"]["outages"] = [{"failures": "cut", "start": 0}]
+    authored["questions"]["calm"] = {
+        name: value
+        for name, value in authored["questions"]["timed"].items()
+        if name != "outages"
+    }
+    source = tmp_path / "model.yaml"
+    source.write_text(yaml.safe_dump(authored))
+    for recovery in (True, False):
+        kept = TimeSelection(delivery=True, recovery=recovery)
+        record = netlab.run(
+            nm.read_model(source),
+            names=("timed", "calm"),
+            workers=1,
+            time_outputs=kept,
+        )
+        found = {}
+        for name in ("timed", "calm"):
+            (run,) = record[name].time_studies[0].runs
+            followed = Followed(name, 0, 0, run)
+            found[name] = str(run.convergence.gap), str(followed.loss_during.gap)
+        assert found == {
+            "timed": ("no time elapsed",) * 2,
+            "calm": ("no route changed",) * 2,
+        }
 
 
 @pytest.mark.timeout(120)

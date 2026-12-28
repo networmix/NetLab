@@ -341,7 +341,7 @@ export function mount(host, app) {
     const nav = element("nav", { class: "parts", "aria-label": text.parts, "data-running": String(progress.running), "data-completed": runStatus.completed ?? 0 }, ...sectionLinks(main));
     const moreTabs = () => element("nav", { class: "parts study-detail-links", "aria-label": text.otherPages },
       ...sectionLinks(secondary), element("a", { href: app.href("tables", {
-        record: state.record, ...tableOf({ ...state, question: answer.question, failures: answer.study }),
+        record: state.record, ...tableOf(pending ? state : { ...state, question: answer.question, failures: answer.study }),
       }) }, text.tables));
     const runs = variants.flatMap(one => one.rows);
     const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
@@ -418,17 +418,17 @@ export function mount(host, app) {
 
     function axisPickers() {
       if (axes.length < 2) return "";
-      const { coordinate_values } = axisSelection(state);
+      const { coordinate_values } = axisSelection(state), axis = pending && state.axis || answer.axis;
       const values = new Map(Object.entries(coordinate_values ?? {}).map(([name, value]) => [name, written(value)]));
       const reset = { ...resetRows, variant: null, baseline: null, seed: null, kind: null, growth_run: null };
-      const compare = select([...answer.axis ? [] : [["", text.allAxes]], ...axes.map(one => [one.key, one.label])], answer.axis ?? "");
+      const compare = select([...answer.axis ? [] : [["", text.allAxes]], ...axes.map(one => [one.key, one.label])], axis ?? "");
       compare.addEventListener("change", () => {
         values.delete(compare.value);
         app.move({ ...reset, axis: compare.value || null, axis_values: axisAddress(values) });
       });
       const label = (name, control) => element("label", { class: "picker" }, element("span", {}, name), control);
       return element("div", { class: "study-runs study-axes" }, label(text.compareAxis, compare),
-        ...axes.filter(one => one.key !== answer.axis).map(one => {
+        ...axes.filter(one => one.key !== axis).map(one => {
           const choice = select([["", text.everySeed], ...one.values.map(value => [written(value), String(value.value)])], values.get(one.key) ?? "");
           choice.addEventListener("change", () => {
             if (choice.value) values.set(one.key, choice.value);
@@ -502,7 +502,7 @@ export function mount(host, app) {
     }
 
     function pickers() {
-      const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], base ? written(base.variant) : "");
+      const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], pending && state.baseline || (base ? written(base.variant) : ""));
       baseline.addEventListener("change", () => app.move({ baseline: baseline.value }));
       const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
       const compares = tab === "overview" && state.metrics === "all" && variants.length;

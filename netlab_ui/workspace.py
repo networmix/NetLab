@@ -757,16 +757,20 @@ class Workspace:
             "kind": entry.kind,
         }
 
-    def _result_entry(self, path: str) -> _Entry | None:
+    def _granted(self, path: str) -> tuple[_ResultFolder, bool] | None:
+        """The folder that this workspace made for a record, and whether it published it."""
         match = _RESULT_PATH.fullmatch(path)
-        if match is None:
+        if match is None or (grant := self._result_folders.get(match[1])) is None:
             return None
-        folder, number = match.groups()
-        grant = self._result_folders.get(folder)
-        index = int(number) - 1
-        if grant is None or index >= len(grant.published) or not grant.published[index]:
+        index = int(match[2]) - 1
+        return grant, index < len(grant.published) and bool(grant.published[index])
+
+    def _result_entry(self, path: str) -> _Entry | None:
+        granted = self._granted(path)
+        if granted is None or not granted[1]:
             return None
-        relative = (folder, f"{number}.run.json")
+        grant, _ = granted
+        relative = tuple(path.split("/"))
         with suppress(WorkspaceError):
             if self._project.parent_identity(relative) == grant.identity:
                 return _Entry(relative, "run", grant.identity)
@@ -1228,7 +1232,17 @@ class Workspace:
                 continue
             truncated |= limited
             folders.extend((*folder, n) for n, kind in listed if kind == "folder")
-            runs = [(*folder, name) for name, kind in listed if kind == "run"]
+            # The file of a run stands there a moment before it is published, and can
+            # stay after a stop. Nobody can open it then.
+            runs = [
+                run
+                for name, kind in listed
+                if kind == "run"
+                and (
+                    (granted := self._granted("/".join(run := (*folder, name)))) is None
+                    or granted[1]
+                )
+            ]
             plans = [
                 (*folder, name)
                 for name, kind in listed

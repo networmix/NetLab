@@ -148,9 +148,13 @@ With `recovery` the record has the cause of each change. Without it the run has 
 time of its last change, which tells the convergence if a single event came before it. An
 event that changes nothing, such as a failure of a link that is already down, does not
 count, and neither does a change of the demand unless a controller places tunnels. If the
-last change can belong to several events, the gap is `not_recorded`. If all routes
-changed at the moment of their event, there is no time to state and the gap is
-`no_delay`.
+last change can belong to several events, the gap is `not_recorded`.
+
+Convergence takes time, so the time is never 0. If routes changed as soon as the event
+came, as in a model without detection, SPF and FIB delays, the reading has no value and
+its gap `no_delay` says that no time elapsed. If no route changed, the gap is
+`no_change`. Neither counts for `largest_convergence`, which is `None` if every run is
+like that.
 
 `TimeRun.stable_from` is a moment: the start of the final stable interval, measured from
 time zero. The loss line prints it as `stable from`. If link A fails at the start, link B
@@ -195,17 +199,16 @@ routing recovered:
 - `convergence_periods` divides the run into half-open intervals, each with the events
   that started it and the loss before and after forwarding settled. An event that
   changes nothing, such as a failure of a link that is already down, neither ends nor
-  begins one. A change at the right end belongs to the period of its cause. When a controller cycle changes
-  forwarding, its wait and convergence begin at the latest network event newly
-  visible to that cycle, using when the event occurred. An event during
-  computation or installation joins that period. Earlier periods from the
-  first newly visible event are interrupted. If a newer answer takes over before
-  a router writes its table, the earliest event of a path kept from the earlier
-  answer also counts. An interrupted period,
-  including one cut short by the end of the run, puts all its loss in `lost_before`
-  and has no `settled` or `lost_after` value. If the cycle changes no routes, the
-  periods settle with the IGP. The losses of all periods add up to `TimeRun.lost`
-  and need the delivery. With recorded loads, `peak` has the most
+  begins one. A change at the right end belongs to the period of its cause. When a
+  controller cycle changes forwarding, its wait and convergence begin at the latest
+  network event newly visible to that cycle, using when the event occurred. An event
+  during computation or installation joins that period. Earlier periods from the first
+  newly visible event are interrupted. If a newer answer takes over before a router
+  writes its table, the earliest event of a path kept from the earlier answer also
+  counts. An interrupted period, including one cut short by the end of the run, puts all
+  its loss in `lost_before` and has no `settled` or `lost_after` value. If the cycle
+  changes no routes, the periods settle with the IGP. The losses of all periods add up
+  to `TimeRun.lost` and need the delivery. With recorded loads, `peak` has the most
   utilized direction with its load, capacity and instant.
 
 A static case or time run of a saved record has a `ref`, and `Run.case(ref)` finds it

@@ -872,7 +872,9 @@ test("another run stands below each figure and in a column of the list", async (
   assert.deepEqual(table.children[0].children[0].children.map(one => one.textContent).slice(0, 3), ["Failed link", "Lost traffic after convergence", "big"]);
   assert.deepEqual(classed(table, "other").slice(1).map(one => one.textContent), ["10.0%", "–"]);
   assert.match(classed(host, "versus")[0].textContent, /1 failure only in big1 change in the modeldemands\.d\.rate: 8 → 7/);
-  assert.match(classed(host, "warnings")[0].textContent, /Equal seeds/);
+  // A warning about the comparison stands with it, and not among those of this record.
+  assert.match(classed(classed(host, "versus")[0], "compared")[0].textContent, /Equal seeds/);
+  assert.deepEqual(classed(host, "warnings"), []);
   picker.value = "c.run.json";
   picker.listeners.change();
   assert.deepEqual(moves, [[{ versus: "c.run.json", versus_revision: null }]]);
@@ -1041,6 +1043,24 @@ test("a run of an earlier model says so and leads to the run of the model as it 
   assert.deepEqual(runLabels(saved, "sha256:now").map(([name, label]) => [name, label.endsWith("as the model is now")]), [["new/plan.json", true], ["old/plan.json", false]]);
   const libraryChanged = runLabels([{ ...saved[0], id: "new" }], "sha256:now", new Map([["new", "parts.yaml changed"]]));
   assert.match(libraryChanged[0][1], /^parts\.yaml changed · /);
+});
+
+test("the model of a run is offered before anybody has compared the inputs, and the answer moves nothing", async () => {
+  const file = { id: "1", name: "a.run.json", kind: "run", revision: "r", source: { name: "a.yaml", read: {} } };
+  let answer = null;
+  const visit = Object.assign(createVisit(() => new Promise(resolve => { answer = resolve; })), { record: file });
+  const versions = createInputVersions(() => {}, { open() {}, again() {}, restore() {} });
+  versions.offer(visit);
+  const [button] = versions.root.children[1].children;
+  assert.deepEqual([versions.root.hidden, versions.root.textContent], [false, "Use the model of this run"]);
+  const reading = versions.read(visit);
+  assert.equal(versions.root.children[1].children[0], button);
+  answer({ changes: [] });
+  await reading;
+  assert.equal(versions.root.children[1].children[0], button, "the button under the pointer or the focus stays the same one");
+  // A record without its model has nothing to offer.
+  versions.offer(Object.assign(createVisit(async () => ({ changes: [] })), { record: { ...file, source: null } }));
+  assert.equal(versions.root.hidden, true);
 });
 
 test("saved run names use Model's wording for failures and sizing in a recipe", () => {

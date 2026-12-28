@@ -11,6 +11,7 @@
 // address of the page above, such as a table of a study), versus with its revision (the record that Results sets beside this one).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { enterCard, nameCard } from "../../frame/focus.js";
+import { leaveNow, settle } from "../../frame/stale.js";
 import { readAddress } from "../../frame/address.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tupleKey } from "../../identity.js";
@@ -66,6 +67,9 @@ const back = state => state.above ? readAddress(state.above) : null;
 
 /** The record that stands beside this one in the list of failures. */
 const compared = ["versus", "versus_revision"];
+/** What belongs to one failure, or to one event of a run. */
+const ofFailure = ".case-top > :not(.up, .run-status-notice), .course, .side-body";
+const leaving = 150;  // As long as the numbers before stay in style/frame.css, so that a fast answer does not blink.
 /** What stays chosen on the way to the next failure. */
 const kept = ["above", "tab", "layer", "hide", "stacked", ...object, "demand", "demand_part", "whole_demand", "find", "all", ...compared];
 const nameOf = (causes, names) => causes.map(one => causeName(names.cause(one))).join(" + ");
@@ -115,7 +119,7 @@ export function partsOf({ scale, time: course }) {
 export const limiting = failure => (failure.scale?.bottleneck?.boundary?.corridors ?? []).flatMap(one => one.wires);
 
 export function mount(host, app) {
-  let known = {}, map = null, timeline = null, looks = {}, waiting = null, typing = null, scene = null;
+  let known = {}, map = null, timeline = null, looks = {}, waiting = null, fading = null, typing = null, scene = null;
   let finder = null;
   let shown = null;  // The visit of the page as it is now. What a button asks for ends with it.
 
@@ -128,6 +132,7 @@ export function mount(host, app) {
   function clear() {
     host.removeAttribute("aria-busy");
     clearTimeout(waiting);
+    clearTimeout(fading);
     clearTimeout(typing);
     timeline?.destroy();
     map?.destroy();
@@ -165,6 +170,7 @@ export function mount(host, app) {
     if (!course || last?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
   }
+  const momentOf = state => state.at ?? pointed(state.event) ?? usual();
   const worst = () => known.failure.time.worst_at ?? instants()[0].exact;
   /** The last instant at which something changed, up to a time. The network stays as it was then. */
   const before = when => (instants().findLast(one => one.at <= when) ?? instants()[0]).exact;
@@ -183,12 +189,13 @@ export function mount(host, app) {
   /** Whether nothing fails and nothing converges in this draw of the demand. */
   const stands = () => { const { row, time: course } = known.failure; return Boolean(row.draw) && !row.causes.length && !row.standing && !course?.has_convergence; };
 
+  /** The time that is shown. Nobody knows the phase of a time that the server is still asked for, unless it is a word. */
   function phases(now) {
     const { time: course, units, is_healthy: healthy } = known.failure;
     if (healthy) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? crowded() ? text.when.beforePeriod : text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
+    const phase = now === known.seen ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? crowded() ? text.when.beforePeriod : text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.after_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now) - origin(), units.time)), walk(1, "›", text.later)) : "");
@@ -463,19 +470,38 @@ export function mount(host, app) {
     nameCard(scene.panel);
   }
 
+  /** What needs only the failure and the address. It follows a choice at once, so that the next one starts from there. */
+  function drawChoice(now) {
+    known.now = now;
+    scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures(), stopped(), more());
+    scene.phases.replaceChildren(phases(now));
+    scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts }));
+    timeline?.show(onAxis(now), known.update);
+  }
+
+  /** Until the server has answered the choice, what it said of the one before leaves the page and the map. */
+  function leaveChoice(state, stays) {
+    clearTimeout(fading);
+    const now = stays ? momentOf(state) : null;
+    if (stays) keepFocus(host, () => drawChoice(now));
+    else {
+      keepFocus(host, () => scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts })));
+      leaveNow(host, ofFailure);
+    }
+    if (stays && now === known.seen) return;
+    // The recovery of all demands is of the whole failure.
+    if (chosenTab(partsOf(known.failure), state) !== "demands") leaveNow(host, ".side-body");
+    fading = setTimeout(() => map?.clear(), leaving);
+  }
+
   function draw(state, now) {
     waits(false);
-    const { failure, moment } = known, list = partsOf(failure);
-    known.now = now;
+    clearTimeout(fading);
+    settle(host);
+    const { failure, moment } = known;
     const updates = failure.time?.last_updates.filter(one => sameDemand(one.leaf, moment.path?.leaf));
     known.update = updates?.find(one => one.node === state.node) ?? updates?.[0] ?? null;
-    keepFocus(host, () => {
-      scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures(), stopped(), more());
-      scene.phases.replaceChildren(phases(now));
-      scene.parts.replaceChildren(tabs(app, "case", list, { label: text.parts }));
-      drawPanel(state, now);
-    });
-    timeline?.show(onAxis(now), known.update);
+    keepFocus(host, () => { drawChoice(now); drawPanel(state, now); });
     drawMap(state);
   }
 
@@ -559,8 +585,9 @@ export function mount(host, app) {
         (state.wire_group !== undefined && !readWireGroup(state.wire_group))) return refuse(text.address.wire);
     if (state.node_group !== undefined && !readNodeGroup(state.node_group)) return refuse(text.address.nodes);
     const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state);
-    // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
-    waits(Boolean(known.key) && known.key !== key);
+    // Until the answer comes, the page still shows another failure or another event, and nothing can be done with that one.
+    const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null, stays = known.key === key && isIn(chosen, known.failure.time);
+    waits(Boolean(known.key) && !stays);
     clearTimeout(waiting);
     const empty = notice => {
       clear();
@@ -570,6 +597,7 @@ export function mount(host, app) {
     if (!record) { empty(null); return; }
     const { id, revision } = visit.record;
     if (record !== known.record || revision !== known.revision) { clear(); host.replaceChildren(); }
+    if (known.moment) leaveChoice(state, stays);
     const notice = known.id === id ? known.notice : await visit(recordStatus(visit));
     if (notice?.empty || !question || Object.values(one).some(Number.isNaN)) {
       empty(notice);
@@ -577,7 +605,6 @@ export function mount(host, app) {
     }
     const ask = (view, more) => visit.request("/screens/record", { id, revision, view, ...more });
     const named = { question, study, ...one };
-    const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
     // The server reads the record again when the file has changed or another one was open.
     if (known.id !== id || known.revision !== revision) {
       clear();
@@ -594,10 +621,10 @@ export function mount(host, app) {
       // An address without a case or a run means the largest scale of the question, or else its first failure.
       if (!Object.keys(one).length && !failure.scale) { app.move(place(failure), { replace: true }); return; }
       failure.time?.last_updates.forEach(update => { update.when = exactNumber(update.at); });
-      Object.assign(known, { key, late, failure });
+      Object.assign(known, { key, late, failure, moment: null, seen: null });
       build();
     }
-    const now = state.at ?? pointed(state.event) ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
+    const now = momentOf(state), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
     const leaf = demand ?? (!state.whole_demand && routed && picks(tab) ? known.failure.time.last_updates[0]?.leaf : undefined);
     try { known.moment = await visit(ask("failure_moment", {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && (tab === "fib" || tab === "nodes" && !routed) ? { node: state.node } : {},
@@ -607,6 +634,7 @@ export function mount(host, app) {
       if (error.name !== "AbortError" && !scene.top.childElementCount) { const above = back(state) ?? results(); clear(); host.replaceChildren(upLink(app, above, text.from[above.page] ?? text.scale.back)); }
       throw error;
     }
+    known.seen = now;
     known.inventory = null;
     known.detailError = null;
     const walkKey = state.case_walk ? JSON.stringify([key, state.above, state.case_walk]) : null;
@@ -669,6 +697,6 @@ export function mount(host, app) {
     }
   }
   /** The failure or the event before this one (-1) or after it (1), for the arrow keys. */
-  const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href ? readAddress(new URL(link.href).hash) : null; };
-  return { numbers: [[".figures, .course, .side-body", ["question", "study", "case", "run", "failure_group"]]], show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
+  const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href && !link.closest("[data-old]") ? readAddress(new URL(link.href).hash) : null; };
+  return { numbers: [[ofFailure, ["question", "study", "case", "run", "failure_group"]], [".side-body", ["tab", "demand", "demand_part", "whole_demand", "node"]]], show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
 }

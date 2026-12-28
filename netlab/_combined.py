@@ -13,8 +13,8 @@ from .results import Quantity
 _NOTHING_TO_MEASURE = (
     "no_traffic",
     "no_change",
-    "no_time",
     "no_delay",
+    "no_time",
     "not_in_interval",
     "interrupted",
 )
@@ -25,8 +25,8 @@ _WORDS = {
     "not_run": "not run",
     "no_traffic": "no traffic offered",
     "no_change": "no route changed",
-    "no_time": "no time to measure",
     "no_delay": "no time elapsed",
+    "no_time": "no time to measure",
     "not_in_interval": "not in this interval",
     "interrupted": "interrupted by the next event",
 }
@@ -47,8 +47,8 @@ class ReadingGap:
         "not_run",
         "no_traffic",
         "no_change",
-        "no_time",
         "no_delay",
+        "no_time",
         "not_in_interval",
         "interrupted",
     ]

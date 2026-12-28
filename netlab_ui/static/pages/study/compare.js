@@ -273,9 +273,15 @@ export function leftOut(answer) {
 // The quantities of a question, with the run and coverage they refer to.
 const quantities = {
   offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Largest scale",
-  lost_volume: "Lost volume", worst_loss: "Worst loss rate", time_with_loss: "Time with loss", convergence: "End of convergence",
+  lost_volume: "Lost volume", worst_loss: "Worst loss rate", time_with_loss: "Time with loss", convergence: "Convergence time", stable_from: "Stable from",
 };
+/** The name of a quantity. An answer with one that the page does not know is an error, not a line called "undefined". */
+export function quantityName(key) {
+  if (!Object.hasOwn(quantities, key)) throw new Error(`No name for the quantity ${key}`);
+  return quantities[key];
+}
 const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };
+const sentence = said => said ? said[0].toUpperCase() + said.slice(1) : text.cases.unknown;
 const measured = value => value == null ? text.cases.unknown : quantityText(value, "number", true);
 const subject = item => [
   item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`), basis[item.basis],
@@ -294,7 +300,7 @@ export function readingTable(variants) {
                 ? ` · Covered ${measured(reading.covered[0])} to ${measured(reading.covered[1])} of ${measured(reading.horizon)}`
                 : " · Answered cases only"),
             element("dl", { class: "facts" }, ...Object.entries(reading.values).flatMap(([key, value]) => [
-              element("dt", {}, quantities[key]), element("dd", {}, measured(value)),
+              element("dt", {}, quantityName(key)), element("dd", {}, key === "convergence" && value == null ? sentence(reading.convergence_reason) : measured(value)),
             ])),
           )) : [element("p", { class: "note" }, row.reason ?? text.cases.unknown)],
       )),
@@ -311,7 +317,7 @@ export function pairedReadings(paired, title, other) {
         element("th", { scope: "col" }, title, element("small", {}, pair.row), element("small", {}, subject(pair.own))),
         element("th", { scope: "col" }, other, element("small", {}, pair.other_row), element("small", {}, subject(pair.other))))),
       element("tbody", {}, ...pair.keys.map(key => element("tr", {},
-        element("th", { scope: "row" }, quantities[key]),
+        element("th", { scope: "row" }, quantityName(key)),
         element("td", {}, measured(pair.own.values[key])), element("td", {}, measured(pair.other.values[key])),
       ))),
     )),

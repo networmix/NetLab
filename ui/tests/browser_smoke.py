@@ -248,13 +248,15 @@ def workspace(
                         try:
                             body = response.text()
                         except Exception as error:
-                            # The browser drops the body with the page that asked,
-                            # when that is loaded again. The new page asks anew.
-                            if (
-                                status == 409
-                                and path not in refusals
-                                and "No resource with given identifier" in str(error)
-                            ):
+                            # The browser drops the body of a request that the page
+                            # has left, or with the page that asked. Whoever still
+                            # needs the answer asks anew.
+                            dropped = re.search(
+                                "No (resource with|data found for resource with) "
+                                "given identifier",
+                                str(error),
+                            )
+                            if status == 409 and path not in refusals and dropped:
                                 return
                             detail = f"\nCould not read the response body: {error}"
                         else:
@@ -525,6 +527,34 @@ questions:
   by-node: {type: placement, demands: '**', failures: one-node}
   cut: {type: max_flow, source: A, destination: B}
   late: {type: max_scale, demands: '**'}
+"""
+
+
+# Each link fails, and at 150 ms the link B – C too, after the routes came to rest.
+TWO_EVENTS_MODEL = """\
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes: {A: {}, B: {}, C: {}}
+  links:
+    ab: {ends: [A, B], capacity: 10}
+    ac: {ends: [A, C], capacity: 10}
+    bc: {ends: [B, C], capacity: 10}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}, spf_delay: 20}
+rules:
+  - {nodes: '**', set: {detection_time: 10, fib_update_time: 20, local_repair: false}}
+demands:
+  wide: {source: A, destination: B, rate: 8}
+failures:
+  one-link: {links: '**', any: 1}
+  hub: {links: bc}
+questions:
+  timed:
+    type: loss_over_time
+    demands: '**'
+    failures: one-link
+    horizon: 300
+    outages: [{failures: hub, start: 150}]
 """
 
 
@@ -1899,6 +1929,16 @@ study:
             .replace("  metrics: [delivered]\n", "")
         )
         file.write_text(without_metrics, encoding="utf-8")
+        after_deletion = without_metrics.replace("  - equipment: {}\n", "")
+
+        def checked_last_variant(
+            response: Response, expected: str = after_deletion
+        ) -> bool:
+            if urlsplit(response.url).path != "/api/v1/preview/row":
+                return False
+            asked = response.request.post_data_json
+            return asked["row"] == 1 and asked["text"] == expected
+
         with workspace(
             browser,
             entrypoint,
@@ -1912,14 +1952,16 @@ study:
             expect(chip).to_contain_text("After: Platforms and optics")
             expect(page.locator("[data-action=run]")).to_be_enabled()
             button(page.locator(".model .side"), "Actions").click()
-            page.get_by_role("menuitem", name="Delete", exact=True).click()
+            # This scenario checks the saved boundary. A separate scenario saves
+            # during a check and verifies that the page retries with the new revision.
+            with page.expect_response(checked_last_variant) as checked:
+                page.get_by_role("menuitem", name="Delete", exact=True).click()
+            assert checked.value.ok
             expect(chip).to_contain_text("After: Ports and line cards")
             with page.expect_response("**/api/v1/save") as saved:
                 button(page, "Save").click()
             assert saved.value.ok
-            assert file.read_text(encoding="utf-8") == without_metrics.replace(
-                "  - equipment: {}\n", ""
-            )
+            assert file.read_text(encoding="utf-8") == after_deletion
             print(
                 f"PASS authored recipe boundary without metrics at {width} px",
                 flush=True,
@@ -4636,30 +4678,73 @@ export function mount(host) {
 def check_old_numbers(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
-    """After a choice, the numbers of the choice before leave the screen before the server has answered."""
+    """What the pages say of a choice leaves with it, before the server has answered the next one."""
     project = root / "old-numbers"
     project.mkdir()
-    publish_study(entrypoint, project / "study", GROUPED_STUDY)
+    studied = GROUPED_STUDY.replace(
+        "\nquestions:\n",
+        "\n  one: {physical: [e1, n1, k1], any: 1}\nquestions:\n",
+    ).replace(
+        "\nstudy:\n",
+        "\n  single: {type: placement, demands: '*', failures: one}\n"
+        "study:\n  placement: placed\n",
+    )
+    publish_study(entrypoint, project / "study", studied)
     model = project / "net.yaml"
-    model.write_text(RESULTS_MODEL, encoding="utf-8")
     for at, name in enumerate(("other", "old", "new"), 1):
+        # The first run is of another network, so a comparison with it has a warning.
+        rate = "rate: 7" if name == "other" else "rate: 8"
+        model.write_text(RESULTS_MODEL.replace("rate: 8", rate), encoding="utf-8")
         path = project / f"{name}.run.json"
         run_jobs([ModelJob("net", model, path, workers=1)])
         os.utime(path, (at * 1000, at * 1000))
+    timed = project / "timed.yaml"
+    timed.write_text(KEYBOARD_MODEL, encoding="utf-8")
+    run_jobs([ModelJob("timed", timed, project / "timed.run.json", workers=1)])
+    late = project / "late.yaml"
+    late.write_text(TWO_EVENTS_MODEL, encoding="utf-8")
+    kept = TimeSelection(delivery=True, recovery=True)
+    path = project / "late.run.json"
+    run_jobs([ModelJob("late", late, path, workers=1, time_outputs=kept)])
 
     def second_question(page: Page) -> None:
         button(page, "One node fails (3)").click()
 
     def another_run(page: Page) -> None:
-        page.get_by_label("Compare with", exact=True).select_option("new.run.json")
+        chooser = page.get_by_label("Compare with", exact=True)
+        chooser.focus()
+        chooser.select_option("new.run.json")
+
+    def no_run(page: Page) -> None:
+        page.locator(".results details.compared summary").click()
+        page.get_by_label("Compare with", exact=True).select_option("")
 
     def another_baseline(page: Page) -> None:
         chooser = page.get_by_role("combobox", name="Baseline", exact=True)
         chooser.focus()
         chooser.select_option(label="large")
 
+    def another_study_question(page: Page) -> None:
+        page.locator(".study-questions a:not([aria-current])").click()
+
     def another_table(page: Page) -> None:
         page.locator(".tables-tabs a:not([aria-current])").first.click()
+
+    def another_table_question(page: Page) -> None:
+        chooser = page.locator("[data-focus=question]")
+        chooser.focus()
+        chooser.select_option(label="single · one")
+
+    def another_filter(page: Page) -> None:
+        page.get_by_label("Filter column", exact=True).select_option(label="design")
+        page.get_by_label("Filter value", exact=True).fill("small")
+        page.get_by_label("Filter value", exact=True).press("Enter")
+
+    def another_order(page: Page) -> None:
+        page.locator(".tables-content thead button").first.click()
+
+    def next_failure(page: Page) -> None:
+        page.locator(".head .go[href]").last.click()
 
     held: list[Route] | None = None
 
@@ -4669,31 +4754,145 @@ def check_old_numbers(
         else:
             held.append(route)
 
-    record, compared = "**/api/v1/screens/record", "**/api/v1/screens/compare"
+    def later_then_loss(page: Page) -> None:
+        """The time and the tab are two choices, and the second does not wait for the answer to the first."""
+        nonlocal held
+        screen(page, "case?record=timed.run.json&question=timed&run=1&at=0&tab=path")
+        case = page.locator("main > section:not([hidden])")
+        when, panel = case.locator(".when output"), case.locator(".side-body")
+        map_paint = case.locator(".map-room .wire.failed")
+        loss = case.get_by_role("link", name="Loss", exact=True)
+        before = "0 s"
+        expect(when).to_have_text(before)
+        expect(panel).to_be_visible()
+        expect(map_paint).to_have_count(1)
+        whole = case.locator(".figures").inner_text()
+        held = []
+        page.route(record, hold)
+        with page.expect_request(record):
+            button(case, "Later").click()
+        expect(when).not_to_have_text(before)
+        after = when.inner_text()
+        expect(panel).to_be_hidden()
+        expect(map_paint).to_have_count(0)
+        # The numbers of the whole failure do not depend on the time.
+        expect(case.locator(".figures")).to_be_visible()
+        assert case.locator(".figures").inner_text() == whole
+        with page.expect_request(record):
+            loss.click()
+        waiting, held = held, None
+        for route in waiting:
+            route.continue_()
+        expect(panel.locator(".moment")).to_contain_text(after)
+        expect(panel).to_be_visible()
+        expect(when).to_have_text(after)
+        expect(loss).to_have_attribute("aria-current", "true")
+        assert "at=0&" not in page.url and "tab=loss" in page.url, page.url
+        page.unroute(record, hold)
+
+    record, table = "**/api/v1/screens/record", "**/api/v1/screens/table"
+    variants = "**/api/v1/screens/variants"
     study = "record=study/study.plan.json"
-    # The page, the answer that is held, the choice, the numbers that leave and what stays.
-    choices = (
-        ("results?record=old.run.json", record, second_question, ".losses", ".head"),
+    results = "results?record=old.run.json"
+    totals = ".tables-content tfoot", ".tables-paging [role=status]"
+    # The page, the answer that is held, the choice, what leaves with it and what stays, and the links that have a part
+    # of the new address at once.
+    choices: tuple[
+        tuple[
+            str,
+            str,
+            Callable[[Page], None],
+            tuple[str, ...],
+            tuple[str, ...],
+            tuple[str, str] | None,
+        ],
+        ...,
+    ] = (
+        (results, record, second_question, (".losses", ".figures"), (".head",), None),
         (
-            "results?record=old.run.json&versus=other.run.json",
-            compared,
+            f"{results}&versus=other.run.json",
+            record,
             another_run,
-            ".vs",
-            ".losses",
+            (".vs", "details.compared"),
+            (".losses", "select:focus"),
+            (".losses tbody a", "versus=new.run.json"),
+        ),
+        (
+            f"{results}&versus=other.run.json",
+            record,
+            no_run,
+            (".vs", "details.compared"),
+            (".losses",),
+            None,
         ),
         (
             f"study?{study}&metrics=all",
-            "**/api/v1/screens/variants",
+            variants,
             another_baseline,
-            "table.compare td",
-            "select:focus",
+            ("table.compare td",),
+            ("select:focus",),
+            None,
+        ),
+        (
+            f"study?{study}&metrics=all",
+            variants,
+            another_study_question,
+            ("table.compare td",),
+            (".study-questions",),
+            (".study-detail-links a[href^='#/tables']", "single"),
         ),
         (
             f"tables?{study}",
-            "**/api/v1/screens/table",
+            table,
             another_table,
-            ".tables-content tbody",
-            ".tables-tabs",
+            (".tables-content tbody", ".tables-count", *totals),
+            (".tables-tabs",),
+            None,
+        ),
+        (
+            f"tables?{study}",
+            table,
+            another_table_question,
+            (".tables-content tbody", ".tables-count", ".tables-tabs", *totals),
+            ("select:focus",),
+            None,
+        ),
+        (
+            f"tables?{study}",
+            table,
+            another_filter,
+            (".tables-content tbody", ".tables-count", *totals),
+            (".tables-tabs", "input:focus"),
+            None,
+        ),
+        (
+            f"tables?{study}",
+            table,
+            another_order,
+            (".tables-content tbody",),
+            (".tables-count", *totals),
+            None,
+        ),
+        (
+            "case?record=old.run.json&question=by-link&study=0&case=1",
+            record,
+            next_failure,
+            (
+                ".case-top h1",
+                ".figures",
+                ".map-room .wire.failed",
+                ".map-room .legend strong",
+            ),
+            (".go:focus", ".map-room .wire"),
+            (".side-tabs a", "case=2"),
+        ),
+        (
+            "case?record=late.run.json&question=timed&run=0&event=0",
+            record,
+            next_failure,
+            (".case-top h1", ".figures", ".course"),
+            (".go:focus",),
+            (".side-tabs a", "event=150"),
         ),
     )
     for width in WIDTHS:
@@ -4701,23 +4900,38 @@ def check_old_numbers(
             browser, entrypoint, root / f"old-numbers-{width}", project
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
-            for address, answer, choose, numbers, stays in choices:
+            # A page that was open before stays in the document.
+            shown = page.locator("main > section:not([hidden])")
+            for address, answer, choose, leaves, stays, links in choices:
                 screen(page, address)
-                number = page.locator(numbers).first
-                expect(number).to_be_visible()
+                for one in leaves:
+                    expect(shown.locator(one).first).to_be_visible()
                 held = []
                 page.route(answer, hold)
                 with page.expect_request(answer):
                     choose(page)
-                expect(number).to_be_hidden()
-                expect(page.locator(stays).first).to_be_visible()
+                for one in leaves:
+                    # What the page has drawn anew does not have it at all.
+                    expect(shown.locator(one).first).to_be_hidden()
+                for one in stays:
+                    expect(shown.locator(one).first).to_be_visible()
+                if links:
+                    link, part = links
+                    for one in shown.locator(link).all():
+                        expect(one).to_have_attribute(
+                            "href", re.compile(re.escape(part))
+                        )
                 waiting, held = held, None
                 for route in waiting:
                     route.continue_()
-                expect(page.locator(numbers).first).to_be_visible()
+                if choose is not no_run:
+                    for one in leaves:
+                        if one != "details.compared":
+                            expect(shown.locator(one).first).to_be_visible()
                 expect(page.locator("[data-old]")).to_have_count(0)
                 page.unroute(answer, hold)
-    print("PASS the numbers of the choice before leave with the choice", flush=True)
+            later_then_loss(page)
+    print("PASS what a page says of a choice leaves with it", flush=True)
 
 
 def check_busy_server(
@@ -5522,7 +5736,7 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     window = page.viewport_size
     assert window is not None
     page.locator("table.compare").evaluate("node => { node.dataset.wide = ''; }")
-    page.set_viewport_size({"width": 390, "height": 450})
+    page.set_viewport_size({"width": 390, "height": 487})
     # The page is drawn again for its width, and the focus then brings the number into sight.
     expect(page.locator("[data-wide]")).to_have_count(0)
     other.focus()
@@ -5594,16 +5808,38 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     other.hover()
     expect(page.locator("#tip")).to_be_visible()
     expect(page.locator("#tip-focus")).to_be_hidden()
-    scroll(20)
+    scroll(200)
     expect(page.locator("#tip")).to_have_count(0)
     expect(number).to_have_accessible_description(" ".join(words))
-    # The mouse comes to rest over a name before the last event of a scroll.
+    # The last event of a scroll comes when the mouse rests over a name already, before its tooltip opens and after.
     page.mouse.move(1, 1)
     other.hover()
-    page.evaluate("document.dispatchEvent(new Event('scroll'))")
-    expect(page.locator("#tip")).to_be_visible()
+    for _ in range(2):
+        page.evaluate("document.dispatchEvent(new Event('scroll'))")
+        expect(page.locator("#tip")).to_be_visible()
     page.mouse.move(1, 1)
     page.set_viewport_size(window)
+
+
+def redrawn_in_place(page: Page) -> None:
+    """A page that is drawn again for another width stays where a person has scrolled it."""
+    window = page.viewport_size
+    assert window is not None
+    for size in ({"width": 900, "height": 487}, {"width": 890, "height": 487}):
+        page.locator("table.compare").evaluate("node => { node.dataset.wide = ''; }")
+        page.set_viewport_size(size)
+        expect(page.locator("[data-wide]")).to_have_count(0)
+        places = page.locator("main > section:not([hidden])").evaluate(
+            """node => {
+              const before = node.scrollTop;
+              node.scrollTop = 60;
+              return [before, node.scrollTop];
+            }"""
+        )
+    assert places == [60, 60], places
+    page.locator("table.compare").evaluate("node => { node.dataset.wide = ''; }")
+    page.set_viewport_size(window)
+    expect(page.locator("[data-wide]")).to_have_count(0)
 
 
 def walk_study(page: Page) -> None:
@@ -5622,6 +5858,9 @@ def walk_study(page: Page) -> None:
     page.keyboard.press("ArrowRight")
     expect(stops.nth(1)).to_be_focused()
     expect(page.get_by_role("tooltip")).to_be_visible()
+    # The names of the runs and the map come late, and each of them draws the table again.
+    expect(page.locator("footer.status")).not_to_contain_text("Loading")
+    redrawn_in_place(page)
     scroll_number(page, stops.nth(1), stops.first)
 
     press(button(page, "More metrics"))
