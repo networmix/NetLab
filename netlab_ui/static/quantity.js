@@ -141,14 +141,23 @@ function distinctPlaces(group) {
       previous.end = i + 1;
     } else ranges.push({ begin: i, end: i + 1, low: one, high: one, places: one.places });
   }
-  for (let i = 1; i < ranges.length;) {
-    const before = ranges[i - 1], after = ranges[i];
+  const overlap = (before, after) => {
     const high = roundedValueAt(before.high, before.places), low = roundedValueAt(after.low, after.places);
-    if (high.number * low.scale >= low.number * high.scale) {
-      before.places = after.places = Math.max(before.places, after.places) + 1;
-      // The more precise reading may now meet the one to its left.
-      i = Math.max(1, i - 1);
-    } else i += 1;
+    return high.number * low.scale >= low.number * high.scale;
+  };
+  for (let i = 1; i < ranges.length;) {
+    if (!overlap(ranges[i - 1], ranges[i])) {
+      i += 1;
+      continue;
+    }
+    let end = i, places = Math.max(ranges[i - 1].places, ranges[i].places);
+    while (end + 1 < ranges.length && overlap(ranges[end], ranges[end + 1])) {
+      end += 1;
+      places = Math.max(places, ranges[end].places);
+    }
+    // Increase the precision together for every reading in the overlap.
+    for (let j = i - 1; j <= end; j += 1) ranges[j].places = places + 1;
+    i = Math.max(1, i - 1);
   }
   const places = Array(group.length);
   for (const range of ranges) places.fill(range.places, range.begin, range.end);
@@ -231,7 +240,11 @@ export function exactInputText(quantity) {
     five += 1;
     rest /= 5n;
   }
-  if (top % rest !== 0n) return exactText(quantity, false);
+  if (top % rest !== 0n) {
+    let divisor = top < 0n ? -top : top, remainder = bottom;
+    while (remainder) [divisor, remainder] = [remainder, divisor % remainder];
+    return `${top / divisor}/${bottom / divisor}`;
+  }
   return decimalText(roundAtPlaces(top, bottom, Math.max(two, five))).replaceAll(",", "").replace("−", "-");
 }
 

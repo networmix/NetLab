@@ -300,12 +300,12 @@ export function quantityName(key) {
 }
 const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };
 const sentence = said => said ? said[0].toUpperCase() + said.slice(1) : text.cases.unknown;
-function readingValues(key, readings) {
+function readingLabels(key, readings) {
   const values = readings.map(reading => reading.values[key]);
   const clock = key === "stable_from" && values.some(value => value != null)
     ? studyClock(readings.map(reading => reading.horizon), values) : null;
   const labels = clock ? values.map(clock) : readableQuantities(values);
-  return values.map((value, i) => value == null ? text.cases.unknown : amountTip(value, labels[i]));
+  return values.map((value, i) => value == null ? text.cases.unknown : labels[i]);
 }
 
 function coverageOf({ covered, horizon }) {
@@ -323,6 +323,18 @@ function subject(item, row) {
 }
 
 export function readingTable(variants, explanation) {
+  const byQuantity = new Map(), shown = new Map();
+  for (const reading of variants.flatMap(variant => variant.rows.flatMap(row => row.readings))) {
+    shown.set(reading, {});
+    for (const key of Object.keys(reading.values)) {
+      if (!byQuantity.has(key)) byQuantity.set(key, []);
+      byQuantity.get(key).push(reading);
+    }
+  }
+  for (const [key, readings] of byQuantity) {
+    const labels = readingLabels(key, readings);
+    readings.forEach((reading, i) => { shown.get(reading)[key] = labels[i]; });
+  }
   return variants.map(variant =>
     element("section", { class: "answer-variant" }, element("h3", {}, tip(element("span", {}, variant.label), explanation)),
       ...variant.rows.map(row => element("div", {},
@@ -334,7 +346,7 @@ export function readingTable(variants, explanation) {
                 ? coverageOf(reading)
                 : " · Answered cases only"),
             element("dl", { class: "facts" }, ...Object.entries(reading.values).flatMap(([key, value]) => [
-              element("dt", {}, quantityName(key)), element("dd", {}, key === "convergence" && value == null ? sentence(reading.convergence_reason) : readingValues(key, [reading])[0]),
+              element("dt", {}, quantityName(key)), element("dd", {}, key === "convergence" && value == null ? sentence(reading.convergence_reason) : amountTip(value, shown.get(reading)[key])),
             ])),
           )) : [element("p", { class: "note" }, tip(element("span", {}, row.reason ?? text.cases.unknown), row.row))],
       )),
@@ -345,18 +357,20 @@ export function pairedReadings(paired, title, other) {
   if (!paired?.length) return "";
   return element("section", { class: "paired-answers" },
     element("h2", {}, text.questionComparison),
-    ...paired.map(pair => element("table", { "aria-label": pair.variant },
-      element("caption", {}, pair.variant, pair.rounding ? element("div", { class: "note" }, roundingText(pair.rounding)) : ""),
-      element("thead", {}, element("tr", {}, element("td", {}),
-        element("th", { scope: "col" }, title, pair.seed ? element("small", {}, seedName(pair.seed)) : "",
-          element("small", {}, subject(pair.own, pair.row))),
-        element("th", { scope: "col" }, other, pair.other_seed ? element("small", {}, seedName(pair.other_seed)) : "",
-          element("small", {}, subject(pair.other, pair.other_row))))),
-      element("tbody", {}, ...pair.keys.map(key => element("tr", {},
-        element("th", { scope: "row" }, quantityName(key)),
-        ...readingValues(key, [pair.own, pair.other]).map(value => element("td", {}, value)),
-      ))),
-    )),
+    ...paired.map(pair => {
+      const readings = [pair.own, pair.other];
+      return element("table", { "aria-label": pair.variant },
+        element("caption", {}, pair.variant, pair.rounding ? element("div", { class: "note" }, roundingText(pair.rounding)) : ""),
+        element("thead", {}, element("tr", {}, element("td", {}),
+          element("th", { scope: "col" }, title, pair.seed ? element("small", {}, seedName(pair.seed)) : "",
+            element("small", {}, subject(pair.own, pair.row))),
+          element("th", { scope: "col" }, other, pair.other_seed ? element("small", {}, seedName(pair.other_seed)) : "",
+            element("small", {}, subject(pair.other, pair.other_row))))),
+        element("tbody", {}, ...pair.keys.map(key => element("tr", {},
+          element("th", { scope: "row" }, quantityName(key)),
+          ...readingLabels(key, readings).map((label, i) => element("td", {}, amountTip(readings[i].values[key], label))),
+        ))));
+    }),
   );
 }
 

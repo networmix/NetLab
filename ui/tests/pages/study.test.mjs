@@ -129,6 +129,33 @@ test("the kinds of failure have rows for the variants where columns do not fit",
   assert.equal(drawn(800).find("a")[0].attributes.href, "#cut a");
 });
 
+test("the Distribution axis, Limit, and failure tables use the same lost volume", () => {
+  const unit = ["kb/s", "s"], runs = { used: 1, planned: 1 };
+  const quantity = (approx, unit = null) => ({ approx, exact: `${approx}/1`, unit });
+  const point = approx => ({ value: quantity(approx, unit), lower: quantity(1), upper: quantity(1) });
+  const series = { variant_key: "a", seed: null, weight_kind: "chance", runs, points: [point(0), point(4836)],
+    unmeasured_share: quantity(0), past: { runs, share: quantity(1), unmeasured_weight: quantity(0), table_query: "all" } };
+  const focus = { variant_key: "a", weight_kind: "chance", kinds: ["cut"] };
+  const label = "Cases with loss > 3600, all demands", template = "Cases with loss > {amount}, all demands";
+  const found = { progress: { running: false }, selection: {},
+    distribution: { metric: "loss", label: "Loss", display: "number", curve: "loss_bounds", unit, limit: 0,
+      past: { label, label_template: template }, series: [series] },
+    limits: [{ input: "3600", ...quantity(3600, unit) }], metrics: [{ distribution: "loss", label: "Loss" }],
+    failure_kinds: [{ ...focus, label: "Cut", share: quantity(1) }],
+    participants: { focus, label: "Cut", rows: [{ label: "A – B", address: "ab", failed_count: 1,
+      shares: { past: quantity(1), alone: quantity(1) }, past_share: quantity(1) }] } };
+  const page = distribution(found, [{ label: "a", variant_key: "a", rows: [] }], { width: 800, move() {}, table: value => value });
+  const picker = page.find("label").find(one => one.find("input").length);
+  const field = picker.find("input")[0].attributes.value, axis = page.find("svg").find(one => one.attributes.class === "curves loss-bounds").find("text").at(-1).textContent;
+  assert.equal(axis, "Lost volume (Mb)");
+  assert.equal(picker.find("span").at(-1).textContent, "Mb");
+  assert.equal(field, "3.6");
+  const heading = `Cases with loss > ${field} Mb, all demands`;
+  assert.equal(page.find("caption")[0].textContent, heading);
+  assert.equal(page.find("table")[0].attributes["aria-label"], heading);
+  assert.equal(page.find("table")[1].find("th")[1].textContent, heading);
+});
+
 test("a kind of failure opens its elements, and says when there are more", () => {
   const share = approx => ({ exact: String(approx), approx, unit: null }), kinds = ["cut"], cell = variant => ({ variant, variant_key: variant, kinds, weight_kind: "chance", label: "cut", share: share(0.5), table_query: "cut" });
   const variants = ["a", "b"].map(label => ({ label, variant_key: label, rows: [] })), series = ["a", "b"].map(variant => ({ variant, variant_key: variant, seed: null, weight_kind: "chance", runs: { used: 0, planned: 3 }, points: [], measured_weight: share(0), unmeasured_share: share(1), past: { runs: { used: 3, planned: 3 }, share: share(0.5), unmeasured_weight: share(0), table_query: "all" } }));
@@ -359,6 +386,16 @@ test("descriptive readings use the variant and a typed seed and keep the case in
   assert.match(variant.textContent, /thinSeed 12Worst/);
   assert.doesNotMatch(variant.textContent, /thin-3|another-row|case 3/i);
   assert.deepEqual(variant.find("p").map(line => line.find("span")[0].dataset), [{ tip: "" }, { tip: "" }]);
+});
+
+test("descriptive readings use enough precision to distinguish the variants", () => {
+  const variants = [4836, 4839, 4842].map(approx => ({
+    label: String(approx), rows: [{ readings: [{ basis: "worst", complete: true, values: {
+      lost_volume: { exact: `${approx}/1`, approx, unit: "kb" },
+    } }] }],
+  }));
+  const shown = readingTable(variants).flatMap(one => one.find("dd").map(cell => cell.textContent));
+  assert.deepEqual(shown, ["4.836 Mb", "4.839 Mb", "4.842 Mb"]);
 });
 
 test("side-by-side readings keep each number under its own case and plan", () => {

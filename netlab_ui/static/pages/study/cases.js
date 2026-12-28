@@ -79,6 +79,9 @@ export function distribution(found, variants, { width, move, table, every, point
   const metric = select([...known], shown.metric);
   metric.addEventListener("change", () => move({ metric: metric.value, limit: null, kind: null }));
   const entered = axis && limit ? exactInputText(volumeInUnit(limit, fieldUnit)) : limit?.input ?? "";
+  const pastLabel = limit && shown.past.label_template
+    ? shown.past.label_template.replace("{amount}", [entered, name].filter(Boolean).join(" "))
+    : shown.past.label;
   const box = input({ inputmode: "decimal", size: 8, placeholder: words.noLimit, "aria-label": words.limit, value: entered });
   const problem = element("span", { class: "problem", role: "alert" });
   box.addEventListener("change", () => {
@@ -104,7 +107,7 @@ export function distribution(found, variants, { width, move, table, every, point
     if (series.every(one => one.no_traffic_share?.exact === "1/1")) return element("p", {}, words.noTraffic);
     const undecided = series.filter(one => one.past.unmeasured_weight.approx).map(one => element("p", { class: "note" }, words.undecidedShare(name(one), quantityText(one.past.unmeasured_share, "percent"))));
     return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "keys" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs, words.measuredRuns)))), points ? element("p", { class: "note" }, text.taken.together(points)) : "",
-      ...plot(series, thin), ...missing, ...noTraffic, ...undecided, shown.past.label ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
+      ...plot(series, thin), ...missing, ...noTraffic, ...undecided, pastLabel ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
   };
 
   function plot(series, seeds) {
@@ -149,7 +152,7 @@ export function distribution(found, variants, { width, move, table, every, point
     const visible = rows.slice(0, every ? rows.length : few);
     const past = shareTexts(visible.map(row => row.shares.past)), alone = shareTexts(visible.map(row => row.shares.alone));
     const ownShare = shareTexts(visible.map(row => row.past_share));
-    const shares = [[words.failed, null], [shown.past.label, (row, i) => linked(row.shares.past, row.table_query, past[i])],
+    const shares = [[words.failed, null], [pastLabel, (row, i) => linked(row.shares.past, row.table_query, past[i])],
       [metricName("sole"), (row, i) => alone[i]], [tip(element("span", { class: "metric-label" }, words.own), words.ownTip), (row, i) => ownShare[i]]];
     return element("section", { class: "inside" }, element("h2", {}, label ?? words.unknown), decisionCoverage(own), choice, rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.inside },
       element("thead", {}, element("tr", {}, ...shares.map(([one, value]) => element("th", { scope: "col", class: value ? "number" : null }, one)))),
@@ -174,7 +177,7 @@ export function distribution(found, variants, { width, move, table, every, point
       label: button(label, () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), value: one => share(one, id),
     })), { label: words.all, class: "sum",
       value: one => one.no_traffic_share?.exact === "1/1" ? words.noTraffic : linked(one.past.share, one.past.table_query, captions.get(one.past.share)) }];
-    const table = element("table", { class: "rows", "aria-label": shown.past.label }, element("caption", {}, shown.past.label));
+    const table = element("table", { class: "rows", "aria-label": pastLabel }, element("caption", {}, pastLabel));
     if (least(series) <= width) table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, words.failed), ...series.map(one => element("th", { scope: "col", class: "number" }, ...name(one))))),
       element("tbody", {}, ...lines.map(line => element("tr", { class: line.class }, element("th", { scope: "row" }, line.label), ...series.map(one => element("td", { class: "number" }, line.value(one)))))));
     else table.append(...lines.map(line => element("tbody", { class: line.class }, element("tr", {}, element("th", { scope: "rowgroup", colspan: 2 }, line.label)),

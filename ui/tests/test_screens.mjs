@@ -86,6 +86,7 @@ test("tooltips round decimal readings while fields keep their exact values", () 
   assert.equal(exactInputText(limit), "3600");
   assert.equal(exactInputText(volumeInUnit(limit, "Mb")), "3.6");
   assert.equal(exactInputText(volumeInUnit({ exact: "1/3", unit: "Mb" }, "kb")), "1000/3");
+  assert.equal(exactInputText(volumeInUnit({ exact: "1000/3", unit: "kb" }, "Mb")), "1/3");
 });
 
 test("units of volume and long times agree with the text of an answer", () => {
