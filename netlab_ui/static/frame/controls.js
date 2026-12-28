@@ -172,7 +172,7 @@ let panel = null;
 export function sidePanel(title, body, { onClose, close = "Close" } = {}) {
   panel?.close();
   const over = new AbortController();
-  // The button comes last, so that the first field has the focus.
+  // The button comes last, so that it does not take the first focus.
   const node = panel = element("dialog", { class: "sheet side", "aria-label": title }, element("h2", {}, title), body,
     button("×", () => node.close(), { class: "close", title: close, "aria-label": close }));
   document.body.append(node);
@@ -182,12 +182,14 @@ export function sidePanel(title, body, { onClose, close = "Close" } = {}) {
     event.preventDefault();
     node.close();
   }, { signal: over.signal });
+  // An explained name can stand before the first field, and with the focus its tooltip would open.
+  [...node.querySelectorAll("input")].find(one => !one.disabled)?.setAttribute("autofocus", "");
   node.show();
   return node;
 }
 
-/** The lines to add or replace before a form changes a model. */
-export function changePreview(label, lines) {
+/** The lines to add or replace before a form changes a model. `rows` names the changes that the person did not ask for. */
+export function changePreview(label, lines, rows = []) {
   const content = ({ text, ranges = [] }) => {
     const parts = [];
     let at = 0;
@@ -197,7 +199,7 @@ export function changePreview(label, lines) {
     }
     return [...parts, text.slice(at)];
   };
-  return lines.length ? [element("h3", {}, label),
+  return lines.length ? [element("h3", {}, label), ...rows,
     element("pre", { class: "yaml-changes", tabindex: 0, "aria-label": label }, ...lines.map(one =>
       element("div", { class: one.added ? "new" : "old" }, element("span", { class: "line" }, `${one.added ? "+" : "−"} ${one.number}`), ...content(one))))
   ] : [];
@@ -254,8 +256,12 @@ export function positionMenu(anchor, menu) {
   menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
 }
 
-/** A menu of [label, what it does, its explanation if it needs one]. Returns what closes it. */
+/** A menu of [label, what it does, what gives the button its tooltip if it needs one]. Returns what closes it. */
 export function choose(anchor, label, choices) {
-  const close = openMenu(anchor, label, choices.map(([name, run, about]) => button(name, () => { close(); run(); }, { role: "menuitem", title: about ?? null })));
+  const close = openMenu(anchor, label, choices.map(([name, run, explain]) => {
+    const node = button(name, () => { close(); run(); }, { role: "menuitem" });
+    explain?.(node);
+    return node;
+  }));
   return close;
 }

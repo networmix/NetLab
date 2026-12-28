@@ -1,6 +1,7 @@
 // The files that the open model is read with: those that its text names, and the libraries and results that a person
 // chose for it. The choice stands in the address, as names in the folder of the model.
 import { button, dialog, element, form } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { text } from "./text.js";
 
 const words = text.inputs;
@@ -51,7 +52,7 @@ export const inputsOf = (app, content, own, visit) =>
 export function chooseFiles(app) {
   if (app.files.project.launch_file) {
     const sheet = dialog(words.title, element("div", {},
-      element("p", {}, words.openFolder),
+      element("p", {}, tip(element("span", {}, words.openFolder), words.openFolderTip)),
       element("div", { class: "buttons" }, button(text.close, () => sheet.close()))));
     return;
   }
@@ -60,8 +61,8 @@ export function chooseFiles(app) {
     const node = element("input", { type: "checkbox", checked: now[role].includes(name) ? "" : null });
     return { name, node, row: element("label", { class: "choice" }, node, name) };
   })]));
-  const sheet = dialog(words.title, form("model", !models.length ? [element("p", {}, words.none)] : Object.entries(boxes).map(([role, all]) =>
-    element("fieldset", {}, element("legend", {}, words[role]), element("small", {}, words.tips[role]), element("div", { class: "menu-list" }, ...all.map(one => one.row)))),
+  const sheet = dialog(words.title, form("model", !models.length ? [element("p", {}, tip(element("span", {}, words.none), words.noneTip))] : Object.entries(boxes).map(([role, all]) =>
+    element("fieldset", {}, element("legend", {}, tip(element("span", {}, words[role]), words.tips[role])), element("div", { class: "menu-list" }, ...all.map(one => one.row)))),
   text.use, [button(text.cancel, () => sheet.close())], () => {
     const picked = role => joined(boxes[role].filter(one => one.node.checked).map(one => one.name));
     sheet.close();

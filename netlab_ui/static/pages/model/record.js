@@ -199,10 +199,10 @@ export function createRecord(desk) {
     const fabric = spec.name === "equipment" ? desk.fabricChoices() : null;
     const incomplete = fabric && fabric.checked < fabric.total, none = fabric?.current && !Object.keys(fabric.current).length;
     const showFabric = fabric && (incomplete || Object.keys(fabric.pairs).length > 0);
-    const about = !fabric || fabric.variant === null ? [] : [none ? text.optics.noneIn(fabric.variant) : fabric.current ? text.optics.from(fabric.variant) : "", incomplete ? text.optics.checked(fabric.checked, fabric.total) : ""].filter(Boolean);
+    const about = !fabric || fabric.variant === null ? [] : [...none ? [[text.optics.noneIn(fabric.variant), text.optics.noneInTip]] : fabric.current ? [[text.optics.from(fabric.variant), text.optics.fromTip]] : [], ...incomplete ? [[text.optics.checked(fabric.checked, fabric.total), text.optics.checkedTip]] : []];
     const specs = fieldsFor(spec, value).map(one => showFabric && one.name === "fabric_optics" ? { ...one, common: true } : one);
     const after = fabric ? { fabric_optics: element("div", {},
-      about.length ? element("small", { class: "note", role: "status" }, about.join(" ")) : "",
+      about.length ? element("small", { class: "note", role: "status" }, ...about.flatMap(([said, more], i) => [i ? " · " : "", tip(element("span", {}, said), more)])) : "",
       prices(fabric) ?? "") } : {};
     return [actions(spec.label, [
       [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))],

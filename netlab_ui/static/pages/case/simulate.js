@@ -3,12 +3,15 @@
 import { button, changePreview, element, form, sidePanel } from "../../frame/controls.js";
 import { changedLines, Draft } from "../../editing/draft.js";
 import { modelView } from "../../editing/view.js";
+import { changeRows } from "../model/besides.js";
 import { timesForm } from "../model/times.js";
 import { metric } from "../../metrics/metric.js";
 import { greatest } from "../../metrics/reading.js";
 import { time } from "../../metrics/values.js";
 import { launchInputVersions } from "../../frame/record.js";
+import { tip } from "../../frame/tips.js";
 import { createSeen } from "../../frame/seen.js";
+import { note } from "./panels.js";
 import { createProposal, readings } from "./proposal.js";
 import { text } from "./text.js";
 
@@ -16,30 +19,30 @@ const words = text.simulate;
 const few = 3;  // So many places are named in a row.
 const settings = { outputs: { loads: true, cost_distribution: true, reference_cost: true }, time_outputs: { ...readings, tables_at: [] } };
 
-/** A time that the form does not ask for, as a row of the same form. What is not of the question alone names its places. */
-function timeRow({ field, label, value, unit, stated, targets, count }, question) {
+/** A time that the form does not ask for, as a row of the same form. What is not of the question alone names its places. `unsaved` tells that the draft has changes. */
+function timeRow({ field, label, value, unit, stated, targets, count }, question, unsaved) {
   const where = count === 1 && targets[0] === question ? null : count > few ? words.many(count) : targets.join(", ");
-  return element("div", { class: "time-row" }, element("span", { title: where && targets.join(", ") }, label, element("small", {}, [stated ? words.file : words.standard, where].filter(Boolean).join(" · "))),
+  return element("div", { class: "time-row" }, element("span", { title: where && targets.join(", ") }, label, element("small", {}, !stated ? words.standard : unsaved ? tip(element("span", {}, words.draft), words.draftTip) : words.file, where ? ` · ${where}` : "")),
     element("output", {}, value === null ? words.missing : typeof value === "number" ? time(value) : String(value)), element("span", {}, typeof value === "number" ? unit : ""), element("code", {}, field));
 }
 
 /** What the run will take besides the times of the form, and the lines that differ from the file on `disk`. */
-function preview({ answer, next, step }, needs, disk, unsaved) {
-  const lines = changedLines(disk, next.file), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
+function preview({ answer, next, step }, needs, disk, before, open) {
+  const unsaved = before !== disk, lines = changedLines(disk, next.file), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
   const times = (answer.times ?? []).filter(one => !asked.includes(one.field));
+  const [heading, ...list] = changePreview(words.adds, lines, changeRows({ open, disk, draft: before, next: next.file, ...needs?.changes }));
   return [
-    times.length ? element("div", { role: "group", "aria-label": words.times }, ...times.map(one => timeRow(one, answer.question))) : "",
+    times.length ? element("div", { role: "group", "aria-label": words.times }, ...times.map(one => timeRow(one, answer.question, unsaved))) : "",
     (step === "checking" || step === "ready") && typeof answer.convergence === "number" ? element("div", { class: "figures" }, metric("convergence", greatest(time(answer.convergence, answer.times?.[0]?.unit), answer.convergence))) : "",
-    ...changePreview(words.adds, lines),
-    answer.exists ? element("p", {}, words.exists(answer.question)) : "",
-    unsaved ? element("p", { class: "note" }, words.unsaved) : "",
+    ...heading ? [tip(heading, unsaved ? words.unsaved : null), ...list] : [],
+    answer.exists ? note(words.exists(answer.question), words.existsTip) : "",
   ];
 }
 
 /** Opens the model of the record. Resolves to false when the person keeps another draft or there is no such file. */
 async function openModel(app, source, visit) {
   const { draft, files } = app, file = files.project.inventory.find(one => one.id === source.id) ?? (source.id && source.name ? source : null);
-  if (!file) { app.say(source.problem ?? (source.name ? words.connect(source.name) : words.noFile)); return false; }
+  if (!file) { app.say(source.problem ?? words.noModel(source.name)); return false; }
   if (draft.changed && draft.file === file.name) return true;
   if (draft.changed) { app.say(words.other(draft.file ?? words.untitled), button(words.model, () => app.open("model", draft.file ? { file: draft.file } : {}))); return false; }
   // The page has said that this model has no errors, and that holds while the file is the same.
@@ -73,14 +76,16 @@ async function agree(app, mine, { row, all, done }) {
 
 /**
  * Shows what the question over time adds to the model, and runs it when the person agrees. Without `causes`, `ask` is about
- * all failures of its question, and the results of that question open in the end. `title` names the failure, and
- * `still()` tells whether the page shows it. A model without the times of a simulation gets the form of times from the
- * page of the model in the same panel, and `times` asks for it also when only the simulator misses one. `typed` is what the
- * person has entered in a form that this one replaces, and `instead` closes that one when this one can open, or tells that it is gone.
+ * all failures of its question, and the results of that question open in the end. `title` names the failure, `equal` counts
+ * the failures that leave the same network when it is one of several, and `still()` tells whether the page shows it. A model
+ * without the times of a simulation gets the form of times from the page of the model in the same panel, and `times` asks
+ * for it also when only the simulator misses one. `typed` is what the person has entered in a form that this one replaces,
+ * and `instead` closes that one when this one can open, or tells that it is gone.
  */
-export async function simulate(app, { ask, source, still, started = () => {} }, title, visit, { times = false, typed = null, instead = () => true } = {}) {
+export async function simulate(app, { ask, source, still, started = () => {}, equal = 0 }, title, visit, { times = false, typed = null, instead = () => true } = {}) {
   if (!still() || !await visit(openModel(app, source, visit))) return;
-  const { draft, files } = app, { signal } = files, { id, file, text: before, saved: disk } = draft, unsaved = before !== disk;
+  const { draft, files } = app, { signal } = files, { id, file, text: before, saved: disk } = draft;
+  const open = new Set();
   let body, first, needs = null;
   try {
     const request = { id, revision: draft.revision, text: before, name: source.row, ...ask };
@@ -89,7 +94,7 @@ export async function simulate(app, { ask, source, still, started = () => {} }, 
     body = { ...request, ...first.read };
     if (first.missing || times) {
       const drawn = await visit.request("/preview/drawing", { id, revision: draft.revision, text: before, row: first.row, ...first.read }), read = new Draft(before);
-      needs = timesForm(read, modelView(drawn, read), typed);
+      needs = timesForm(read, modelView(drawn, read), typed, { unsaved: before !== disk });
     }
   } catch (error) {
     if (error.name === "AbortError") throw error;
@@ -116,14 +121,14 @@ export async function simulate(app, { ask, source, still, started = () => {} }, 
     const kept = needs?.typed ?? typed;
     status.textContent = words.steps.asking();
     try {
-      await simulate(app, { ask, source, still, started }, title, visit, { times: Boolean(kept?.changed.length), ...options, typed: kept, instead: () => !over.signal.aborted && (leave(), true) });
+      await simulate(app, { ask, source, still, started, equal }, title, visit, { times: Boolean(kept?.changed.length), ...options, typed: kept, instead: () => !over.signal.aborted && (leave(), true) });
     } catch (error) { if (error.name !== "AbortError") app.say(error.message); }
     renewing = false;
     if (over.signal.aborted) return;
     if (!still()) leave(); else if (moved()) outdated(); else refuse(refusal);
   }
   if (!instead()) return;
-  const sheet = sidePanel(title, form("simulate", [launchInputVersions(first.input_changes), lost, ...needs ? needs.nodes : [], shown, status],
+  const sheet = sidePanel(title, form("simulate", [equal ? note(words.one(equal), words.oneTip) : "", launchInputVersions(first.input_changes), lost, ...needs ? needs.nodes : [], shown, status],
     words.run, [button(words.cancel, leave)], async () => {
       sending = true;
       const refused = await proposal.act(mine => agree(app, mine, { row: source.row, all: ask.causes ? null : ask.question, done: () => { sheet.close(); if (app.running) started(); } }))();
@@ -168,12 +173,12 @@ export async function simulate(app, { ask, source, still, started = () => {} }, 
     const count = async () => { tell(); try { const said = await app.request("/preview/over-time/check/state", {}, { signal: over.signal }); if (proposal.state === state) { counted = said; tell(); } } catch { /* The check itself tells what went wrong. */ } };
     clearInterval(clock);
     if (state.code === "times" && !needs) { again({ times: true }); return; }
-    shown.replaceChildren(...preview(state, needs, disk, unsaved));
+    shown.replaceChildren(...preview(state, needs, disk, before, open));
     if (needs) needs.lines.follow.hidden = Boolean(state.answer.exists);
     // A question that the file has keeps its own simulated time.
     const names = [...needs?.dropped ?? [], ...needs && state.answer.exists ? needs.typed.changed.filter(one => one.name === "follow").map(one => `${one.label}: ${one.value} ${needs.typed.unit}`) : []];
     lost.hidden = !names.length;
-    lost.textContent = names.length ? words.dropped(names.join(", ")) : "";
+    lost.replaceChildren(names.length ? tip(element("span", {}, words.dropped(names.join(", "))), words.droppedTip) : "");
     [since, counted] = [performance.now(), null];
     if (step === "refused") refuse(state); else { tell(); status.classList.remove("problem"); }
     if (step === "checking") clock = setInterval(count, 1000);

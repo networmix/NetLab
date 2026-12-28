@@ -1115,6 +1115,17 @@ network:
         workspace.close()
 
 
+def test_a_drawing_tells_which_resolution_the_model_states(tmp_path):
+    network = "network: {nodes: {a: {}}}\n"
+    with closing(open_workspace(tmp_path)) as workspace:
+        for units, stated in (
+            ("", None),
+            ("units: {resolution: 0.5}\n", "0.5"),
+        ):
+            view = workspace.preview_drawing({"text": units + network})
+            assert view["units"]["resolution"] == {"stated": stated}
+
+
 def test_a_drawing_stops_after_the_chosen_step(tmp_path):
     text = (
         "physical: {A: {attrs.kind: metro}, B: {attrs.kind: metro}}\n"

@@ -159,8 +159,7 @@ export function createWork(host, app) {
   const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side model-card", hidden: "" });
   const previous = tip(element("span", { class: "previous-drawing", hidden: "" }, text.status.previous), text.status.previousTip);
   const checkClock = element("span", { role: "timer" });
-  const hint = element("p", { class: "drawing-hint" }, text.start.drawTip);
-  const middle = element("section", { class: "middle" }, issues, drawing, sheet, hint);
+  const middle = element("section", { class: "middle" }, issues, drawing, sheet);
   const slipCard = element("div", { class: "slips", role: "status", hidden: "" });
   const leftColumn = element("div", { class: "left-column" }, tools, listHost, textHost, slipCard);
   const page = element("div", { class: "work" }, leftColumn, bar, middle, side);
@@ -178,8 +177,8 @@ export function createWork(host, app) {
   const state = () => onModel() ? app.state : modelState, json = () => (draft.file ?? "").endsWith(".json");
   const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
   const readOnly = () => json() || recording();
-  const showWhole = button("×", () => app.move({ select: null }, { replace: true }),
-    { title: text.status.whole, "aria-label": text.status.whole });
+  let wholeBlocked = "";  // Why the drawing cannot show the whole network. A press says it, because a touch opens no tooltip of a button.
+  const showWhole = button("×", () => wholeBlocked ? app.say(wholeBlocked) : app.move({ select: null }, { replace: true }), { "aria-label": text.status.whole });
   cut.append(stepName, showWhole);
 
   let checkedMetrics = null, clearDeletion = null;
@@ -217,7 +216,7 @@ export function createWork(host, app) {
     const selected = state().select, mine = draft.opening, here = app.place;
     const message = element("span", {}, text.record.deleted(name));
     if (affected.length) {
-      message.append(" ", text.record.alsoChanged);
+      message.append(" · ", text.record.alsoChanged);
       const most = 3;
       const label = ({ name, rule }) => name ?? text.record.rule(rule);
       affected.slice(0, most).forEach((record, i) => {
@@ -238,7 +237,7 @@ export function createWork(host, app) {
         message.append(link);
       });
       const rest = affected.slice(most);
-      if (rest.length) message.append(" ", element("span", { title: rest.map(label).join(", ") }, text.more(rest.length)));
+      if (rest.length) message.append(" ", tip(element("span", {}, text.more(rest.length)), rest.map(label).join(", ")));
     }
     const hide = app.say(message, button(text.actions.undo, () => {
       if (!onModel() || mine !== draft.opening) { dismiss(); return; }
@@ -518,8 +517,8 @@ export function createWork(host, app) {
       onPart: () => { if (assigning !== null) assign(null); },
       onAssign: ({ nodes }) => { if (valid && !readOnly()) { toAssign.push({ asn: assigning, ids: nodes.map(one => one.id) }); assignNext(); } },
       legendAction: (layer, part) => layer === "as" && valid && !readOnly() && map.level.items.some(one => one.nodes.length) ? [
-        assigning !== null ? button(text.as.done, () => finishAssigning(), { class: "done" })
-          : typeof part === "number" ? button(text.as.assign, () => { desk.assign(part); }, { class: "assign" }) : "",
+        assigning !== null ? tip(button(text.as.done, () => finishAssigning(), { class: "done" }), text.as.hint(assigning))
+          : typeof part === "number" ? tip(button(text.as.assign, () => { desk.assign(part); }, { class: "assign" }), text.as.hint(part)) : "",
         button(`+ ${text.as.add}`, () => forms.newSystem(), { class: "new-as" }),
       ] : null,
     },
@@ -725,9 +724,9 @@ export function createWork(host, app) {
 
   /** The ways to begin, while there is no model yet. */
   const starting = () => [element("h3", {}, text.start.title), element("div", { class: "start" },
-    button(text.start.draw, () => finder.focus(), { title: text.start.drawTip }),
+    tip(button(text.start.draw, () => finder.focus()), text.start.drawTip),
     button(text.paste.title, () => pasteList(desk)),
-    button(text.start.steps, event => outline.addStep(event.currentTarget), { title: text.outline.tips.recipe }),
+    tip(button(text.start.steps, event => outline.addStep(event.currentTarget)), text.outline.tips.recipe),
     button(text.start.help, () => app.help("model")))];
 
   /** Gives the open panel another address. The panel stays the same, so that nothing in it is lost. */
@@ -764,10 +763,10 @@ export function createWork(host, app) {
   function paintBar() {
     const now = state(), settings = now.view === "settings", rows = shownRows(), inside = Boolean(now.at);
     const canMap = map.level.mappable || !inside && !map.level.items.length, diagram = now.view === "diagram" || !canMap;
-    const choices = [["map", text.bar.map], ["diagram", text.bar.diagram], ["settings", text.bar.settings]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), {
+    const choices = [["map", text.bar.map], ["diagram", text.bar.diagram], ["settings", text.bar.settings]].map(([id, label]) => tip(button(label, () => app.move({ view: id === "map" ? null : id }), {
       "aria-pressed": String(id === (settings ? "settings" : diagram ? "diagram" : "map")),
       disabled: id === "map" && !canMap ? "" : null,
-    }));
+    }), id === "map" && canMap && !readOnly() ? text.start.drawTip : ""));
     const variant = select(rows.map((one, i) => [String(i), Object.values(one.coordinates).join(", ") || one.name]), String(row));
     variant.setAttribute("aria-label", text.bar.variant);
     variant.addEventListener("change", () => {
@@ -779,9 +778,6 @@ export function createWork(host, app) {
     finder.node.inert = !valid || readOnly();
     paste.hidden = inside || settings || readOnly();
     finder.node.hidden = settings;
-    hint.hidden = settings || diagram || inside || readOnly();
-    hint.textContent = assigning === null ? text.start.drawTip : text.as.hint(assigning);
-    hint.classList.toggle("needs-new-place", assigning === null && Boolean(desk.view.nodes.length || desk.view.places.length));
     // The field stays where it is, because a person may be typing into it when an answer comes.
     keepFocus(tools, () => tools.replaceChildren(element("div", { class: "segmented", role: "group" },
       ...[["outline", text.outline.title], ["yaml", text.bar.source]].map(([id, label]) => button(label, () => {
@@ -834,10 +830,9 @@ export function createWork(host, app) {
     const issue = built.get(row);
     const at = issue && Array.isArray(recipe) ? recipe.findIndex((_, i) => about(["recipe", i], issue)) : -1;
     const step = at < 0 ? "" : `${text.record.step(at + 1)}, ${stepOf(recipe[at]).label}`;
-    showWhole.disabled = Boolean(issue);
-    const reason = issue ? text.status.wholeBlocked(issue.message, step) : "";
-    showWhole.title = reason || text.status.whole;
-    cut.title = reason;
+    wholeBlocked = issue ? text.status.wholeBlocked(issue.message, step) : "";
+    showWhole.ariaDisabled = String(Boolean(issue));
+    tip(showWhole, wholeBlocked || text.status.whole);
   }
 
   function paint() {
@@ -1139,9 +1134,9 @@ export function createWork(host, app) {
         currentTarget.hidden ? currentTarget.closest("footer").querySelector(".model-status-more") : currentTarget);
       const good = valid && !refusals.length && !reportMismatch && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
       // The drawing and its numbers are those of the last text that NetLab accepted.
-      const needsMap = unbuilt(refusals), before = needsMap ? text.census.before : text.status.before;
+      const needsMap = unbuilt(refusals), beforeTip = needsMap ? text.census.beforeTip : text.status.beforeTip;
       const error = needsMap ? text.census.unbuilt : left() === "yaml" ? "" : text.status.errors(refusals.length);
-      const said = valid ? [...readings] : [["before", counts.length ? before : ""]];
+      const said = valid ? [...readings] : [["before", counts.length ? text.status.previous : ""]];
       if (error && refusals.length && (!valid || desk.checked)) said.unshift(["error", error]);
       const besides = Object.values(chosenFiles(state())).flat();
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
@@ -1155,11 +1150,11 @@ export function createWork(host, app) {
       if (waiting) return [summary, group(checkClock, ...variants())];
       return [summary,
       group(
-        ...said.filter(([, value]) => value).map(([name, value]) => element("span", { class: name === "error" && !needsMap ? "problem" : null }, value)),
-        besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
+        ...said.filter(([, value]) => value).map(([name, value]) => tip(element("span", { class: name === "error" && !needsMap ? "problem" : null }, value), name === "before" ? beforeTip : "")),
+        besides.length && !readOnly() ? tip(button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet" }), text.inputs.title) : "",
         ...variants(),
-        lines.length ? button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet model-status-warnings", title: text.warnings.tip }) : "",
-        draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : "",
+        lines.length ? tip(button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet model-status-warnings" }), text.warnings.tip) : "",
+        draft.id && draft.changed && valid ? tip(button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet" }), text.changes.tip) : "",
         good ? element("span", { class: "model-status-good" }, frameText.run.good) : "")];
     },
   };

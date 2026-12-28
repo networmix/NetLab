@@ -23,6 +23,7 @@ export class Node {
   closest() { return null; }
   hasAttribute(name) { return name in this.attributes; }
   getAttribute(name) { return this.attributes[name] ?? null; }
+  toggleAttribute(name, on) { if (on) this.setAttribute(name, ""); else this.removeAttribute(name); }
   setCustomValidity() {}
   dispatchEvent() { return true; }
   set textContent(text) { this.replaceChildren(text); }

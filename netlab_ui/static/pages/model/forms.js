@@ -1,6 +1,7 @@
 // The forms that open on the map: a new place, link or cable, a copy of a place, and what a change of a part that
 // repeats should reach. `desk` is the page: see page.js.
 import { button, element, field, focusOn, form, input, select } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { changes } from "../../editing/changes.js";
 import { addCopy, copyOf, keepers, obstacle, patterns, reached, separate, setInCopy, share } from "../../editing/copies.js";
 import { kilometres } from "../../editing/levels.js";
@@ -78,8 +79,8 @@ export function createForms(desk) {
     });
   }
   /** Opens a card that can use the full height of the workspace on a phone. */
-  function card(title, body, { times = false, entry = null, origin = entry ?? document.activeElement, initial = null } = {}) {
-    const heading = element(times ? "h2" : "h3", { tabindex: -1 }, title);
+  function card(title, body, { about = "", times = false, entry = null, origin = entry ?? document.activeElement, initial = null } = {}) {
+    const heading = tip(element(times ? "h2" : "h3", { tabindex: -1 }, title), about);
     const closeButton = button("×", leave, { class: "close", title: text.close, "aria-label": text.close });
     const node = element("section", { class: times ? "popup map-card times-card" : "popup map-card wide", role: "dialog", "aria-label": title },
       element("div", { class: "map-card-title" }, heading, closeButton), body);
@@ -101,7 +102,7 @@ export function createForms(desk) {
           if (!choices) return false;
           for (const [i, choice] of choices.entries()) choice.field.checked = values[i];
           open.querySelector("form").dispatchEvent(new Event("change"));
-        } else card(title, body, { times, origin, initial });
+        } else card(title, body, { about, times, origin, initial });
         return true;
       });
     };
@@ -128,7 +129,6 @@ export function createForms(desk) {
     return desk.change(change, { ...options, current: () => open === card });
   };
   const popup = (title, children, submit, action, className = "popup", ready = undefined) => form(className, [title ? element("h3", {}, title) : "", ...children], submit, [cancel()], action, ready);
-  const note = said => element("p", { class: "note" }, said);
 
   /** Tells a person why a change that has no form of its own was refused. */
   function refused(said) {
@@ -138,7 +138,7 @@ export function createForms(desk) {
   function referenceLines(draft, numbers) {
     if (!numbers.length) return [];
     const lines = draft.text.split("\n");
-    return [element("p", {}, text.remove.references), element("ul", { class: "change-list" },
+    return [element("p", {}, tip(element("span", {}, text.remove.references), text.remove.referencesTip)), element("ul", { class: "change-list" },
       ...numbers.map(line => element("li", {}, `${text.status.line(line)} `, element("code", {}, lines[line - 1].trim()))))];
   }
 
@@ -155,11 +155,11 @@ export function createForms(desk) {
    */
   function scope(copy, { title, submit = text.change, all, only, reach = {}, keeps = [], apart = false, renamed = null, deleting = null, entry = null }) {
     if (copy.all.length < 2) return desk.change(all, { renamed, deleted: deleting?.name });
-    const words = text.copy, choice = (value, label, help) => element("label", { class: "choice" }, element("input", { type: "radio", name: "scope", value, checked: value === "all" ? "" : null }),
-      element("span", {}, label, help ? element("small", {}, help) : ""));
+    const words = text.copy, choice = (value, label, more = "") => element("label", { class: "choice" }, element("input", { type: "radio", name: "scope", value, checked: value === "all" ? "" : null }),
+      element("span", {}, label, more));
     const before = desk.source.draft, view = desk.view, references = element("div");
-    const flags = [choice("all", words.all(copy.all.length, reach.all), keeps.length ? words.keeps(text.list(keeps)) : null),
-      copy.alone ? choice("only", words.only(copy.holder.id, reach.only), apart ? words.apart(copy.holder.id) : null) : ""];
+    const flags = [choice("all", words.all(copy.all.length, reach.all), keeps.length ? tip(element("small", {}, words.keeps(text.list(keeps))), words.keepsTip) : ""),
+      copy.alone ? choice("only", words.only(copy.holder.id, reach.only), apart ? tip(element("small", {}, words.separated), words.apart(copy.holder.id)) : "") : ""];
     const every = () => node.querySelector("[name=scope]:checked").value === "all";
     const node = form("model", [...flags, references], submit, [cancel()], () => {
       if (deleting && (before !== desk.source.draft || view !== desk.view || !desk.checked)) return text.moved;
@@ -366,8 +366,9 @@ export function createForms(desk) {
     to.addEventListener("input", suggest);
     suggest();
     const template = input({ value: "Site" in draft.section("blueprints") ? "" : "Site" }), lines = whole ? [] : patterns(draft);
-    const body = form("model", [field(words.where, to), options, note(words.help),
-      ...whole ? [] : [field(words.template, template), note(words.renamed(sample, `${item.name}/${sample}`))], lines.length ? element("p", { class: "warn" }, words.stars(text.list(lines.map(String)))) : ""], words.go, [cancel()], () => {
+    const body = form("model", [field(words.where, to), options,
+      ...whole ? [] : [field(words.template, template), element("p", { class: "note" }, tip(element("span", {}, words.renamed(sample, `${item.name}/${sample}`)), words.renamedTip))],
+      lines.length ? element("p", { class: "warn" }, tip(element("span", {}, words.stars(text.list(lines.map(String)), lines.length)), words.starsTip)) : ""], words.go, [cancel()], () => {
       const wanted = to.value.trim().toLowerCase(), old = view.places.find(one => one.id.toLowerCase() === wanted);
       const city = old ? null : desk.cities?.cities.find(one => said(one).toLowerCase() === wanted) ?? desk.cities?.cities.find(one => one.name.toLowerCase() === wanted);
       if (old && !empty.includes(old)) return words.occupied(old.id);
@@ -383,7 +384,7 @@ export function createForms(desk) {
         addCopy(one, { path, place: name, taken: new Set(Object.keys(one.value(["network", "nodes"]))) });
       });
     });
-    card(words.title(item.name), body);
+    card(words.title(item.name), body, { about: words.help });
   }
 
   const setSystem = (nodes, asn) => desk.change(draft => { changes.asn(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), asn }); });

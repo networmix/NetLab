@@ -19,13 +19,14 @@
 .model .outline .part { justify-content: start; }
 .model .outline .part .name { flex: 0 0 auto; max-width: 70%; }
 .model .outline .part small { flex: 0 1 auto; margin-inline-start: auto; }
+.model .outline [data-section=questions] .part small { white-space: normal; }
 .model .outline .part .number { flex: none; min-width: 2ch; color: var(--muted); }
 .model .outline .part:hover { background: var(--hover); }
 .model .outline .part[aria-current] { background: var(--accent-light); color: var(--accent); }
 .model .outline .part.bad { color: var(--danger); }
 .model .outline small { text-align: end; }
 .model .text { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; overflow: hidden; }
-.model .middle { display: grid; grid-area: 2 / 1 / auto / 3; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; padding: 0 var(--space-3) var(--space-3); background: var(--paper); }
+.model .middle { display: grid; grid-area: 2 / 1 / auto / 3; grid-template-rows: auto minmax(0, 1fr); min-width: 0; padding: 0 var(--space-3) var(--space-3); background: var(--paper); }
 .model :is(.with-text, .with-outline) > .middle { grid-column: 2; }
 /* The left tools can occupy the same grid row or extend down the page. */
 .model .bar { grid-area: 1 / 2; padding: var(--space-3); border-bottom: 1px solid transparent; background: var(--paper); }
@@ -33,12 +34,9 @@
 .model .drawing-host { grid-row: 2; min-height: 0; }
 .model .drawing-host.previous { opacity: .6; }
 .model .previous-drawing { color: var(--muted); font-size: var(--text-small); }
-.model .drawing-hint { grid-row: 3; margin: var(--space-2) 0 0; font-size: var(--text-small); }
-.model .middle:not(:has(.new-place)) > .drawing-hint.needs-new-place,
-.model .work:has(> .side:not([hidden])) > .middle:not(:has(.new-place)) > .drawing-hint { display: none; }
 .model .map-step { display: flex; align-items: center; gap: var(--space-2); max-width: calc(100% - 2 * var(--space-2)); padding: var(--space-half) var(--space-2); border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--glass); overflow-wrap: anywhere; }
 .model .map-step > button { flex: none; }
-.model .map-step > button:disabled { pointer-events: none; }
+.model .map-step > button[aria-disabled=true] { opacity: .45; cursor: default; }
 .model :is(.new-as, .assign) { color: var(--accent); }
 .model .side { grid-area: 1 / 3 / span 2; width: 336px; overflow: auto; padding: var(--space-4); border-left: 1px solid var(--line); overflow-wrap: anywhere; }
 .model .side > :is(.close, .actions) { float: right; }

@@ -632,7 +632,8 @@ def test_unbounded_scale_has_a_reason_and_opens_its_case(tmp_path):
         assert cli["loads"]["message"] == reason
         view = explorer.failure_moment("most", study=0, case=1, at="after", loads=loads)
         assert not view["can_compute_loads"]
-        assert view["no_loads_reason"] == reason
+        assert view["no_loads_reason"] == failure["scale"]["stop"]
+        assert view["no_loads_reason"]["message"] == reason
     selection = {"question": "most", "study": "lose-d", "state": []}
     table = table_view(study, selection=selection, table="cases")
     (case,) = (row for row in table["rows"] if row["case"] == 1)

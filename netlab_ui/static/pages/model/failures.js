@@ -118,7 +118,7 @@ export function whatFails(value, set, { names, desk, count, here = true, own }) 
   return [
     element("div", { class: "prop wide" }, tip(element("span", { class: "name" }, words.what), words.tips.what), element("div", { class: "pair-of" }, labelled(what, words.what), labelled(which, words.which)),
       attribute ? chips() : way === "named" ? namesOf() : way === "condition" ? labelled(raw(value.match, next => { own.byHand = JSON.stringify(next); return change({ match: next }); }), words.condition) : "",
-      open ? element("p", { class: "note" }, words.choose(value.match && flow(value.match))) : "", limits ? "" : total),
+      open ? element("p", { class: "note" }, tip(element("span", {}, words.choose), words.chooseTip(value.match && flow(value.match)))) : "", limits ? "" : total),
     limits ?? "",
     split && !named ? row(words.unit, words.tips.unit, labelled(choice(whole(), next => change({ links: next }), [["**", words.wire], ["*", words.bundle]]), words.unit)) : "",
     value.probability === undefined ? row(words.many, words.tips.many, labelled(line(value.any, next => change({ any: next }), {
