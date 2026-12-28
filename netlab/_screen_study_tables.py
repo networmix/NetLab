@@ -26,7 +26,6 @@ from ._screen_study import (
     page_start,
     point_labels,
     points_word,
-    told_apart,
 )
 from ._screen_table import (
     _COORDINATE,
@@ -42,6 +41,7 @@ from ._screen_table import (
     _predicate,
     _sort_value,
     _wire,
+    coordinate_names,
     table_runs,
 )
 
@@ -379,14 +379,7 @@ def _demand_view(
 def _csv_coordinates(
     study: ScreenStudy, selection: Object, axis: str | None
 ) -> tuple[tuple[Column, ...], dict[str, Object]]:
-    names = tuple(
-        dict.fromkeys(
-            name
-            for _, _, coordinates, _, _ in study.selected_rows({}, axis)
-            for name in coordinates
-        )
-    )
-    called = study.coordinate_names(axis)
+    names = tuple(study.coordinate_names(axis))
     values: dict[str, dict[str, Object]] = defaultdict(lambda: defaultdict(dict))
     for _, _, coordinates, variant, _ in study.selected_rows(selection, axis):
         point = values[_key(variant)]
@@ -395,9 +388,7 @@ def _csv_coordinates(
             point[name][_key(value)] = value
     return tuple(Column(_COORDINATE + name, name) for name in names), {
         variant: {
-            _COORDINATE + name: told_apart(
-                next(iter(choices.values())), called.get(name, {})
-            )
+            _COORDINATE + name: next(iter(choices.values()))
             for name, choices in point.items()
             if len(choices) == 1
         }
@@ -594,7 +585,7 @@ def study_table(
             planned = {
                 name: entry for name, _, entry, _, _ in study.selected_rows({}, axis)
             }
-            names = study.coordinate_names(axis)
+            names = dict.fromkeys(name for entry in planned.values() for name in entry)
             columns = (
                 *layout[:2],
                 *(Column(_COORDINATE + name, name) for name in names),
@@ -605,7 +596,7 @@ def study_table(
                 item[metric] = item["value"]
                 item.update(
                     {
-                        _COORDINATE + name: told_apart(value, names[name])
+                        _COORDINATE + name: value
                         for name, value in planned[item["row"]].items()
                     }
                 )
@@ -616,6 +607,7 @@ def study_table(
             None,
             fixed_header=fixed_header,
             demand_metrics=table == "demand_summary",
+            coordinates=coordinate_names(study, axis),
             column_names={
                 "value": "power" if selection.get("cost_metric") == "power" else "cost"
             }

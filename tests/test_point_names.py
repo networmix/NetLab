@@ -6,13 +6,13 @@ from io import StringIO
 
 import pytest
 
-from netlab import read_run
+from netlab import ModelJob, read_run, readings, run_jobs
 from netlab._screen_study import point_labels, points_word
 from netlab.cli import main
 from netlab.views import ScreenStudy, study_view, table_view, variants_view
 
 MODEL = """\
-units: {rate: Gb/s, resolution: 1}
+units: {rate: Gb/s, time: s, resolution: 1}
 components:
   Box: {capex: 50, power: 5, power_max: 10}
   Port: {capex: 7, power: 4, power_max: 6}
@@ -25,11 +25,19 @@ network:
     ab: {ends: [a, b], capacity: $width, hardware: {component: Port}}
     ac: {ends: [a, c], capacity: 10, hardware: {component: Port}}
     cb: {ends: [c, b], capacity: 10, hardware: {component: Port}}
-domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
+rules:
+  - {nodes: '**', set: {detection_time: 1, fib_update_time: 1, local_repair: false}}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 10
+    forwarding: {routing: shortest_paths, admission: none}
 demands: {d: {source: a, destination: b, rate: $rate}}
 vars: {n: 1, rate: 9, width: 10}
 failures: {fail: {any: $n, links: '**'}}
-questions: {q: {type: placement, demands: '**', failures: fail}}
+questions:
+  q: {type: placement, demands: '**', failures: fail}
+  timed: {type: loss_over_time, demands: '**', failures: fail, horizon: 60}
 study:
   vars:
     cut: {one: {n: 1}, two: {n: 2}}
@@ -303,23 +311,76 @@ def test_a_case_says_how_many_runs_of_its_variant_answered(seeded):
     assert {(row["runs"], row["runs_planned"]) for row in seed["rows"]} == {(2, 2)}
 
 
+@pytest.fixture(scope="module")
+def typed(tmp_path_factory):
+    """Real records of a study with the load 1 and the load "1"."""
+    folder = tmp_path_factory.mktemp("typed")
+    report = {"axis": "cut", "baseline": "one", "metrics": ["bac", "cost_power"]}
+    report |= {
+        "placement": "q",
+        "failure_study": "fail",
+        "bw_levels": [0.9],
+        "reliable_bw_level": 0.9,
+    }
+    jobs = []
+    for load, rate in ((1, 9), ("1", 14)):
+        model = folder / f"model-{rate}.yaml"
+        text = MODEL.partition("study:\n")[0]
+        model.write_text(text.replace("rate: 9", f"rate: {rate}"), encoding="utf-8")
+        for cut in ("one", "two"):
+            row = f"typed-{len(jobs) + 1}"
+            place = {"cut": cut, "load": load, "size": 5}
+            record = folder / f"{row}.run.json"
+            jobs.append(
+                ModelJob(row, model, record, coordinates=place, **readings(report))
+            )
+    batch = run_jobs(jobs, report=report)
+    assert all(batch[job.row].status == "completed" for job in jobs)
+    return screen([read_run(job.output) for job in jobs])
+
+
 @pytest.mark.parametrize(
-    "table", ["case_summary", "demand_summary", "equipment_summary", "cases", "demands"]
+    ("question", "asked"),
+    [
+        *(
+            (question, {"table": table})
+            for question in ("q", "timed")
+            for table in ("case_summary", "equipment_summary", "runs")
+        ),
+        ("q", {"table": "demand_summary"}),
+        ("q", {"table": "cases"}),
+        ("q", {"table": "demands"}),
+        ("q", {"table": "cases", "group_by": ["coordinate:load", "coordinate:size"]}),
+    ],
+    ids=str,
 )
-def test_csv_keeps_a_number_and_a_text_apart(study, table):
-    folder, _ = study
-    runs = [read_run(path) for path in sorted((folder / "out").glob("*.run.json"))]
-    pair = [run for run in runs if run.coordinates.get("width", 10) == 10][:2]
-    typed = {pair[0].row: {"cut": 1, "load": 1}, pair[1].row: {"cut": 2, "load": "1"}}
-    for run in pair:
-        run.coordinates.clear()
-        run.coordinates.update(typed[run.row])
-    found = screen(pair, typed)
-    asked = {"selection": CHOSEN, "table": table, "include_axes": True}
-    rows = list(csv.DictReader(StringIO(table_view(found, **asked, format="csv"))))
+def test_csv_keeps_a_number_and_a_text_apart(typed, question, asked):
+    chosen = {"question": question, "study": "fail", "axis": "cut"}
+    if question == "q" and asked["table"].startswith(("case_s", "demand_s")):
+        # A row of all runs of a variant has only the coordinates that they share.
+        chosen["axis"] = "load"
+    text = table_view(typed, selection=chosen, include_axes=True, format="csv", **asked)
+    rows = list(csv.DictReader(StringIO(text)))
     assert {row["coordinate:load"] for row in rows} == {"1 (number)", "1 (text)"}
     # Other values stay as they are, so a program still reads numbers.
-    assert {row["coordinate:cut"] for row in rows} == {"1", "2"}
+    assert {row["coordinate:size"] for row in rows} == {"5"}
+
+
+def test_a_csv_with_one_coordinate_as_columns_keeps_the_types(typed):
+    text = table_view(
+        typed,
+        selection=CHOSEN,
+        table="cases",
+        include_axes=True,
+        group_by=["coordinate:cut"],
+        pivot="coordinate:load",
+        value="delivery",
+        format="csv",
+    )
+    names = next(csv.reader(StringIO(text)))
+    assert len(set(names)) == len(names)
+    assert any(name.startswith('["delivery",1]') for name in names), names
+    assert any(name.startswith('["delivery","1"]') for name in names), names
 
 
 def test_coordinates_outside_the_baseline_answer_without_it(study):

@@ -1898,6 +1898,14 @@ def _csv_number(value: Fraction | None) -> str | None:
     return f"{mantissa}e{int(exponent)}" if marker else mantissa.removesuffix(".0")
 
 
+def coordinate_names(study: ScreenStudy, axis: str | None) -> dict[str, dict[str, str]]:
+    """The names of the planned values in each column of a coordinate."""
+    return {
+        _COORDINATE + name: names
+        for name, names in study.coordinate_names(axis).items()
+    }
+
+
 def _csv(
     rows: list[Object],
     columns: Sequence[Column],
@@ -1909,7 +1917,12 @@ def _csv(
     column_names: Mapping[str, str] | None = None,
     demand_metrics: bool = False,
     row_coverage: Coverage | None = None,
+    coordinates: Mapping[str, Mapping[str, str]],
 ) -> str:
+    """Write the rows. ``coordinates`` names the planned values of each such column.
+
+    The rows have the values themselves, so every table tells a number from a text here.
+    """
     from .views import _unit_text
 
     file = StringIO(newline="")
@@ -1980,6 +1993,8 @@ def _csv(
                 if column.key == "failure_group"
                 else row.get(column.key)
             )
+            if column.key in coordinates:
+                value = told_apart(value, coordinates[column.key])
             if isinstance(value, Reading):
                 reading = value
                 value = (
@@ -2283,9 +2298,9 @@ def table_view(
         # The names do not depend on the selection, so a link keeps them.
         called.update(
             {
-                _COORDINATE + name: values
-                for name, values in study.coordinate_names(axis).items()
-                if name in names
+                key: values
+                for key, values in coordinate_names(study, axis).items()
+                if key.removeprefix(_COORDINATE) in names
             }
         )
         repeated = {"lost"}
@@ -2616,23 +2631,15 @@ def table_view(
             csv_missing.extend(missing)
         if csv_metadata is not None:
             csv_metadata["table"] = table
-        typed = called.keys() - {"variant"}
         return _csv(
-            [
-                {
-                    key: told_apart(value, called[key]) if key in typed else value
-                    for key, value in row.items()
-                }
-                for row in rows
-            ]
-            if typed
-            else rows,
+            rows,
             columns,
             raw_rows,
             value,
             grouped=grouped,
             demand_metrics=table == "demands" and grouped,
             row_coverage=row_coverage,
+            coordinates=coordinate_names(study, axis),
         )
     tag = sha256(
         _key(
