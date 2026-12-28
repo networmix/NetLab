@@ -18,7 +18,7 @@ from ._comparison import (
     scalar_facts,
     unpack_scalar,
 )
-from ._run_course import NEEDS_RECOVERY
+from ._run_course import NEEDS_DELIVERY, NEEDS_RECOVERY
 from ._scale_stop import scale_message, scale_stop
 from ._screen_groups import FailureGroups, failure_kind_facts, object_key
 from ._time_failures import time_causes
@@ -329,7 +329,7 @@ _READING_REASONS = {
     "question-refused": ("Question refused", "The question was refused."),
     "delivery-not-recorded": (
         _NOT_RECORDED,
-        "Delivery over time is not recorded: set delivery: true under study.time_outputs.",
+        f"{NEEDS_DELIVERY}.",
     ),
     "stopped": (_NOT_REACHED, "Not reached before the end of the run."),
     "not_reached": (_NOT_REACHED, "Not reached before the end of the run."),

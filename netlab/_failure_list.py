@@ -15,6 +15,7 @@ from netlab_model import fraction_text
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
 from ._run_course import (
+    NEEDS_DELIVERY,
     NEEDS_RECOVERY,
     ConvergenceSpan,
     convergence_gap,
@@ -241,7 +242,7 @@ class Followed:
     def loss_during(self) -> PartReading:
         """The greatest share lost while routes still changed."""
         if not self.recorded:
-            return PartReading(None, ReadingGap("not_recorded"))
+            return PartReading(None, ReadingGap("not_recorded", NEEDS_DELIVERY))
         if self.unproven is not None:
             return PartReading(None, self.unproven)
         if (loss := self.during) is None:
@@ -264,14 +265,14 @@ class Followed:
             # The next event came as soon as the routes were at rest.
             return PartReading(None, ReadingGap("no_time"))
         if (loss := self.after) is None:
-            return PartReading(None, ReadingGap("not_recorded"))
+            return PartReading(None, ReadingGap("not_recorded", NEEDS_DELIVERY))
         return loss.reading
 
     @property
     def volume(self) -> PartReading:
         """All that the network lost. A run that ended before convergence lost more."""
         if not self.recorded:
-            return PartReading(None, ReadingGap("not_recorded"))
+            return PartReading(None, ReadingGap("not_recorded", NEEDS_DELIVERY))
         if self.unproven is not None:
             return PartReading(None, self.unproven)
         lost = sum(
@@ -299,7 +300,7 @@ class Followed:
         ``empty`` says why a run that came to rest has no time of this phase.
         """
         if not recorded or not self.recorded:
-            return PartReading(None, ReadingGap("not_recorded"))
+            return PartReading(None, ReadingGap("not_recorded", NEEDS_DELIVERY))
         if self.traffic and not any(row[2].offered for row in self.traffic):
             return PartReading(None, ReadingGap("no_traffic"))
         gap = self.unsettled

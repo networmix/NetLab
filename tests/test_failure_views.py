@@ -992,7 +992,16 @@ def test_a_run_that_only_time_answers_has_no_loss_after_convergence(tmp_path):
     assert row["loss_recorded"] is False
     found = explorer.failure("timed", run=row["case"])["row"]
     assert found["fullest"] is None
-    assert found["utilization"]["gap"]["kind"] == "not_recorded"
+    # What the record lacks is told with the output that keeps it.
+    for name, output in (
+        ("during", "delivery"),
+        ("after", "delivery"),
+        ("utilization", "fullest"),
+    ):
+        gap = found[name if name == "utilization" else "readings"]
+        gap = (gap if name == "utilization" else gap[name])["gap"]
+        assert gap["kind"] == "not_recorded"
+        assert f"set {output}: true under study.time_outputs" in gap["message"]
 
 
 @pytest.mark.parametrize("recorded", [{}, _ALL, _LOADS], ids=["usual", "all", "loads"])

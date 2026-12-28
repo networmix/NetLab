@@ -91,6 +91,15 @@ NEEDS_RECOVERY = (
     "Routing changes are not recorded: set recovery: true under study.time_outputs"
 )
 """Why a convergence time is not known, and how to have it. Every page and text says it."""
+NEEDS_DELIVERY = (
+    "Delivery over time is not recorded: set delivery: true under study.time_outputs"
+)
+"""The same for a loss over time."""
+NEEDS_FULLEST = (
+    "The highest link utilization over time is not recorded: "
+    "set fullest: true under study.time_outputs"
+)
+"""The same for the fullest link. A run keeps it also without the loads of the links."""
 
 
 def explained(part: PartReading, run: TimeRun) -> PartReading:

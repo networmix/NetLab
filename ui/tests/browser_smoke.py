@@ -10636,6 +10636,18 @@ questions:
                     missing.tap() if touch else missing.hover()
                     expect(page.get_by_role("tooltip")).to_contain_text(why)
                     page.keyboard.press("Escape")
+            figures = page.locator("section.page.case:not([hidden]) .figures")
+            for metric, why in (
+                ("loss_before", delivery),
+                ("loss_after", delivery),
+                ("utilization", "set fullest: true under study.time_outputs"),
+            ):
+                missing = figures.locator(f'[data-metric="{metric}"]').get_by_text(
+                    "Not recorded", exact=True
+                )
+                missing.tap() if touch else missing.hover()
+                expect(page.get_by_role("tooltip")).to_contain_text(why)
+                page.keyboard.press("Escape")
     print("PASS every missing part of a case explains itself", flush=True)
 
 

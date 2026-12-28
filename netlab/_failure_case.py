@@ -49,7 +49,12 @@ from ._losses import _identity, losses
 from ._place_names import PlaceNames, demand_labels
 from ._question_traffic import stated, traffic_of, traffic_share
 from ._recovery import _Walks
-from ._run_course import ConvergencePeriod, ConvergenceSpan
+from ._run_course import (
+    NEEDS_DELIVERY,
+    NEEDS_FULLEST,
+    ConvergencePeriod,
+    ConvergenceSpan,
+)
 from ._scale_stop import scale_stop, scale_stop_text
 from ._screen_data import ScreenReason, _gap_reason, _reading_reason
 from ._screen_groups import FailureGroups, caption
@@ -842,7 +847,9 @@ class Course:
         else:
             loads = self.loads(at)
             if loads is None or not self._far.keys() <= {key[:2] for key in loads}:
-                return None, PartReading(None, ReadingGap("not_recorded"))
+                return None, PartReading(
+                    None, ReadingGap("not_recorded", NEEDS_FULLEST)
+                )
             found = self._fullest_of(loads)
         return found, None if found is None else PartReading(found.share)
 
@@ -1721,7 +1728,7 @@ class Failures:
         volumes = {
             one.position: PartReading(quantity, one.timed.run.gap)
             if quantity is not None
-            else PartReading(None, ReadingGap("not_recorded"))
+            else PartReading(None, ReadingGap("not_recorded", NEEDS_DELIVERY))
             for one, quantity in measured
             if one.timed is not None
         }
