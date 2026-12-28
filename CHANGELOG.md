@@ -169,6 +169,7 @@ and with `random_failures` over time.
   takes back the edit and its resulting bindings together. Returning to a draft
   through Undo or Redo resumes any pending check for that text.
   The YAML editor uses shorter labels for search and line navigation.
+  A diagnostic in another file names that file and opens it at the line when available.
 - **Run and edit status**: **Run** and **Stop** share a place in the header across the
   workspace. The status line shows preparation, elapsed time and how many runs have
   finished. After accepting an edit, NetLab shows which network totals changed.
