@@ -566,8 +566,18 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     if (event.key === "Enter" && item?.inner && isChosen(item)) open(item); else pick(drawn);
   });
 
+  /** The height with the credits and the buttons over the drawing. A page that gives the drawing its height makes the map higher where they stand below it. */
+  function heightWithout() {
+    if (!isLow()) return node.clientHeight;
+    const { scrollTop } = viewport;
+    node.classList.remove("low");
+    const found = node.clientHeight;
+    node.classList.add("low");
+    if (scrollTop) viewport.scrollTop = scrollTop;
+    return found;
+  }
   const observer = new ResizeObserver(() => {
-    node.classList.toggle("low", node.clientHeight < lowMap);
+    node.classList.toggle("low", heightWithout() < lowMap);
     const change = viewport.clientWidth - width, beside = width && change && page === innerWidth;
     [width, height, page] = [viewport.clientWidth, viewport.clientHeight, innerWidth];
     if (!network || !width) return;

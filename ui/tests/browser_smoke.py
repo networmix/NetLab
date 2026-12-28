@@ -472,6 +472,32 @@ study:
 """
 
 
+# The variants state no source of the map, one, two, and a long word. A number is none.
+CREDITS_STUDY = """\
+units: {rate: Gb/s, resolution: 1}
+physical:
+  West: {attrs: {lat: 47.6, lon: -122.3, data_source: $west}}
+  North: {attrs: {lat: 41.9, lon: -87.6, data_source: $north}}
+  South: {attrs: {lat: 32.8, lon: -96.8}}
+network:
+  nodes: {a: {location: West}, b: {location: North}, c: {location: South}}
+  links:
+    ab: {ends: [a, b], capacity: 100}
+    bc: {ends: [b, c], capacity: 100}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
+demands: {d: {source: a, destination: c, rate: 80}}
+failures: {cut: {links: '**', any: 1}}
+questions: {probe: {type: placement, demands: d, failures: cut}}
+study:
+  vars:
+    data:
+      none: {west: 0, north: 0}
+      one: {west: "Example Survey, Road Atlas", north: 0}
+      two: {west: "Example Survey, Road Atlas", north: "Cable Office, Routes"}
+      long: {west: "Example Survey, LONG", north: 0}
+  metrics: [delivered]
+""".replace("LONG", "V" * 80)
+
 HELD_STUDY = """\
 units: {rate: Gb/s, resolution: 1}
 network:
@@ -6994,6 +7020,59 @@ def check_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> N
     )
 
 
+def check_map_credits(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """The credits and the buttons of a map stay in one place, whatever the map states."""
+    plan = publish_study(entrypoint, root / "map-credits", CREDITS_STUDY)
+
+    def held(page: Page, room: Locator) -> None:
+        """Compare the places over many frames, and with the sides of the map."""
+        seen = room.locator(".network").evaluate(
+            """async node => {
+              const seen = new Set(), parts = [node, ...node.querySelectorAll(
+                ".credits, .credit, .tools")];
+              for (let frame = 0; frame < 40; frame += 1) {
+                await new Promise(requestAnimationFrame);
+                seen.add(JSON.stringify(parts.map(part => {
+                  const { left, top, right, bottom } = part.getBoundingClientRect();
+                  return [left, top, right, bottom].map(Math.round);
+                })));
+              }
+              return [...seen].map(JSON.parse);
+            }"""
+        )
+        assert len(seen) == 1, seen[:2]
+        (left, _, right, _), *parts = seen[0]
+        assert all(left <= part[0] and part[2] <= right for part in parts), seen
+        credits = room.locator(".credits")
+        assert credits.evaluate("node => node.scrollHeight <= node.clientHeight"), seen
+        fits(page)
+
+    stated = (("none", 0), ("one", 1), ("two", 2), ("long", 1))
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"map-credits-{width}", plan.parent
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            screen(page, f"study?record={plan.name}")
+            room = page.locator(".study-map-room")
+            for name, count in stated * 2:
+                variants = page.locator('button[data-action^="variant-"]')
+                press(variants.filter(has_text=f"data {name}"))
+                expect(room.locator("span.credit")).to_have_count(count)
+                page.wait_for_timeout(300)
+                held(page, room)
+            model_file(page, "study.yaml")
+            network = page.locator(".model .drawing-host")
+            row = page.locator(".model .bar select")
+            for name, count in reversed(stated):
+                row.select_option(label=name)
+                expect(network.locator("span.credit")).to_have_count(count)
+                held(page, network)
+    print("PASS the credits of a map stay in place and within it", flush=True)
+
+
 def check_near_links(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -7672,6 +7751,7 @@ SECTIONS = {
     "capacity-directions": check_capacity_directions,
     "model-edit-summary": check_model_edit_summary,
     "map": check_map,
+    "map-credits": check_map_credits,
     "near-links": check_near_links,
     "case-tabs": check_case_tabs,
     "return-to-case": check_return_to_case,

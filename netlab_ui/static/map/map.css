@@ -148,10 +148,10 @@
   .network:not(.drawing-blocked) .canvas:not(.map):has(> .crumbs:not([hidden])) > [data-map-overlay] { grid-row: 2; }
 }
 /* The credits and the buttons lie over the drawing. Under a low one they have a row of their own. */
-.map-foot { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: var(--space-half); align-items: flex-end; pointer-events: none; }
+.map-foot { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: var(--space-half); align-items: flex-end; pointer-events: none; }
 .map-foot > * { pointer-events: auto; }
 .network:is(.low, .drawing-blocked) { grid-template-rows: auto minmax(0, 1fr) auto; }
-.network:is(.low, .drawing-blocked) .map-foot { position: static; grid-row: 3; flex-direction: row; gap: var(--space-2); align-items: center; }
+.network:is(.low, .drawing-blocked) .map-foot { position: static; grid-row: 3; flex-flow: row wrap; gap: var(--space-2); align-items: center; min-width: 0; }
 /* The legend of a page whose map lies beside other things starts below the drawing. */
 .network.legend-below { grid-template-rows: minmax(0, 1fr) auto; }
 .network.legend-below > :is(.canvas, .map-foot) { grid-row: 1 / 2; }
@@ -164,9 +164,9 @@
 .tools .layers-button { width: auto; padding: 0 var(--space-3); font-size: var(--text-body); }
 .layers-menu { gap: var(--space-1); padding: var(--space-3); }
 .layers-menu label { display: flex; gap: var(--space-2); align-items: center; min-height: var(--control-least); }
-.credits { display: flex; flex-direction: column; gap: var(--space-half); align-items: flex-end; max-height: 8rem; overflow-y: auto; }
+.credits { display: flex; flex-direction: column; gap: var(--space-half); align-items: flex-end; max-width: 100%; max-height: 8rem; overflow-y: auto; }
 .network:is(.low, .drawing-blocked) .credits { align-items: flex-start; }
-.credit { padding: var(--space-half) var(--space-1); border-radius: var(--round); background: var(--glass); color: var(--muted); font-size: var(--text-mark); text-decoration: none; }
+.credit { max-width: 100%; overflow-wrap: anywhere; padding: var(--space-half) var(--space-1); border-radius: var(--round); background: var(--glass); color: var(--muted); font-size: var(--text-mark); text-decoration: none; }
 a.credit:hover { text-decoration: underline; }
 
 /* A drawing counts with these sizes when it places its names. */
