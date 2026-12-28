@@ -24,6 +24,7 @@ import { cableCard, linkCard, nodesAt, readNodeGroup, sharedName } from "../../.
 import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
 import { lossLegend } from "../../../netlab_ui/static/pages/run/chart.js";
+import { answerFacts } from "../../../netlab_ui/static/pages/results/answers.js";
 import { caseName, caseWord, failureName, mount, planned } from "../../../netlab_ui/static/pages/results/page.js";
 import { Node } from "./document.mjs";
 import { tipsIn } from "./tips.mjs";
@@ -599,7 +600,7 @@ test("a demand is told from the others between its ends wherever it is named", (
 const all = (node, wanted) => [...wanted(node) ? [node] : [], ...(node.children ?? []).flatMap(one => all(one, wanted))];
 const tagged = (node, tag) => all(node, one => one.tag === tag);
 const classed = (node, name) => all(node, one => one.attributes?.class?.split(" ").includes(name));
-const fact = (label, value, more) => ({ label, metric: null, value, bound: null, ...more });
+const fact = (label, value, more) => ({ label, metric: null, value, bound: null, of: null, count: null, interval: null, at: null, case: null, message: null, ...more });
 const line = (text, name = null, capitalize = true, facts = []) => ({ text, name, capitalize, facts });
 const question = (name, more) => ({ name, type: "placement", status: "answered", messages: [], text: [], studies: [], scales: [], broken: [], ...more });
 /** A reading of several failures as the server says it, and that of a single row. */
@@ -645,7 +646,7 @@ test("two losses of one failure have one decimal place each", async () => {
 test("an answer stands as names and values, and the line of NetLab is its tooltip", async () => {
   const deadline = "finish_by 1 d 1 h: missed, the work was not over when the run ended", late = [fact("finish_by 1 d 1 h", "Not finished")], unit = "Gb/s";
   const lost = [fact(null, { approx: 3563.390625, exact: "228057/64", unit: [unit, "s"] }, { metric: "lost_volume", bound: "at_least" }), fact("Stopped at", { approx: 12, exact: "12", unit: "s" })];
-  const shares = [fact(null, { approx: 0.0662, exact: "331/5000", unit: null }, { metric: "lost_volume_ratio" }), fact("Highest loss", { approx: 6, exact: "6", unit }, { bound: "exact" }), fact("BW@90", { approx: 0.7981, exact: "7981/10000", unit: null })];
+  const shares = [fact(null, { approx: 0.0662, exact: "331/5000", unit: null }, { metric: "lost_volume_ratio" }), fact("Highest loss", { approx: 6, exact: "6", unit }, { bound: "exact" }), fact("BW@90", { approx: 0.7981, exact: "7981/10000", unit: null }, { case: { number: 4, study: 0, case: 3, run: null } })];
   const { host } = await results({
     questions: [question("nights", {
       text: [line("lost at least 3563.390625 Gb, the run stopped at 12 s", null, true, lost), line(deadline, "cuts", false, late), line(deadline, null, false, late)],
@@ -654,11 +655,32 @@ test("an answer stands as names and values, and the line of NetLab is its toolti
     lists: [list("nights", null, 0)], list: { ...list("nights", null, 0), rows: [] },
   });
   const [table] = classed(host, "questions"), answer = table.children[1].children[0].children[1];
-  const shown = ["Lost volume at least 3,563 Gb · Stopped at 12 s", "cuts: finish_by 1 d 1 h Not finished", "finish_by 1 d 1 h Not finished", "Lost traffic 6.6% · Highest loss 6 Gb/s · BW@90 79.8%"];
+  const shown = ["Lost volume at least 3,563 Gb · Stopped at 12 s", "cuts: finish_by 1 d 1 h Not finished", "finish_by 1 d 1 h Not finished", "Lost traffic 6.6% · Highest loss 6 Gb/s · BW@90 79.8%, case 4"];
   assert.deepEqual(answer.children.slice(0, 5).map(one => one.textContent), [...shown.slice(0, 3), "Under cuts", shown[3]]);
   assert.equal(answer.children[3].tag, "h3");
+  assert.deepEqual(readAddress(tagged(answer.children[4], "a")[0].attributes.href), { page: "case", state: { record: "a.run.json", question: "nights", case: "3" } });
   // A name keeps its spelling, and other words begin with a capital.
   assert.deepEqual(tipsIn(answer).slice(0, 4), [[shown[0], "Lost at least 3563.390625 Gb, the run stopped at 12 s"], [shown[1], `cuts: ${deadline}`], [shown[2], deadline], [shown[3], "6.6% of the offered volume"]]);
+});
+
+test("a value of an answer stands with its whole, the draws behind it, its interval and its case", () => {
+  const share = approx => ({ exact: null, approx, unit: null }), rate = approx => ({ exact: `${approx}/1`, approx, unit: "Gb/s" });
+  const shown = (facts, link) => { const drawn = answerFacts(line("said", null, true, facts), link); return [drawn.textContent, tagged(drawn, "a").map(one => [one.textContent, one.attributes.href])]; };
+  const draws = { count: null, total: 37, kind: "draws" }, level = { exact: "19/20", approx: 0.95, unit: null, text: "95%" };
+  // A share of draws says how many of them it counts, and the number of all draws stands once.
+  assert.equal(shown([fact(null, share(17 / 37), { metric: "loss_probability", count: { ...draws, count: 17 }, interval: { low: share(0.2949), high: share(0.6308), level } }),
+    fact(null, share(0.115), { metric: "lost_volume_ratio", count: draws }), fact("Delivered in 90% of draws", share(0.75), { bound: "at_least", count: { count: null, total: 31, kind: "draws with demand" } })])[0],
+  "Loss probability 45.9% (17 of 37 draws, 95% interval 29.5% to 63.1%) · Lost traffic 11.5% · Delivered in 90% of draws at least 75.0% (31 draws with demand)");
+  // An exact chance has no number of draws.
+  assert.equal(shown([fact(null, share(0.5), { metric: "loss_probability" })])[0], "Loss probability 50.0%");
+  const place = { number: 3, study: 1, case: 2, run: null }, worst = [fact("Worst case delivered", rate(6), { of: rate(8) }), fact("Worst case lost", share(0.25), { case: place }), fact("BAC", share(0.875))];
+  assert.deepEqual(shown(worst, one => `#${one.study}/${one.case}`), ["Worst case delivered 6 of 8 Gb/s · Worst case lost 25.0%, case 3 · BAC 87.5%", [["case 3", "#1/2"]]]);
+  assert.deepEqual(shown(worst), ["Worst case delivered 6 of 8 Gb/s · Worst case lost 25.0%, case 3 · BAC 87.5%", []]);
+  assert.equal(shown([fact("Delivered in time", rate(14), { of: rate(38) }), fact("max_delay", { exact: "2/1", approx: 2, unit: "ms", text: "2 ms" }), fact("Needed in time", { ...share(0.3), text: "30%" }, { bound: "at_least" })])[0],
+    "Delivered in time 14 of 38 Gb/s · max_delay 2 ms · Needed in time at least 30%");
+  assert.equal(shown([fact("Capacity", { ...rate(16), text: "16 Gb/s" }), fact("Scale across the boundary", { exact: "2/1", approx: 2, unit: null, text: "2" }, { bound: "at_most" }), fact("Needed at scale 1.25", { ...rate(10), text: "10 Gb/s" })])[0], "Capacity 16 Gb/s · Scale across the boundary up to 2 · Needed at scale 1.25: 10 Gb/s");
+  assert.equal(shown([fact("Late", null, { count: { count: 3, total: 5, kind: "runs" } }), fact("Met", null, { interval: { low: share(0.2), high: share(0.6), level: null } }), fact("Scale", "No limit", { count: { count: 1, total: null, kind: "cases" } })])[0],
+    "Late 3 of 5 runs · Met 20.0% to 60.0% · Scale No limit (1 case)");
 });
 
 test("Results begin with the kinds of failure, and all that is said in words is closed below", async () => {
@@ -866,12 +888,15 @@ test("one list of failures has no tabs", async () => {
 test("a refused question and a broken limit stand above the results", async () => {
   const { host } = await results({
     questions: [question("fast", { status: "refused", messages: ["must state resolution"] }), question("late", { status: "not_answered" }),
-      question("kept"), question("tight", { broken: [line("violated in 2 of 5 cases: max_loss 0 Gb/s", null, false, [fact("Violated cases", "2 of 5"), fact(null, "max_loss 0 Gb/s")]), line("violated: max_loss 1", "cuts", false, [fact(null, "max_loss 1")])] })],
+      question("kept"), question("tight", { broken: [line("violated in 2 of 5 cases: max_loss 0 Gb/s", null, false, [fact(null, "Violated", { count: { count: 2, total: 5, kind: "cases" } }), fact("max_loss", { exact: "0/1", approx: 0, unit: "Gb/s", text: "0 Gb/s" })]), line("violated: max_loss 1", "cuts", false, [fact("max_loss", { exact: "1/1", approx: 1, unit: null, text: "100%" })])] })],
     lists: [list("kept", "link", 2)], list: { ...list("kept", "link", 2), rows: [], found: 0, rest: null },
   });
   const [refused, broken, head] = host.children.filter(one => one !== "");
   assert.deepEqual(refused.children.map(one => one.textContent), ["NetLab could not answer", "fast: must state resolution", "late: Not answered"]);
-  assert.deepEqual(broken.children.map(one => one.textContent), ["Broken limits", "tight: Violated cases 2 of 5 · max_loss 0 Gb/s", "tight: cuts: max_loss 1"]);
+  // A refusal is an error here and under All answers, and a broken limit is an answer.
+  assert.deepEqual([refused, broken].map(strip => classed(strip, "problem").length), [2, 0]);
+  assert.deepEqual(tagged(classed(host, "questions")[0], "p").filter(one => one.attributes.class === "problem").map(one => one.textContent), ["must state resolution"]);
+  assert.deepEqual(broken.children.map(one => one.textContent), ["Broken limits", "tight: Violated (2 of 5 cases) · max_loss 0 Gb/s", "tight: cuts: max_loss 100%"]);
   assert.deepEqual(tipsIn(broken).map(([, said]) => said), ["violated in 2 of 5 cases: max_loss 0 Gb/s", "cuts: violated: max_loss 1"]);
   assert.equal(head.attributes.class, "head");
 });

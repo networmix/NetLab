@@ -176,11 +176,18 @@ export function mount(host, app) {
     return element("div", { class: "run-comparison" }, ...lines, element("p", {}, element("a", { href: cases }, text.runs.cases)));
   }
 
+  /** The address of the case or run that an answer names, if the page has a list with it. */
+  const placeOf = (question, lists) => ({ study, case: position, run }) => {
+    const list = lists.find(one => one.question === question.name && one.study === study);
+    if (!list) return null;
+    const at = { record: app.state.record, question: list.question, study: list.study || null };
+    return run === null ? app.href("case", { ...at, case: position, ...withVersus() }) : app.href(list.several_events ? "run" : "case", { ...at, run });
+  };
   /** Why a question has no answer, or its answer in words. Below each study of a question with failures is the link to their list. */
   function answer(question, lists, chosen) {
-    if (question.status !== "answered") return [element("strong", {}, text.states[question.status] ?? question.status), ...question.messages.map(one => element("p", { class: "note" }, one))];
+    if (question.status !== "answered") return [element("strong", {}, text.states[question.status] ?? question.status), ...question.messages.map(one => element("p", { class: "problem" }, one))];
     const own = lists.filter(one => one.question === question.name || one.time_questions.includes(question.name));
-    const words = lines => lines.map(one => element("p", {}, answerFacts(one)));
+    const words = lines => lines.map(one => element("p", {}, answerFacts(one, placeOf(question, lists))));
     const scales = own.length ? [] : largest(question);
     return [...words(question.text), ...scales, ...own.flatMap(list => {
       const { after, during, convergence } = list.summary, joined = list.time_questions.includes(question.name), shown = isShown(list, chosen);
@@ -221,9 +228,9 @@ export function mount(host, app) {
     // The notice about the run tells its own reasons.
     const told = new Set((view.notice?.issues ?? []).map(one => one.message));
     const unanswered = view.questions.filter(one => one.status !== "answered" && !(one.messages.length && one.messages.every(said => told.has(said))));
-    const strip = (title, lines) => lines.length ? element("section", { class: "problems" }, element("strong", {}, title), ...lines.map(line => element("p", {}, ...[line].flat()))) : "";
+    const strip = (title, lines, attributes = {}) => lines.length ? element("section", { class: "problems" }, element("strong", {}, title), ...lines.map(line => element("p", attributes, ...[line].flat()))) : "";
     return [
-      strip(text.unanswered, unanswered.flatMap(one => one.messages.length ? one.messages.map(said => `${one.name}: ${said}`) : [`${one.name}: ${text.states[one.status] ?? one.status}`])),
+      strip(text.unanswered, unanswered.flatMap(one => one.messages.length ? one.messages.map(said => `${one.name}: ${said}`) : [`${one.name}: ${text.states[one.status] ?? one.status}`]), { class: "problem" }),
       strip(text.broken, view.questions.flatMap(one => one.broken.map(line => [`${one.name}: `, answerFacts(line)]))),
     ];
   }
@@ -468,7 +475,7 @@ export function mount(host, app) {
     const told = problems(view);
     const course = chosen && isShown(chosen, list) ? view.course : null;
     const single = course && !app.state.find, compares = Boolean(chosen) && !single && !chosen.several_events;
-    const body = () => !shown ? [] : !chosen ? [...shown.question.text.map(one => element("p", {}, answerFacts(one))), ...largest(shown.question)]
+    const body = () => !shown ? [] : !chosen ? [...shown.question.text.map(one => element("p", {}, answerFacts(one, placeOf(shown.question, view.lists)))), ...largest(shown.question)]
       : single ? [timeRuns(view, course, app.state.record, course.schedule && course.count > 1 && Boolean(app.state.overview))]
       : chosen.several_events ? histories(list, chosen)
       : [comparison(chosen, other), figures(chosen, chosen.units, view, other), ...chosen.failures ? [search(list, chosen), ...table(list, chosen, other)]

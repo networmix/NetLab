@@ -1003,9 +1003,23 @@ with traffic. If the last change was of another route, `last_change` is `None`.
 words in `text` and, if it begins with a name from the model, that name in `name`.
 `capitalize` says whether a page can begin the line with a capital letter, which would
 change the spelling of a name. `facts` has the main values of the line for a page that
-shows no sentences. Each has a `value`, the `metric` that it belongs to or else its `label`,
-and in `bound` whether the value is `exact`, `at_least` or `at_most`, or `None` if the line
-does not say. `broken` has the lines about limits that the answer breaks.
+shows no sentences. Every number of the line is there as a number with its unit. A fact
+has these fields, and `None` in those that do not apply:
+
+- `value`: a number, or a state in words such as `No loss`. If it has a `text`, show that.
+- `metric` or `label`: the metric that the value belongs to, or else its name.
+- `bound`: `exact`, `at_least` or `at_most`, or `None` if the line does not say.
+- `of`: the whole that the value is a part of, such as the offered traffic.
+- `count`: the cases, draws or runs behind the value, as `count` of a `total` and their
+  `kind`. One of the two numbers can be `None`. An exact chance has no `count`.
+- `interval`: `low` and `high` of a probability from draws and the `level`, or the range
+  of a value that is not known exactly, without a `level`.
+- `at`: a number that the label names, such as the scale of `Needed at scale 1.25`.
+- `case`: the `number` of the case or run that has the value, with the place of its
+  `study` and of the `case` or `run` in it. `study` can be `None`.
+- `message`: the reason for a value that is missing, or what the value means.
+
+`broken` has the lines about limits that the answer breaks.
 
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the
 end of the run, which differs if the demand changes with time. `differs` in the summary

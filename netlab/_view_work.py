@@ -368,13 +368,59 @@ _FINISHED = {
 }
 
 
-def finish_view(study: TimeStudy) -> dict | None:
+def _finish_facts(
+    found: Sequence[RunFinish],
+    bounds: Sequence[Fraction],
+    counts: Mapping[str, int],
+    latest: Quantity | None,
+) -> list[dict]:
+    """The deadline, and how the runs stood against it."""
+    from ._view_summary import _count, _fact, _written
+
+    def lasted(amount: Fraction, unit: str) -> dict:
+        return _written(amount, _time_text(amount, unit), unit)
+
+    due = found[0].finish_by
+    facts = [_fact("finish_by", lasted(due.amount, str(due.unit)))]
+    if len(found) == 1:
+        (finish,) = found
+        facts.append(_fact(None, _FINISHED[finish.status]))
+        if finish.end is not None and finish.status in ("late", "in_time"):
+            apart = finish.finish_by.amount - finish.end.amount
+            label = "Late by" if apart < 0 else "Time left"
+            facts.append(_fact(label, lasted(abs(apart), str(finish.end.unit))))
+        return facts
+    low, high = bounds
+    runs = _count(None, len(found), "runs")
+    if counts["stopped"] != len(found):
+        if low == high:
+            met = _fact("Met", _exact(low), bound="exact", count=runs)
+        elif not low:
+            met = _fact("Met", _exact(high), bound="at_most", count=runs)
+        elif high == 1:
+            met = _fact("Met", _exact(low), bound="at_least", count=runs)
+        else:
+            span = {"low": _exact(low), "high": _exact(high), "level": None}
+            met = _fact("Met", interval=span, count=runs)
+        facts.append(met)
+    facts += [
+        _fact(_FINISHED[name], count=_count(counts[name], len(found), "runs"))
+        for name in ("late", "unfinished", "closed", "stopped")
+        if counts[name]
+    ]
+    if latest is not None and counts["late"]:
+        late = lasted(latest.amount, str(latest.unit))
+        facts.append(_fact("Late by", late, bound="at_most"))
+    return facts
+
+
+def finish_parts(study: TimeStudy) -> tuple[dict, list[dict]] | None:
     """In what share of its runs a study met ``finish_by``, or None without one.
 
-    ``most_late`` needs the end of the work in every run, since one without an end
-    can be later than all the others.
+    The view comes with the same as facts for a page. ``most_late`` needs the end of
+    the work in every run, since one without an end can be later than all the others.
     """
-    from ._view_summary import _fact, _percents
+    from ._view_summary import _percents
 
     runs = [run for run in study.runs if run.weight]
     found = [finish for run in runs if (finish := run.finish) is not None]
@@ -391,26 +437,20 @@ def finish_view(study: TimeStudy) -> dict | None:
     )
     if any(f.late is None for f in found):
         latest = None
-    label, bound = f"finish_by {_duration(found[0].finish_by)}", "exact"
     if len(found) == 1:
         text = finish_text(found[0])
-        value: dict | str = _FINISHED[found[0].status]
     else:
-        label += " met"
-        value = _exact(bounds[0])
         low, high = _percents(bounds)
         if bounds[0] == bounds[1]:
             text = f"met in {low} of runs"
         elif counts["stopped"] == len(found):
-            text, value = "not known", "Not reached"
+            text = "not known"
         elif not bounds[0]:
             text = f"met in at most {high} of runs"
-            value, bound = _exact(bounds[1]), "at_most"
         elif bounds[1] == 1:
-            text, bound = f"met in at least {low} of runs", "at_least"
+            text = f"met in at least {low} of runs"
         else:
             text = f"met in {low} to {high} of runs"
-            value = f"{low} to {high}"
         if counts["late"]:
             text += (
                 f", late in {counts['late']} of {len(found)}"
@@ -424,15 +464,21 @@ def finish_view(study: TimeStudy) -> dict | None:
         ):
             if counts[name]:
                 text += f", {what} in {counts[name]} of {len(found)}"
-    return {
+    view = {
         "finish_by": json_value(found[0].finish_by),
         "in_time": None if study.in_time is None else _exact(study.in_time),
         "in_time_bounds": [_exact(share) for share in bounds],
         "runs": counts,
         "most_late": json_value(latest),
         "text": f"finish_by {_duration(found[0].finish_by)}: {text}",
-        "fact": _fact(label, value, bound=bound),
     }
+    return view, _finish_facts(found, bounds, counts, latest)
+
+
+def finish_view(study: TimeStudy) -> dict | None:
+    """In what share of its runs a study met ``finish_by``, or None without one."""
+    found = finish_parts(study)
+    return None if found is None else found[0]
 
 
 def work_view(run: TimeRun) -> dict | None:
