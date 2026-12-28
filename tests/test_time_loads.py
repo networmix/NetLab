@@ -54,6 +54,44 @@ def published(path, loads, **fields):
     return job, _publish(job, _run_job(job)), json.loads(path.read_text())
 
 
+def test_the_fullest_direction_of_each_interval_needs_no_link_loads(tmp_path):
+    path = tmp_path / "plain.run.json"
+    run_jobs([ModelJob("row", MODEL, path, workers=1)])
+    record = read_run(path)
+    # An ordinary run keeps it, and not the loads of the links.
+    assert record.time_outputs == TimeSelection(
+        delivery=True, recovery=True, fullest=True
+    )
+    kept = TimeSelection(loads=True, fullest=True)
+    live = run(nm.read_model(MODEL), workers=1, time_outputs=kept)
+    for saved, whole in zip(
+        record["timed"].time_studies[0].runs,
+        live["timed"].time_studies[0].runs,
+        strict=True,
+    ):
+        assert saved.loads.status == "not_requested"
+        assert saved.fullest == whole.fullest
+        end = Fraction(0)
+        for row in whole.fullest:
+            start, end, reached = *(bound.amount for bound in row.interval), end
+            assert start == reached
+            loads = [
+                (reading.utilization, link)
+                for link in whole.loads.directions
+                if (reading := whole.loads.at(*link, start)).utilization is not None
+            ]
+            most = max(share for share, _ in loads)
+            tied = [link for share, link in loads if share == most]
+            found = row.fullest
+            assert (found.share, found.ties) == (most, len(tied) - 1)
+            assert found.direction[:2] == min(tied)[:2]
+            assert found.load.amount / found.capacity.amount == most
+            assert found.load.unit == whole.rate_unit
+        assert end == whole.covered[1].amount
+    job, _, _ = published(tmp_path / "bare.run.json", True)
+    assert cut_run(read_run(job.output)).fullest is None
+
+
 def cut_run(result, question="timed"):
     """The run with the failure. The study's first run has none."""
     (study,) = result[question].time_studies

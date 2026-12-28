@@ -350,10 +350,9 @@ export function mount(host, app) {
   }
 
   /** The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero. */
-  function fullestFigure({ fullest, fullest_recorded: recorded }, metric) {
-    if (!fullest) return recorded === false ? [metric("utilization", text.notRecorded)] : [];
-    const { from, to, share } = fullest;
-    return [metric("utilization", recorded === false ? text.atLeast(percentBound({ value: share, bound: "at_least" })) : upperShare({ approx: share }), { below: share > 0 ? text.between(from, to) : null })];
+  function fullestFigure({ fullest, utilization }, metric) {
+    if (!utilization?.gaps.length && !fullest) return [];
+    return [metric("utilization", lossText(utilization), { below: fullest?.share > 0 ? text.between(fullest.from, fullest.to) : null })];
   }
   /** The fullest link of a failure. Others as full are counted by direction, so the arrow gives the direction of this one. */
   const fullestLink = ({ from, to, share, ties }) => !share ? "–" : ties ? text.tied(text.flow(from, to), ties) : text.between(from, to);

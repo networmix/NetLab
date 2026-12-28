@@ -344,7 +344,7 @@ def test_an_answer_can_leave_out_the_fullest_link(tmp_path):
     path = tmp_path / "bare.run.json"
     run_jobs([ModelJob("bare", model, path, workers=1)])
     listed = RunExplorer(read_run(path)).failures()["lists"][0]
-    assert listed["summary"]["fullest_recorded"] is True
+    assert listed["summary"]["utilization"]["complete"] is True
     record = json.loads(path.read_text())
     (question,) = record["questions"]
     document = question["observation"]["document"]
@@ -359,7 +359,8 @@ def test_an_answer_can_leave_out_the_fullest_link(tmp_path):
         _ = left["placed"].cases[0].fullest
     listed = RunExplorer(left).failures()["lists"][0]
     assert listed["summary"]["fullest"] is None
-    assert listed["summary"]["fullest_recorded"] is False
+    (gap,) = listed["summary"]["utilization"]["gaps"]
+    assert (gap["kind"], gap["count"]) == ("not_recorded", 1)
     rows = RunExplorer(left).failures()["list"]["rows"]
     assert [row["fullest"] for row in rows] == [None]
     (answer,) = diff(path, path)["groups"][0]["pairs"][0]["answers"]

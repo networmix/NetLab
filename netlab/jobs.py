@@ -508,7 +508,9 @@ def _time_defaults(job: ModelJob, model: Model) -> ModelJob:
         kinds.value_at(int(row)) == "loss_over_time"
         for row in model.questions.rows(selected)
     ):
-        return replace(job, time_outputs=TimeSelection(delivery=True, recovery=True))
+        return replace(
+            job, time_outputs=TimeSelection(delivery=True, recovery=True, fullest=True)
+        )
     return job
 
 

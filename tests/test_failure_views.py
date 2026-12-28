@@ -54,7 +54,9 @@ questions:
 """
 _ALL = {
     "outputs": StaticSelection(loads=True),
-    "time_outputs": TimeSelection(delivery=True, loads=True, recovery=True),
+    "time_outputs": TimeSelection(
+        delivery=True, loads=True, recovery=True, fullest=True
+    ),
 }
 
 
@@ -837,6 +839,28 @@ def test_a_run_that_only_time_answers_has_no_loss_after_convergence(tmp_path):
     row = explorer.failures()["list"]["rows"][0]
     assert (row["after"], row["during"], row["settled"]) == (None, None, 3)
     assert row["loss_recorded"] is False
+    found = explorer.failure("timed", run=row["case"])["row"]
+    assert found["fullest"] is None
+    assert found["utilization"]["gap"]["kind"] == "not_recorded"
+
+
+def test_an_ordinary_run_over_time_names_the_fullest_link(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    explorer = _publish(tmp_path, model)
+    for one in explorer.failures()["list"]["rows"]:
+        placed = explorer.failure("static", case=one["case"])["row"]
+        timed = explorer.failure("timed", run=one["case"])
+        # After convergence the run has the network of the placement.
+        assert timed["row"]["fullest"] == placed["fullest"]
+        assert timed["row"]["utilization"] == placed["utilization"]
+        assert placed["utilization"]["value"] == placed["fullest"]["share"]
+    # Before a stopped run came to rest nobody knows its fullest link.
+    del model["questions"]["static"], model["questions"]["growth"]
+    model["questions"]["timed"]["horizon"] = 2
+    late = _publish(tmp_path / "late", model)
+    row = late.failure("timed", run=1)["row"]
+    assert (row["fullest"], row["utilization"]["value"]) == (None, None)
+    assert row["utilization"]["gap"]["kind"] in ("stopped", "not_reached")
 
 
 def test_the_demands_of_a_case_stand_beside_the_network_without_failures(small):

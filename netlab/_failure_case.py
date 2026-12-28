@@ -26,6 +26,7 @@ from ._failure_list import (
     FailureList,
     Followed,
     Loss,
+    case_fullest,
     cause_view,
     combined,
     direction_view,
@@ -40,6 +41,7 @@ from ._failure_list import (
     order,
     parallel_pairs,
     reading_view,
+    utilization,
 )
 from ._losses import _identity, losses
 from ._place_names import PlaceNames
@@ -706,34 +708,6 @@ class Course:
             and reading.capacity is not None
         }
 
-    def fullest(self, topology: Topology) -> dict | None:
-        """The fullest link direction once routes have stopped changing, as of a case."""
-        settled = self.followed.settled
-        rows = (
-            None
-            if settled is None or not self.followed.has_after
-            else self.loads(settled)
-        )
-        if not rows:
-            return None
-        direction = min(
-            (key for key, (_, capacity) in rows.items() if capacity),
-            key=lambda key: (-rows[key][0] / rows[key][1], key),
-            default=None,
-        )
-        if direction is None:
-            return None
-        load, capacity = rows[direction]
-        share = load / capacity
-        tied = sum(units * share == amount for amount, units in rows.values() if units)
-        return {
-            **direction_view(direction, topology),
-            "load": _number(load),
-            "capacity": _number(capacity),
-            "share": _number(share),
-            "ties": tied - 1,
-        }
-
     def places(self, at: Fraction) -> list[dict] | None:
         """Where traffic is lost at an instant, and why, the greatest loss first."""
         rows = self.timed.loads.loss
@@ -1111,7 +1085,7 @@ class Failures:
                     and found
                     | {"over_limit": None if limit is None else one.position in over}
                     for one in listed.rows
-                    for found in [fullest_view(one.case, self.topology)]
+                    for found in [fullest_view(case_fullest(one.case), self.topology)]
                 }
             )
 
@@ -1125,13 +1099,9 @@ class Failures:
                 "fullest": fullest if any(fullest.values()) else None,
                 "utilization_limit": limit,
                 # Without any loss the reader asks for it, and a record can lack it.
-                "fullest_recorded": None
+                "utilization": None
                 if losing
-                else all(
-                    one.case.has_fullest
-                    for one in listed.rows
-                    if one.case is not None and one.case.failure is None
-                ),
+                else combined(listed.rows, ["utilization"]).view(),
                 "kind": kind_of([causes[one.position] for one in listed.rows])
                 if listed.varies == "failure"
                 else listed.varies,
@@ -1348,7 +1318,7 @@ class Failures:
             "excused": _number(max(excused, default=Fraction(0))),
             "fullest": max(fullest, key=lambda one: one["share"], default=None),
             "utilization_limit": named["utilization_limit"],
-            "fullest_recorded": named["fullest_recorded"],
+            "utilization": named["utilization"],
         }
 
     def _apart(self, lists: Sequence[FailureList]) -> dict[tuple[str, int], list[dict]]:
@@ -1725,6 +1695,7 @@ class Failures:
             if one.case is None or one.simulated_whole
             else self._to_follow(listed, one)
         )
+        course = self._course(one, at)
         view = {
             **self._address(listed, one),
             "list": {"question": listed.question, "study": listed.study},
@@ -1737,7 +1708,7 @@ class Failures:
             else {"question": listed.question, "causes": followed[1]},
             # Which of the `cause_sets` that is, if the case has several.
             "asked_set": None if followed is None else followed[0],
-            "row": {**row, "fullest": fullest_view(one.case, self.topology)},
+            "row": row | self._filled(one, course),
             "healthy": None
             if listed.healthy is None
             else self._row(listed, listed.healthy, named),
@@ -1764,7 +1735,6 @@ class Failures:
             },
             "time": None,
         }
-        course = self._course(one, at)
         reference = self._reference(listed, one, course)
         view["reference"] = None if reference is None else reference.view()
         view["has_before"] = listed.healthy is not None or (
@@ -1777,8 +1747,6 @@ class Failures:
             and (course is None or course.before is None)
         )
         if course is not None:
-            if view["row"]["fullest"] is None:
-                view["row"]["fullest"] = course.fullest(self.topology)
             view["time"] = self._time_view(course, at) | {
                 "static": self._static_twin(one, course)
             }
@@ -1813,6 +1781,19 @@ class Failures:
                 part.convergence if span is None else span.reading
             )
         return view
+
+    def _filled(self, one: Failure, course: Course | None) -> dict:
+        """The fullest link of a case, of its placement or else after convergence."""
+        if one.case is not None:
+            found, part = case_fullest(one.case), utilization(one.case)
+        elif course is not None:
+            found, part = course.followed.fullest, course.followed.utilization
+        else:
+            return {"fullest": None, "utilization": None}
+        return {
+            "fullest": fullest_view(found, self.topology),
+            "utilization": None if part is None else reading_view(part),
+        }
 
     @property
     def _model(self) -> Model:

@@ -5,7 +5,7 @@ import { createSeen } from "../../frame/seen.js";
 import { byCheck, byFile } from "../../frame/send.js";
 
 /** All that the pages of a failure show. A study keeps what its file asks for. */
-export const readings = { delivery: true, loads: true, recovery: true };
+export const readings = { delivery: true, loads: true, recovery: true, fullest: true };
 
 /** The text with the times of `given`, the changes that NetLab names, and nothing else changed. */
 export function written(before, { changes = [], study }, given = null) {
