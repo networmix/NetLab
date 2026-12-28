@@ -1631,6 +1631,36 @@ study:
             )
 
 
+# Three places with two nodes each, one that keeps its AS, and a mix of two kinds of failure.
+PRESS_MODEL = """\
+physical:
+  Central: {attrs: {kind: metro, lat: 39, lon: -95}}
+  East: {attrs: {kind: metro, lat: 40, lon: -75}}
+  West: {attrs: {kind: metro, lat: 38, lon: -120}}
+  North: {attrs: {kind: metro, lat: 47, lon: -97}}
+network:
+  nodes:
+    a: {location: Central, asn: 64510}
+    b: {location: Central, asn: 64511}
+    c: {location: East}
+    d: {location: East}
+    e: {location: West}
+    g: {location: West}
+    n: {location: North, asn: 64999}
+  links:
+    ac: {ends: [a, c], capacity: 10}
+    ae: {ends: [a, e], capacity: 10}
+    bd: {ends: [b, d], capacity: 10}
+    bg: {ends: [b, g], capacity: 10}
+    an: {ends: [a, n], capacity: 10}
+failures:
+  mix:
+    modes:
+      - {weight: 2, failures: [{links: "**", any: 1}]}
+      - {weight: 3, failures: [{nodes: "**", any: 1}]}
+"""
+
+
 def check_model_frame(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -1687,6 +1717,118 @@ def check_model_frame(
         "PASS creating an AS from the legend and showing Metrics with Compare",
         flush=True,
     )
+
+
+def check_model_presses(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Each press on the map is one Undo, and a table of failures keeps a refused value."""
+    project = root / "model-presses"
+    project.mkdir()
+    (project / "press.yaml").write_text(PRESS_MODEL, encoding="utf-8")
+    for width in (1280, 390):
+        with workspace(
+            browser, entrypoint, root / f"model-presses-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, "press.yaml")
+            expect(page.locator("footer")).to_contain_text("No errors")
+            picked_nodes(page)
+            refused_shares(page, width)
+    print("PASS one Undo for each press, and refused shares stay in sight", flush=True)
+
+
+def picked_nodes(page: Page) -> None:
+    legend = page.locator(".network .legend")
+
+    def pick(place: str) -> None:
+        page.locator(".drawing .mark").filter(
+            has=page.locator("title", has_text=re.compile(rf"^{place}\b"))
+        ).click()
+
+    def in_as(count: int) -> None:
+        expect(button(legend, "AS 64510")).to_have_text(f"AS 64510{count}")
+
+    button(legend, "AS 64510").click()
+    button(legend, "Assign nodes").click()
+    held: list[Route] = []
+    holding = True
+
+    def keep(route: Route) -> None:
+        if holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/v1/preview/drawing", keep)
+    pick("Central")
+    for _ in range(WAIT // 50):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    assert held, "The page did not ask for a check"
+    # Two more presses while NetLab checks the first one.
+    pick("East")
+    pick("West")
+    holding = False
+    while held:
+        held.pop(0).continue_()
+    in_as(6)
+    button(legend, "Done").click()
+    page.on("dialog", lambda dialog: dialog.accept())
+    # The two nodes of a place are one step.
+    for left in (4, 2, 1):
+        button(page, "Undo").click()
+        in_as(left)
+    undo = page.get_by_role("button", name="Undo", exact=True, disabled=False)
+    expect(undo).to_have_count(0)
+
+
+def refused_shares(page: Page, width: int) -> None:
+    if width == 390:
+        model_outline(page).click()
+    page.locator('.outline .part[data-address="failures/mix"]').click()
+    side = page.locator(".model .side")
+    rows, add = side.locator(".mode-name"), button(side, "+ Add a kind of failure")
+    link_share = side.get_by_label("Share: 1 × links", exact=True)
+    many = side.get_by_label("How many at once", exact=True)
+
+    def opened(*rows_open: str) -> None:
+        for row, state in enumerate(rows_open):
+            expect(rows.nth(row)).to_have_attribute("aria-expanded", state)
+        expect(rows).to_have_count(len(rows_open))
+
+    rows.first.click()
+    opened("true", "false")
+    for field, before in ((link_share, "2"), (many, "1")):
+        expect(field).to_have_value(before)
+        for leave in (rows.nth(1), rows.first, add):
+            field.fill("-1")
+            field.press("Tab")
+            leave.click()
+            expect(field).to_be_focused()
+            expect(field).to_have_value("-1")
+            opened("true", "false")
+        field.fill(before)
+        field.press("Tab")
+    # The share of a closed row is in sight as well.
+    other = side.get_by_label("Share: 1 × nodes", exact=True)
+    other.fill("-1")
+    other.press("Tab")
+    for leave in (rows.first, add, button(side, "Delete this kind")):
+        leave.press("Enter")
+        expect(other).to_be_focused()
+        expect(other).to_have_value("-1")
+        opened("true", "false")
+    other.fill("3")
+    other.press("Tab")
+    # What is refused in a row goes away with the row.
+    many.fill("-1")
+    many.press("Tab")
+    button(side, "Delete this kind").press("Enter")
+    opened("false")
+    add.press("Enter")
+    opened("false", "true")
 
 
 def model_words(page: Page, width: int) -> None:
@@ -7411,6 +7553,7 @@ SECTIONS = {
     "recipe-card": check_recipe_card,
     "deletion-notice": check_deletion_notice,
     "model-frame": check_model_frame,
+    "model-presses": check_model_presses,
     "census-choice": check_census_choice,
     "study-growth": check_study_growth,
     "results": check_results,

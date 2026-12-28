@@ -512,11 +512,10 @@ export function createWork(host, app) {
     assign(null);
     if (focused) [...map.node.querySelectorAll(".legend button")].find(one => one.getAttribute("aria-label") === text.as.name(from))?.focus();
   }
-  /** Changes the text for the marks that a person has picked so far, one AS after another. A pick waits while NetLab checks the one before. */
+  /** Changes the text for the next mark that a person has picked, so that each has its own Undo. It waits while NetLab checks the one before. */
   async function assignNext() {
     if (setting || check.waiting || !toAssign.length) return;
-    const [{ asn }] = toAssign, end = toAssign.findIndex(one => one.asn !== asn), ids = new Set(toAssign.splice(0, end < 0 ? toAssign.length : end).flatMap(one => one.ids));
-    const nodes = desk.view.nodes.filter(one => ids.has(one.id) && one.asn !== asn);
+    const { asn, ids } = toAssign.shift(), nodes = desk.view.nodes.filter(one => ids.includes(one.id) && one.asn !== asn);
     if (nodes.length) {
       setting = true;
       const said = await forms.setSystem(nodes, asn).finally(() => { setting = false; });

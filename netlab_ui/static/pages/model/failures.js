@@ -150,6 +150,13 @@ function kindName(draft, value) {
 export function mix(path, { modes }, { put, desk, names, own }) {
   const name = path.slice(1).join("/"), shares = desk.checked ? desk.view.modeShares.get(name) : null, counts = desk.checked ? desk.view.selections.failures?.[name]?.modes : null, table = own("table");
 
+  /** Leads back to a value that the model does not take, which stays in sight until the person has changed it or taken it back. A row that goes away takes its own along. */
+  function held(node, gone) {
+    const refused = [...node.closest(".mix").querySelectorAll("input, select, textarea")].find(one => !one.validity.valid && !gone?.contains(one));
+    refused?.focus();
+    return refused !== undefined;
+  }
+
   function controls(failures, i, label) {
     const at = [...path, "modes", i], what = [...at, "failures"], more = { names, desk, own: own(`${i}`), count: counts?.[i]?.length === 1 ? counts[i][0] : undefined };
     // The numbers are those of the variant on the page.
@@ -158,6 +165,7 @@ export function mix(path, { modes }, { put, desk, names, own }) {
       element("div", { class: "buttons" }, items.length ? button(items[0][0], items[0][1]) : "",
         modes.length > 1 ? button(words.remove, event => {
           const gone = event.currentTarget.closest(".mode");
+          if (held(gone, gone)) return;
           table.open = null;
           desk.edit(draft => draft.remove(at), { deleted: label, after: () => desk.follow({ kind: "record", address: path.join("/") }, gone) });
         }, { class: "danger" }) : ""));
@@ -169,9 +177,7 @@ export function mix(path, { modes }, { put, desk, names, own }) {
       const at = [...path, "modes", i], label = kindName(desk.source.draft, failures), open = table.open === i;
       const share = line(weight, next => next === undefined ? words.needShare : put([...at, "weight"], next), { read: said => { const n = amount(said); return n >= 0 ? n : undefined; }, bad: words.needShare, inputmode: "decimal" });
       const opener = button(label, () => {
-        // A value that the model does not take stays in sight until the person has changed it or taken it back.
-        const refused = opener.closest(".mix").querySelector(".mode-fields :invalid");
-        if (refused) { refused.focus(); return; }
+        if (held(opener)) return;
         table.open = open ? null : i;
         desk.repaint();
       }, { class: "mode-name", "aria-expanded": String(open) });
@@ -179,7 +185,8 @@ export function mix(path, { modes }, { put, desk, names, own }) {
         element("span", { class: "with-unit" }, labelled(share, `${words.share}: ${label}`), shares?.length === modes.length ? element("small", {}, new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 }).format(shares[i].approx)) : ""),
         opener, open ? controls(failures, i, label) : "");
     }),
-    button(`+ ${words.add}`, () => {
+    button(`+ ${words.add}`, event => {
+      if (held(event.currentTarget)) return;
       table.open = modes.length;
       desk.edit(draft => draft.insert([...path, "modes"], modes.length, { weight: 10, failures: [{ links: "**", any: 1 }] }), { after: () => desk.repaint() });
     }, { class: "quiet" }))];

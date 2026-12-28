@@ -27,7 +27,7 @@ async function page(text, run = text) {
       draw();
       if (kind !== undefined) {
         const row = all(body, one => one.attributes.class === "mode-name")[kind];
-        row.closest = () => ({ querySelector: () => null });
+        row.closest = () => ({ querySelectorAll: () => [] });
         if (row.attributes["aria-expanded"] === "false") { row.listeners.click(); draw(); }
       }
       const find = test => all(body, test), control = one => ["input", "select", "textarea"].includes(one.tag), labelled = said => find(one => one.attributes["aria-label"] === said).flatMap(one => all(one, control)), chips = () => find(one => one.attributes.class === "chip");
