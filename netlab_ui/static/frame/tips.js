@@ -188,6 +188,7 @@ export function watchTips() {
     const node = held(event);
     if (inBox(event.target)) return;
     const show = node === event.target && node.matches(":focus-visible");
+    if (isRestoringFocus()) dropDetachedTips();
     // Restoring focus during a redraw leaves the tooltip under the resting mouse alone.
     if (isRestoringFocus() && (!show || pointed?.node !== node)) focused = drop(focused);
     else if (pointed || focused) hideTip();

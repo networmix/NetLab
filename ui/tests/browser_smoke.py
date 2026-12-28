@@ -3430,6 +3430,54 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         page.go_back()
         expect(rows).to_have_count(3)
 
+    def case_tip(record: str) -> None:
+        held: dict[str, Route] = {}
+
+        def hold(route: Route) -> None:
+            view = route.request.post_data_json["view"]
+            if view in ("failure_moment", "record_map") and view not in held:
+                held[view] = route
+            else:
+                route.continue_()
+
+        def prepare(page: Page) -> None:
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.route("**/api/v1/screens/record", hold)
+
+        def request(page: Page, view: str) -> Route:
+            deadline = monotonic() + WAIT / 1000
+            while view not in held and monotonic() < deadline:
+                page.wait_for_timeout(20)
+            assert view in held, f"Case did not ask for {view}"
+            return held[view]
+
+        with workspace(
+            browser,
+            entrypoint,
+            root / "case-tip",
+            project,
+            touch=True,
+            address=f"/#/case?record={record}&question=by-link&case=0",
+            prepare=prepare,
+        ) as page:
+            moment = request(page, "failure_moment")
+            name = page.locator("main .figures").get_by_text(
+                "Lost traffic without failures", exact=True
+            )
+            old = name.element_handle()
+            name.tap()
+            tooltip = page.get_by_role("tooltip")
+            expect(tooltip).to_contain_text("lost when nothing has failed")
+            moment.continue_()
+            drawing = request(page, "record_map")
+            try:
+                # The moment replaces the name before the map has been read.
+                page.wait_for_function("old => !old.isConnected", arg=old)
+                expect(name).to_be_visible()
+                expect(tooltip).to_have_count(0)
+            finally:
+                drawing.continue_()
+
     with workspace(browser, entrypoint, root / "results-first", project) as page:
         model_file(page, "net.yaml")
         link(page, "Results").click()
@@ -3475,6 +3523,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             words = answers(page)
             expect(words.get_by_text(re.compile("^Violated in"))).to_be_visible()
             fits(page)
+    case_tip(first)
     print("PASS Results open with failures, and after a restart the newest", flush=True)
 
     # Two models of one name each keep their own results, and a third one has none.
