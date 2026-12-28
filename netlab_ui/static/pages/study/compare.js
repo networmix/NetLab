@@ -3,7 +3,8 @@ import { button, element } from "../../frame/controls.js";
 import { recordReason } from "../../frame/record.js";
 import { tip, tipRow } from "../../frame/tips.js";
 import { roundingText } from "../../metrics/rounding.js";
-import { momentText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
+import { momentText, quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText, tooltipShareText } from "../../quantity.js";
+import { exactShares } from "../../metrics/reading.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { noteOf } from "./growth.js";
 import { dots, swatch } from "./marks.js";
@@ -38,18 +39,23 @@ function changeText(effect, metric, format, unit) {
   return `${estimate.approx > 0 ? "+" : ""}${format({ ...estimate, unit })}`;
 }
 
-function effectOf(effect, metric, baseline, compact, cell, showSupport, format) {
-  if (!effect) return "";
-  const words = text.effect, { better } = metric;
-  const { baseline_ratio: ratio, baseline_ratio_pairs: ratioPairs, baseline_ratio_zeros: ratioZeros } = cell;
-  const { pairs, direction } = effect;
-  const good = direction && better ? (direction > 0) === (better === "higher") : null;
-  const lines = [
+const goodOf = ({ direction }, { better }) => direction && better ? (direction > 0) === (better === "higher") : null;
+
+/** The lines of the tooltip of an effect. */
+function effectLines(effect, metric, baseline) {
+  const words = text.effect, { pairs, direction } = effect, good = goodOf(effect, metric);
+  return [
     [effect.normalization === "difference" ? words.difference(baseline) : words.ratio(baseline), effect.text ?? "–"],
     [words.interval(`${Number((100 * (1 - (effect.significance ?? 0.05))).toPrecision(6))}%`), effect.interval_text ?? words.none],
     ...good != null ? [[words.result, good ? words.better : words.worse]] : direction === 0 ? [[words.result, words.unclear]] : [],
     [words.pairs, words.of(pairs.usable, pairs.planned)], ...effect.unusable.map(one => ["", one]),
   ].filter(([name]) => effect.interval_text || effect.post_hoc || !name.endsWith("interval"));
+}
+
+function effectOf(effect, metric, baseline, compact, cell, showSupport, format) {
+  if (!effect) return "";
+  const words = text.effect, { pairs } = effect, good = goodOf(effect, metric), lines = effectLines(effect, metric, baseline);
+  const { baseline_ratio: ratio, baseline_ratio_pairs: ratioPairs, baseline_ratio_zeros: ratioZeros } = cell;
   const display = effect.normalization === "difference" ? ratio : effect.estimate;
   const support = compact && ratioPairs ? ratioPairs : pairs;
   if (compact && ratioPairs) lines.unshift([words.ratio(baseline), words.of(support.usable, support.planned)]);
@@ -66,19 +72,24 @@ function effectOf(effect, metric, baseline, compact, cell, showSupport, format) 
     ...notes.map(note => element("small", { class: "compare-support" }, note))) : value;
 }
 
-function besideOf(metric, other, format, medians) {
+function besideOf(metric, cell, other, format, medians) {
   if (!other || other.shown === false || !(other.beside ?? other.comparable) || !other.median) return "";
   const change = other.difference;
   const exact = format && other.median.exact ? tooltipQuantityText(other.median) : other.text;
-  const lines = [[text.otherRun, exact], ...change ? [[text.difference, change.exact_text ?? change.text]] : []];
+  const lines = metric.share && cell.median ? exactShares([text.thisRun, { value: cell.median }], [text.otherRun, { value: other.median }], Boolean(change))
+    : [[text.otherRun, exact], ...change ? [[text.difference, change.text]] : []];
+  const shown = change && changeText(change, metric, format, other.median.unit);
   return tip(element("span", { class: "beside" }, text.vs(medians.get(other.median) ?? medianOf(metric, other)),
-    ...change ? [" ", element("span", { class: "effect" }, `(${changeText(change, metric, format, other.median.unit)})`)] : [],
+    ...shown ? [" ", element("span", { class: "effect" }, `(${shown})`)] : [],
     over(other.runs)), null, { lines });
 }
 
 /** The parts of one cell: the median, the effect, the other run and the single runs. */
 function cellOf(metric, cell, { baseline, other, range, overview, format, medians }) {
-  const lines = cell.median?.exact ? [[text.median, tooltipQuantityText(cell.median)]] : [];
+  const lines = cell.median?.exact ? [[text.median, (metric.share ? tooltipShareText : tooltipQuantityText)(cell.median)]] : [];
+  // A difference from the baseline that is too small to be written is only in the tooltip of the value.
+  const unwritten = !overview && cell.effect && !cell.comparison_reason && !changeText(cell.effect, metric, format, cell.median?.unit);
+  if (unwritten) lines.push(...effectLines(cell.effect, metric, baseline));
   lines.push(...cell.points.map(point => [placeOf(point), [format && point.value?.exact ? tooltipQuantityText(point.value) : point.text ?? "–", limitsText(point.limits), !point.included && point.reason].filter(Boolean).join(" · ")]));
   const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
   const value = tip(element("strong", { class: "value" }, medians.get(cell.median) ?? medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
@@ -86,12 +97,12 @@ function cellOf(metric, cell, { baseline, other, range, overview, format, median
   const incompleteMedian = metric.variants.length > 1 && cell.runs.used < cell.runs.planned;
   const pairs = cell.baseline_ratio_pairs ?? cell.effect?.pairs;
   const effect = cell.comparison_reason ? tip(element("span", { class: "effect unclear" }, "–"), cell.comparison_reason)
-    : effectOf(cell.effect, metric, baseline, overview, cell,
+    : unwritten ? "" : effectOf(cell.effect, metric, baseline, overview, cell,
       incompleteMedian || pairs?.usable < pairs?.planned, format);
   const median = incompleteMedian ? element("span", {}, value,
     element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned))) : value;
   return { value: median, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect,
-    beside: besideOf(metric, beside, format, medians), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
+    beside: besideOf(metric, cell, beside, format, medians), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
     dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
 
@@ -123,14 +134,9 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     const timed = metric.question_type === "loss_over_time" && !metric.share && metric.units.length;
     const reference = (other?.variants ?? []).filter(cell => (cell.beside ?? cell.comparable) && cell.shown !== false);
     const quantityFormat = timed ? readableReadingFormatter([...metric.variants, ...reference].map(cell => cell.median)) : null;
-    // Quantities of a row share a unit. A share has more digits only where the two runs of one variant would read alike.
-    const compared = timed ? [[...metric.variants, ...reference]]
-      : metric.share ? metric.variants.map(cell => [cell, ...reference.filter(one => same(one.variant, cell.variant))]) : [];
-    const medians = new Map(compared.flatMap(cells => {
-      const amounts = cells.map(cell => cell.median).filter(one => one?.approx != null), readings = amounts.map(value => ({ value }));
-      const labels = quantityFormat ? quantityFormat(readings) : quantityReadingTexts(readings, { display: "percent" });
-      return amounts.map((one, i) => [one, labels[i]]);
-    }));
+    // Quantities of a row share a unit.
+    const amounts = timed ? [...metric.variants, ...reference].map(cell => cell.median).filter(one => one?.approx != null) : [];
+    const labels = quantityFormat?.(amounts.map(value => ({ value }))) ?? [], medians = new Map(amounts.map((one, i) => [one, labels[i]]));
     const format = quantityFormat && (value => quantityFormat([{ value }])[0]);
     const name = () => {
       let label = nameOf(metric, answer);

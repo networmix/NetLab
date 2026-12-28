@@ -1,6 +1,7 @@
 // The words of a reading of which a part can be unknown. NetLab decides what is known: `value`, whether it is a `bound`,
 // and the `gaps`. A page only writes that, with the same words everywhere.
-import { quantityReadingTexts, quantityText } from "../quantity.js";
+import { pointsText, quantityReadingTexts, quantityText, shareDifference, tooltipPointsText, tooltipShareText } from "../quantity.js";
+import { metricText } from "./text.js";
 
 const many = (n, one) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 const unreached = "Not reached before the end of the run";
@@ -22,10 +23,23 @@ const counted = { not_recorded: n => `${n} not recorded`, not_run: n => `${n} no
 
 /** The reading as a number, or null where there is none. */
 export const numberOf = reading => reading?.value?.approx ?? null;
-/** Whether both readings have a value and these are different, however alike they would read. */
-export function unlike(one, other) {
-  const [a, b] = [one, other].map(numberOf);
-  return a !== null && b !== null && (one.value.exact && other.value.exact ? one.value.exact !== other.value.exact : a !== b);
+/** Whether two shares are both known and so far from each other that a page writes their difference. */
+export const apart = (one, other) => numberOf(one) !== null && numberOf(other) !== null && pointsText(shareDifference(one.value, other.value)) !== "";
+const bounds = { at_least: "at least ", at_most: "up to " };
+/**
+ * The lines of a tooltip for two shares beside each other, each with its name: both, and their `difference` where it is
+ * allowed. Two bounds have none.
+ */
+export function exactShares([name, one], [otherName, other], difference = true) {
+  if (numberOf(one) === null || numberOf(other) === null) return [];
+  const exact = ({ value, bound }) => `${bounds[bound] ?? ""}${tooltipShareText(value)}`;
+  return [[name, exact(one)], [otherName, exact(other)],
+    ...difference && !bounds[one.bound] && !bounds[other.bound] ? [["Difference", tooltipPointsText(one.value, other.value)]] : []];
+}
+/** These lines for a loss after convergence and another one at the end of the simulation, which a page writes only if they are `apart`. */
+export function exactEnd(after, simulated) {
+  const lines = exactShares([metricText("loss_after").name, after], [metricText("loss_simulated").name, simulated]);
+  return lines[2]?.[1] === "0 pp" ? [] : lines;
 }
 const gapsOf = reading => reading.gaps ?? (reading.gap ? [reading.gap] : []);
 
@@ -51,8 +65,8 @@ export const greatestText = (reading, shown) => numberOf(reading) === null || re
 export const readingText = (reading, options) => readingTexts([reading], options)[0];
 
 /**
- * The same for the readings that a reader compares in one row: shares, numbers of a `unit` that `write` writes, or
- * quantities that `format` writes in the unit that it has chosen.
+ * The same for several readings: shares, numbers of a `unit` that `write` writes, or quantities that `format` writes in
+ * the unit that it has chosen.
  */
 export function readingTexts(readings, { largest = false, write, format, unit } = {}) {
   const converted = readings.map(reading => {
@@ -67,9 +81,6 @@ export function readingTexts(readings, { largest = false, write, format, unit } 
     return largest ? greatestText(reading, said) : said;
   });
 }
-
-/** The shares that a reader compares in one row, each with its text. */
-export const sharesOf = readings => new Map(readingTexts(readings).map((shown, i) => [readings[i], shown]));
 
 /** How many of the readings are unknown, for each reason. `phase` is what they measure: `after` or `during` convergence. */
 export function leftOut(reading, phase) {

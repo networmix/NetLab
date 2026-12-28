@@ -36,15 +36,15 @@ const share = { metric: "bac.bw_at_99", share: true, units: [] };
 const point = (row, included, reason) => ({ row, coordinates: [], included, value: included ? { approx: 1 } : null, reason });
 const metric = (name, points, more = {}) => ({ metric: name, label: name, units: [], variants: [{ variant: { type: "str", value: "a" }, points }], ...more });
 
-test("near medians are rounded, and a small effect does not read as none", () => {
+test("near medians are rounded, and a difference of shares below 0.05 percentage points is not written", () => {
   assert.equal(medianOf(share, { median: { exact: "7596400001/10000000000", approx: 0.7596400001 }, text: "75.96400001%" }), "76.0%");
   assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { approx: 1.53 }, text: "1.53" }), "1.530×");
   // A scale that fits brings its text, so that it never reads as the next one.
   assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { exact: "10009/10000", approx: 1.0009, text: "1.0009" } }), "1.0009×");
   assert.equal(medianOf(share, { median: null, text: "none (0 of 5)" }), "none (0 of 5)");
   const effect = (normalization, approx) => ({ normalization, estimate: { approx }, text: "exact" });
-  assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10, -2e-10, 0.000001].map(one => effectText(effect("difference", one), true)),
-    ["+9.0 pp", "−9.0 pp", "0 pp", "+5.3e−8 pp", "−2.0e−8 pp", "+0.0001 pp"]);
+  assert.deepEqual([0.0895, -0.0895, 0.0005, 0, 5.283e-10, 0.00049].map(one => effectText(effect("difference", one), true)), ["+9.0 pp", "−9.0 pp", "+0.1 pp", "", "", ""]);
+  assert.deepEqual([0.0895, 0.0012].map(one => effectText(effect("difference", one), false)), ["+0.0895", "+0.0012"]);
   assert.equal(effectText(effect("log_ratio", 1.77812), false), "×1.778");
   assert.equal(effectText({ normalization: "ratio", estimate: null, text: "none" }, false), "none");
 });
@@ -193,7 +193,7 @@ test("the reading of a curve writes shares as the table above it does", () => {
   root.getBoundingClientRect = () => ({ left: 0 });
   box.replaceChildren = (...nodes) => { box.children = nodes; };
   move({ clientX: 0 });
-  assert.match(box.textContent, /a 95\.61%b 95\.64%c 98\.5%$/);
+  assert.match(box.textContent, /a 95\.6%b 95\.6%c 98\.5%$/);
 });
 
 test("the curves of single seeds are thin, and one seed is only the curve of its variant", () => {
@@ -559,7 +559,7 @@ test("timed medians display close values distinctly within and across studies", 
   assert.match(result.textContent, /4,836 kb.*vs 4,841 kb.*4,844 kb/);
 });
 
-test("another study increases share precision within each variant and keeps a small difference signed", () => {
+test("another study stands beside each variant with one decimal place, without a difference that is not written", () => {
   const [a, b] = ["a", "b"].map(value => ({ type: "str", value }));
   const runs = { used: 1, planned: 1 };
   const cell = (variant, approx) => ({ variant, median: { approx }, points: [point("first", true)], runs });
@@ -573,18 +573,18 @@ test("another study increases share precision within each variant and keeps a sm
         difference: { normalization: "difference", estimate: { approx: -0.0000088 } } },
     ] }] },
   }, { wide: true, overview: true, every: true, choose() {} });
-  assert.match(result.textContent, /80\.6%.*vs 72\.6%/);
-  assert.match(result.textContent, /−0\.00088 pp/);
+  assert.match(result.textContent, /80\.6%.*vs 72\.6%.*80\.6%.*vs 80\.6%/);
+  assert.doesNotMatch(result.textContent, / pp|\([+−]/);
 });
 
-test("medians of a share have more digits only where the two runs of one variant would read alike", () => {
+test("a difference that is written has one decimal place and stands beside the reading of the other run", () => {
   const runs = { used: 1, planned: 1 }, [one, two] = ["a", "b"].map(value => ({ type: "str", value }));
   const cell = (variant, approx) => ({ variant, median: { approx }, text: "", points: [point("first", true)], runs });
   const metric = (name, ...shares) => ({ metric: name, label: name, share: true, units: [], variants: [cell(one, shares[0]), cell(two, shares[1])] });
   const result = comparison({ variants: [{ variant: one, label: "a" }, { variant: two, label: "b" }], metrics: [metric("near", 0.9561, 0.985), metric("far", 0.9563, 0.5)],
     other: { metrics: [{ metric: "near", units: [], variants: [{ ...cell(one, 0.9564), comparable: true, difference: { normalization: "difference", estimate: { approx: 0.029 }, text: "0.029" } }] }] },
   }, { wide: true, every: true, choose() {} });
-  assert.match(result.textContent, /Near95\.61%.*vs 95\.64% \(\+2\.9 pp\).*98\.5%.*Far95\.6%.*50\.0%/);
+  assert.match(result.textContent, /Near95\.6%.*vs 95\.6% \(\+2\.9 pp\).*98\.5%.*Far95\.6%.*50\.0%/);
 });
 
 test("a loss without a difference keeps its reference and moves the offers to the tooltip", () => {
@@ -637,7 +637,7 @@ test("a convergence time that needs recorded routes says how to have it", () => 
   assert.equal(line.textContent, `Convergence time–${needs}`);
 });
 
-test("a loss at the end of the simulation has its own name beside another one after convergence", () => {
+test("a loss at the end of the simulation has its own line 0.05 percentage points or more from the one after convergence", () => {
   const share = approx => ({ value: { exact: String(approx), approx, unit: null }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } });
   const unsettled = { ...share(0), value: null, bound: null, known: 0, positive: 0, reasons: { "did-not-converge": 1 }, case_ref: undefined };
   const names = simulated => {
@@ -648,7 +648,8 @@ test("a loss at the end of the simulation has its own name beside another one af
   };
   const both = ["Lost traffic after convergence", "Lost traffic during convergence"];
   assert.deepEqual(names(share(0.225)), both);
-  assert.deepEqual(names(share(0.2251)), [...both, "Lost traffic at the end of the simulation"]);
+  assert.deepEqual(names(share(0.2254)), both);
+  assert.deepEqual(names(share(0.2255)), [...both, "Lost traffic at the end of the simulation"]);
   assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
   assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
 });
@@ -664,13 +665,13 @@ test("a stopped run keeps its loss after convergence with the mark of the stop",
   assert.equal(line("Lost traffic during convergence"), "Lost traffic during convergence–2 stopped");
 });
 
-test("the losses over time of two studies read alike only if they are equal", () => {
+test("the losses over time of two studies stand beside each other with one decimal place", () => {
   const share = approx => ({ value: { approx, unit: null }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } });
   const row = { variant_key: "a", metrics: Object.fromEntries(["loss_after", "loss_during", "loss_simulated", "loss_at_end", "loss", "convergence"].map(key => [key, share(0.2251)])), stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
   const value = { type: "str", value: "a" }, variant = { variant_key: "a", variant: value, label: "a", rows: [] };
   const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false, null, [{ own_variants: [value], phases: { loss_after: share(0.2254), loss_during: share(0.2251) } }]);
   const line = name => table.find("tr").find(one => one.textContent.startsWith(name)).textContent;
-  assert.match(line("Lost traffic after convergence"), /up to 22\.51%.*vs 22\.54%/);
+  assert.match(line("Lost traffic after convergence"), /up to 22\.5%.*vs 22\.5%/);
   assert.match(line("Lost traffic during convergence"), /up to 22\.5%.*vs 22\.5%/);
 });
 

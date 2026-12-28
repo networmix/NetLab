@@ -724,8 +724,6 @@ def _effect_text(
 
     ``direction`` is the sign of an effect whose interval leaves out no effect.
     """
-    from netlab_model import fraction_text
-
     from ._view_summary import _effect_texts, _rounded, is_share
 
     ratio = normalization != "difference"
@@ -744,16 +742,11 @@ def _effect_text(
         shown, *ends = _effect_texts(values, center, direction)
     unit = " pp" if points else ""
     sign = "×" if ratio else "+" if shown[0] not in "-<>" and values[0] else ""
-    result: Object = {
+    return {
         "text": f"{sign}{shown}{unit}",
         "interval_text": f"{' to '.join(ends)}{unit}" if ends else None,
         "direction": direction,
     }
-    value = values[0]
-    if points and interval is None and isinstance(value, Fraction):
-        if 0 < abs(value) < Fraction(1, 10_000):
-            result["exact_text"] = f"{sign}{fraction_text(value)}{unit}"
-    return result
 
 
 # Another run

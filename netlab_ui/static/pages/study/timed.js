@@ -1,8 +1,8 @@
 import { svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
-import { greatest, unlike } from "../../metrics/reading.js";
-import { momentText, quantityReadingTexts, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
+import { apart, exactEnd, exactShares, greatest } from "../../metrics/reading.js";
+import { axisPercent, momentText, quantityReadingTexts, readableQuantities, readableReadingFormatter, tooltipQuantityText, tooltipShareText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { swatch } from "./marks.js";
 import { over, same } from "./names.js";
@@ -29,11 +29,11 @@ function rankedLoss(series, width, comparison) {
   for (let i = 0; i <= marks; i += 1) {
     const at = y(i * step);
     graph.append(svg("line", { class: "grid", x1: left, x2: right, y1: at, y2: at }),
-      svg("text", { class: "axis", x: left - 8, y: at + 4 }, `${+(100 * i * step).toFixed(2)}%`));
+      svg("text", { class: "axis", x: left - 8, y: at + 4 }, axisPercent(i * step)));
   }
   for (const rank of [0, 0.25, 0.5, 0.75, 1]) {
     const align = rank === 0 ? "first" : rank === 1 ? "last" : "";
-    graph.append(svg("text", { class: align, x: x(rank), y: base + 20 }, rank === 1 ? words.allCases : `${100 * rank}%`));
+    graph.append(svg("text", { class: align, x: x(rank), y: base + 20 }, rank === 1 ? words.allCases : axisPercent(rank)));
   }
   for (const { points, style, other } of lines) {
     const rows = points.map(([end, share]) => `V${y(share)}H${x(end)}`);
@@ -106,8 +106,10 @@ function reading(key, row, link, value, variant) {
   if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
   if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
   const shown = bound === "at_least" ? words.atLeast(value) : greatest(value, maximum.approx);
+  const end = key === "loss_after" ? exactEnd(measured, row.metrics.loss_simulated) : [];
+  const exact = end.length ? end.map(line => line.join(" ")).join("\n") : (phase ? tooltipShareText : tooltipQuantityText)(maximum);
   return [element("span", { class: "timed-reading" },
-    element("strong", {}, caseLink(measured, link, variant, shown, tooltipQuantityText(maximum))),
+    element("strong", {}, caseLink(measured, link, variant, shown, exact)),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
     phase ? element("small", {}, words.failures(positive, known)) : "",
     ...notes)];
@@ -149,10 +151,10 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
   });
   const untilEnd = rows.some(({ metrics }) => Object.keys(metrics.loss_simulated.reasons)
     .some(reason => reason === "did-not-converge" || reason === "no-time-after-convergence"));
-  // A simulation is named apart where it ends with another loss than the placement has, as on Case.
+  // A simulation has its own line where it ends with another loss than the placement has, as on Case.
   const compared = variants.map(variant => byVariant.get(variant.variant_key));
-  const apart = compared.some(row => unlike(row?.metrics.loss_simulated, row?.metrics.loss_after));
-  const keys = [...phases, ...apart ? ["loss_simulated"] : [], ...untilEnd ? ["loss_at_end"] : [], ...metrics.slice(phases.length)];
+  const ends = compared.some(row => apart(row?.metrics.loss_simulated, row?.metrics.loss_after));
+  const keys = [...phases, ...ends ? ["loss_simulated"] : [], ...untilEnd ? ["loss_at_end"] : [], ...metrics.slice(phases.length)];
   table.append(element("thead", {}, element("tr", {},
     element("th", { scope: "col" }, axis ?? text.variant), ...headings)));
   const body = keys.map(key => {
@@ -160,7 +162,8 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
     const texts = maximumTexts(key, [...compared.map(row => row?.metrics[key]), ...beside]), values = texts.slice(0, variants.length), theirValues = texts.slice(variants.length);
     const cells = variants.map((variant, i) =>
       element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i], variant),
-        beside[i]?.value ? element("span", { class: "beside" }, text.vs(beside[i].bound === "at_least" ? words.atLeast(theirValues[i]) : theirValues[i])) : ""));
+        beside[i]?.value ? tip(element("span", { class: "beside" }, text.vs(beside[i].bound === "at_least" ? words.atLeast(theirValues[i]) : theirValues[i])),
+          null, { lines: isPhase(key) ? exactShares([text.thisRun, compared[i]?.metrics[key]], [text.otherRun, beside[i]], false) : [] }) : ""));
     return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);
   });
   table.append(element("tbody", {}, ...body));

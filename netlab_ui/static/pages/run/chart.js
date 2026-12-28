@@ -1,10 +1,8 @@
 import { element, svgElement } from "../../dom.js";
-import { runClock, tooltipQuantityText } from "../../quantity.js";
+import { axisPercent, runClock, tooltipQuantityText } from "../../quantity.js";
 import { ticks } from "../../metrics/values.js";
 import { causeName } from "../case/timeline.js";
 import { text } from "./text.js";
-
-const percent = share => `${Number((share * 100).toPrecision(3))}%`;
 
 export function timeOnAxis({ covered, start, end, chart, instant, events, tracks, work, stable_from: stableFrom }, most) {
   const [first, last] = covered;
@@ -131,7 +129,7 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
     saved ? element("span", { class: "run-axis-title", "aria-hidden": "true" }, text.share)
       : element("p", { class: "note", id: "run-no-traffic" }, text.noTraffic),
     element("div", { class: "run-plot" }, saved ? element("div", { class: "run-y-axis", "aria-hidden": "true" },
-      ...marks.map(value => mark(percent(value), 1 - value / ceiling, "top"))) : "", plot),
+      ...marks.map(value => mark(axisPercent(value), 1 - value / ceiling, "top"))) : "", plot),
     element("div", { class: "run-time-unit" },
       element("span", { class: "run-axis-title" }, text.withUnit(text.time, axis.unit)), timeAxis));
   return { figure, drawnCauses: causes.filter(({ cause }) => paths[cause].length) };
