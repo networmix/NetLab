@@ -384,15 +384,16 @@ export function createForms(desk) {
   }
 
   const setSystem = (nodes, asn) => desk.change(draft => { changes.asn(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), asn }); });
+  /** Asks for the number of a new AS, for some nodes or for those that a person then picks on the map. */
   function newSystem(nodes) {
     const words = text.as, asn = input({ value: String(Math.max(64999, ...systems(desk.view)) + 1), inputmode: "numeric", "data-first": "" });
-    const items = nodes ? [] : desk.map.level.items.filter(one => one.nodes.length);
-    const target = nodes ? null : select([["", words.choose], ...items.map(one => [one.key, one.name])], "");
-    return show(popup(words.add, [field(words.number, asn), target ? field(words.target, target) : ""], text.add, () => {
+    return show(popup(words.add, [field(words.number, asn)], text.add, () => {
       const value = amount(asn.value);
       if (!Number.isInteger(value) || value < 1 || value > 4294967295) return words.need;
-      const members = nodes ?? items.find(one => one.key === target.value)?.nodes;
-      return members ? setSystem(members, value) : words.choose;
+      if (nodes) return setSystem(nodes, value);
+      close(null);
+      desk.assign(value);
+      return null;
     }));
   }
 

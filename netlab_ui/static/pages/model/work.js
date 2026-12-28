@@ -274,6 +274,8 @@ export function createWork(host, app) {
   const fabricStep = upto => upto != null && stepOf(source.draft.value(["recipe", upto - 1])).name === "equipment";
   const nameOfRow = ({ coordinates, name }) => Object.values(coordinates).join(", ") || name;
   const fabricRows = new Map();
+  // The AS that a person puts nodes in by picking them on the map, or null, and what they picked and the text does not have yet.
+  let assigning = null, toAssign = [], setting = false;
   let fabricKey = null;
   /** Tells whether an issue of NetLab is about the part of the text at a path. */
   const about = (path, { places }) => places?.some(({ key_path: keys }) => keys?.length && path.every((step, i) => String(keys[i]?.position ?? keys[i]?.value ?? keys[i]) === String(step)));
@@ -282,7 +284,7 @@ export function createWork(host, app) {
     /** The files that a step can read. */
     files: () => files.beside(draft.file).filter(one => one.id !== draft.id && ["model", "input"].includes(one.kind)),
     get editable() { return !readOnly(); },
-    /** Installed optics from the variants whose full models NetLab has checked. */
+    /** Installed optics of the variant on the page, by its name, and of the others that NetLab has checked. */
     fabricChoices() {
       const { row } = this.view, rows = this.view.rows.length ? this.view.rows : shownRows(), variant = rows.length > 1 ? nameOfRow(rows[row]) : null, pairs = new Map(), components = Object.create(null);
       const fabric = this.checked ? fabricRows.get(row) : null;
@@ -454,6 +456,11 @@ export function createWork(host, app) {
     close() { app.move({ select: null, ...closed() }, { replace: true }); },
     /** Draws the panel with a field that a person has just chosen by typing its name. */
     repaint() { typing = null; paint(); },
+    /** Lets a person put nodes in an AS by picking them on the map, until they are done. */
+    assign(asn) {
+      assign(asn);
+      map.node.querySelector(".legend .done")?.focus();
+    },
     go(at) { app.move({ at: writeDrawingPath(at), select: null }); },
     /** Shows an object at the level where it stands by itself. */
     find(object) {
@@ -483,11 +490,40 @@ export function createWork(host, app) {
       onLink: (a, b) => forms.newLink(a, b),
       onLook: () => desk.forms?.look(),
       onDraw: () => desk.forms?.position(),
-      onEmpty: ({ spot }) => { if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); },
-      legendAction: layer => layer === "as" && valid && !readOnly() && map.level.items.some(one => one.nodes.length)
-        ? button(`+ ${text.as.add}`, () => forms.newSystem(), { class: "new-as" }) : null,
+      onEmpty: ({ spot }) => { if (assigning !== null) return; if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); },
+      assigning: () => assigning,
+      onPart: () => { if (assigning !== null) assign(null); },
+      onAssign: ({ nodes }) => { if (valid && !readOnly()) { toAssign.push({ asn: assigning, ids: nodes.map(one => one.id) }); assignNext(); } },
+      legendAction: (layer, part) => layer === "as" && valid && !readOnly() && map.level.items.some(one => one.nodes.length) ? [
+        assigning !== null ? button(text.as.done, () => finishAssigning(), { class: "done" })
+          : typeof part === "number" ? button(text.as.assign, () => { desk.assign(part); }, { class: "assign" }) : "",
+        button(`+ ${text.as.add}`, () => forms.newSystem(), { class: "new-as" }),
+      ] : null,
     },
   });
+  /** Puts the nodes that a person picks on the map in an AS from now on, or ends that for null. */
+  function assign(asn) {
+    assigning = asn;
+    if (asn !== null && state().select) desk.select(null); else paintBar();
+    map.part(asn ?? undefined);
+  }
+  function finishAssigning() {
+    const from = assigning, focused = map.node.querySelector(".legend").contains(document.activeElement);
+    assign(null);
+    if (focused) [...map.node.querySelectorAll(".legend button")].find(one => one.getAttribute("aria-label") === text.as.name(from))?.focus();
+  }
+  /** Changes the text for the marks that a person has picked so far, one AS after another. A pick waits while NetLab checks the one before. */
+  async function assignNext() {
+    if (setting || check.waiting || !toAssign.length) return;
+    const [{ asn }] = toAssign, end = toAssign.findIndex(one => one.asn !== asn), ids = new Set(toAssign.splice(0, end < 0 ? toAssign.length : end).flatMap(one => one.ids));
+    const nodes = desk.view.nodes.filter(one => ids.has(one.id) && one.asn !== asn);
+    if (nodes.length) {
+      setting = true;
+      const said = await forms.setSystem(nodes, asn).finally(() => { setting = false; });
+      if (typeof said === "string") { toAssign = []; if (onModel()) forms.refused(said); }
+    }
+    assignNext();
+  }
   desk.compare = createCompare(desk);
   const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk), record = createRecord(desk), outline = createOutline(listHost, desk);
   const paste = button(text.paste.title, () => pasteList(desk));
@@ -534,6 +570,7 @@ export function createWork(host, app) {
     onWait() {
       if (onModel() && !check.waiting) takeWaiting(side);
       finishQueuedRun();
+      assignNext();
       app.refresh();
     },
     onMissingRow() {
@@ -628,6 +665,7 @@ export function createWork(host, app) {
         wanted = null;
         if (item && onModel()) goOn(objectOf(item));
       }
+      if (!valid) assigning = null;
       map.lock(!valid || readOnly());
       if (onModel()) paint();
       // The network after a chosen step has no questions yet.
@@ -717,6 +755,7 @@ export function createWork(host, app) {
     paste.hidden = inside || settings || readOnly();
     finder.node.hidden = settings;
     hint.hidden = settings || diagram || inside || readOnly();
+    hint.textContent = assigning === null ? text.start.drawTip : text.as.hint(assigning);
     // The field stays where it is, because a person may be typing into it when an answer comes.
     keepFocus(tools, () => tools.replaceChildren(element("div", { class: "segmented", role: "group" },
       ...[["outline", text.outline.title], ["yaml", text.bar.source]].map(([id, label]) => button(label, () => {
@@ -833,7 +872,8 @@ export function createWork(host, app) {
       fabricKey = null;
       valid = true;
       refusals = [];
-      held = wanted = moved = null;
+      held = wanted = moved = assigning = null;
+      toAssign = [];
       options = standard;
       drawnFor = null;
       forms.close();
@@ -853,6 +893,7 @@ export function createWork(host, app) {
     if (beside === "yaml") source.seen();
     page.classList.toggle("with-outline", beside === "outline");
     page.classList.toggle("with-text", beside === "yaml");
+    if (now.view === "settings" || (now.color ?? "as") !== "as" || readOnly()) assigning = null;
     map.layer(now.color === "none" ? null : now.color);
     map.overlays({ hidden: now.hide?.split(",") ?? [], stacked: now.stacked === "1" });
     map.diagram(now.view === "diagram");
@@ -983,6 +1024,12 @@ export function createWork(host, app) {
 
   return {
     show, cancelQueuedRun,
+    /** Ends what Escape ends before it closes a card or goes one level up. Tells whether there was anything. */
+    leave() {
+      if (assigning === null) return false;
+      finishAssigning();
+      return true;
+    },
     restoreRunText: content => desk.write(content),
     drawing: () => drawing.hidden ? null : drawing, closed,
     watchRun: signal => check.watch(signal),

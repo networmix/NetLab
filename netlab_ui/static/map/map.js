@@ -8,7 +8,7 @@ import { placeLabels, planes, shortName } from "../network-layout.js";
 import { indexModel, level, opened } from "../editing/levels.js";
 import { arcOf, cameraFor, clearOf, loadLand, onMap, outline, partsOf, project, sideOf, unproject } from "./geo.js";
 import { arrange, diagramUsesGrid, edgeStubs } from "./layout.js";
-import { coloring, colorsOf, overlaysOf } from "./layers.js";
+import { coloring, colorsOf, emptySystem, keepLooks, overlaysOf } from "./layers.js";
 import { aside, length, pathOf, pointAt, trimmed } from "./lines.js";
 import { networkOf } from "./network.js";
 import { drawnOf, objectOf } from "./objects.js";
@@ -27,7 +27,9 @@ const lowMap = 480;
  * one that fits, and the ids of the overlays that are off. With `stacked` the links stand above the map with its cables. `edit` makes the drawing one that a person changes:
  * onLink(from, to) after a line is pulled, onEmpty({ spot, x, y }) after a click beside everything,
  * onLook() when looking around (it can consume a click beside everything), onDraw() after the marks are placed,
- * legendAction(layer) adds an editing control to the active legend. An optional overlay shares the map's canvas
+ * legendAction(layer, part) adds editing controls to the active legend, whose marked part is `part`, and onPart() tells
+ * that a person marked another one. While assigning() gives the number of an AS, the map is colored by AS, that AS stands
+ * out, and onAssign(item) gets each mark that a person picks in place of onSelect. An optional overlay shares the map's canvas
  * and keeps labels out of the area that it occupies.
  */
 export function createMap(host, { view, network: prepared, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null, drawingFallback = null, legendBelow = false, overlay = null, shortFailureCounts = false }) {
@@ -57,6 +59,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   let choice, choiceLevel, choiceAddress;
   const allowedLevels = new Set();
 
+  const assigning = () => edit?.assigning?.() ?? null;
   const flat = () => plain || !now.mappable && !(edit && !at.length && !now.items.length);
 
   const showsCables = () => overlaysOf(network).length > 0 && !hidden.has("cables");
@@ -348,21 +351,26 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
 
   // Beside the drawing -------------------------------------------------------------------------------------------
   function drawLegend(layer) {
-    const parts = layer?.legend(network, state) ?? [];
+    const parts = layer?.legend(network, state) ?? [], target = assigning();
+    if (target !== null && !parts.some(one => one.id === target)) {
+      const next = parts.findIndex(one => typeof one.id !== "number" || one.id > target);
+      parts.splice(next < 0 ? parts.length : next, 0, emptySystem(network, target));
+    }
     if (!parts.some(one => one.id === part)) part = undefined;
     const row = ({ id, label, look: name, count, shape }) => {
       const inside = [element("i", { class: classes(name, shape === "line" && "line") }), element("span", {}, label), count === undefined ? "" : element("small", {}, count.toLocaleString("en-US"))];
       if (id === undefined) return element("span", {}, ...inside);
-      const node = button("", () => { part = part === id ? undefined : id; draw(); }, { "aria-pressed": String(part === id), "aria-label": label });
+      const node = button("", () => { const again = part === id && assigning() === null; edit?.onPart?.(); part = again ? undefined : id; draw(); }, { "aria-pressed": String(part === id), "aria-label": label });
       node.append(...inside);
       return node;
     };
     const key = (name, label) => element("span", {}, element("i", { class: name }), element("span", {}, label));
     const gridHint = drawingFallback && flat() && diagramUsesGrid(now) && now.bundles.length;
-    const action = layer && !locked ? edit?.legendAction?.(layer.id) : null;
-    const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), action ?? ""] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
+    const action = layer && !locked ? edit?.legendAction?.(layer.id, part) : null;
+    const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), ...action ?? []] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...gridHint ? [element("span", { class: "note" }, text.gridHint)] : [],
       ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note omitted" }, text.omitted(network.omitted))] : []];
+    legend.classList.toggle("with-actions", Boolean(action));
     legend.hidden = !rows.length && !rooms?.[0];
     [legend, foot].forEach((node, i) => { node.style.minHeight = rooms?.[i] ? `${rooms[i]}px` : ""; });
     keepFocus(legend, () => legend.replaceChildren(...rows));
@@ -431,7 +439,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     if (blocked) { drawTools(false); drawCrumbs(); return; }
     const focused = node.contains(document.activeElement) ? document.activeElement.dataset?.key : null, map = !flat(),
       // A state that has gone leaves only the colors of the network itself, and only where they were chosen.
-      layer = coloring(network, state, rooms && !colorsOf(network, state).some(one => one.id === color) ? null : color), paint = layer?.paint(network, part, look.loads);
+      layer = coloring(network, state, assigning() !== null ? "as" : rooms && !colorsOf(network, state).some(one => one.id === color) ? null : color), paint = layer?.paint(network, part, look.loads);
     canvas.classList.toggle("map", map);
     canvas.classList.toggle("stacked", isStacked());
     canvas.classList.toggle("pale", locked);
@@ -453,6 +461,11 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
 
   // What a person does -------------------------------------------------------------------------------------------
   function pick(drawn) {
+    if (assigning() !== null) {
+      last = { time: -1e9 };  // Two quick clicks are two marks, and open nothing.
+      if (drawn.nodes) edit.onAssign(drawn);
+      return;
+    }
     chosen = isChosen(drawn) ? null : objectOf(drawn);
     sought = false;
     draw();
@@ -574,7 +587,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   /** Shows another version of the network, as after an edit. The view stays unless `whole` asks for all of it.
    *  A page that has read the network already gives it, and then finds its own records in what is drawn. */
   function replace(next, { whole = false, read = networkOf(next) } = {}) {
+    const before = network;
     network = read;
+    if (edit) keepLooks(network, whole ? null : before);
     look = readState(state, network, shortFailureCounts);
     enter();
     while (at.length && !now.items.length) { at = at.slice(0, -1); enter(); }
@@ -595,6 +610,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     mark(keys) { marked = new Set(keys); paintState(); },
     /** Overlays a measured share and its label on a bundle or group of nodes. */
     measure(next) { measurements = next; paintState(); },
+    /** Marks a part of the legend by its id, or none for undefined. */
+    part(id) { part = id; draw(); },
     layer(id) { if (id !== color) { color = id; part = undefined; paintState(); } },
     /** Shows or hides what lies over the network: { hidden, stacked } as in `layers`. */
     overlays({ hidden: off = [], stacked: on = false }) { if (on !== stacked || !same([...hidden], off)) { hidden = new Set(off); stacked = on; paintState(); } },

@@ -12,12 +12,23 @@ export function systems(network) {
   for (const { asn } of network.nodes) found.set(asn, (found.get(asn) ?? 0) + 1);
   if ([...found.keys()].every(asn => asn === null)) return [];
   const list = [...found].map(([asn, nodes]) => ({ asn, nodes })).sort((a, b) => (a.asn ?? Infinity) - (b.asn ?? Infinity));
-  const largest = list.filter(one => one.asn !== null).sort((a, b) => b.nodes - a.nodes);
-  return list.map(one => {
-    const at = largest.indexOf(one);
-    return { ...one, look: one.asn === null ? "as-none" : at < systemsWithColor ? `as-${at + 1}` : "as-rest" };
-  });
+  const looks = network.systemLooks ?? looksOf(list);
+  return list.map(one => ({ ...one, look: one.asn === null ? "as-none" : looks.get(one.asn) }));
 }
+
+/** The look of each system. One that had a look keeps it, and the largest of the others take those that are free. */
+function looksOf(list, before = new Map()) {
+  const numbered = list.filter(one => one.asn !== null), looks = new Map(numbered.filter(one => before.has(one.asn)).map(one => [one.asn, before.get(one.asn)]));
+  for (const { asn } of numbered.sort((a, b) => b.nodes - a.nodes)) if (!looks.has(asn)) looks.set(asn, freeLook(looks));
+  return looks;
+}
+const freeLook = looks => { const used = new Set(looks.values()); return Array.from({ length: systemsWithColor }, (_, i) => `as-${i + 1}`).find(one => !used.has(one)) ?? "as-rest"; };
+
+/** Lets the systems of a network that a person changes keep the looks that they had before the change. */
+export function keepLooks(network, before) { network.systemLooks = looksOf(systems(network), before?.systemLooks); }
+
+/** The entry of the legend for a system that has no node yet. */
+export const emptySystem = (network, asn) => ({ id: asn, label: text.as.name(asn), look: freeLook(network.systemLooks ?? new Map()), count: 0, shape: "dot" });
 
 const as = {
   id: "as",

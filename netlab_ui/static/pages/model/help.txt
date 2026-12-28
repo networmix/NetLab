@@ -23,6 +23,7 @@
 - Double-click a place to see what is inside, and drag between its nodes to connect them.
 - Paste a list turns nodes and links in CSV or GML into a model.
 - A node without coordinates stands above the map under No place, with the number of empty places and of links that the map cannot draw. The diagram shows them all.
+- To put nodes in an AS, choose the AS above the map and press Assign nodes. Click nodes or places, then press Done or Escape. New AS asks for a number and goes on in the same way.
 - Layers colors the map by AS, capacity or delay. The delay of a link is its own value or that of its cable, and never comes from the distance on the map.
 - When the model has cables, Links above cables in Layers lifts the links over the map, and a dotted line leads from each place to the cables below it.
 - Places, Nodes, Links and Cables in the outline open a list to find one object.
