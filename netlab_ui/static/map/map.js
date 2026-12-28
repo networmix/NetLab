@@ -367,11 +367,12 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       return node;
     };
     // The map of a model has its cables in the outline, and a result names them where they are drawn.
-    const cables = !edit && !(flat() && diagramUsesGrid(now)) && shownCables().some(group => !look.cut(group));
+    const cables = edit || flat() && diagramUsesGrid(now) ? [] : shownCables(), cut = cables.filter(look.cut);
     const key = (name, label) => element("span", {}, element("i", { class: name }), element("span", {}, label));
     const gridHint = drawingFallback && flat() && diagramUsesGrid(now) && now.bundles.length;
     const action = layer && !locked ? edit?.legendAction?.(layer.id, part) : null;
-    const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), ...action ?? []] : [], ...cables ? [key("line cables", text.overlays.cables)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
+    const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), ...action ?? []] : [], ...cables.length > cut.length ? [key("line cables", text.overlays.cables)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [],
+      ...cut.some(group => look.cable(group).failed) ? [key("line failed cables", text.failedCable)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...gridHint ? [element("span", { class: "note" }, text.gridHint)] : [],
       ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note omitted" }, text.omitted(network.omitted))] : []];
     legend.classList.toggle("with-actions", Boolean(action));
