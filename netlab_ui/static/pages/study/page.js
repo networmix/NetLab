@@ -114,12 +114,14 @@ export function mount(host, app) {
   async function show(state, visit) {
     clearTimeout(typing);
     const title = [upLink(app, up({ record: state.record }), text.back), element("h1", {}, state.record ? text.title : text.none)];
-    for (const field of ["variant", "baseline"]) {
-      if (state[field] === undefined || (field === "variant" && state.variant === "all") || readKey(state[field])) continue;
-      const said = text.badAddress[field];
+    function refuse(said) {
       drawn = null;
       host.replaceChildren(...title, element("p", { class: "empty", role: "alert" }, said));
       return said;
+    }
+    for (const field of ["variant", "baseline"]) {
+      if (state[field] === undefined || (field === "variant" && state.variant === "all") || readKey(state[field])) continue;
+      return refuse(text.badAddress[field]);
     }
     const key = keyOf(state), kept = drawn?.key === key && !drawn.pending && !drawn.answer.other_revision;
     const distributionChanged = state.tab === "distribution" && ["tab", "limit", "metric", "kind", "objects"].some(name => state[name] !== drawn?.state[name]);
@@ -192,7 +194,12 @@ export function mount(host, app) {
         await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
       }
       const began = performance.now();
-      answer = await visit.request("/screens/variants", query);
+      try {
+        answer = await visit.request("/screens/variants", query);
+      } catch (error) {
+        if (error.code !== "invalid") throw error;
+        return refuse(error.message);
+      }
       took = performance.now() - began;
       if (!behind(before, answer)) {
         const keptRows = drawn?.key === key && drawn.answer.question === answer.question && drawn.answer.study === answer.study;

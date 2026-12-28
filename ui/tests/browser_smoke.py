@@ -5034,6 +5034,24 @@ def check_study_question_scope(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
     plan = publish_study(entrypoint, root / "study-question-scope", mixed_study())
+    refused = "The study has no such question under these failures"
+    with workspace(
+        browser,
+        entrypoint,
+        root / "study-question-wrong-address",
+        plan.parent,
+        address=f"/#/study?record={plan.name}&question=west&failures=absent",
+        allow_refusal=lambda path, status, body: path == "/api/v1/screens/variants"
+        and status == 400
+        and refused in body,
+    ) as page:
+        study = page.locator("main .study")
+        expect(study.get_by_role("alert")).to_have_text(refused)
+        expect(
+            study.get_by_text("The published record is still being read.")
+        ).to_have_count(0)
+        screen(page, f"study?record={plan.name}&question=west&failures=mix")
+        progress(page, "9 of 9 runs finished")
     with workspace(
         browser, entrypoint, root / "study-question-scope-ui", plan.parent
     ) as page:
