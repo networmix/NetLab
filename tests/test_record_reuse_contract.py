@@ -780,6 +780,121 @@ def test_bytecode_is_trusted_only_as_its_verified_source(
         assert found["record_sha256"] is None and found["reuse_refusal"] == refusal
 
 
+@pytest.fixture
+def sample(tmp_path, monkeypatch):
+    """An installed package of one module with its bytecode, the only one of a producer."""
+    import importlib.util
+    from importlib.metadata import Distribution
+
+    import netlab
+    from netlab import artifacts
+
+    source = tmp_path / "sample/__init__.py"
+    source.parent.mkdir()
+    source.write_bytes(b"DELIVERED = 5\n")
+    compiled = Path(importlib.util.cache_from_source(str(source)))
+    compiled.parent.mkdir(parents=True, exist_ok=True)
+    compiled.write_bytes(_pyc(source, source.read_bytes()))
+    metadata = tmp_path / "sample-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text("Name: sample\nVersion: 1.0\n")
+    monkeypatch.setattr(
+        artifacts, "distribution", lambda name: Distribution.at(metadata)
+    )
+    monkeypatch.setattr(
+        artifacts,
+        "find_spec",
+        lambda name: importlib.util.spec_from_file_location(name, source),
+    )
+    monkeypatch.setattr(artifacts, "_RUN_MODULES", {"sample": ("sample",)})
+    monkeypatch.setattr(artifacts, "_SOLVE_PACKAGES", ("sample",))
+    monkeypatch.setattr(artifacts, "_MATCHING_BYTECODE", {})
+    compared = []
+
+    def counted(code, name, *args, **options):
+        compared.append(name)
+        return compile(code, name, *args, **options)
+
+    monkeypatch.setattr(artifacts, "compile", counted, raising=False)
+
+    def record():
+        import hashlib
+        from base64 import urlsafe_b64encode
+
+        digest = urlsafe_b64encode(hashlib.sha256(source.read_bytes()).digest())
+        text = f"sample/__init__.py,sha256={digest.decode().rstrip('=')},\n"
+        text += "sample-1.0.dist-info/RECORD,,\n"
+        (metadata / "RECORD").write_text(text)
+        found = hashlib.sha256(text.encode()).hexdigest()
+        monkeypatch.setattr(netlab, "_IMPORTED_RECORDS", {"sample": found})
+
+    record()
+    return source, compiled, record, compared
+
+
+def _replace(path, data):
+    """Write other bytes of the same length into a file and put its time back."""
+    status = path.stat()
+    assert len(data) == status.st_size and data != path.read_bytes()
+    path.write_bytes(data)
+    os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
+    now = path.stat()
+    assert (now.st_ino, now.st_size, now.st_mtime_ns) == (
+        status.st_ino,
+        status.st_size,
+        status.st_mtime_ns,
+    )
+
+
+def test_three_rows_compare_the_same_bytecode_once(sample):
+    from netlab.artifacts import recheck_run_packages, run_packages
+
+    source, _, _, compared = sample
+    for _ in range(3):
+        packages = run_packages(built=False)
+        assert packages["sample"]["record_sha256"]
+        assert not recheck_run_packages(packages, built=False, timed=False)
+    assert compared == [str(source)]
+
+
+@pytest.mark.parametrize("changed", ["bytecode", "source"])
+def test_a_file_changed_between_two_publications_is_refused(sample, changed):
+    from netlab.artifacts import recheck_run_packages, run_packages
+
+    source, compiled, _, _ = sample
+    packages = run_packages(built=False)
+    path = {"bytecode": compiled, "source": source}[changed]
+    data = path.read_bytes()
+    other = {
+        "bytecode": _pyc(source, b"DELIVERED = 7\n"),
+        "source": b"DELIVERED = 7\n",
+    }[changed]
+    for _ in range(2):
+        assert not recheck_run_packages(packages, built=False, timed=False)
+        _replace(path, other)
+        # A refusal is found again each time.
+        for _ in range(2):
+            (refused,) = recheck_run_packages(packages, built=False, timed=False)
+            assert "identity changed before publication" in refused
+        _replace(path, data)
+
+
+def test_new_source_in_record_is_compared_with_the_old_bytecode(sample):
+    from netlab.artifacts import run_packages
+
+    source, compiled, record, compared = sample
+    assert run_packages(built=False)["sample"]["record_sha256"]
+    _replace(source, b"DELIVERED = 7\n")
+    record()
+    for _ in range(2):
+        found = run_packages(built=False)["sample"]
+        assert found["record_sha256"] is None
+        assert (
+            found["reuse_refusal"] == f"{compiled}: bytecode does not match its source"
+        )
+    assert len(compared) == 3
+
+
 def test_wheel_replaced_after_worker_import_cannot_claim_new_record(tmp_path):
     # Use a private wheel-shaped installation. The replacement updates both
     # the module and its observed RECORD after the worker imports NetLab.

@@ -380,6 +380,10 @@ def _loads_bytecode_file(path: Path) -> bool:
     return spec is not None and spec.origin is not None and Path(spec.origin) == path
 
 
+# The digests of each source and of its cache whose code this process found to match.
+_MATCHING_BYTECODE: dict[Path, tuple[bytes, bytes]] = {}
+
+
 def _bytecode_refusal(source: Path) -> str | None:
     """Refuse the cache this interpreter would run for a source unless it holds its code."""
     try:
@@ -406,12 +410,17 @@ def _bytecode_refusal(source: Path) -> str | None:
         int.from_bytes(data[12:16], "little"),
     ) != (int(status.st_mtime) & 0xFFFFFFFF, status.st_size & 0xFFFFFFFF):
         return None
+    # Compiling the same bytes again gives the same code, so only new bytes are compared.
+    digests = hashlib.sha256(source_bytes).digest(), hashlib.sha256(data).digest()
+    if _MATCHING_BYTECODE.get(source) == digests:
+        return None
     try:
         code = marshal.loads(memoryview(data)[16:])
     except (EOFError, ValueError, TypeError):
         return f"{path}: bytecode cannot be read"
     if code != compile(source_bytes, str(source), "exec", dont_inherit=True):
         return f"{path}: bytecode does not match its source"
+    _MATCHING_BYTECODE[source] = digests
     return None
 
 
