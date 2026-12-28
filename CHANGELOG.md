@@ -332,7 +332,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   after each failure, and need no timers. 0.11.0 refused them. If the outcome can depend
   on earlier failures, the case has no result, and a work whose gate needs it does not
   start. Backbone planes can thus be AS numbers that share one demand between two sites
-  and stand in for each other. See [Two sites over parallel backbone
+  and stand in for each other. With `ebgp_export: own` on the sites, no site carries
+  traffic from one plane to another. See [Two sites over parallel backbone
   planes](docs/patterns.md#two-sites-over-parallel-backbone-planes).
 - **Drains by a longer AS path**: `as_path_prepend` also moves the traffic of
   `centralized_te` meshes, in placements and over time.

@@ -186,8 +186,8 @@ cat > planes.yaml <<'YAML'
 units: {rate: Gb/s, time: ms, resolution: 1}
 network:
   nodes:
-    S: {asn: 65101}
-    T: {asn: 65102}
+    S: {asn: 65101, ebgp_export: own}
+    T: {asn: 65102, ebgp_export: own}
     plane: {expand: {vars: [{as: [65001, 65002]}, {at: [S, T]}]}, asn: $as}
   links:
     enter: {expand: {vars: [{as: [65001, 65002]}, {at: [S, T]}]}, ends: ['$at', 'plane[$as][$at]'], capacity: 400}
@@ -256,8 +256,9 @@ other plane. Write the demand between the sites if the planes are to stand in fo
 other.
 
 The planes have one controller for all, with one period and phase in a time question, but
-each AS has a placement of its own. BGP has no policy here, so a site also carries traffic
-from one plane to the other if no plane alone connects two sites. The
-[limits](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/limits.md#routing-and-demands)
-say how to see that. If two demands of the same priority cross two planes in opposite
-order, a case can have no result, because it could then settle in more than one state.
+each AS has a placement of its own. With `ebgp_export: own` a site announces only its own
+address, as a data center does that carries no traffic of others. Without it, a third site
+could carry traffic from one plane to the other after several failures. If two demands of
+the same priority then cross two planes in opposite order, a case can have no result,
+because it could settle in more than one state. See [what an AS
+announces](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#what-an-as-announces).
