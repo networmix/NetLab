@@ -954,7 +954,7 @@ export function createWork(host, app) {
     const all = desk.view.rows.length;
     if (!valid || all < 2) return [];
     const checked = built.size + (desk.partial ? 0 : 1);
-    const progress = checked < all ? element("span", {}, text.status.built(checked, all)) : "";
+    const progress = checked < all ? element("span", { "data-status": "checked-runs" }, text.status.built(checked, all)) : "";
     const bad = desk.partial ? [] : [...built].filter(([at, issue]) => issue && desk.view.rows[at]);
     if (reportMismatch && reportMismatch.row !== row) bad.unshift([reportMismatch.row, reportMismatch.issue]);
     const named = ([at, issue]) => (unbuilt([issue]) ? text.census.variant : text.status.variant)(rowName(at));
@@ -1011,7 +1011,8 @@ export function createWork(host, app) {
       const capacities = edits.filter(one => !scalar(one)), otherTotals = edits.filter(scalar);
       const readings = new Map([...counts, ...otherTotals]);
       const shown = capacities.slice(0, 3), more = capacities.length - shown.length;
-      const openTotals = event => showEditTotals([...capacities, ...otherTotals], event.currentTarget);
+      const openTotals = ({ currentTarget }) => showEditTotals([...capacities, ...otherTotals],
+        currentTarget.hidden ? currentTarget.closest("footer").querySelector(".model-status-more") : currentTarget);
       const good = valid && !refusals.length && !reportMismatch && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const needsMap = unbuilt(refusals), before = needsMap ? text.census.before : text.status.before;
@@ -1035,7 +1036,7 @@ export function createWork(host, app) {
       if (waiting) return [summary, group(checkClock, ...variants())];
       return [summary,
       group(
-        ...said.filter(([, value]) => value).map(([name, value]) => element("span", { class: ["nodes", "links"].includes(name) ? "model-status-count" : name === "error" && !needsMap ? "problem" : null }, value)),
+        ...said.filter(([, value]) => value).map(([name, value]) => element("span", { class: name === "error" && !needsMap ? "problem" : null }, value)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
         lines.length ? button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet model-status-warnings", title: text.warnings.tip }) : "",

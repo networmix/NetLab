@@ -147,15 +147,19 @@ export function openMenu(anchor, label, items, { onClose } = {}) {
   closeMenu?.();
   closeMenu = close;
   document.body.append(menu);
+  positionMenu(anchor, menu);
+  document.addEventListener("pointerdown", away);
+  document.addEventListener("keydown", keys, true);
+  choices()[0]?.focus();
+  return close;
+}
+
+export function positionMenu(anchor, menu) {
   const at = anchor.getBoundingClientRect();
   // From the line at the bottom a menu opens upwards.
   const above = at.top - 4 - menu.offsetHeight, below = at.bottom + 4;
   menu.style.top = `${below + menu.offsetHeight > innerHeight && above >= 0 ? above : below}px`;
   menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
-  document.addEventListener("pointerdown", away);
-  document.addEventListener("keydown", keys, true);
-  choices()[0]?.focus();
-  return close;
 }
 
 /** A menu of [label, what it does, its explanation if it needs one]. Returns what closes it. */
