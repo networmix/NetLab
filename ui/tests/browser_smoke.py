@@ -6638,9 +6638,14 @@ def check_results_return(
         live = root / f"results-return-live-{width}"
         live.mkdir()
         source = mixed_study().replace("11, 12, 13]", "11, 12, 13, 14, 15, 16, 17, 18]")
-        (live / "study.yaml").write_text(
-            source.replace("iterations: 19", "iterations: 12000"), encoding="utf-8"
-        )
+        source = source.replace("iterations: 19", "iterations: $draws")
+        # The runs of the last design end only with Stop, however fast the others are.
+        for price, draws in ((5, 12000), (30, 12000), (10, 1000000000)):
+            assert source.count(f"price: {price}}}") == 1
+            source = source.replace(
+                f"price: {price}}}", f"price: {price}, draws: {draws}}}"
+            )
+        (live / "study.yaml").write_text(source, encoding="utf-8")
         with workspace(
             browser, entrypoint, root / f"live-return-{width}", live
         ) as page:
