@@ -1804,6 +1804,78 @@ def check_model_slips(
     )
 
 
+COPIES_MODEL = """\
+units: {rate: Gb/s}
+blueprints:
+  Site:
+    params: {up.capacity: 100}
+    nodes: {core: {count: 3}, edge: {}}
+    links: {up: {ends: [edge, core]}}
+network:
+  nodes:
+    north: {blueprint: Site}
+    south: {blueprint: Site}
+    west: {blueprint: Site}
+"""
+
+
+def check_model_link_card(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """A change in copies says how many links it reaches."""
+    project = root / "model-link-card"
+    project.mkdir()
+    (project / "copies.yaml").write_text(COPIES_MODEL, encoding="utf-8")
+
+    def open_link(page: Page) -> None:
+        wire = page.locator("svg.drawing .wire")
+        expect(wire).to_have_count(1)
+        wire.press("Enter")
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-link-card-{width}",
+            project,
+            touch=width == 390,
+            address="/#/model",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, "copies.yaml")
+            south = page.locator(".drawing [data-key]").filter(
+                has=page.locator("title", has_text="south")
+            )
+            south.dblclick()
+            side, form = page.locator(".side"), page.locator(".map-card")
+
+            def change(name: str, value: int, side: Locator = side) -> None:
+                box = side.get_by_label(name, exact=True)
+                box.fill(str(value))
+                box.press("Tab")
+
+            open_link(page)
+            change("Capacity", 400)
+            expect(form.locator("h2, h3")).to_have_text("Change capacity")
+            expect(form.locator(".choice")).to_have_text(
+                ["All 3 copies · 9 links", "Only south · 3 links"]
+            )
+            fits(page)
+            form.get_by_label("Only south").check()
+            button(form, "Change").click()
+            expect(page.locator("footer")).to_contain_text("No errors")
+            change("Capacity", 200)
+            expect(form.locator(".choice").first).to_have_text(
+                re.compile("^All 3 copies · 6 links.*south")
+            )
+            button(form, "Cancel").click()
+            change("Delay", 5)
+            expect(form.locator("h2, h3")).to_have_text("Change delay")
+            button(form, "Cancel").click()
+
+    print("PASS a change in copies says what it reaches at both widths", flush=True)
+
+
 def check_model_early_choice(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -8847,6 +8919,7 @@ SECTIONS = {
     "model-warning-places": check_model_warning_places,
     "model-slips": check_model_slips,
     "model-early-choice": check_model_early_choice,
+    "model-link-card": check_model_link_card,
     "show-whole-network": check_show_whole_network,
     "recipe-card": check_recipe_card,
     "deletion-notice": check_deletion_notice,

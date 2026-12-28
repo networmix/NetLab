@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { changes } from "../../../netlab_ui/static/editing/changes.js";
 import {
-  addCopy, copyOf, described, keepers, obstacle, patterns, separate, setInCopy, share,
+  addCopy, copyOf, described, keepers, obstacle, patterns, reached, separate, setInCopy, share,
 } from "../../../netlab_ui/static/editing/copies.js";
 import { Draft } from "../../../netlab_ui/static/editing/draft.js";
 import { removal } from "../../../netlab_ui/static/editing/removal.js";
@@ -152,4 +152,25 @@ test("removing a part of a copy takes the numbers stated for it", async () => {
   removal(draft, view, [["blueprints", "Site", "links", "out"]]).remove();
   assert.ok(!draft.text.includes("out.capacity"), draft.text);
   await accepted(draft.text);
+});
+
+test("a change in copies reaches the links and nodes that the model has there", async () => {
+  const draft = new Draft(`units: {rate: Gb/s}
+blueprints:
+  Site:
+    params: {up.capacity: 100}
+    nodes: {core: {count: 3}, edge: {}}
+    links: {up: {ends: [edge, core]}}
+network:
+  nodes:
+    north: {blueprint: Site}
+    south: {blueprint: Site}
+    west: {blueprint: Site, params: {up.capacity: 400}}
+    edge: {}
+`), view = await accepted(draft.text);
+  const copy = copyOf(view, draft, "south/edge"), links = ["blueprints", "Site", "links", "up"], counts = found => [found.all.length, found.only.length];
+  const keeps = keepers(view, draft, copy, links, "capacity");
+  assert.deepEqual(keeps, ["west"]);
+  assert.deepEqual(counts(reached(view, { copy, path: links, keeps })), [6, 3]);
+  assert.deepEqual(counts(reached(view, { copy, path: ["blueprints", "Site", "nodes", "core"], keeps: [] })), [9, 3]);
 });

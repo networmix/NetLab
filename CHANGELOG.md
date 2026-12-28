@@ -349,7 +349,8 @@ and with `random_failures` over time.
   demands and failures affected by the selected scope. Beside a selection stands the
   number of elements that it takes.
   Copying a place, choosing which copies to change and setting simulation times
-  open cards over the drawing while keeping it visible on a wide screen.
+  open cards over the drawing while keeping it visible on a wide screen. The question
+  about copies says how many links or nodes each choice changes.
   The editor lists study variants before building them. While it checks a draft it
   shows elapsed time and dims the previous drawing. The outline counts and object lists
   use the drawing of the current draft. Run can be queued during the check

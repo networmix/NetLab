@@ -164,7 +164,7 @@ export function createCard(desk) {
     const path = item.kind !== "place" && new Set(item.nodes.map(one => tupleKey(one.path))).size === 1 ? node.path : null;
     if (path?.length >= 3 && path.at(-2) === "nodes" && (item.copies > 1 || item.kind === "node" && !/\]$/.test(node.id)) && !String(path.at(-1)).includes("[")) {
       made.push(numberField(text.copies, item.nodes.length, value => Number.isInteger(value) && value > 0,
-        (value, field) => forms.changeNumber(node.id, path, "count", value, text.copy.changeField(text.copies, drawingAddress(item.path, "node")), field), { bad: text.needCount }));
+        (value, field) => forms.changeNumber(node.id, path, "count", value, text.copy.changeCount(item.name), field), { bad: text.needCount }));
     }
     const others = desk.map.level.items.filter(other => other !== item && other.nodes.length);
     if (item.nodes.length && others.length && others.length <= 300) {
@@ -211,11 +211,11 @@ export function createCard(desk) {
     const limited = view.omitted.wires > 0;
     return [element("h3", {}, text.link.between(a.name, b.name)), ...records.slice(0, 12).map(({ path, links: mine }) => {
       const [link] = mine, copy = path?.[0] === "blueprints" ? inCopy(link.a) : null, all = path ? described(view, path).links : [], whole = path?.[0] === "network" && all.length === mine.length;
-      const change = (name, value, field) => forms.changeNumber(link.a, path, name, value, text.copy.changeField(text.link[name], text.link.between(link.a, link.b)), field);
+      const change = (name, value, field) => forms.changeNumber(link.a, path, name, value, text.copy.changeField(text.link[name]), field);
       const single = (name, value) => { const values = new Set(mine.map(one => shown(one[name]))); return values.size === 1 ? value : null; };
-      const count = (limited ? text.status.visibleLinks : text.status.links)(mine.length);
+      const count = (limited ? text.status.shown.links : text.status.links)(mine.length);
       return element("fieldset", { "data-record": path?.slice(2).join("/") }, element("legend", {}, mine.length > 1 || limited ? `${link.id}, ${count}` : text.link.between(link.a, link.b)),
-        all.length > mine.length && !copy ? element("p", { class: "note" }, limited ? text.status.visibleLinks(all.length) : changeLabel({ links: all })) : "",
+        all.length > mine.length && !copy ? element("p", { class: "note" }, limited ? text.status.shown.links(all.length) : changeLabel({ links: all })) : "",
         element("div", { class: "pair" },
           variedField(text.link.capacity, path, "capacity", numberField(text.link.capacity, single("capacity", link.capacity), value => value > 0, (value, field) => change("capacity", value, field), { unit: view.units.rate, locked: !canState(path, "capacity", copy, link.capacity) }), view.units.rate),
           variedField(text.link.delay, path, "delay", numberField(text.link.delay, single("delay", link.delay), value => value >= 0, (value, field) => change("delay", value, field), { unit: view.units.time, locked: !canState(path, "delay", copy, link.delay), bad: text.needZero }), view.units.time)),
