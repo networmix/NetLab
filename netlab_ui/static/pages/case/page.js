@@ -22,6 +22,7 @@ import { createMap } from "../../map/map.js";
 import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
+import { placedTraffic } from "../../metrics/text.js";
 import { needed, numberOf, readingText } from "../../metrics/reading.js";
 import { amount, exactNumber, percent, ticks, time, volume, volumeExactly } from "../../metrics/values.js";
 import { quantityText, readableQuantityFormatter, runClock } from "../../quantity.js";
@@ -311,7 +312,7 @@ export function mount(host, app) {
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
       readingText(course.volume, one => volume(one, units.rate, units.time), { display: "number", unit: [units.rate, units.time] }))) : "";
-    const settled = metric("loss_after", figure(readings.after, percent)), during = stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : figure(readings.during, percent));
+    const settled = metric("loss_after", row.traffic_changes ? tip(element("span", {}, figure(readings.after, percent)), placedTraffic) : figure(readings.after, percent)), during = stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : figure(readings.during, percent));
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", figure(readings.simulated, percent)) : "",
@@ -384,7 +385,7 @@ export function mount(host, app) {
   }
   /** The highest link utilization in the network that is shown. Until the server has answered a time, nobody knows it. */
   function highest(now) {
-    const { row, time: course, is_healthy: whole } = known.failure, one = whole || now === "after" ? row : now === known.seen ? known.moment : null;
+    const { row, time: course, is_healthy: whole } = known.failure, one = whole || !course && now === "after" ? row : now === known.seen ? known.moment : null;
     // Without a run the case itself is the network after convergence.
     const when = whole || !course && now !== "before" ? null : inWords(now);
     if (!one) return metric("utilization", "…", { below: when });

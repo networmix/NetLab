@@ -60,6 +60,10 @@ _ALL = {
 }
 
 
+# Without the fullest link of each moment, as in the records of an earlier version.
+_LOADS = {"time_outputs": TimeSelection(delivery=True, loads=True)}
+
+
 def _publish(folder, model, **selection):
     path = folder / "failures.run.json"
     job = ModelJob("failures", model, path, workers=1, **selection)
@@ -848,7 +852,7 @@ def test_a_run_that_only_time_answers_has_no_loss_after_convergence(tmp_path):
     assert found["utilization"]["gap"]["kind"] == "not_recorded"
 
 
-@pytest.mark.parametrize("recorded", [{}, _ALL], ids=["usual", "everything"])
+@pytest.mark.parametrize("recorded", [{}, _ALL, _LOADS], ids=["usual", "all", "loads"])
 @pytest.mark.parametrize(("size", "then"), [(5, ("EF", 0.8, 0)), (10, ("EF", 0.4, 1))])
 def test_a_moment_begins_when_only_the_links_change(tmp_path, recorded, size, then):
     """Demands take turns, so the traffic of the whole network stays the same."""
@@ -902,6 +906,73 @@ def test_a_moment_begins_when_only_the_links_change(tmp_path, recorded, size, th
             used = {row["wire"][0]: row["directions"][0][0] for row in moment["loads"]}
             quiet = "EF" if expected is first else "CD"
             assert used == {"CD": 4, "EF": 4, "Z": 4} | {quiet: 0}
+
+
+@pytest.mark.parametrize("recorded", [{}, _ALL, _LOADS], ids=["usual", "all", "loads"])
+@pytest.mark.parametrize(
+    ("rates", "placed", "last"),
+    [([16, 4], (6 / 17, 1), (0, 0.4)), ([4, 16], (0, 0.4), (6 / 17, 1))],
+    ids=["fall", "rise"],
+)
+def test_after_convergence_every_number_of_the_state_is_of_its_last_moment(
+    tmp_path, recorded, rates, placed, last
+):
+    """The placement has the traffic at the failure, and the demand changes later."""
+    link = {"capacity": 10, "metric": 1}
+    late = {"detection_time": 0, "fib_update_time": 5, "local_repair": False}
+    forwarding = {"routing": "shortest_paths", "admission": "none"}
+    asked = {"demands": "**", "failures": ["cut"]}
+    model = {
+        "units": {"resolution": 1, "time": "ms"},
+        "network": {
+            "nodes": dict.fromkeys("ABC", late),
+            "links": {
+                "AB1": {"ends": ["A", "B"], **link},
+                "AB2": {"ends": ["A", "B"], **link},
+                "BC": {"ends": ["B", "C"], **link},
+            },
+        },
+        "domains": {"net": {"nodes": "**", "spf_delay": 0, "forwarding": forwarding}},
+        "demands": {
+            "x": {
+                "source": "A",
+                "destination": "B",
+                "rate": 1,
+                "scale": {"every": 50, "values": rates},
+            },
+            "y": {"source": "B", "destination": "C", "rate": 1},
+        },
+        "failures": {"cut": {"links": "AB1"}},
+        "questions": {
+            "fit": {"type": "placement", "at": 0, **asked},
+            "time": {"type": "loss_over_time", "horizon": 100, **asked},
+        },
+    }
+    explorer = _publish(tmp_path, model, **recorded)
+    row = explorer.failure("time", run=1)["row"]
+    # The loss and the link of the case come from its placement.
+    assert (row["after"]["share"], row["fullest"]["share"]) == placed
+    assert row["simulated"]["share"] == last[0]
+    assert row["traffic_changes"] is True
+    shares = {}
+    for at in ("10", "49", "50", "after"):
+        moment = explorer.failure_moment("time", run=1, at=at, loads=True)
+        shares[at] = moment["fullest"]["share"]
+        loads = moment["loads"] or (moment["placement_loads"] or {}).get("loads")
+        if loads is None:
+            # The placement has other traffic than this moment.
+            assert not recorded and at in ("50", "after")
+            continue
+        used = [
+            load / capacity
+            for wire in loads
+            for load, capacity in filter(None, wire["directions"])
+            if capacity
+        ]
+        assert max(used) == shares[at]
+    assert shares == dict.fromkeys(("10", "49"), placed[1]) | dict.fromkeys(
+        ("50", "after"), last[1]
+    )
 
 
 def test_the_fullest_of_several_links_between_two_nodes_has_its_name(tmp_path):

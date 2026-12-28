@@ -995,7 +995,8 @@ change the spelling of a name. `broken` has the lines about limits that the answ
 
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the
 end of the run, which differs if the demand changes with time. `differs` in the summary
-of a list counts the cases for which it does. A loss that a run answers
+of a list counts the cases for which it does, and `traffic_changes` of a row tells that
+the run ends with other traffic than the placement has. A loss that a run answers
 has the `interval` in which it held. If nobody simulated the failure and a question over
 time can follow it, `failure()` has `ask`. `failure_over_time()` can still name a time
 that the model has to state first.
@@ -1044,10 +1045,12 @@ places where traffic is lost need `loads`. The path of a demand is known only ov
 If a run kept no `loads`, a moment after its convergence has `placement_loads`: the
 `question` with the same failure and, if asked with `loads=True`, the `loads` of its
 placement. `fullest` names the link direction with the highest utilization at that moment,
-and `utilization` has its share or says why there is none. Neither needs `loads`. If
-several links join its two nodes, its `label` tells them apart. `time` of `failure()` has
-in `instants` every time at which a recorded rate changes, also if the traffic of the
-whole network stays the same.
+and `utilization` has its share or says why there is none. They come from the `fullest`
+of the run or from the `loads` of all its links. Without both, a moment after
+convergence has those of the placement, like `placement_loads`, as long as the demands
+offer what they did when the failure began. If several links join its two nodes, its
+`label` tells them apart. `time` of `failure()` has in `instants` every time at which a
+recorded rate changes, also if the traffic of the whole network stays the same.
 
 `failure_demands()` finds demands of a failure by words, also those that lose nothing.
 Give the `leaf` of a row to `failure_moment()`, and `demands` has this demand as

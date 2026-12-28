@@ -199,6 +199,27 @@ class Followed:
         start = max(self.traffic[first][0], self.settled)
         return loss.within(start, self.traffic[-1][1])
 
+    def offers_as_first(self, when: Fraction | None = None) -> bool | None:
+        """Whether every demand offers at the end, or then, what it does at the start.
+
+        None if the run did not record what they offer.
+        """
+        rows = self.run.delivery
+        if not rows:
+            return None
+        if when is None:
+            when = max(row.interval[0].amount for row in rows)
+
+        def offered(at: Fraction) -> dict[tuple[str, int], Fraction]:
+            return {
+                (row.demand, row.expansion): row.offered.amount
+                for row in rows
+                if row.interval[0].amount <= at < row.interval[1].amount
+                and row.offered.amount
+            }
+
+        return offered(when) == offered(self.run.covered[0].amount)
+
     @property
     def unsettled(self) -> ReadingGap | None:
         """Why the run does not say when its routes came to rest, or None if it does."""
@@ -245,45 +266,6 @@ class Followed:
         if (loss := self.after) is None:
             return PartReading(None, ReadingGap("not_recorded"))
         return loss.reading
-
-    def fullest_at(self, when: Fraction) -> tuple[Fullest | None, PartReading | None]:
-        """The fullest link direction at an instant, and the share it has in use.
-
-        The share is None if no link has any capacity then.
-        """
-        if self.run.fullest is None:
-            return None, PartReading(None, ReadingGap("not_recorded"))
-        # The end of the run belongs to its last interval.
-        found = next(
-            row.fullest
-            for row in reversed(self.run.fullest)
-            if row.interval[0].amount <= when
-        )
-        return found, None if found is None else PartReading(found.share)
-
-    @property
-    def fullest(self) -> Fullest | None:
-        """The fullest link direction at the end, after routes have stopped changing."""
-        return self._last_fullest[0] if self.has_after else None
-
-    @property
-    def utilization(self) -> PartReading | None:
-        """The share of its capacity that this direction has in use.
-
-        It is None if the failure leaves no link any capacity.
-        """
-        if self.settled is None or not self.has_after:
-            return PartReading(None, self.unsettled or ReadingGap("no_time"))
-        return self._last_fullest[1]
-
-    @property
-    def _last_fullest(self) -> tuple[Fullest | None, PartReading | None]:
-        """What holds up to the end, as the loss after convergence does."""
-        rows = self.run.fullest or ()
-        starts = [row.interval[0].amount for row in rows]
-        return self.fullest_at(
-            max((at for at in starts if at < self.end), default=self.start)
-        )
 
     @property
     def volume(self) -> PartReading:
