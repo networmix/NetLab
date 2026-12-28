@@ -67,9 +67,9 @@ function amountFraction(quantity) {
   return [BigInt(whole + decimal) * 10n ** BigInt(Math.max(-places, 0)), 10n ** BigInt(Math.max(places, 0))];
 }
 
-/** The percentage of a share as a fraction. The last digits of a number that is no fraction are noise of its sum. */
+/** The percentage of a share as a fraction. */
 function percentFraction(share) {
-  const [top, bottom] = fraction(share) ?? amountFraction({ approx: Number(share.approx?.toPrecision(12)) }) ?? [];
+  const [top, bottom] = amountFraction(share) ?? [];
   return bottom && [100n * top, bottom];
 }
 
