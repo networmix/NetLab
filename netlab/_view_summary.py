@@ -13,7 +13,7 @@ from fractions import Fraction
 from math import inf
 from typing import TYPE_CHECKING, Any
 
-from ._combined import CombinedReading, PartReading, combine_readings
+from ._combined import CombinedReading, PartReading, answered_cases, combine_readings
 from ._comparison import row_reason
 from ._limits import delay_percentile, limit_label, limit_unit
 from ._run_course import convergence_reason
@@ -444,15 +444,21 @@ def _count(count: int | None, total: int | None, kind: str) -> dict:
 
 
 def _answered(study: StaticStudy) -> dict | None:
-    """How many cases of a study have an answer, if some have none.
+    """How many cases have an answer, if some that have a weight have none.
 
     A largest or least value over the others is only a bound then.
     """
+    from ._failure_list import case_reading
+
     judged = study.judged_cases
-    answered = sum(case.failure is None for case in judged)
-    if answered == len(judged):
+    if all(case.failure is None for case in judged):
         return None
-    return _count(answered, len(judged), "cases answered")
+    known, total = answered_cases((case.weight, case_reading(case)) for case in judged)
+    return None if known == total else _count(known, total, "cases answered")
+
+
+def _answered_text(some: Mapping) -> str:
+    return f"{some['count']} of {some['total']} {some['kind']}"
 
 
 def _written(value: Fraction, text: str, unit: str | None = None) -> dict:
@@ -547,11 +553,13 @@ def _draw_losses(
 
 def _share_facts(view: Mapping, significance: float | None) -> dict:
     """What stands behind a share of draws. An exact chance has nothing of this."""
+    from netlab_model import read_fraction
+
     if view["basis"] == "cases":
         return {}
     interval = None
     if view["interval"] is not None and significance is not None:
-        level = 1 - Fraction(str(significance))
+        level = 1 - read_fraction(str(significance))
         interval = {
             **{
                 side: {"exact": None, "approx": view["interval"][side], "unit": None}
@@ -708,6 +716,8 @@ def _placement_facts(
         else:
             value = worst["lost"] if known else "Not calculated"
             facts.append(_fact(largest, value, count=None if known else some))
+    elif view["complete"] is False:
+        facts.append(_fact("Largest loss", "Not calculated", count=some))
     draws = study.iterations
     return [
         *facts,
@@ -832,6 +842,10 @@ def _placement_study(
             if excuses:
                 line += " (that of failed sites is excused)"
             parts.append(line)
+    elif named and (some := _answered(study)) is not None:
+        # The healthy delivery alone would read as the whole answer.
+        view["complete"] = False
+        parts.append(_answered_text(some))
     if not named:
         return view, " · ".join(parts)
     if draws_demand(reference):
@@ -1127,7 +1141,7 @@ def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
     if len(judged) > 1:
         text += f", case {offset}"
     if (some := _answered(study)) is not None:
-        text += f", {some['count']} of {some['total']} cases answered"
+        text += f", {_answered_text(some)}"
     if len(short) > 1:
         text += f" (largest gap of {len(short)})"
     return {
@@ -1604,6 +1618,14 @@ def _flow_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
                     count=None if complete else _answered(study),
                     case=_case_place(case, ref["offset"], None),
                 )
+            )
+        elif study.name is not None and not complete:
+            # The healthy flow alone would read as the whole answer.
+            some = _answered(study)
+            assert some is not None
+            parts.append(_answered_text(some))
+            facts.append(
+                _fact(f"{flow} in the worst case", "Not calculated", count=some)
             )
         line = " · ".join(parts) or "no pairs"
         facts = facts or [_fact(flow, "No pairs")]

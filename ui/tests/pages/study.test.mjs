@@ -281,7 +281,7 @@ test("the name of a saved table says that runs are missing", () => {
 
 test("a failure followed in time has its place in the list of the study, as a case has", async () => {
   const row = (run_index, more) => ({ case_ref: { record_revision: "r", question: "outage", study_index: 0, run_index }, variant_label: "50", ...more });
-  const table = { offset: 0, total: 3, next: null, previous: null, case_records: { r: "1.run.json" }, rows: [row(3), row(12, { seed: 7 }), row(9)] };
+  const table = { runs: { used: 3, planned: 3 }, offset: 0, total: 3, next: null, previous: null, case_records: { r: "1.run.json" }, rows: [row(3), row(12, { seed: 7 }), row(9)] };
   const above = "#/study?record=plan.json&revision=p&snapshot=s&tab=cases";
   const state = { record: "1.run.json", revision: "r", question: "outage", run: "12", above, case_walk: JSON.stringify(["outage", "one-line", "50", 1]) };
   const from = { href: (page, values) => `#/${page}?cursor=${values.cursor ?? ""}`, find: async () => ({ kind: "plan", id: 1 }) };
@@ -290,10 +290,17 @@ test("a failure followed in time has its place in the list of the study, as a ca
   assert.deepEqual([rank, failures, variant, seed], [1, 3, "50", 7]);
   // What the row says of the case goes with it: its name, and how often the variant has it.
   const number = approx => ({ exact: `${approx}/1`, approx }), none = { exact: null, approx: null };
-  Object.assign(table.rows[1], { name: "A – B + C – D", occurrences: number(2), total_occurrences: number(900), chance: none });
-  assert.deepEqual([(await walk()).name, (await walk()).often], ["A – B + C – D", { times: 2, total: 900 }]);
+  Object.assign(table.rows[1], { name: "A – B + C – D", seed: 11, runs: 3, failure_kinds: ["cable", "line"], occurrences: number(2), total_occurrences: number(900), chance: none });
+  assert.deepEqual([(await walk()).name, (await walk()).often], ["A – B + C – D", { times: 2, total: 900, runs: 3, seeds: true, kinds: ["cable", "line"] }]);
+  // Not every seed counts while a run is missing, or if the list was limited to one.
+  table.runs.used = 2;
+  assert.equal((await walk()).often.seeds, false);
+  Object.assign(table, { runs: { used: 1, planned: 1 } });
+  table.rows[1].runs = 1;
+  const { runs, seeds } = (await walk({ above: `${above}&seed=11` })).often;
+  assert.deepEqual([runs, seeds], [1, false]);
   Object.assign(table.rows[1], { occurrences: none, total_occurrences: none, chance: number(0.25) });
-  assert.deepEqual((await walk()).often, { share: 0.25 });
+  assert.deepEqual((await walk()).often, { share: 0.25, runs: 1, seeds: false, kinds: ["cable", "line"] });
   assert.deepEqual([previous, next].map(({ page, state: one }) => [page, one.run, one.case, JSON.parse(one.case_walk)[3]]), [["case", 3, undefined, 0], ["case", 9, undefined, 2]]);
   assert.equal(await walk({ run: undefined, case: "12" }), null);
   // A neighbour with several events has the page of a run, and that leads back to the same list.

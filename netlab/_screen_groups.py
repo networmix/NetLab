@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from functools import cached_property
 from hashlib import sha256
@@ -58,6 +58,19 @@ def cause_address(cause: Object) -> str:
 
 def cause_label(cause: Object) -> str:
     return cause_address(cause) or "Unnamed element"
+
+
+def failed_elements(causes: Iterable[Object]) -> str:
+    """What fails, such as "3 links", for failures that have no name of their own."""
+    words = {"node": "node", "link": "link", "physical": "physical element"}
+    found = Counter(
+        next((words[key] for key in words if key in cause["element"]), "element")
+        for cause in causes
+    )
+    return " + ".join(
+        f"{count} {word}{'' if count == 1 else 's'}"
+        for word, count in sorted(found.items())
+    )
 
 
 def member_label(member: Object) -> str:
@@ -240,7 +253,7 @@ def caption(group: Object) -> str:
             return member_label(member)
     names = group["places"]
     if not names:
-        return next(iter(members.values()))["cause"]["failure"]
+        return failed_elements(member["cause"] for member in members.values())
     suffix = f" and {len(names) - 3} more" if len(names) > 3 else ""
     return ", ".join(names[:3]) + suffix
 

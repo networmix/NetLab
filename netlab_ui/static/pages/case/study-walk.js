@@ -43,7 +43,9 @@ export async function studyWalk(state, visit, { href, find }) {
       : { page: "case", state: { ...place, case: ref.case_index, case_walk: JSON.stringify([question, study, design, nextRank]) } };
   }
   const [previous, next] = await Promise.all([beside(-1, page.previous), beside(1, page.next)]);
-  const { variant_label: variant, seed, name, occurrences, total_occurrences: total, chance } = page.rows[index];
-  const often = occurrences?.approx && total?.approx ? { times: occurrences.approx, total: total.approx } : chance?.approx ? { share: chance.approx } : null;
+  const { variant_label: variant, seed, name, runs, failure_kinds: kinds = [], occurrences, total_occurrences: total, chance } = page.rows[index];
+  // The number covers the runs that the list has read: those of one seed, or of every seed once none is missing.
+  const seeds = seed != null && runs > 1 && !from.seed && page.runs.used === page.runs.planned;
+  const often = occurrences?.approx && total?.approx ? { times: occurrences.approx, total: total.approx, runs, seeds, kinds } : chance?.approx ? { share: chance.approx, runs, seeds, kinds } : null;
   return { rank, failures: page.total, previous, next, variant, seed, name, often };
 }

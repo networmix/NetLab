@@ -18,4 +18,4 @@ A run follows failures, repairs and planned work as they come one after another.
 - Click the graph, or press the left and right arrow keys on it, to choose a moment. The map and the table Traffic to each node belong to it.
 - `//` on the time axis marks a long time in which nothing happened. It is drawn shorter than it was.
 - Maintenance under Run details lists the planned work of the whole run, with its phases and what it waited for. Each work has one line there, with the lost volume and Sole cause of all its phases together.
-- On the page of an event, Works in this period under Loss lists the works that began, changed, ended or lost traffic in its convergence period.
+- On the page of an event, Maintenance in this period under Loss lists the works that began, changed, ended or lost traffic in its convergence period.

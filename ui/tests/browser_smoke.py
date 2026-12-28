@@ -10582,6 +10582,87 @@ def check_case_tabs(
         "PASS case tab links keep the page usable and history rechecks the record",
         flush=True,
     )
+    check_missing_parts(browser, entrypoint, root)
+
+
+def check_missing_parts(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Each part of a case that its record lacks says why in a tooltip."""
+    project = root / "missing-parts"
+    project.mkdir()
+    source = project / "parts.yaml"
+    source.write_text(
+        """\
+units: {rate: Gb/s, time: s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links:
+    wire: {ends: [A, B], capacity: 10}
+rules: [{nodes: '**', set: {detection_time: 1, fib_update_time: 1, local_repair: false}}]
+domains:
+  net: {nodes: '**', spf_delay: 0, forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  trial: {source: A, destination: B, rate: 3}
+failures: {cut: {links: wire}}
+questions:
+  timed: {type: loss_over_time, demands: trial, failures: cut, horizon: 9}
+""",
+        encoding="utf-8",
+    )
+    delivery = "Delivery over time is not recorded: set delivery: true"
+    lacks = {
+        "usual": (
+            None,
+            {
+                "loss": "Where traffic is lost is recorded with the link loads",
+                "links": "Link loads were not requested for this run.",
+            },
+        ),
+        "least": (
+            TimeSelection(),
+            {"loss": delivery, "demands": delivery, "nodes": delivery},
+        ),
+    }
+    jobs = [
+        ModelJob(
+            name, source, project / f"{name}.run.json", workers=1, time_outputs=kept
+        )
+        for name, (kept, _) in lacks.items()
+    ]
+    for name, result in run_jobs(jobs).items():
+        assert result.status == "completed", (name, result.reason)
+    for width in WIDTHS:
+        touch = width == 390
+        with workspace(
+            browser, entrypoint, root / f"missing-parts-{width}", project, touch=touch
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            for name, (_, parts) in lacks.items():
+                for tab, why in parts.items():
+                    screen(
+                        page,
+                        f"case?record={name}.run.json&question=timed&run=1&tab={tab}",
+                    )
+                    side = page.locator("section.page.case:not([hidden]) .side-body")
+                    missing = side.get_by_text("Not recorded", exact=True)
+                    expect(missing).to_have_count(1)
+                    missing.tap() if touch else missing.hover()
+                    expect(page.get_by_role("tooltip")).to_contain_text(why)
+                    page.keyboard.press("Escape")
+            figures = page.locator("section.page.case:not([hidden]) .figures")
+            for metric, why in (
+                ("loss_before", delivery),
+                ("loss_after", delivery),
+                ("utilization", "set fullest: true under study.time_outputs"),
+            ):
+                missing = figures.locator(f'[data-metric="{metric}"]').get_by_text(
+                    "Not recorded", exact=True
+                )
+                missing.tap() if touch else missing.hover()
+                expect(page.get_by_role("tooltip")).to_contain_text(why)
+                page.keyboard.press("Escape")
+    print("PASS every missing part of a case explains itself", flush=True)
 
 
 def check_return_to_case(

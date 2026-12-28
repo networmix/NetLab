@@ -49,9 +49,14 @@ from ._losses import _identity, losses
 from ._place_names import PlaceNames, demand_labels
 from ._question_traffic import stated, traffic_of, traffic_share
 from ._recovery import _Walks
-from ._run_course import ConvergencePeriod, ConvergenceSpan
+from ._run_course import (
+    NEEDS_DELIVERY,
+    NEEDS_FULLEST,
+    ConvergencePeriod,
+    ConvergenceSpan,
+)
 from ._scale_stop import scale_stop, scale_stop_text
-from ._screen_data import _gap_reason, _reading_reason
+from ._screen_data import ScreenReason, _gap_reason, _reading_reason
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import _FAILURE_EVENTS, operation_label, phase_reader, timeline_facts
 from ._time_losses import operation_events
@@ -842,7 +847,9 @@ class Course:
         else:
             loads = self.loads(at)
             if loads is None or not self._far.keys() <= {key[:2] for key in loads}:
-                return None, PartReading(None, ReadingGap("not_recorded"))
+                return None, PartReading(
+                    None, ReadingGap("not_recorded", NEEDS_FULLEST)
+                )
             found = self._fullest_of(loads)
         return found, None if found is None else PartReading(found.share)
 
@@ -1721,7 +1728,7 @@ class Failures:
         volumes = {
             one.position: PartReading(quantity, one.timed.run.gap)
             if quantity is not None
-            else PartReading(None, ReadingGap("not_recorded"))
+            else PartReading(None, ReadingGap("not_recorded", NEEDS_DELIVERY))
             for one, quantity in measured
             if one.timed is not None
         }
@@ -2358,6 +2365,7 @@ class Failures:
             **self._works(part, at, volume),
             "history": course.events(),
             "loss_recorded": part.recorded,
+            "no_delivery_reason": self._no_delivery_reason(course),
             "start": _number(course.start),
             "end": _number(course.end),
             "duration": _number(course.end - course.start),
@@ -2518,11 +2526,14 @@ class Failures:
         case = one.case
         assert case is not None
         if (refusal := case.failure) is not None:
+            failed = _reading_reason("solver-refused", message=refusal.message)
             return {
                 "failure": refusal.message,
                 "nodes": None,
                 "demands": None,
+                "no_delivery_reason": failed,
                 "places": None,
+                "no_places_reason": failed,
                 "reasons": None,
             }
         leaves = one.leaves
@@ -2555,7 +2566,9 @@ class Failures:
                 )
                 for leaf in leaves
             ),
+            "no_delivery_reason": None,
             "places": None,
+            "no_places_reason": _reading_reason("loss-places-of-placement"),
             "reasons": {
                 name: _number(sum(found.get(name, 0) for found in reasons.values()))
                 for name in sorted(
@@ -2967,8 +2980,11 @@ class Failures:
             "paths": None,
             "fib": None,
             "updates": None,
+            "no_routes_reason": None,
         }
         if shown is None or shown.recovery is None:
+            why = "routes-not-simulated" if shown is None else "routes-not-recorded"
+            view["no_routes_reason"] = _reading_reason(why)
             return view
         # The routes of a static answer are those of its run.
         time = shown.instants[-1] if when is None else when
@@ -3002,7 +3018,7 @@ class Failures:
             )
             for row in moment.rows
         ]
-        loads = self._loads_view(course.loads(when))
+        loads, places = self._loads_view(course.loads(when)), course.places(when)
         # Without its delivery a run does not say what was lost, nor that nothing was.
         recorded = course.timed.delivery is not None
         return {
@@ -3013,16 +3029,29 @@ class Failures:
             if recorded
             else None,
             "demands": demands(rows) if recorded else None,
-            "places": course.places(when),
+            "no_delivery_reason": self._no_delivery_reason(course),
+            "places": places,
+            "no_places_reason": _reading_reason("loss-places-not-recorded")
+            if places is None
+            else None,
             "reasons": None,
             **self._filled(*course.fullest_at(when)),
             "loads": loads,
             "loads_recorded": loads is not None,
             "can_compute_loads": False,
-            "no_loads_reason": None,
+            "no_loads_reason": _reading_reason(course.timed.loads.status, scope="loads")
+            if loads is None
+            else None,
             "placement_loads": None,
             "down": self._down(moment.overlay(self.topology), moment.causes),
         }
+
+    @staticmethod
+    def _no_delivery_reason(course: Course) -> ScreenReason | None:
+        """Why a run does not say what each demand received."""
+        if course.timed.delivery is not None:
+            return None
+        return _reading_reason("delivery-not-recorded")
 
     @staticmethod
     def _leaf(course: Course, leaf: Sequence) -> _Leaf | None:
