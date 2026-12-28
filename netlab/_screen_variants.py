@@ -1381,7 +1381,8 @@ def _other_run(
                     {
                         "variant": item["variant"],
                         "own_variants": [
-                            _coordinate(value) for _, value in references[address]
+                            {"type": kind, "value": value}
+                            for kind, value in references[address]
                         ],
                         "series": overview["series"],
                         "phases": {
@@ -1421,7 +1422,8 @@ def _other_run(
                     "other_variant": line["variant"],
                     "variant": own_curves[counterpart]["variant"],
                     "own_variants": [
-                        _coordinate(value) for _, value in references[address]
+                        {"type": kind, "value": value}
+                        for kind, value in references[address]
                     ],
                     "label": next(
                         item["label"]
