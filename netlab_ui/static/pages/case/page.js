@@ -315,8 +315,8 @@ export function mount(host, app) {
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", figure(readings.simulated, percent)) : "",
-      course ? metric("convergence", figure(readings.convergence, one => time(one, units.time), { display: "number", unit: units.time }), { below: needed(readings.convergence) }) : "", placed, base > 0 ? metric(least, percent(base)) : "",
-      course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", app.state.case_walk ? frequency(known.walk?.often) : "");
+      course ? metric("convergence", figure(readings.convergence, one => time(one, units.time), { display: "number", unit: units.time }), { below: needed(readings.convergence) }) : "", base > 0 ? metric(least, percent(base)) : "",
+      course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk ? frequency(known.walk?.often) : "");
   }
   /** Up to where a run that was stopped has the numbers above. */
   function stopped() {
