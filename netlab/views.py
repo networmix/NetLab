@@ -2723,7 +2723,12 @@ class RunExplorer:
         """Read the loss, events and maintenance of a time run in this record."""
         from ._screen_run import time_run_view
 
-        return time_run_view(self._run, **selection)
+        view = time_run_view(self._run, **selection)
+        if "run" in view:
+            view["list"] = self._failure_reader().run_list(
+                view["question"], view["study"], view["run"]
+            )
+        return view
 
     def _outcome(self, question: str) -> Outcome:
         if not isinstance(question, str) or question not in tuple(self._run):

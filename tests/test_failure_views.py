@@ -1621,6 +1621,8 @@ def test_a_run_opens_in_the_study_with_its_name(tmp_path):
         for run in range(3):
             opened = explorer.failure("timed", study=study, run=run)["list"]
             assert names[opened["study"]] == name
+            screen = explorer.time_screen(question="timed", study=study, run=run)
+            assert screen["list"] == {"question": "static", "study": study}
 
 
 def test_a_run_joins_the_list_with_its_failure_and_not_the_one_without_any(tmp_path):
@@ -1643,6 +1645,8 @@ def test_a_run_joins_the_list_with_its_failure_and_not_the_one_without_any(tmp_p
     row = explorer.failure("node-timed")["row"]
     assert [one["address"] for one in row["causes"]] == ["B"]
     assert row["during"]["share"] == 1
+    screen = explorer.time_screen(question="node-timed", run=row["case"])
+    assert screen["list"] == {"question": "b-nodes", "study": 0}
 
 
 def test_a_run_without_its_case_keeps_a_list_of_its_own(tmp_path):

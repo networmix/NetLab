@@ -46,14 +46,14 @@ const titleOf = ({ index, draw, control }) => control ? text.noFailureRun
 const serial = value => JSON.stringify(value);
 
 /** The list that this run belongs to: that of the page that opened it, when the address says so, or else the results. */
-const list = state => (state.above && readAddress(state.above)) || { page: "results", state: { record: state.record, question: state.question, study: state.study, list: 1 } };
-function toList(app, state) {
-  const found = list(state);
+const list = (state, owner) => (state.above && readAddress(state.above)) || { page: "results", state: { record: state.record, ...owner, list: 1 } };
+function toList(app, state, owner) {
+  const found = list(state, owner);
   return upLink(app, found, found.page === "study" && found.state.tab === "cases" ? text.cases : text.opener[found.page] ?? text.back);
 }
-export const up = state => state.from || state.to || state.at || state.participant || state.node
+export const up = (state, owner) => state.from || state.to || state.at || state.participant || state.node
   ? { page: "run", state: without(state, "from", "to", "at", "participant", "participant_by", "offset", "breakdown_offset", "node") }
-  : list(state);
+  : list(state, owner);
 
 function disclosure(label, content, closeLabel = label) {
   content.hidden = true;
@@ -345,8 +345,10 @@ function mapData(data, apply, showVolume) {
 
 export function mount(host, app) {
   let map, network, focus, mapError, loaded, several = false;
+  let checked;
 
   async function show(state, visit) {
+    checked = null;
     const activeControl = host.querySelector(":is(.run-event-sort, .run-moment-nav button):focus");
     const detailsOpen = host.querySelector(".run-details details")?.open ?? (state.tab === "work");
     const back = toList(app, state);
@@ -391,6 +393,7 @@ export function mount(host, app) {
       return;
     }
     const address = { record: state.record, question: data.question, study: data.study, run: data.run };
+    checked = { state, list: data.list };
     several = data.runs.filter(one => !one.control).length > 1;
     const pinned = { ...state, ...address };
     const change = changes => app.move({ ...address, from: null, to: null, at: null, offset: null, work_offset: null,
@@ -455,7 +458,8 @@ export function mount(host, app) {
     const zoomed = Boolean(state.from || state.to);
     const shareLabel = zoomed ? text.intervalShare : data.complete ? text.share : text.coveredShare;
     const shareText = share?.approx > 0 && share.approx < 0.001 ? smallPercent(share.approx) : percent(share?.approx);
-    const lead = several || state.above ? toList(app, pinned) : "";
+    const listLink = toList(app, pinned, data.list);
+    const lead = several || state.above ? listLink : "";
     const { figure: chart, drawnCauses } = lossChart(data, zoom, choose, axis, visit.signal);
     const course = isSchedule ? schedule(data, choose, clock) : null;
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
@@ -507,7 +511,7 @@ export function mount(host, app) {
               data.stable_from == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable_from, clock(data.stable_from))))) : ""),
         mapRoom, isSchedule ? annotations : "", isSchedule && showBreakdown ? element("div", { class: "run-schedule-loss" },
           lossChoices(), lossBreakdown(app, pinned, data.breakdown, showVolume)) : "", detail),
-      several || state.above ? "" : toList(app, pinned));
+      several || state.above ? "" : listLink);
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });
     if (activeControl) focusOn(activeControl, host);
     // A folder may list a study in place of its individual runs.
@@ -602,5 +606,5 @@ export function mount(host, app) {
     map.select(selection);
     map.measure(current);
   }
-  return { show, up, drawing: () => map?.node };
+  return { show, up: state => up(state, checked?.state === state ? checked.list : null), drawing: () => map?.node };
 }

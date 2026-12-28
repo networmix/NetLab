@@ -1063,6 +1063,14 @@ class Failures:
         if case is not None:
             listed = self._list(question, study)
             return listed, listed.at(cast(int, case))
+        if (match := self._run_match(question, study, run)) is not None:
+            listed, one, each = match
+            return listed, one.answered_by(each)
+        raise ValueError(f"{question}: study {study} has no run {run}")
+
+    def _run_match(
+        self, question: object, study: object, run: object
+    ) -> tuple[FailureList, Failure, Followed] | None:
         for listed in following(self.lists, question, study):
             for one in listed.failures:
                 for each in one.runs:
@@ -1071,8 +1079,15 @@ class Failures:
                         study,
                         run,
                     ):
-                        return listed, one.answered_by(each)
-        raise ValueError(f"{question}: study {study} has no run {run}")
+                        return listed, one, each
+        return None
+
+    def run_list(self, question: str, study: int, run: int) -> dict | None:
+        """The address of the list that opens this run as a Case, if listed."""
+        if (match := self._run_match(question, study, run)) is None:
+            return None
+        listed, _, _ = match
+        return {"question": listed.question, "study": listed.study}
 
     def _first(self, question: object, study: object) -> tuple[FailureList, Failure]:
         for listed in following(self.lists, question, study):
