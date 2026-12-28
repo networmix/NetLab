@@ -8,7 +8,7 @@ Each tab is a set of failures that a question asks about, or an answer without f
 - The loss during convergence comes from a question over time with the same failures and the same traffic. Not simulated means that no such question was asked. Simulate adds it for all failures of the question at once, or for one failure on its page. While they are computed, the tab of the question says simulating.
 - If only some of the failures were simulated, a line below the numbers from those runs says how many.
 - A run that ended before its horizon knows only a part. At least stands before a loss, a volume or a time that can be larger. A dash with no loss in 1 of 5, 4 not reached means that one failure lost nothing and nobody knows it of the other four.
-- Not reached before the end of the run, Not recorded, No traffic offered, No route changed and No time elapsed, when they changed without delay, are five different reasons for a missing number. None of them is a loss of 0.
+- Not reached, Not recorded, No traffic, No route changed and No time elapsed, when they changed without delay, are five different reasons for a missing number. None of them is a loss of 0.
 ## Questions
 - The tooltip of a tab names its question. If two tabs have the same kind of failure, they say what the questions ask differently.
 - The tabs keep the order of the model file. A question over time shares the tab of the same failures without time, which stands where the first of the two is written. If it has one run, the tab opens that run.

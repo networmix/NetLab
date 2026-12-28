@@ -8,7 +8,7 @@ from dataclasses import replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
-from ._screen_data import Object, Reading, runs_view
+from ._screen_data import Object, Reading, _reading_reason, runs_view
 from .metrics.distributions import common_points
 
 if TYPE_CHECKING:
@@ -224,8 +224,10 @@ def _cost_runs(
             unit: str | None = unit,
         ) -> Reading:
             name = None if key == "capex" else "W"
-            if not divisor.value:
+            if divisor.value is None:
                 return Reading(None, reason="healthy-delivery-unavailable")
+            if divisor.value == 0:
+                return Reading(None, reason="zero-healthy-delivery")
             return Reading(
                 value / divisor.value, f"{name or 'cost'} per {unit}" if unit else name
             )
@@ -388,7 +390,7 @@ def cost_view(
         )
     return dict(
         status="ready" if variants else "unavailable",
-        **({} if variants else {"reason": "equipment-prices-unavailable"}),
+        **({} if variants else _reading_reason("equipment-prices-unavailable")),
         metric=metric,
         **(
             {

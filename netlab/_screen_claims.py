@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import fraction_text, read_fraction
 
-from ._screen_data import Object, Reading
+from ._screen_data import Object, Reading, _reading_reason
 from ._view_summary import _effect_texts
 
 if TYPE_CHECKING:
@@ -116,22 +116,8 @@ def _point_reading(
     return found
 
 
-_COMPARISON_MESSAGES = {
-    "mixed-weight-kinds": "Compare chance and draw counts separately.",
-    "no-planned-pairs": "No rows match the baseline coordinates.",
-    "reading-unavailable": "A paired reading is unavailable.",
-    "different-units": "Paired readings have different units.",
-    "different-horizons": "Paired readings cover different horizons.",
-    "different-weight-kinds": "Paired readings use different kinds of weight.",
-    "ratio-undefined": "The ratio needs two positive readings.",
-    "no-usable-pairs": "No planned pairs have comparable readings.",
-    "missing-pairs": "Some planned pairs are unavailable.",
-    "comparison-unavailable": "The paired comparison could not be calculated.",
-}
-
-
 def _comparison_note(cell: Object, reason: str) -> None:
-    cell["comparison"] = {"reason": reason, "message": _COMPARISON_MESSAGES[reason]}
+    cell["comparison"] = _reading_reason(reason, scope="comparison")
 
 
 def apply_value_ratios(

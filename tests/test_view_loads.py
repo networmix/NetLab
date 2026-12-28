@@ -465,6 +465,8 @@ def test_zero_capacity_share_is_unavailable(tmp_path):
         "status": "unavailable",
         "value": None,
         "reason": "zero_capacity",
+        "state": "Not applicable",
+        "message": "Utilization is undefined at zero open capacity.",
         "basis": "in_force",
         "scope": {"kind": "domain", "address": "net"},
     }
