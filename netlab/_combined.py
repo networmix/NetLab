@@ -220,6 +220,18 @@ def combine_readings(
     return CombinedReading(value, bound, known, total, tuple(gaps.items()), position)
 
 
+def answered_cases(
+    cases: Iterable[tuple[Fraction | int, PartReading]],
+) -> tuple[int, int]:
+    """How many cases have an answer, and of how many.
+
+    Each case comes as its weight and its reading. One without a weight, as the healthy
+    reference of a study of failures, does not count, nor one with nothing to measure.
+    """
+    found = combine_readings("largest", [part for weight, part in cases if weight > 0])
+    return found.known, found.total
+
+
 def _amount(
     value: Quantity | Fraction | int,
 ) -> tuple[Fraction, str | tuple[str, str] | None]:

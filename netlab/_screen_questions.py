@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from heapq import nsmallest
 from json import dumps
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
@@ -486,7 +487,7 @@ def selections_added(
     *,
     names: tuple[Object, Object] | None = None,
 ) -> list[Object]:
-    """Name extra selected equipment, including equipment unique to one network."""
+    """Count and preview extra selected equipment, including equipment unique to one network."""
     if before is None or after is None:
         return []
     found = []
@@ -506,19 +507,19 @@ def selections_added(
                     if name.startswith("failure:") or name == "random"
                     else "is selected"
                 )
-                ordered = sorted(addresses)
+                preview = nsmallest(3, addresses)
                 selected = {
                     "side": side,
                     "action": action,
                     "kind": section,
-                    "addresses": ordered[:3],
+                    "addresses": preview,
                     "count": len(addresses),
                 }
                 if names is not None:
                     labels = names[index].get(section, {})
-                    selected["labels"] = sorted(
-                        labels.get(address) or unquote(address) for address in ordered
-                    )
+                    selected["labels"] = [
+                        labels.get(address) or unquote(address) for address in preview
+                    ]
                 found.append(selected)
     return found
 

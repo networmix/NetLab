@@ -675,7 +675,7 @@ def check_tables_address(
         ) as page:
             page.set_viewport_size({"width": width, "height": 900})
             runs = page.get_by_role("table", name="Runs", exact=True)
-            expect(page.get_by_text("20 of 20 source rows match")).to_be_visible(
+            expect(page.get_by_text("Source rows · 20 of 20")).to_be_visible(
                 timeout=JOB_WAIT
             )
             expect(runs.locator("tbody tr")).to_have_count(20)
@@ -2751,7 +2751,7 @@ def check_model_short_texts(
             expect(page.get_by_role("menu")).to_have_count(0)
             expect(page.get_by_role("tooltip")).to_have_count(0)
             page.locator("[data-section=questions] .plus").click()
-            page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+            page.get_by_role("menuitem", name="Lost traffic over time").click()
             card, rows = page.locator(".times-card"), page.locator(".change-row")
             switchover = page.locator("[data-change=switchover]")
             admission = page.locator("[data-change=admission]")
@@ -2793,8 +2793,13 @@ def check_model_short_texts(
             button(card, "Use").click()
             expect(page.locator("footer")).to_contain_text("No errors")
             expect(page.locator("[data-section=questions]")).to_contain_text(
-                "Lost traffic during convergence"
+                "Lost traffic over time"
             )
+            # The form of the question has the same name for its type.
+            page.locator('[data-address="questions/time-one"]').click()
+            form = page.locator(".model .side")
+            expect(form).to_contain_text("Lost traffic over time")
+            expect(form).not_to_contain_text("during convergence")
     print("PASS changes beside the times are rows that explain themselves", flush=True)
 
 
@@ -2991,7 +2996,7 @@ def check_model_tooltips(
             show("file=steps.yaml&left=outline")
             expect(status).to_contain_text("No errors")
             page.locator("[data-section=questions] .plus").click()
-            page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+            page.get_by_role("menuitem", name="Lost traffic over time").click()
             explains(
                 card.get_by_text("From the recipe (part.yaml)", exact=True),
                 "Change it in the recipe (part.yaml).",
@@ -3084,7 +3089,7 @@ def check_simulate_rows(
     def add_times(page: Page) -> None:
         page.goto(page.url.split("#")[0] + "#/model?left=outline")
         page.locator("[data-section=questions] .plus").click()
-        page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+        page.get_by_role("menuitem", name="Lost traffic over time").click()
 
     for width in WIDTHS:
         project = root / f"simulate-rows-{width}"
@@ -4112,7 +4117,7 @@ def run_map_without_loss(page: Page, record: str) -> None:
     expect(page.locator(".run-map .wire").first).to_be_attached()
     breakdown = page.get_by_role("region", name="Lost volume by")
     spare = breakdown.get_by_role("link", name="spare", exact=True)
-    expect(spare.locator(".run-participant-lost")).to_have_text("0")
+    expect(spare.locator(".run-participant-lost")).to_have_text("0 Gb")
     page.wait_for_load_state("networkidle")
     assert asked and not any(asked), asked
 
@@ -6467,7 +6472,7 @@ questions:
             request.continue_(post_data=body)
             page.unroute(jobs_url, hold_job)
             banner = page.locator("div.notice")
-            expect(banner).to_contain_text("Run refused.", timeout=JOB_WAIT)
+            expect(banner).to_contain_text("solve · Refused", timeout=JOB_WAIT)
             banner.get_by_role("button", name="Open the results").click()
             refusal = results.locator(".run-status-notice")
             expect(refusal.get_by_role("status")).to_have_text(
@@ -6543,9 +6548,18 @@ def check_held_run(
         expect(page.locator(".tables-missing li")).to_have_count(1)
         screen(page, f"study?record={opened_record(page)}")
         progress(page, "3 of 3 runs finished · 1 timed out")
-        expect(page.locator("section.left")).to_contain_text(
-            "Row exceeded its 20 s limit"
-        )
+        reason = page.locator("section.left").get_by_text("Run timed out", exact=True)
+        tooltip = page.get_by_role("tooltip")
+
+        def explained() -> bool:
+            # The room of the map comes in above it and moves the row from under the mouse.
+            page.mouse.move(0, 0)
+            reason.hover()
+            page.wait_for_timeout(500)
+            return tooltip.count() == 1
+
+        wait_until(page, explained)
+        expect(tooltip).to_contain_text("Row exceeded its 20 s limit")
     print("PASS Tables and Case follow a running study and keep its filter", flush=True)
 
 
@@ -6758,6 +6772,22 @@ def check_study_comparison_labels(
         page.set_viewport_size({"width": 390, "height": 844})
         screen(page, f"study?record={before}&question=west&failures=mix&seed=12")
         progress(page, "9 of 9 runs finished")
+        compare = page.get_by_role("combobox", name="Compare with", exact=True)
+        expect(compare.locator("option:checked")).to_have_text("Choose a run")
+        pager = page.get_by_role("button", name="Variants 1–2 of 3 ›", exact=True)
+        third = page.locator(".study-overview-table thead").get_by_role(
+            "button", name="design Oak", exact=True
+        )
+        expect(pager).to_be_visible()
+        expect(third).not_to_be_in_viewport()
+        address = page.url
+        pager.press("Enter")
+        expect(third).to_be_in_viewport(ratio=0.99)
+        expect(page).to_have_url(address)
+        back = page.get_by_role("button", name="‹ Variants 2–3 of 3", exact=True)
+        back.press("Enter")
+        expect(pager).to_be_visible()
+        expect(third).not_to_be_in_viewport()
         records, maps = "**/api/v1/screens/record", []
 
         def hold_map(route: Route) -> None:
@@ -6933,12 +6963,25 @@ def check_study_comparison_explanations(
               });
               const test = { ...cell(variant, share('1/2', 0.5), 1),
                 effect: { normalization: 'ratio', estimate: { approx: 2 }, pairs: { usable: 1, planned: 3 },
-                  unusable: [], zero_pairs: { baseline: 1 } },
+                  unusable: [
+                    { baseline: "Base 1", variant: "Test 1", reason: "Missing reading" },
+                    { baseline: "Base 2", variant: "Test 2", reason: "Missing reading" },
+                  ], zero_pairs: { baseline: 1 } },
+              };
+              const volume = (approx, exact = String(approx)) => ({ approx, exact, unit: ['Mb/s', 's'] });
+              const loss = { ...cell(variant, volume(10005), 3), baseline_ratio: { approx: 0.9995 },
+                baseline_ratio_pairs: { usable: 3, planned: 3 },
+                effect: { normalization: 'difference', estimate: volume(-5),
+                  interval: [{ approx: -6.123456789, unit: ['Mb/s', 's'] }, volume(1)],
+                  text: '-5', interval_text: '-6.12 to 1', pairs: { usable: 3, planned: 3 }, unusable: [] },
               };
               host.append(
                 comparison({ variants: [{ variant: baseline, label: 'Base', baseline: true }, { variant, label: 'Test' }],
                   metrics: [{ metric: 'draw_losses.lost_volume_ratio', share: true, units: [],
-                    variants: [cell(baseline, share('1/4', 0.25), 3), test] }] },
+                    variants: [cell(baseline, share('1/4', 0.25), 3), test] },
+                    { metric: 'time_metrics.lost_volume', label: 'Lost volume',
+                      question_type: 'loss_over_time', share: false, units: ['Mb'],
+                      variants: [cell(baseline, volume(10010), 3), loss] }] },
                   { wide: true, overview: true, every: true, choose() {} }),
                 ...readingTable([{ label: 'Coverage', rows: [
                   { row: 'row-1', readings: [own] },
@@ -6960,7 +7003,7 @@ def check_study_comparison_explanations(
                     } } },
                       ['Unmatched links', 'Different failure weights'], [{
                         side: 'other', kind: 'links', action: 'fails', count: 5,
-                        labels: ['Atlanta ↔ Boston', 'Atlanta ↔ Miami', 'Miami ↔ Tampa', 'Denver ↔ Omaha', 'Topeka ↔ Omaha'],
+                        labels: ['Atlanta ↔ Boston', 'Atlanta ↔ Miami', 'Miami ↔ Tampa'],
                       }]),
                     entry('row-2', { reading: { state: 'Not compared', message: 'Reading stopped' } }),
                   ],
@@ -6970,6 +7013,19 @@ def check_study_comparison_explanations(
             }"""
         )
         host = page.locator("#study-explanation-check")
+        volume = host.locator('[data-metric="time_metrics.lost_volume"]')
+        for value in ("10.01 Gb", "10.005 Gb"):
+            expect(volume.get_by_text(value, exact=True)).to_be_visible()
+        check_study_tip(
+            page,
+            volume.get_by_text("×1.00", exact=True),
+            "Difference from Base",
+            "−0.005 Gb",
+            "95% interval",
+            "−0.00612 Gb to +0.001 Gb",
+            "Exact",
+            "−0.006123456789 Gb to +0.001 Gb",
+        )
         expect(host.locator(".answer-variant")).to_contain_text("at least 237 kb/s")
         expect(host.locator(".answer-variant")).to_contain_text("up to 6 kb/s")
         expect(host.get_by_role("status")).to_contain_text(
@@ -6985,17 +7041,18 @@ def check_study_comparison_explanations(
                 ["every scale is feasible with no traffic to offer"],
             ),
             (
-                "Median · 1 of 3 runs",
+                "1 of 3 runs",
                 ["The median uses measured points shared by all variants."],
             ),
             (
-                "Ratio · 1 of 3 pairs",
+                "Mean ratio · 1 of 3 pairs",
                 ["The ratio pairs each run with Base at the same coordinates."],
             ),
             (
                 "Zero baseline · 1 of 3 pairs",
                 ["The baseline loses nothing in these pairs"],
             ),
+            ("×2.00", ["Missing reading", "2 pairs excluded"]),
             ("No traffic", ["No traffic was offered."]),
             ("Question refused", ["row-2", "Write a positive resolution."]),
             (
@@ -7020,11 +7077,14 @@ def check_study_comparison_explanations(
         selection = host.locator(".study-selection")
         expect(selection).to_contain_text("Other run · 5 links fail")
         expect(selection).to_contain_text("Atlanta ↔ Boston")
-        expect(selection.get_by_text("Topeka ↔ Omaha")).to_have_count(0)
-        more = selection.get_by_text("2 more", exact=True)
-        more.evaluate("node => node.scrollIntoView({block: 'center'})")
-        more.tap()
-        expect(selection.get_by_text("Topeka ↔ Omaha")).to_be_visible()
+        check_study_tip(
+            page,
+            selection.get_by_text("2 more", exact=True),
+            "Atlanta ↔ Boston",
+            "Atlanta ↔ Miami",
+            "Miami ↔ Tampa",
+            "2 more",
+        )
         host.evaluate("node => node.remove()")
         page.unroute(variants_url, explain_comparison)
         params = {"record": str(before.relative_to(project)), "versus": "gone.run.json"}
@@ -7210,6 +7270,8 @@ def check_study_metric_limits(
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, f"study?record={plan.name}&question=west&failures=mix&seed=12")
             progress(page, "9 of 9 runs finished")
+            compare = page.get_by_role("combobox", name="Compare with", exact=True)
+            expect(compare.locator("option:checked")).to_have_text("No other run")
             row = page.locator('[data-metric="draw_losses.violation_rate"]')
             for index, (limit, value) in enumerate(
                 ((95, "21.1%"), (95, "21.1%"), (15, "100%"))
@@ -7459,6 +7521,36 @@ def check_study_tables_question(
             == "west"
         )
         assert json.loads(drop.input_value())["study"] == selection["study"] == "mix"
+
+        screen(page, f"study?record={plan.name}&question=west&failures=mix&tab=cases")
+        study = page.locator(".page.study:not([hidden])")
+        case_table = table(study, "Cases")
+        expect(
+            case_table.get_by_text(re.compile(r"of 57 draws · all seeds")).first
+        ).to_be_visible()
+        study.get_by_role("combobox", name="Variant", exact=True).select_option(
+            label="Cedar"
+        )
+        study.get_by_role("combobox", name="Seed", exact=True).select_option(label="12")
+        expect(
+            case_table.get_by_text(re.compile(r"of 19 draws · Seed 12")).first
+        ).to_be_visible()
+        toolbar = study.locator(".study-toolbar").filter(has=button(page, "CSV"))
+        with page.expect_request(
+            lambda query: query.method == "POST"
+            and query.url.endswith("/screens/table")
+            and query.post_data_json.get("table") == "cases"
+        ) as requested:
+            link(toolbar, "Tables").click()
+        chosen = requested.value.post_data_json["selection"]
+        assert {
+            key: chosen[key]
+            for key in ("question", "study", "variant_keys", "seed_keys")
+        } == {
+            key: selection[key]
+            for key in ("question", "study", "variant_keys", "seed_keys")
+        }
+        expect(rows).to_have_count(7)
     print("PASS selected question, rows and CSV agree on west · mix", flush=True)
 
 
@@ -7547,7 +7639,8 @@ def check_study_seed_picker(
         button(page.locator("header"), "Help").click()
         expect(
             page.get_by_text(
-                "mean of the ratios of paired runs with the same seed", exact=False
+                "mean of the ratios to the baseline for paired runs with the same seed",
+                exact=False,
             )
         ).to_be_visible()
     print(
@@ -7979,6 +8072,7 @@ def check_run_event_words(
     models = {
         "tunnels": source / "tests/data/models/backbone_tunnels.yaml",
         "gated": source / "netlab_ui/examples/gated_upgrade.yaml",
+        "rollout": source / "tests/data/models/rollout.yaml",
     }
     for name, model in models.items():
         local = project / f"{name}.yaml"
@@ -7996,7 +8090,7 @@ def check_run_event_words(
                     name,
                     local,
                     project / f"{name}.run.json",
-                    names="timed",
+                    names="nights" if name == "rollout" else "timed",
                     workers=1,
                     time_outputs=TimeSelection(delivery=True, recovery=True),
                 )
@@ -8010,6 +8104,23 @@ def check_run_event_words(
         if not more.evaluate("node => node.open"):
             more.locator(":scope > summary").click()
         return more.locator(".event-fields:visible")
+
+    def open_events(page: Page) -> Locator:
+        detail = page.locator(".run-details > details").filter(
+            has=page.locator(".run-events")
+        )
+        if not detail.evaluate("node => node.open"):
+            detail.locator(":scope > summary").click()
+        return detail.locator(".run-events")
+
+    def open_event(events: Locator, pattern: str) -> Locator:
+        event = events.locator(".run-event-link").filter(has_text=pattern).first
+        expect(event).to_be_attached()
+        fold = event.locator("xpath=ancestor::details[@data-fold][1]")
+        if fold.count() and not fold.evaluate("node => node.open"):
+            fold.locator(":scope > summary").click()
+        expect(event).to_be_visible()
+        return event
 
     for width in WIDTHS:
         with workspace(
@@ -8056,19 +8167,7 @@ def check_run_event_words(
                 "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
             )
             screen(page, "run?record=gated.run.json&question=timed&run=0&tab=events")
-            detail = page.locator(".run-details > details").filter(
-                has=page.locator(".run-events")
-            )
-            if not detail.evaluate("node => node.open"):
-                detail.locator(":scope > summary").click()
-            waits = (
-                page.locator(".run-events .run-event-link")
-                .filter(has_text="Gate operating/one-more")
-                .first
-            )
-            fold = waits.locator("xpath=ancestor::details[@data-fold][1]")
-            if fold.count() and not fold.evaluate("node => node.open"):
-                fold.locator(":scope > summary").click()
+            waits = open_event(open_events(page), "Gate operating/one-more")
             expect(waits).to_contain_text(
                 "0 s · loss · gold · 8 Gb/s · Limit 0 Gb/s · one-link"
             )
@@ -8094,6 +8193,109 @@ def check_run_event_words(
             expect(popup).to_contain_text(
                 "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
             )
+            fits(page)
+
+            rollout = "record=rollout.run.json&question=nights&run=0"
+            limit = "max_unavailable nodes of spines"
+            examples = (
+                ("Maintenance waits", "os", "S[2]"),
+                ("Drain waits", "silent", "S[3]"),
+            )
+            screen(page, f"run?{rollout}&at=1800&by=operation")
+            expect(page.locator(".run-moment-reading")).to_contain_text(
+                "Interval · 2,880 Gb"
+            )
+            expect(page.locator(".run-loss-key")).to_contain_text(
+                "Whole run · 3,600 Gb · Dropped"
+            )
+            picker = page.get_by_role("combobox", name="Compare with", exact=True)
+            expect(picker.locator("option").first).to_have_text("Choose a run")
+            breakdown = page.locator(".run-breakdown")
+            expect(
+                breakdown.locator(".run-roster.works .run-participant-head")
+            ).to_contain_text("Maintenance")
+            expect(
+                breakdown.locator(".run-roster.works .run-participant")
+            ).to_contain_text(["Lost during", "0 Gb"])
+            breakdown.get_by_text("Lost during", exact=True).hover()
+            expect(popup).to_contain_text(
+                "The same loss can appear under both a failure and maintenance."
+            )
+            screen(page, f"run?{rollout}&from=1200&to=3000&at=1800&by=operation")
+            expect(page.locator(".run-moment-reading")).to_contain_text(
+                "Interval · 2,880 Gb"
+            )
+            expect(page.locator(".run-loss-key")).to_contain_text(
+                "Time range · 3,600 Gb · Dropped"
+            )
+            expect(page.locator(".run-track-legend")).to_contain_text(
+                "Planned maintenance"
+            )
+
+            screen(page, f"run?{rollout}&tab=work")
+            detail = page.locator(".run-details > details")
+            if not detail.evaluate("node => node.open"):
+                detail.locator(":scope > summary").click()
+            work = page.locator(".run-work")
+            expect(
+                work.get_by_role("columnheader", name="Maintenance", exact=True)
+            ).to_be_visible()
+            work.get_by_text("Most at once", exact=True).hover()
+            expect(popup).to_contain_text(
+                "The largest number of maintenance tasks under way at the same time during the run."
+            )
+            wait = (
+                work.locator("[data-tip]:visible")
+                .filter(has_text=f"{limit} · 1 of 1 used")
+                .first
+            )
+            wait.hover()
+            expect(popup).to_contain_text(f"{limit}, 1 of 1 used")
+            screen(page, f"run?{rollout}&tab=events")
+            events = open_events(page)
+            for target, label in (
+                ("os on S[1]", "Maintenance started"),
+                ("silent on S[3]", "Drain ended"),
+            ):
+                line = f"{target} · {label}"
+                event = open_event(events, line)
+                expect(event).to_have_text(line)
+                event.hover()
+                expect(popup).to_contain_text(f"{label} for {target}")
+            for kind, name, target in examples:
+                event = open_event(events, f"{name} on {target} · {kind} · {limit}")
+                expect(event.locator(".event-fields > span")).to_have_text(
+                    [f"{name} on {target}", limit, "1 of 1 used"]
+                )
+                if width == 390:
+                    cell_width, row_height = event.evaluate(
+                        """node => [
+                            node.closest('td').clientWidth,
+                            node.getBoundingClientRect().height
+                        ]"""
+                    )
+                    assert cell_width >= 120 and row_height <= 160, (
+                        f"{kind} at {width}px: {cell_width=}, {row_height=}"
+                    )
+                event.hover()
+                expect(popup).to_contain_text(
+                    f"{kind} for {name} on {target}: {limit}, 1 of 1 used"
+                )
+            fits(page)
+
+            screen(page, f"case?{rollout}&tab=path")
+            facts = history(page)
+            for kind, name, target in examples:
+                event = facts.filter(
+                    has_text=f"{name} on {target} · {kind} · {limit}"
+                ).first
+                expect(event.locator(":scope > span")).to_have_text(
+                    [f"{name} on {target}", limit, "1 of 1 used"]
+                )
+                event.click()
+                expect(popup).to_contain_text(
+                    f"{kind} for {name} on {target}: {limit}, 1 of 1 used"
+                )
             fits(page)
     print("PASS event fields and explanations in Run and Case", flush=True)
 
@@ -8253,6 +8455,7 @@ def check_project_notices(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
     held: list[Route] = []
+    pending: list[Route] = []
     holding = False
 
     def hold_events(route: Route) -> None:
@@ -8261,12 +8464,27 @@ def check_project_notices(
         else:
             route.continue_()
 
+    def hold_job(route: Route) -> None:
+        pending.append(route)
+
+    def held_start(page: Page) -> Route:
+        action = button(page, "Run")
+        expect(action).to_be_enabled()
+        action.click()
+        for _ in range(WAIT // 50):
+            if pending:
+                return pending.pop()
+            page.wait_for_timeout(50)
+        raise AssertionError("No run request")
+
     for width in WIDTHS:
         with workspace(browser, entrypoint, root / f"project-notices-{width}") as page:
             page.set_viewport_size({"width": width, "height": 844})
             banner = page.locator("div.notice")
             results = banner.get_by_role("button", name="Open the results")
-            expect(banner).to_contain_text("Run finished", timeout=JOB_WAIT)
+            expect(banner).to_contain_text(
+                re.compile(r"\S.* · Finished"), timeout=JOB_WAIT
+            )
             expect(results).to_be_visible()
 
             events = "**/api/v1/jobs/*/events"
@@ -8278,6 +8496,7 @@ def check_project_notices(
             ) as opened:
                 page.get_by_role("menuitem", name="Timed outage", exact=True).click()
             job = opened.value.json()["job"]
+            assert job["source"] == "timed_outage.yaml"
             record = job["rows"][0]["id"]
             expect(page.locator("button[data-action=file]")).to_have_attribute(
                 "title", "timed_outage.yaml", timeout=JOB_WAIT
@@ -8287,8 +8506,9 @@ def check_project_notices(
             holding = False
             while held:
                 held.pop(0).continue_()
-            expect(banner).to_contain_text("Run finished", timeout=JOB_WAIT)
+            expect(banner).to_contain_text("Timed outage · Finished", timeout=JOB_WAIT)
             results.click()
+            expect(banner).to_be_hidden()
             expect(page).to_have_url(re.compile(rf"record={re.escape(record)}(?:&|$)"))
             # The example has one question with one run over time, which opens at once.
             expect(page).to_have_url(re.compile(r"#/run\?.*question=timed"))
@@ -8299,6 +8519,44 @@ def check_project_notices(
             expect(table(page, "Runs (1)")).to_contain_text("Run 0")
             fits(page)
         print(f"PASS example run notices and results at {width} px", flush=True)
+
+        project = root / f"notice-files-{width}"
+        for folder in ("north", "south"):
+            model = project / folder / "gate.yaml"
+            model.parent.mkdir(parents=True)
+            model.write_text(MODEL, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"run-notices-{width}",
+            project,
+            address="/#/model?file=north/gate.yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            banner = page.locator("div.notice")
+            page.route("**/api/v1/jobs", hold_job)
+
+            first = held_start(page)
+            screen(page, "model?file=south/gate.yaml")
+            first.continue_()
+            expect(banner).to_contain_text("north/gate · Finished", timeout=JOB_WAIT)
+
+            second = held_start(page)
+            expect(banner).to_contain_text("north/gate · Finished")
+            screen(page, "model?file=north/gate.yaml")
+            second.continue_()
+            expect(banner).to_contain_text("south/gate · Finished", timeout=JOB_WAIT)
+
+            screen(page, "model?file=south/gate.yaml")
+            repeated = held_start(page)
+            expect(banner).to_be_hidden()
+            repeated.continue_()
+            expect(page).to_have_url(
+                re.compile(r"#/results\?record="), timeout=JOB_WAIT
+            )
+        print(
+            f"PASS same-file and different-file run notices at {width} px", flush=True
+        )
 
 
 def check_study_files(
@@ -8349,8 +8607,8 @@ def check_study_files(
             )
             expect(said).to_be_hidden()
             fits(page)
-            page.locator(".study-overview-table thead").get_by_text(
-                "large", exact=True
+            page.locator(".study-overview-table thead").get_by_role(
+                "button", name="size large", exact=True
             ).click()
             expect(status).to_contain_text("large.yaml · ✓ No errors")
             expect(file).to_have_text(re.compile("^sizes"))
@@ -8550,7 +8808,7 @@ def project_frame(page: Page) -> None:
 import { createFiles } from './frame/files.js';
 import { openFrame } from './frame/frame.js';
 
-const job = (name, status, revision = 0) => ({ id: name, status, revision, rows: [{
+const job = (name, status, revision = 0) => ({ id: name, model: `${name}.yaml`, status, revision, rows: [{
   name: 'one', state: status === 'completed' ? 'published' : 'running',
   ...status === 'completed' ? { record: { path: `${name}.run.json`, content_sha256: name } } : {},
 }] });
@@ -8607,7 +8865,8 @@ const transport = {
       waiting.get(id)(project.job);
     }
     if (path === '/jobs' || path.endsWith('/cancel')) return project.job;
-    return structuredClone({ ...project, record_revision: project.name });
+    const record = body?.id?.endsWith('-record') ? body.id.slice(0, -7) : project.name;
+    return structuredClone({ ...project, record_revision: record });
   },
   async *stream(path, { signal }) {
     const id = path.split('/')[2];
@@ -9299,10 +9558,13 @@ def check_frame_switch(
         expect(notice).to_contain_text("The run is still going in this project.")
         page.wait_for_function("() => frameTest.following('foreign')")
         page.evaluate("frameTest.complete('foreign')")
-        expect(notice).to_contain_text("Run finished")
+        expect(notice).to_contain_text("foreign · Finished")
         expect(editor).to_be_visible()
-        notice.get_by_role("button", name="Open the results").click()
+        screen(page, "results?record=old.run.json")
+        expect(notice).to_contain_text("foreign · Finished")
+        screen(page, "results?record=foreign.run.json")
         expect(page).to_have_url(re.compile(r"record=foreign\.run\.json"))
+        expect(notice).to_be_hidden()
         assert "former" not in page.url, "The adopted run inherited the old destination"
         page.get_by_role("link", name="Model", exact=True).click()
         expect(editor).to_have_value("old: one")
@@ -9338,9 +9600,10 @@ def check_frame_switch(
         page.wait_for_function("() => frameTest.opened.includes('second')")
         expect(editor).to_have_value("second: one")
         page.evaluate("frameTest.releaseSource()")
-        expect(notice).to_contain_text("Run finished")
+        expect(notice).to_contain_text("second · Finished")
         notice.get_by_role("button", name="Open the results").click()
         expect(page).to_have_url(re.compile(r"record=second\.run\.json"))
+        expect(notice).to_be_hidden()
         assert "former" not in page.url, "The old run's destination changed the URL"
 
         page.get_by_role("link", name="Model", exact=True).click()
@@ -9361,7 +9624,7 @@ def check_frame_switch(
         expect(stop).to_be_visible()
         page.wait_for_function("() => frameTest.following('external')")
         page.evaluate("frameTest.complete('external')")
-        expect(notice).to_contain_text("Run finished")
+        expect(notice).to_contain_text("external · Finished")
         page.get_by_role("button", name="Save", exact=True).click()
         save = page.get_by_role("dialog", name="Save the model")
         save.get_by_role("textbox", name="File name").fill("retained")
@@ -9454,8 +9717,18 @@ def check_stopped_run(
                 re.compile(r"^Running · [1-9]\d* of 60 runs finished"),
                 timeout=JOB_WAIT,
             )
-            assert list(project.glob("results-*/*.run.json"))
-            stop.click()
+            ready = len(list(project.glob("results-*/*.run.json")))
+            assert ready
+            # More runs finish while the key is down, and the press still counts.
+            stop.focus()
+            page.keyboard.down("Space")
+            end = monotonic() + 1.5
+            while (
+                len(list(project.glob("results-*/*.run.json"))) < ready + 2
+                and monotonic() < end
+            ):
+                page.wait_for_timeout(50)
+            page.keyboard.up("Space")
             expect(run).to_be_enabled(timeout=JOB_WAIT)
             study = page.get_by_role("status", name="Study progress")
             expect(study).to_have_text(some)
@@ -11049,6 +11322,87 @@ def check_case_tabs(
         "PASS case tab links keep the page usable and history rechecks the record",
         flush=True,
     )
+    check_missing_parts(browser, entrypoint, root)
+
+
+def check_missing_parts(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Each part of a case that its record lacks says why in a tooltip."""
+    project = root / "missing-parts"
+    project.mkdir()
+    source = project / "parts.yaml"
+    source.write_text(
+        """\
+units: {rate: Gb/s, time: s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links:
+    wire: {ends: [A, B], capacity: 10}
+rules: [{nodes: '**', set: {detection_time: 1, fib_update_time: 1, local_repair: false}}]
+domains:
+  net: {nodes: '**', spf_delay: 0, forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  trial: {source: A, destination: B, rate: 3}
+failures: {cut: {links: wire}}
+questions:
+  timed: {type: loss_over_time, demands: trial, failures: cut, horizon: 9}
+""",
+        encoding="utf-8",
+    )
+    delivery = "Delivery over time is not recorded: set delivery: true"
+    lacks = {
+        "usual": (
+            None,
+            {
+                "loss": "Where traffic is lost is recorded with the link loads",
+                "links": "Link loads were not requested for this run.",
+            },
+        ),
+        "least": (
+            TimeSelection(),
+            {"loss": delivery, "demands": delivery, "nodes": delivery},
+        ),
+    }
+    jobs = [
+        ModelJob(
+            name, source, project / f"{name}.run.json", workers=1, time_outputs=kept
+        )
+        for name, (kept, _) in lacks.items()
+    ]
+    for name, result in run_jobs(jobs).items():
+        assert result.status == "completed", (name, result.reason)
+    for width in WIDTHS:
+        touch = width == 390
+        with workspace(
+            browser, entrypoint, root / f"missing-parts-{width}", project, touch=touch
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            for name, (_, parts) in lacks.items():
+                for tab, why in parts.items():
+                    screen(
+                        page,
+                        f"case?record={name}.run.json&question=timed&run=1&tab={tab}",
+                    )
+                    side = page.locator("section.page.case:not([hidden]) .side-body")
+                    missing = side.get_by_text("Not recorded", exact=True)
+                    expect(missing).to_have_count(1)
+                    missing.tap() if touch else missing.hover()
+                    expect(page.get_by_role("tooltip")).to_contain_text(why)
+                    page.keyboard.press("Escape")
+            figures = page.locator("section.page.case:not([hidden]) .figures")
+            for metric, why in (
+                ("loss_before", delivery),
+                ("loss_after", delivery),
+                ("utilization", "set fullest: true under study.time_outputs"),
+            ):
+                missing = figures.locator(f'[data-metric="{metric}"]').get_by_text(
+                    "Not recorded", exact=True
+                )
+                missing.tap() if touch else missing.hover()
+                expect(page.get_by_role("tooltip")).to_contain_text(why)
+                page.keyboard.press("Escape")
+    print("PASS every missing part of a case explains itself", flush=True)
 
 
 def check_return_to_case(
@@ -11271,7 +11625,11 @@ questions:
                 number.tap()
                 expect(page).to_have_url(re.compile(r"#/study\?"))
                 expect(tip).to_contain_text("Offered")
-                button(page, re.compile("Most lost in one case")).tap()
+                most = button(page, re.compile(r"^Most lost\b"))
+                most.tap()
+                expect(tip).to_contain_text("Most lost in one case")
+                expect(page).not_to_have_url(re.compile(r"[?&]sort=most(?:&|$)"))
+                most.tap()
                 expect(page).to_have_url(re.compile(r"[?&]sort=most(?:&|$)"))
                 expect(tip).to_have_count(0)
                 number.tap()
@@ -11283,9 +11641,198 @@ questions:
                 number.click()
             expect(page).to_have_url(re.compile(r"#/case\?"))
             screen(page, demands)
+            expect(number.locator("..")).not_to_contain_text("cases answered")
+            number.tap() if touch else number.hover()
+            expect(tip).to_contain_text("1 of 1 case answered")
+            expect(tip).to_contain_text("Cases with positive weight")
             number.press("Enter")
             expect(page).to_have_url(re.compile(r"#/case\?"))
-    print("PASS a touch explains a number in a row that opens", flush=True)
+
+            screen(
+                page,
+                "study?record=falls.run.json&question=timed&failures=cut&tab=cases",
+            )
+            cases = table(page, "Cases")
+            expect(button(cases, "Lost volume")).to_be_visible()
+            period = button(cases, re.compile(r"^Lost (?:·|over) 100 ms"))
+            expect(period).to_be_visible()
+            if touch:
+                period.tap()
+                expect(tip).to_have_text("Lost over 100 ms")
+            toolbar = page.locator(".study-list .study-toolbar").filter(
+                has=button(page, "CSV")
+            )
+            expect(link(toolbar, "Tables")).to_have_attribute(
+                "href", re.compile(r"[?&]table=runs(?:&|$)")
+            )
+    refused = Path(__file__).parents[2] / "tests/data/demand_cases_refused.yaml"
+    job = ModelJob("partial", refused, project / "partial.run.json", workers=1)
+    result = run_jobs((job,))
+    assert result["partial"].status == "completed", result["partial"].reason
+    from yaml import safe_dump, safe_load
+
+    declared = safe_load(refused.read_text(encoding="utf-8"))
+    modes = declared["failures"]["some"]["modes"]
+    declared["failures"]["some"]["modes"] = [modes[0], modes[-1]]
+    source = project / "all-refused.yaml"
+    source.write_text(safe_dump(declared), encoding="utf-8")
+    job = ModelJob("all-refused", source, project / "all-refused.run.json", workers=1)
+    result = run_jobs((job,))
+    assert result[job.row].status == "completed", result[job.row].reason
+
+    study_address = (
+        "study?record=partial.run.json&question=fit&failures=some&tab=demands"
+    )
+    with workspace(
+        browser, entrypoint, root / "partial-demands-narrow", project, touch=True
+    ) as page:
+        page.set_viewport_size({"width": 390, "height": 844})
+        screen(page, study_address)
+        one = table(page, "Demands").get_by_role("row", name=re.compile("S1 → T"))
+        number = link(one, "at least 6")
+        expect(number).to_be_in_viewport(ratio=1)
+        assert number.evaluate("""node => {
+          const value = node.getBoundingClientRect();
+          const scroller = node.closest('.screen-scroll').getBoundingClientRect();
+          return value.left >= scroller.left && value.right <= scroller.right;
+        }""")
+        assert number.locator("..").inner_text().splitlines() == [
+            "at least 6",
+            "2 of 4 cases answered",
+        ]
+
+        screen(page, study_address.replace("tab=demands", "tab=cases"))
+        cases = table(page, "Cases")
+        failure = link(cases, "1 link").first
+        failure.tap()
+        expect(page.get_by_role("tooltip")).to_contain_text("some/modes/")
+        expect(cases).not_to_contain_text("some/modes/")
+        shown = failure.inner_text()
+        search = page.get_by_role("searchbox", name="Find a failure")
+        rows = cases.locator("tbody tr")
+        expect(rows).to_have_count(4)
+
+        held: list[Route] = []
+        endpoint = "**/api/v1/screens/table"
+
+        def hold_search(route: Route) -> None:
+            query = route.request.post_data_json
+            if query.get("table") == "case_summary" and query.get("filters"):
+                held.append(route)
+            else:
+                route.continue_()
+
+        page.route(endpoint, hold_search)
+        with page.expect_request(
+            lambda request: request.url.endswith("/screens/table")
+            and request.method == "POST"
+            and request.post_data_json.get("table") == "case_summary"
+            and request.post_data_json.get("filters")
+        ) as requested:
+            search.fill(shown)
+        source_rows = link(page.locator(".study-list"), "Tables")
+        expect(source_rows).to_have_attribute("aria-disabled", "true")
+        assert source_rows.get_attribute("href") is None
+        save = button(page.locator(".study-list"), "CSV")
+        expect(save).to_be_disabled()
+        held.pop().continue_()
+        page.unroute(endpoint, hold_search)
+        expect(rows).to_have_count(2)
+        expect(cases.get_by_role("link", name=shown, exact=True)).to_have_count(2)
+        expect(source_rows).to_have_attribute("href", re.compile(r"[?&]table=cases"))
+        expect(save).to_be_enabled()
+
+        page.evaluate("""() => {
+          const original = URL.createObjectURL;
+          URL.createObjectURL = (blob) => {
+            if (blob.type.includes("csv")) blob.text().then(text => { window.tableCsv = text; });
+            return original.call(URL, blob);
+          };
+        }""")
+        with page.expect_request(
+            lambda request: request.url.endswith("/screens/table")
+            and request.method == "POST"
+            and request.post_data_json.get("format") == "csv"
+        ) as exported:
+            save.tap()
+        assert (
+            exported.value.post_data_json["filters"]
+            == requested.value.post_data_json["filters"]
+        )
+        page.wait_for_function("() => typeof window.tableCsv === 'string'")
+        csv_rows = list(csv.DictReader(page.evaluate("window.tableCsv").splitlines()))
+        assert {row["kind"] for row in csv_rows} == {
+            "some/modes/[1]/failures/[0]",
+            "some/modes/[2]/failures/[0]",
+        }
+        search.fill("some/modes/[1]/failures/[0]")
+        expect(rows).to_have_count(1)
+        expect(cases.get_by_role("link", name=shown, exact=True)).to_have_count(1)
+    with workspace(browser, entrypoint, root / "partial-demands", project) as page:
+        screen(page, study_address)
+        one = table(page, "Demands").get_by_role("row", name=re.compile("S1 → T"))
+        number = link(one, "at least 6")
+        expect(number).to_be_visible()
+        assert number.locator("..").inner_text().splitlines() == [
+            "at least 6",
+            "2 of 4 cases answered",
+        ]
+        unavailable = one.get_by_text("No measured draws", exact=True).first
+        assert unavailable.locator("..").inner_text().splitlines() == [
+            "No measured draws",
+            "0 of 1 run",
+        ]
+        one.get_by_role("link", name="S1 → T", exact=True).click()
+        expect(page.get_by_text("3 of 5 rows recorded", exact=True)).to_be_visible()
+        details = table(page, "Demands")
+        expect(details.locator("tbody tr")).to_have_count(3)
+        expect(details.get_by_text("No failure", exact=True)).to_be_visible()
+        expect(details).not_to_contain_text("some/modes/")
+        failure = details.get_by_text("1 link", exact=True).first
+        failure.hover()
+        expect(page.get_by_role("tooltip")).to_contain_text("some/modes/")
+
+        selection = quote(json.dumps({"question": "fit", "study": "some"}))
+        grouping = quote(json.dumps(["demand"]))
+        screen(
+            page,
+            f"tables?record=partial.run.json&table=demands&selection={selection}&group={grouping}",
+        )
+        one = (
+            table(page, "Demands")
+            .locator("tbody tr")
+            .filter(has=page.get_by_text("one", exact=True))
+        )
+        expect(one.get_by_role("link", name="at least 6", exact=True)).to_be_visible()
+        expect(
+            one.get_by_role("link", name="3", exact=True).locator("..")
+        ).to_contain_text("3 of 5 rows recorded")
+        one.get_by_role("link", name="at least 6", exact=True).click()
+        expect(page.locator(".tables-count")).to_contain_text("3 of 5 rows recorded")
+        expect(table(page, "Demands").locator("tbody tr")).to_have_count(3)
+        expect(
+            table(page, "Demands").get_by_text("No failure", exact=True)
+        ).to_be_visible()
+
+        complete = quote(json.dumps({"question": "placed", "study": "cut"}))
+        screen(
+            page,
+            f"tables?record=falls.run.json&table=demands&selection={complete}&group={grouping}",
+        )
+        demands = table(page, "Demands")
+        maximum = demands.locator("tbody a[data-tip]").first
+        maximum.hover()
+        expect(maximum.locator("..")).not_to_contain_text("rows recorded")
+        expect(page.get_by_role("tooltip")).to_contain_text("2 of 2 rows recorded")
+        expect(page.get_by_role("tooltip")).to_contain_text(
+            "including the case without failures"
+        )
+
+        screen(page, study_address.replace("partial.run.json", "all-refused.run.json"))
+        study = page.locator(".page.study:not([hidden])")
+        expect(study.get_by_text("0 of 2 cases answered", exact=True)).to_be_visible()
+        expect(study.get_by_text("No rows", exact=True)).to_have_count(0)
+    print("PASS touch explanations and demand coverage", flush=True)
 
 
 def check_case_arrangement(

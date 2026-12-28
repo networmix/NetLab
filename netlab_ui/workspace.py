@@ -484,7 +484,9 @@ class _Job:
     rows: dict[str, dict]
     location: str
     model: str | None = None
-    """The model or study file that is computed, by its path in the project."""
+    """The project-relative model or study, or the title of a built-in example."""
+    source: str | None = None
+    """The project-relative file when an example title stands in for it."""
     id: str = field(default_factory=token_urlsafe)
     revision: int = 0
     status: str = "running"
@@ -518,6 +520,7 @@ class _Job:
             "reason": self.reason,
             "location": self.location,
             "model": self.model,
+            **({"source": self.source} if self.source is not None else {}),
             "elapsed_seconds": (self.ended if self.ended is not None else monotonic())
             - self.started,
             **rows,
@@ -4404,12 +4407,16 @@ class Workspace:
                     replace(job, workers=1, timeout=self._solve_seconds)
                     for job in demo.jobs
                 )
+                source = (jobs[0].recipe or jobs[0].model) if len(jobs) == 1 else None
                 self._launch(
                     jobs,
                     authorized,
                     demo.report,
                     self._build_seconds,
                     model=self._name,
+                    source=source.relative_to(directory).as_posix()
+                    if isinstance(source, Path)
+                    else None,
                 )
         finally:
             self._release_reader()
@@ -4549,6 +4556,7 @@ class Workspace:
         study: ModelJob | None = None,
         *,
         model: str | None = None,
+        source: str | None = None,
         census: bool = False,
     ) -> dict:
         from netlab.views import screen_report
@@ -4575,6 +4583,7 @@ class Workspace:
             },
             str(location),
             model,
+            source=source,
             screen_report=screen_report(
                 report or {}, coordinates={job.row: job.coordinates for job in jobs}
             ),

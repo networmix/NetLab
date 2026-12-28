@@ -1,7 +1,7 @@
 # Comparing results {study}
-Overview has a row for each metric and a column for each variant of the study.
+Overview has a row for each metric and a column for each variant of the study. On a narrow screen, use the variant range above the table to reach the columns beyond the edge.
 - A value is the median of the runs that every variant has. The dots under it are the single runs. Point at a value to see it in every run. With the keyboard, Tab goes from row to row, and `←` and `→` go through the values of a row.
-- × beside a value is the ratio to the baseline: the mean of the ratios of paired runs with the same seed. Point at it to see whether the variant is better or worse, with the interval if the study declared this effect before the run. The runs of a pair can still differ in other things, for example if the variants offer different traffic.
+- Mean ratio beside a value is the mean of the ratios to the baseline for paired runs with the same seed. Point at it to see whether the variant is better or worse, with the interval if the study declared this effect before the run. The runs of a pair can still differ in other things, for example if the variants offer different traffic.
 - If the study has several questions, their names stand beside the tabs. Cost and power belong to the whole study and are shown with each of them.
 - Seed keeps the runs of one seed on every tab, and the links to Tables keep it too.
 - More metrics shows all metrics of the study and the choice of the baseline, and leads to Growth, Distribution, Loss and Tables.
@@ -13,8 +13,9 @@ Overview has a row for each metric and a column for each variant of the study.
 - Loss by kind and case has the cases of this variant by the kind of failure, the greatest loss of each kind first. A bar is as wide as the share of its cases and as high as the share of their own traffic that they lost. If the runs offer different traffic, the tooltip of a bar says how much its loss counts in Lost traffic.
 - The map marks the failed elements by their share of this loss.
 ## One failure or one demand
-- Cases lists the failures of a variant. Times says how often each was drawn. Click a failure to open it. The arrows on its page follow the order of this list, and Frequency says how often the case comes up in all runs of the variant.
-- Demands lists the demands by the traffic that they lose on average. Click a demand to see it in every case, or its greatest loss to open that case.
+- Cases lists the failures of a variant. Draws says how often each was drawn and how many draws and seeds were counted. Click a failure to open it. The arrows on its page follow the order of this list.
+- For time runs, Lost volume is the amount and Lost over the stated period is its share of the whole run. Tables beside CSV opens the source rows for the selected question, variant and seed. The Cases search applies to the summary list and its CSV.
+- Demands lists the demands by the traffic that they lose on average. Click a demand to see it in every case, or its greatest loss to open that case. Its tooltip names the cases that were counted. An incomplete count is shown below the number.
 - CSV has all rows that match the search, not only the page on the screen.
 ## Distribution and Loss
 - Both take the cases of all runs together, which can give another number than the median in Overview. The table says beside each number which of the two it is.
@@ -28,5 +29,5 @@ Overview has a row for each metric and a column for each variant of the study.
 - If a cost for each added Gb/s is not established, its tooltip says what is missing: a price, a question or its answer. If it says that the traffic was rounded by two steps, the gain can come from the rounding alone. Set one Step under Units in the model, for example the smaller of the two, and run the study again. The page then gives the cost, or says that there is no gain.
 - Equipment has the cost or the power of each part, optics by the kind of link, and the rows add up to the total.
 ## Comparing two runs
-- Compare with in Overview puts the numbers of another run under those of this run, and its own table and dashed curves beside them. Variants are matched by value and type.
+- Under Compare with in Overview, use Choose a run to put the numbers of another run under those of this run, and its own table and dashed curves beside them. Variants are matched by value and type.
 - The difference stands in brackets only where both runs answer the same question with the same seeds, units, traffic and time horizon. Otherwise the page gives the reason. A difference with the note Traffic rounded by can partly come from the rounding, as Compare with in Results explains.

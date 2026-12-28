@@ -3,7 +3,7 @@
 import { tupleKey } from "../identity.js";
 import { chosenFileAddress } from "../pages/model/inputs.js";
 import { savedFileLabels } from "../pages/results/labels.js";
-import { button, dialog, element, focusOn, keepFocus, openMenu } from "./controls.js";
+import { button, dialog, element, focusOn, keepFocus, openMenu, watchPress } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
 import { acts, leaveLevel, watchFocus } from "./focus.js";
@@ -77,7 +77,7 @@ export async function openFrame(root, { transport, files, pages }) {
   };
   const skip = button(text.skip, () => drawn()?.focus(), { class: "skip", hidden: "" });
   document.addEventListener("keydown", event => { if (event.key === "Tab") skip.hidden = !drawn(); }, true);
-  let switching = false, refusal = null;
+  let switching = false, refusal = null, finishedJob = null;
 
   const app = {
     request, download, stream: transport.stream, files, draft,
@@ -130,7 +130,7 @@ export async function openFrame(root, { transport, files, pages }) {
       if (refusal === job.id) clearNotice();
       // What is ready of a stopped run is its study, whatever one row was asked for.
       const cancelled = job.status === "cancelled", target = cancelled ? null : next, found = outcome(job, target), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
-      if ((cancelled || job.status === "failed") && tellsHowMuch(job, stage) || job.status === "completed" && opened) return;
+      if (tellsHowMuch(job, stage) || job.status === "completed" && opened) return;
       // A run that was stopped before its first record has only its count to show.
       if (cancelled && !found && here === location.hash && !draft.changed && stage.shown?.page === "model") {
         go("results", { file: draft.file, stopped: job.id });
@@ -141,7 +141,11 @@ export async function openFrame(root, { transport, files, pages }) {
         return;
       }
       const message = jobMessage(job, found);
-      say(message, ...found && (cancelled || !opened) ? [button(text.run.open, () => { clearNotice(); results(job, target); })] : []);
+      say(message, ...found && (cancelled || !opened) ? [button(text.run.open, () => {
+        if (job.status !== "completed") clearNotice();
+        results(job, target);
+      })] : []);
+      finishedJob = job;
     },
     onLost: again => say(text.run.lost, button(text.start.again, () => { clearNotice(); again(); })),
   });
@@ -152,6 +156,7 @@ export async function openFrame(root, { transport, files, pages }) {
     next = then;
     const id = (body.model ?? body.study)?.id, recordSource = sourceOf(stage.shown?.record);
     const source = id === draft.id ? draft.file : recordSource?.id === id ? recordSource?.name : files.project.inventory.find(one => one.id === id)?.name;
+    if (source && source === (finishedJob?.source ?? finishedJob?.model)) clearNotice();
     ahead = null;
     await jobs.start(body, then?.row, source);
     if (then || !jobs.running || shownBy(jobs.job) !== "study" || here !== location.hash || draft.changed) return;
@@ -175,7 +180,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** Tells something and returns a way to close that notice. Buttons can stand beside it. */
   function say(message, ...buttons) {
-    refusal = null;
+    refusal = finishedJob = null;
     const close = button("×", clearNotice, { class: "close", "aria-label": text.close });
     const words = element("span", {}, message);
     notice.replaceChildren(words, ...buttons, close);
@@ -183,7 +188,7 @@ export async function openFrame(root, { transport, files, pages }) {
     return () => { if (words.parentNode === notice) clearNotice(); };
   }
 
-  function clearNotice() { refusal = null; notice.hidden = true; notice.replaceChildren(); }
+  function clearNotice() { refusal = finishedJob = null; notice.hidden = true; notice.replaceChildren(); }
 
   /** The style of a page counts only while the page is shown, because pages use the same names for different things. */
   function counts(style, on) { if (style?.sheet) style.sheet.disabled = !on; }
@@ -309,6 +314,11 @@ export async function openFrame(root, { transport, files, pages }) {
           if (visit.record || !state.record && !state.file) visit.opened();
           const refused = await visit(showing);
           if (refused && shown && !back) throw new Error(refused);
+          if (finishedJob?.status === "completed" && target.record && (finishedJob.rows.some(({ record }) =>
+            record?.path === state.record && record.content_sha256 === target.record.revision)
+            || target.record.kind === "plan" && tellsHowMuch(finishedJob, { page: "study", state }))) {
+            clearNotice();
+          }
           if (numbers.length) settle(made.node);
           if (showsVersions.has(next.id)) await visit(inputVersions.read(visit));
           else if (visit.record) inputVersions.offer(visit);
@@ -341,21 +351,17 @@ export async function openFrame(root, { transport, files, pages }) {
     refresh();
   }
 
-  let current = null, pressing = false, owed = false, focusStop = null;
+  let current = null, owed = false, focusStop = null;
   document.addEventListener("focusin", event => {
     if (event.target.dataset?.action !== "run") focusStop = null;
   });
-  // A button that is drawn again between the press and the release of the mouse gets no click. A press takes the focus
-  // from a field, whose change draws the header again, so that waits for the end of the press.
-  for (const node of [header, footer]) node.addEventListener("pointerdown", () => { pressing = true; });
-  for (const name of ["pointerup", "pointercancel"]) window.addEventListener(name, () => setTimeout(() => {
-    pressing = false;
-    if (owed) refresh();
-  }));
+  // A press takes the focus from a field, whose change draws the header again, and a run draws it with every answer.
+  // Both wait for the end of the press.
+  const pressing = watchPress([header, footer], () => { if (owed) refresh(); });
 
   /** Draws the header and the status line again, when an action or the draft has changed. */
   async function refresh() {
-    owed = pressing;
+    owed = pressing();
     if (owed) return;
     const { page } = stage.shown ?? stage, made = await open.get(page)?.catch(() => null);
     if (!made || page !== (stage.shown ?? stage).page) return;

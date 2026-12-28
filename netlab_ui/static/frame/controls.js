@@ -10,6 +10,37 @@ export function button(label, action, options = {}) {
   return node;
 }
 
+/**
+ * Tells whether something in `hosts` is being pressed, with the mouse, a finger or Space, and calls `released` after the
+ * end of the press and its click. A button that is drawn again before the release gets no click. Space also ends where its
+ * release cannot come, and after `longest`, so that a key which stays down does not hold the page.
+ */
+export function watchPress(hosts, released, longest = 3000) {
+  let press = null, timer = null;
+  const begin = key => {
+    clearTimeout(timer);
+    press = { key };
+    if (key) timer = setTimeout(() => end(true), longest);
+  };
+  const end = (...kinds) => {
+    const ended = press;
+    if (ended && kinds.includes(ended.key !== null)) setTimeout(() => {
+      if (press !== ended) return;
+      press = null;
+      released();
+    });
+  };
+  for (const host of hosts) {
+    host.addEventListener("pointerdown", () => begin(null));
+    host.addEventListener("keydown", event => { if (event.key === " " && !event.repeat) begin(event.target); });
+    host.addEventListener("focusout", event => { if (press?.key === event.target) end(true); });
+  }
+  for (const name of ["pointerup", "pointercancel"]) window.addEventListener(name, () => end(false));
+  window.addEventListener("keyup", event => { if (event.key === " ") end(true); });
+  for (const name of ["blur", "visibilitychange"]) window.addEventListener(name, () => end(true, false));
+  return () => press !== null;
+}
+
 const said = node => node.dataset.action ?? node.getAttribute("aria-label") ?? node.textContent;
 const alike = (old, host) => [...host.querySelectorAll("button, a, input, select, summary, [tabindex]")]
   .filter(node => node.tagName === old.tagName && said(node) === said(old));

@@ -153,6 +153,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Many small rows**: before it publishes a row, NetLab reuses the comparison of installed
   bytecode with its source if the files have not changed. A study of three tiny rows with
   `--jobs 1` took 3.7 s of CPU time instead of 6.7 s.
+- **Study Cases** names the draw population and the loss period, labels unnamed failures by
+  what failed, and links to the source rows. The loss overview says when it combines all runs.
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
 - **`BW@90` and `BAC`** are described as shares of the failures that a question asks
@@ -437,7 +439,7 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Run** shows the lost traffic of a run over time above the times when each element was
   down, and divides it by failed element, work, node, AS or demand for the chosen interval,
   also as CSV. The events can be sorted by their loss during and after convergence, their
-  convergence time and their lost volume. A run with planned work shows the work on the same
+  convergence time and their lost volume. A run with planned maintenance shows the work on the same
   time axis, with a legend for the work shown and a finish deadline across the work rows.
   At a chosen moment, it shows the traffic of each node and colors links by their recorded
   loads. Select a time range to focus on it and clear it with the cross beside the range.
@@ -462,6 +464,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Tables** pages through large studies, sets any axis of the study as columns and says
   how each total was calculated and which readings or records are missing. **Link loads** has
   the traffic and the open capacity of each direction in each case.
+- **Demand losses**: Study and Tables mark the largest loss as a lower bound when cases
+  lack answers. Tables shows how many cases answered and gives the coverage of the average.
+  CSV reports completeness alongside the largest and average losses.
 - **Partial link failures**: a line that stands for several links says on the map how many of
   them have failed, such as `1 of 2 failed`, if there is room between the nodes and their
   names. The tooltip and the card of the line always say it.
@@ -593,6 +598,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   use the replay as the healthy reference. The screens say `Cause not recorded` and give
   only the total, because a table does not tell the loss without a path from the loss for
   lack of capacity.
+- **Failures without an answer**: if none of the cases with a failure could be calculated,
+  the summary gave the healthy delivery and only the reason why there is no BAC. It now
+  also says `0 of 2 cases answered`.
 - **Loads of a scale search in Python**: `netlab.run` with `StaticSelection(loads=True)`
   left out the loads of a `max_scale` question. They are now those at the largest scale
   found.
@@ -623,6 +631,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Unit of site capacities**: the map left it out if the model states no unit of rate.
 - **Warnings in Python**: `Run.warnings` of `netlab.run` was empty for link ends without a
   pair, which a saved run reported.
+- **NetLab could not do this**: the workspace could answer so when it ended one reading
+  process while it started another. Large studies do both often.
 
 ## [0.11.0] - 2026-12-24
 

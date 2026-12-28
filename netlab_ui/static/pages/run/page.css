@@ -186,9 +186,10 @@
     grid-auto-columns: max-content; column-gap: var(--space-3);
   }
   .run-work .run-scroll .run-items li + li { margin-block-start: 0; }
-  /* Every number keeps its line, and a time breaks only after its days. The name of the event takes a second line. */
+  /* Keep the event readable when the readings need a wider, scrollable table. */
   .run-events table { table-layout: auto; width: 100%; font-size: var(--text-small); }
   .run-events th:is(:first-child, :nth-child(2), :nth-child(6), .run-convergence) { width: auto; }
+  .run-events td:first-child > :is(.run-event-link, .run-event-group) { min-inline-size: 9rem; }
   .run-events :is(th, td):nth-child(n+2) { overflow-wrap: normal; }
   .run-events td:nth-child(n+3) { white-space: nowrap; }
   .run-events .run-event-link { white-space: normal; }

@@ -1,4 +1,5 @@
 export const text = {
+  demandCoverage: "Source rows in this selection, including the case without failures when present.",
   title: "Tables", back: "Results", none: "No table chosen", noneHelp: "Open a run record or study plan to see its tables.",
   loading: "Reading results…", sortReset: "Sort reset",
   sortResetHelp: "Choose a column and sort direction in this table.",
@@ -10,7 +11,7 @@ export const text = {
   filterChoices: "Choose a value", choice: (value, rows) => `${value} (${rows})`,
   emptyColumns: "No values", measureFilter: ">= 10",
   remove: label => `Remove filter ${label}`, clear: "Clear filters", reload: "Reload table",
-  missing: count => `Missing results (${count})`, matched: (matched, available) => `${matched} of ${available} source rows match`,
+  missing: count => `Missing results (${count})`, matched: (matched, available) => `Source rows · ${matched} of ${available}`,
   missingCases: (row, cases) => `${row} (${cases} ${cases === "1" ? "case" : "cases"})`,
   missingMore: count => `and ${count} more`,
   pages: "Table pages", previous: "Previous", next: "Next", empty: "No matching rows",

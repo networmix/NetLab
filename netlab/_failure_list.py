@@ -15,6 +15,7 @@ from netlab_model import fraction_text
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
 from ._run_course import (
+    NEEDS_DELIVERY,
     NEEDS_RECOVERY,
     ConvergenceSpan,
     convergence_gap,
@@ -241,7 +242,7 @@ class Followed:
     def loss_during(self) -> PartReading:
         """The greatest share lost while routes still changed."""
         if not self.recorded:
-            return PartReading(None, ReadingGap("not_recorded"))
+            return PartReading(None, ReadingGap("not_recorded", NEEDS_DELIVERY))
         if self.unproven is not None:
             return PartReading(None, self.unproven)
         if (loss := self.during) is None:
@@ -264,14 +265,14 @@ class Followed:
             # The next event came as soon as the routes were at rest.
             return PartReading(None, ReadingGap("no_time"))
         if (loss := self.after) is None:
-            return PartReading(None, ReadingGap("not_recorded"))
+            return PartReading(None, ReadingGap("not_recorded", NEEDS_DELIVERY))
         return loss.reading
 
     @property
     def volume(self) -> PartReading:
         """All that the network lost. A run that ended before convergence lost more."""
         if not self.recorded:
-            return PartReading(None, ReadingGap("not_recorded"))
+            return PartReading(None, ReadingGap("not_recorded", NEEDS_DELIVERY))
         if self.unproven is not None:
             return PartReading(None, self.unproven)
         lost = sum(
@@ -299,7 +300,7 @@ class Followed:
         ``empty`` says why a run that came to rest has no time of this phase.
         """
         if not recorded or not self.recorded:
-            return PartReading(None, ReadingGap("not_recorded"))
+            return PartReading(None, ReadingGap("not_recorded", NEEDS_DELIVERY))
         if self.traffic and not any(row[2].offered for row in self.traffic):
             return PartReading(None, ReadingGap("no_traffic"))
         gap = self.unsettled
@@ -439,7 +440,7 @@ class Failure:
             if self.static is not None:
                 return self.static.reading
             if (refusal := self.refusal) is not None:
-                return PartReading(None, ReadingGap("calculation_failed", refusal))
+                return _refused(refusal)
             if self.timed is None:
                 return PartReading(None, ReadingGap("not_recorded"))
             return self.timed.loss_after
@@ -485,13 +486,36 @@ def case_fullest(case: Case | None) -> Fullest | None:
     return None if case is None or not case.has_fullest else case.fullest
 
 
+def _refused(refusal: str) -> PartReading:
+    return PartReading(None, ReadingGap("calculation_failed", refusal))
+
+
+def case_reading(case: Case) -> PartReading:
+    """What a case answers: the share that it loses, or the least of its flows.
+
+    A summary counts the cases with an answer by it, as a list does by its rows.
+    """
+    if case.failure is not None:
+        return _refused(case.failure.message)
+    if case.kind == "max_flow":
+        flows = [pair.flow for pair in case.pairs]
+        if not flows:
+            return PartReading(None, ReadingGap("no_traffic"))
+        return PartReading(min(flows, key=lambda flow: flow.amount))
+    offered, delivered = (
+        sum((rate.amount for rate in rates.values()), Fraction(0))
+        for rates in (case.offered, case.delivered)
+    )
+    return Loss(offered, offered - delivered, Fraction(0)).reading
+
+
 def utilization(case: Case) -> PartReading | None:
     """The share of its capacity that the fullest link of a placement has in use.
 
     It is None if the case leaves no link any capacity.
     """
     if case.failure is not None:
-        return PartReading(None, ReadingGap("calculation_failed", case.failure.message))
+        return _refused(case.failure.message)
     if not case.has_fullest:
         return PartReading(None, ReadingGap("not_recorded"))
     return None if case.fullest is None else PartReading(case.fullest.share)

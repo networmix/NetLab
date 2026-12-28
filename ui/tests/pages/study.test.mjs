@@ -281,19 +281,30 @@ test("the name of a saved table says that runs are missing", () => {
 
 test("a failure followed in time has its place in the list of the study, as a case has", async () => {
   const row = (run_index, more) => ({ case_ref: { record_revision: "r", question: "outage", study_index: 0, run_index }, variant_label: "50", ...more });
-  const table = { offset: 0, total: 3, next: null, previous: null, case_records: { r: "1.run.json" }, rows: [row(3), row(12, { seed: 7 }), row(9)] };
+  const table = { runs: { used: 3, planned: 3 }, offset: 0, total: 3, next: null, previous: null, case_records: { r: "1.run.json" }, rows: [row(3), row(12, { seed: 7 }), row(9)] };
   const above = "#/study?record=plan.json&revision=p&snapshot=s&tab=cases";
   const state = { record: "1.run.json", revision: "r", question: "outage", run: "12", above, case_walk: JSON.stringify(["outage", "one-line", "50", 1]) };
   const from = { href: (page, values) => `#/${page}?cursor=${values.cursor ?? ""}`, find: async () => ({ kind: "plan", id: 1 }) };
   const walk = more => studyWalk({ ...state, ...more }, { request: async () => table }, from);
   const { rank, failures, previous, next, variant, seed } = await walk();
   assert.deepEqual([rank, failures, variant, seed], [1, 3, "50", 7]);
+  // One axis is named beside its value, as in the tables of the study. A label of several axes has their names.
+  table.axis = "trunk";
+  assert.equal((await walk()).variant, "trunk 50");
+  table.axis = null;
   // What the row says of the case goes with it: its name, and how often the variant has it.
   const number = approx => ({ exact: `${approx}/1`, approx }), none = { exact: null, approx: null };
-  Object.assign(table.rows[1], { name: "A – B + C – D", occurrences: number(2), total_occurrences: number(900), chance: none });
-  assert.deepEqual([(await walk()).name, (await walk()).often], ["A – B + C – D", { times: 2, total: 900 }]);
+  Object.assign(table.rows[1], { name: "A – B + C – D", seed: 11, runs: 3, failure_kinds: ["cable", "line"], occurrences: number(2), total_occurrences: number(900), chance: none });
+  assert.deepEqual([(await walk()).name, (await walk()).often], ["A – B + C – D", { times: 2, total: 900, runs: 3, seeds: true, kinds: ["cable", "line"] }]);
+  // Not every seed counts while a run is missing, or if the list was limited to one.
+  table.runs.used = 2;
+  assert.equal((await walk()).often.seeds, false);
+  Object.assign(table, { runs: { used: 1, planned: 1 } });
+  table.rows[1].runs = 1;
+  const { runs, seeds } = (await walk({ above: `${above}&seed=11` })).often;
+  assert.deepEqual([runs, seeds], [1, false]);
   Object.assign(table.rows[1], { occurrences: none, total_occurrences: none, chance: number(0.25) });
-  assert.deepEqual((await walk()).often, { share: 0.25 });
+  assert.deepEqual((await walk()).often, { share: 0.25, runs: 1, seeds: false, kinds: ["cable", "line"] });
   assert.deepEqual([previous, next].map(({ page, state: one }) => [page, one.run, one.case, JSON.parse(one.case_walk)[3]]), [["case", 3, undefined, 0], ["case", 9, undefined, 2]]);
   assert.equal(await walk({ run: undefined, case: "12" }), null);
   // A neighbour with several events has the page of a run, and that leads back to the same list.
@@ -435,6 +446,10 @@ test("a column is as high as the loss of its own traffic and says how it counts 
   const mixed = shown([bar(0.542, 800, 4 / 3), bar(0.25, 400, 2 / 3)]);
   const barLabels = mixed.find("g").filter(one => Object.hasOwn(one.dataset, "tip")).map(one => one.attributes["aria-label"]);
   assert.deepEqual(barLabels, [0.542, 0.25].map(height => `cable · ${quantityText(share(0.5), "percent")} of cases · Loss ${quantityText(share(height), "percent")}`));
+  const inline = shown([{ ...bar(0.542, 800, 4 / 3), kinds: ["some/modes/[1]/failures/[0]"], failure_label: "1 link" }]);
+  const label = inline.find("g").find(one => Object.hasOwn(one.dataset, "tip")).attributes["aria-label"];
+  assert.match(label, /^1 link ·/);
+  assert.doesNotMatch(label, /some\/modes/);
   // The scale has round numbers and nothing above the whole traffic.
   assert.deepEqual(mixed.find("text").map(one => one.textContent).slice(0, 4), ["0%", "20%", "40%", "60%"]);
   // What the total is of, and the limit of the question, whose draws may not be there.
@@ -442,6 +457,9 @@ test("a column is as high as the loss of its own traffic and says how it counts 
   const classed = (shown, tag, name) => shown.find(tag).filter(one => one.attributes.class === name);
   const third = quantityText(share(1 / 3), "percent"), half = quantityText(share(0.5), "percent");
   assert.equal(classed(note({}), "p", "note")[0].textContent, `${third} lost · 1 run`);
+  assert.equal(classed(profile({ sources: [{ variant: "100", runs: { used: 3, planned: 3 },
+    profile: { unanswered: share(0), answered: share(1), total: share(1 / 3), bars: [bar(1 / 3, 3, 1)] } }] },
+  variant, 900), "p", "note")[0].textContent, `${third} lost · all 3 runs together`);
   assert.equal(classed(note({ unanswered: share(0.5), answered: share(0.5) }), "p", "note")[0].textContent, `${third} lost · Answered ${half}`);
   assert.equal(classed(note({}), "line", "limit").length, 0);
   assert.equal(classed(note({ limit: { value: share(0.3), text: "max_loss_ratio 30%" } }), "line", "limit").length, 1);
@@ -556,16 +574,16 @@ test("the network comparison names different seeds and joins matching row detail
   other.network_differences.push({
     own: ["a", "b"], other: ["c", "d"], different_seeds: [[1], [2]],
     network: { total: 1, fields: [{ kind: "links", status: "changed", field: "capacity", count: 1 }] },
-    selection: [{ labels: ["West", "East", "South", "North", "Central"], kind: "links", count: 5, action: "fails", side: "other" }],
+    selection: [{ labels: ["West", "East", "South"], kind: "links", count: 5, action: "fails", side: "other" }],
   });
   const [line, details] = networkDifferences(other, "First", "Second");
   assert.equal(line.textContent, "capacity of 1 link · 2 of 2 pairs · Selections differ");
   assert.match(comparisonExplanation(other), /Draws use seeds 1 and 2/);
   assert.match(details.textContent, /capacity of 1 link/);
   assert.equal(details.attributes.open, undefined);
-  assert.match(details.textContent, /Other run · 5 links fail · West, East, South2 more/);
+  assert.match(details.textContent, /Other run · 5 links fail · West, East, South · 2 more/);
   assert.doesNotMatch(details.textContent, /Central/);
-  assert.equal(details.find("summary").length, 2);
+  assert.equal(details.find("summary").length, 1);
 });
 
 test("the comparison line waits for the other run before stating differences", () => {
@@ -600,6 +618,30 @@ test("a difference of the models names one thing or several in words", () => {
   assert.match(details.textContent, /capex of 1 component(?!s)/);
 });
 
+
+test("Overview names the axis, the median and an arithmetic mean of paired ratios", () => {
+  const values = ["50", "100"].map(value => ({ type: "int", value }));
+  const variants = values.map((variant, i) => ({ variant, label: variant.value, baseline: i === 0 }));
+  const runs = { used: 3, planned: 3 }, pairs = { usable: 3, planned: 3 };
+  const cell = variant => ({ variant, runs, median: { approx: 0.64619759 }, points: [point("first", true)] });
+  const result = normalization => comparison({
+    axis: "trunk", variants, point_count: 3,
+    metrics: [{ ...share, variants: [cell(values[0]), {
+      ...cell(values[1]),
+      effect: { normalization, estimate: { approx: 0.003834 }, text: "+0.3834 pp", pairs, unusable: [] },
+      ...normalization === "difference" ? {
+        baseline_ratio: { approx: 1.006476, exact: "251619/250000" }, baseline_ratio_pairs: pairs,
+      } : {},
+    }] }],
+  }, { wide: true, overview: true, choose() {} });
+  const table = result("difference"), header = table.find("thead")[0];
+  assert.deepEqual(header.find("button").map(button => button.textContent), ["trunk 50", "trunk 100"]);
+  assert.deepEqual(header.find("small").map(note => note.textContent), ["Median", "baseline"]);
+  assert.match(table.textContent, /64\.6% 64\.6% ×1\.01Mean ratio · 3 pairs/);
+  assert.doesNotMatch(result("log_ratio").textContent, /Mean ratio/);
+  const readings = readingTable(variants.map(variant => ({ ...variant, rows: [] })), "Description", null, "trunk");
+  assert.deepEqual(readings.map(section => section.find("h3")[0].textContent), ["trunk 50", "trunk 100"]);
+});
 
 test("a comparable median says once how the rows rounded their traffic", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 2, planned: 2 };
@@ -857,5 +899,23 @@ test("Study Cases shares the display unit down the lost volume column", () => {
   const parts = rowsPanel(found, { tab: "cases" }, { timed: true, find() {}, move() {} });
   const table = parts.flatMap(one => one instanceof Node ? one.find("table") : [])[0];
   assert.deepEqual(table.find("td").map(one => one.textContent), ["2,319 Gb", "at least 906 Gb"]);
+  assert.equal(table.find("thead")[0].find("th")[0].textContent, "Lost volume");
   assert.ok(table.find("td").every(one => one.find("span")[0].dataset.tip === ""));
+});
+
+test("Study Cases formats a shared or per-run period with the Case clock", () => {
+  const reading = (approx, unit) => ({ approx, exact: `${approx}/1`, unit });
+  const loss = { approx: 0.5, exact: "1/2" };
+  const periods = [reading(172800, "s"), reading(90000, "s")];
+  const found = { table: "case_summary", columns: [{ key: "loss_share", label: "Lost", kind: "metric", display: "percent" }],
+    sort: [], total: 2, offset: 0, runs: { used: 2, planned: 2 },
+    rows: periods.map(loss_horizon => ({ loss_share: loss, loss_horizon })) };
+  const result = (horizon, narrow) => rowsPanel({ ...found, loss_horizon: horizon }, { tab: "cases" }, { timed: true, narrow })
+    .flatMap(one => one instanceof Node ? one.find("table") : [])[0];
+  const heading = table => table.find("th")[0].textContent;
+  assert.equal(heading(result(periods[0], false)), "Lost over 2 d");
+  assert.equal(heading(result(periods[1], true)), "Lost · 1 d 1 h");
+  const mixed = result(null, false);
+  assert.equal(heading(mixed), "Lost over the run");
+  assert.deepEqual(mixed.find("small").map(one => one.textContent.trim()), ["2 d", "1 d 1 h"]);
 });

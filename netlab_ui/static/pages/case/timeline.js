@@ -20,7 +20,8 @@ const short = (name, most) => name.length > most ? `${name.slice(0, most - 1)}�
 export function eventFields({ display }, fallback) {
   if (!display) return element("span", {}, fallback);
   const fields = display.forecast ? [...display.fields, ...gateFields(display.forecast, display.more)] : display.fields;
-  return element("span", { class: "event-fields" }, display.name,
+  return element("span", { class: "event-fields" },
+    ...display.subject ? [element("span", {}, display.subject), " · "] : [], display.name,
     ...fields.flatMap(field => [" · ", element("span", {}, field)]));
 }
 

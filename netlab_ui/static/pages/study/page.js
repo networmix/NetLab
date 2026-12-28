@@ -14,7 +14,7 @@ import { counted } from "../../metrics/reading.js";
 import { percent } from "../../quantity.js";
 import { nameSavedFiles, savedFileLabels, watchRunLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
-import { comparison, comparisonExplanation, least, leftOut, pairedReadings, readingTable, shownBeside, updateNetworkDifferences } from "./compare.js";
+import { comparison, comparisonExplanation, least, leftOut, overviewTable, pairedReadings, readingTable, shownBeside, updateColumnPages, updateNetworkDifferences } from "./compare.js";
 import { comparePicker, savedRunSelect } from "./compare-picker.js";
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
@@ -409,6 +409,7 @@ export function mount(host, app) {
         growth.scrollLeft += header.right > right ? header.right - right : Math.min(0, header.left - left);
       }
     }
+    updateColumnPages(host);
     if (typed !== undefined) {
       const field = host.querySelector?.(search);
       if (field) field.value = typed;
@@ -524,16 +525,18 @@ export function mount(host, app) {
         button(text.studyRows.reload, () => app.move(resetRows))];
       if (answer.missing_selection && rows) return [element("p", { class: "note", role: "status" },
         tip(element("span", {}, text.few(0, rows.runs.planned)), text.noSelectedRecords(rows.runs.planned)))];
+      const timed = currentQuestion?.panel === "time";
       return [element("section", { class: "study-list" }, ...rowsPanel(rows, state, {
-        timed: currentQuestion?.panel === "time",
+        timed,
         narrow: roomOf() < 600,
         find: value => {
           clearTimeout(typing);
           typing = setTimeout(() => app.move({ find: value.trim() || null, cursor: null, snapshot: null }, { replace: true }), 250);
         },
         open: (ref, row) => link(ref, row, rows?.snapshot),
-        table: state.demand && rows ? app.href("tables", tableAddress(state.record, {
-          ...rowsQuery(state, answer, chosen), selection: rows.selection, snapshot: rows.snapshot,
+        table: rows && (state.demand || state.tab === "cases") ? app.href("tables", tableAddress(state.record, {
+          ...state.demand ? rowsQuery(state, answer, chosen) : { table: timed ? "runs" : "cases", filters: [] },
+          selection: rows.selection, snapshot: rows.snapshot,
         })) : null,
         move: change => app.move(change), save: saveRows,
         href: next => app.href("study", next),
@@ -665,11 +668,9 @@ export function mount(host, app) {
       const axisLabel = axes.length > 1 ? axes.find(one => one.key === answer.axis)?.label : undefined;
       const compactGrowth = growing && !every && !other && !unanswered;
       const compared = comparison(answer, { wide: true, chosen, every, overview: true, equipmentOnly: unanswered, compactGrowth, choose: selectDesign, axisLabel });
-      const minimum = 118 + 120 * variants.length;
-      if (compared) compared.style.minInlineSize = `${minimum}px`;
-      const comparisonRoom = compared ? element("div", { class: "scroll study-overview-table",
-        tabindex: minimum > table ? 0 : null, role: "region", "aria-label": text.comparison,
-        "data-growth-overview": compactGrowth ? "" : null }, compared) : "";
+      const comparisonRoom = compared ? overviewTable(compared, {
+        width: table, minimum: 118 + 120 * variants.length, label: text.comparison, growth: compactGrowth,
+      }) : "";
       if (unanswered) return [unansweredNote(), comparisonRoom];
       const own = hasMetrics(answer);
       const timed = currentQuestion?.panel === "time" && (answer.timed_overview ?? []).length;
@@ -679,7 +680,7 @@ export function mount(host, app) {
         metricsButton(),
         ...overTime(every),
       ] : !own ? [
-        ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings, reading),
+        ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings, reading, answer.axis),
       ] : [], comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
       const plot = curve(answer.availability, variants, split ? room - table - 32 : room,
         { chosen, choose: selectDesign, overlaid: other?.availability, other: other?.question ? text.studyQuestion(named(state.versus), other) : named(state.versus) });

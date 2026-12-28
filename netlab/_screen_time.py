@@ -53,11 +53,11 @@ _SECONDS = {"d": 86400, "h": 3600, "min": 60, "s": 1, "ms": Fraction(1, 1000)}
 _ROWS = 200
 """The most elements with a track of their own."""
 _TASK_EVENTS = {
-    "task_start": "Maintenance starts",
+    "task_start": "Maintenance started",
     "task_phase": "Maintenance phase",
     "task_wait": "Maintenance waits",
     "task_return": "Maintenance returns to the queue",
-    "task_end": "Maintenance ends",
+    "task_end": "Maintenance ended",
     "task_interrupt": "A failure interrupts maintenance",
     "task_withdrawn": "Maintenance is no longer needed",
     "task_never_started": "Maintenance did not start",
@@ -68,8 +68,9 @@ _HEALTH_EVENTS = {
     "health_restored": "Health returns",
     "health_wait": "Drain waits",
     "health_phase": "Drain phase",
-    "health_end": "Drain ends",
+    "health_end": "Drain ended",
 }
+_WORK_LABELS = _TASK_EVENTS | _HEALTH_EVENTS
 _FAILURE_EVENTS = {
     "outage_notice": "Outage announced",
     "outage_start": "Outage starts",
@@ -179,16 +180,23 @@ def _reason_text(reason: Mapping[str, Any], run: TimeRun) -> str:
     if reason["kind"] == "gate":
         first, *more = dict.fromkeys(_forecasts(reason, run)) or [reason_text(reason)]
         return f"{first} and {len(more)} more" if more else first
+    return ", ".join(wait_fields(reason))
+
+
+def wait_fields(reason: Mapping[str, Any]) -> list[str]:
+    """The limit or blocker of a wait, and any reading of it."""
     reading = reading_text(reason)
+    if not reading:
+        return [reason_text(reason)]
     form = {"limits": "{} used", "parallel": "limit {}"}.get(reason["kind"], "{}")
-    return reason_text(reason) + (f", {form.format(reading)}" if reading else "")
+    return [reason_text(reason), form.format(reading)]
 
 
 def _work_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str:
     kind = event["kind"]
     is_task = kind in _TASK_EVENTS
     member = event["element"]["task" if is_task else "group"]
-    text = f"{(_TASK_EVENTS | _HEALTH_EVENTS)[kind]} for {member_text(member)}"
+    text = f"{_WORK_LABELS[kind]} for {member_text(member)}"
     if "reason" in event:
         return f"{text}: {_reason_text(event['reason'], run)}"
     if "set" in event:
@@ -204,24 +212,30 @@ def _work_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str:
 def event_display(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> Object:
     """Short event names and their fields for Run and Case."""
     kind = event["kind"]
-    if kind == "task_wait" and (reason := event.get("reason")):
-        gate = gate_wait(reason, run)
-        if gate:
-            return {
-                "display": {
-                    "name": _TASK_EVENTS[kind],
-                    "fields": [member_text(event["element"]["task"])],
-                    **gate[1],
-                }
-            }
-    if kind in {"task_phase", "health_phase"}:
-        task = kind == "task_phase"
+    if kind in _WORK_LABELS:
+        task = kind in _TASK_EVENTS
         member = event["element"]["task" if task else "group"]
-        phase = action("maintenance" if task else "health", member[0], event["phase"])
+        name, fields, forecast = _WORK_LABELS[kind], [], {}
+        if reason := event.get("reason"):
+            if gate := gate_wait(reason, run):
+                forecast = gate[1]
+            else:
+                fields = wait_fields(reason)
+        elif "set" in event:
+            fields = [_set_text(event["set"])]
+        elif "phase" in event:
+            phase = action(
+                "maintenance" if task else "health", member[0], event["phase"]
+            )
+            fields = [phase.replace(": ", " ", 1)]
+        elif kind == "health_broken" and "breaches" in event:
+            fields = [_breaches_text(event["breaches"])]
         return {
             "display": {
-                "name": (_TASK_EVENTS if task else _HEALTH_EVENTS)[kind],
-                "fields": [member_text(member), phase.replace(": ", " ", 1)],
+                "subject": member_text(member),
+                "name": name,
+                "fields": fields,
+                **forecast,
             }
         }
     if kind == "tunnels_installed":

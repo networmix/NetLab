@@ -146,6 +146,25 @@ def test_study_case_summary_keeps_typed_causes_and_exact_weights(checked):
     ]
     assert {item["total_occurrences"]["exact"] for item in cases} == {"6/1"}
     assert {item["loss_share"]["exact"] for item in cases} == {"1/1"}
+    anonymous = "mix/modes/[3]/failures/[0]"
+    causes = tuple(
+        {
+            "failure": anonymous,
+            "effect": "down",
+            "element": {"link": name, "ends": ["A", "B"]},
+        }
+        for name in ("left", "middle", "right")
+    )
+    observation = replace(
+        failed,
+        causes=causes,
+        group_keys=(),
+        cause_weights=(((0, 1, 2), failed.weight),),
+    )
+    unlabeled = ScreenStudy.from_rows([replace(row, observations=(observation,))])
+    (unlabeled_case,) = table_view(unlabeled, **query)["rows"]
+    assert unlabeled_case["failure_label"] == "3 links"
+    assert unlabeled_case["failure_address"] == anonymous
     info = case_screen_view(
         study, ref=cases[0]["case_ref"], load=lambda _: run, map=False
     )
@@ -213,6 +232,179 @@ def test_study_demand_probability_counts_healthy_traffic(checked):
     assert demand["label"] is None
 
 
+def test_demand_tables_account_for_refused_cases(tmp_path, checked):
+    model = Path(__file__).parent / "data/demand_cases_refused.yaml"
+    record = tmp_path / "partial.run.json"
+    result = run_jobs((ModelJob("partial", model, record, workers=1),))
+    assert result["partial"].status == "completed"
+    study = ScreenStudy.from_runs([read_run(record)])
+    selection = {"question": "fit", "study": "some"}
+    options = dict(selection=selection)
+    filters = [{"key": "demand", "op": "eq", "value": "one"}]
+    coverage = {"used": 3, "total": 5, "label": "3 of 5 rows recorded"}
+
+    raw = table_view(study, table="demands", filters=filters, **options)
+    assert raw["row_coverage"] == coverage
+    assert {row["case_ref"]["case_index"] for row in raw["rows"]} == {0, 3, 4}
+    healthy = next(row for row in raw["rows"] if row["case_ref"]["case_index"] == 0)
+    assert healthy["kind"] == "No failure"
+    assert healthy["weight"]["exact"] == "0/1"
+    assert all("bound" not in row["most"] for row in raw["rows"])
+    inline = [row for row in raw["rows"] if row is not healthy]
+    assert {row["failure_label"] for row in inline} == {"1 link"}
+    assert {row["failure_address"] for row in inline} == {
+        "some/modes/[1]/failures/[0]",
+        "some/modes/[2]/failures/[0]",
+    }
+    (source,) = variants_view(study, question="fit", failures="some")["sources"]
+    assert {
+        (bar["failure_address"], bar["failure_label"])
+        for bar in source["profile"]["bars"]
+        if bar.get("failure_address")
+    } == {(row["failure_address"], "1 link") for row in inline}
+    assert (
+        table_view(study, table="demands", limit=1, **options)["row_coverage"]
+        == coverage
+    )
+
+    fixed = table_view(study, table="demand_summary", filters=filters, **options)
+    (one,) = fixed["rows"]
+    assert one["most"]["exact"] == "6/1"
+    assert one["most"]["bound"] == "at_least"
+    assert one["most"]["coverage"] == {
+        "used": 2,
+        "total": 4,
+        "label": "2 of 4 cases answered",
+    }
+    assert one["loss"]["status"] == "unavailable"
+
+    grouped = table_view(
+        study, table="demands", group_by=["demand"], filters=filters, **options
+    )
+    (one,) = grouped["rows"]
+    assert one["most"]["exact"] == "6/1"
+    assert one["most"]["bound"] == "at_least"
+    assert one["most"]["coverage"] == coverage
+    assert one["loss"]["exact"] == "3/1"
+    assert one["loss"]["coverage"] == coverage
+    assert "bound" not in one["loss"]
+    opened = table_view(study, **one["table_query"])
+    assert opened["row_coverage"] == coverage
+    assert opened["summary"]["most"] == one["most"]
+    assert opened["summary"]["loss"] == one["loss"]
+
+    groups = table_view(
+        study, table="demands", group_by=["kind"], filters=filters, **options
+    )
+    healthy = next(row for row in groups["rows"] if row["kind"] == "No failure")
+    assert "bound" not in healthy["most"]
+    pivot = table_view(
+        study,
+        table="demands",
+        group_by=["demand"],
+        pivot="kind",
+        value="most",
+        filters=filters,
+        **options,
+    )
+    (row,) = pivot["rows"]
+    for column in pivot["columns"]:
+        if "pivot" not in column:
+            continue
+        opened = table_view(
+            study, **{**row["table_query"], "filters": [*filters, *column["filters"]]}
+        )
+        assert row[column["key"]] == opened["summary"]["most"]
+    all_refused = ScreenStudy.from_rows(
+        [
+            replace(
+                row,
+                observations=tuple(obs for obs in row.observations if obs.failure),
+            )
+            for row in study.rows
+        ]
+    )
+    empty = table_view(all_refused, table="demand_summary", **options)
+    assert empty["rows"] == []
+    assert empty["row_coverage"]["label"] == "0 of 2 cases answered"
+
+    refused = table_view(
+        study,
+        table="demands",
+        filters=[*filters, {"key": "case", "op": "eq", "value": 1}],
+        **options,
+    )
+    assert refused["rows"] == []
+    assert refused["row_coverage"] == {
+        "used": 0,
+        "total": 1,
+        "label": "0 of 1 row recorded",
+    }
+
+    raw_csv = table_view(
+        study, table="demands", format="csv", filters=filters, **options
+    )
+    assert {row["rows recorded"] for row in csv.DictReader(StringIO(raw_csv))} == {
+        "3 of 5 rows recorded"
+    }
+    _, _, complete, other_selection = checked
+    for table, grouping in (
+        ("demand_summary", {}),
+        ("demands", {"group_by": ["demand"]}),
+    ):
+        partial_csv = table_view(
+            study, table=table, format="csv", filters=filters, **options, **grouping
+        )
+        complete_csv = table_view(
+            complete, table=table, format="csv", selection=other_selection, **grouping
+        )
+        incomplete = csv.DictReader(StringIO(partial_csv))
+        exact = csv.DictReader(StringIO(complete_csv))
+        assert incomplete.fieldnames == exact.fieldnames
+        if grouping:
+            assert {
+                "offered complete",
+                "offered reason",
+                "delivered complete",
+                "delivered reason",
+            } <= set(exact.fieldnames)
+        (one,) = incomplete
+        assert one["most (Gb/s)"] == "6"
+        assert one["most complete"] == one["loss complete"] == "false"
+        if grouping:
+            assert one["loss (Gb/s)"] == "3"
+            assert one["most reason"] == one["loss reason"] == "3 of 5 rows recorded"
+        else:
+            assert one["most reason"] == "2 of 4 cases answered"
+        (one,) = exact
+        assert one["most complete"] == one["loss complete"] == "true"
+
+
+def test_study_demands_tells_a_missing_demand_apart_from_an_unanswered_case(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+    row = replace(row, coordinates={"design": "Cedar", "seed": 11})
+    missing = replace(
+        row,
+        row="seed-12",
+        coordinates={"design": "Cedar", "seed": 12},
+        demand_readings={
+            key: (unit, quantum, [])
+            for key, (unit, quantum, _) in row.demand_readings.items()
+        },
+    )
+    study = ScreenStudy.from_rows([row, missing], report={"axis": "design"})
+    options = dict(selection=selection, table="demand_summary")
+    (demand,) = table_view(study, **options)["rows"]
+    assert demand["most"]["exact"] == "10/1"
+    assert demand["most"]["coverage"]["used"] == demand["most"]["coverage"]["total"]
+    assert "bound" not in demand["most"]
+    assert demand["loss"]["recording"]["label"] == "1 of 2 runs"
+    (exported,) = csv.DictReader(StringIO(table_view(study, format="csv", **options)))
+    assert exported["most complete"] == "true"
+    assert exported["most reason"] == ""
+
+
 def test_study_tells_demands_with_the_same_ends_apart(checked):
     _, _, study, selection = checked
     (row,) = study.rows
@@ -252,6 +444,7 @@ def test_study_summaries_keep_typed_designs_separate(tmp_path):
     for table in ("case_summary", "demand_summary"):
         options = {"table": table, "selection": selection}
         tables[table] = page = table_view(study, **options)
+        assert page["axis"] == "design"
         assert ("variant", "Variant") in {
             (column["key"], column["label"]) for column in page["columns"]
         }
@@ -3668,17 +3861,16 @@ def test_failure_kinds_use_checked_inline_selectors_and_keep_paths(tmp_path):
     prefix = "cable/modes/"
     cells = {tuple(cell["kinds"]): cell for cell in answer["failure_kinds"]}
     expected = {
-        (
-            prefix + "[0]/failures/[0]",
-        ): f"east or west, any 1 · {prefix}[0]/failures/[0]",
+        (prefix + "[0]/failures/[0]",): "east or west, any 1 (1)",
         (prefix + "[1]/failures/[0]",): "east or west, any 2",
         (
             prefix + "[2]/failures/[0]",
             prefix + "[2]/failures/[1]",
-        ): f"east or west, any 1 · {prefix}[2]/failures/[0] + links west",
+        ): "east or west, any 1 (2) + links west",
     }
     assert {keys: cell["label"] for keys, cell in cells.items()} == expected
     for keys, cell in cells.items():
+        assert cell["failure_address"] == ", ".join(keys)
         table = table_view(study, **cell["table_query"])
         assert all(tuple(row["failure_kinds"]) == keys for row in table["rows"])
 
@@ -3749,3 +3941,17 @@ def test_node_holders_use_the_outermost_whole_node_across_models():
 def test_a_ratio_near_one_keeps_its_side():
     found = dict(ci_low=1.000141, ci_high=1.000269, p=0.0155, t_stat=41.0)
     assert _ratio_texts(1.000205, found, 0.05) == ["1.0002", "1.0001", "1.0003"]
+
+
+def test_failures_without_places_are_named_by_what_fails():
+    from netlab._screen_groups import caption, failed_elements
+
+    causes = [
+        {"failure": "f/modes/[0]/failures/[0]", "effect": "down", "element": element}
+        for element in ({"physical": "a"}, {"physical": "b"}, {"link": "c"})
+    ]
+    assert failed_elements(causes) == "1 link + 2 physical elements"
+    members = {
+        name: {"cause": cause} for name, cause in zip("ab", causes, strict=False)
+    }
+    assert caption({"places": [], "members": members}) == "2 physical elements"

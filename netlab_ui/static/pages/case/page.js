@@ -277,15 +277,15 @@ export function mount(host, app) {
     const mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const one = kindOf(failure), whole = course?.whole_run;
     const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(text.event)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, crowded() ? text.period : text.event), [whole.next && toEvent(whole.next), "›", text.next(text.event)])
-      : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
+      : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.place(rank + 1, failures, one), [next && to(next), "›", text.next(one)]);
     return [whole ? strip(whole, course) : "", element("div", { class: "case-way" }, wayUp(), place_in), mark,
       element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, withExact(event())) : ""),
       app.state.case_walk ? ofStudy(known.walk) : "",
       course?.part && course.events.length > 1 ? eventList(course, names) : "",
-      limits?.verdict ? element("p", { class: `verdict ${limits.verdict}` }, verdictOf(limits)) : ""];
+      ...limits?.verdict ? verdictOf(limits).map(said => element("p", { class: `verdict ${limits.verdict}` }, said)) : []];
   }
   /** The variant of the study that has this case, and the seed of its draws. */
-  const ofStudy = walk => { const said = [walk?.variant, walk?.seed != null && text.seed(walk.seed)].filter(Boolean).join(", "); return said ? element("p", { class: "variant" }, said) : ""; };
+  const ofStudy = walk => { const said = [walk?.variant, walk?.seed != null && text.seed(walk.seed)].filter(Boolean).join(" · "); return said ? element("p", { class: "variant" }, said) : ""; };
   /** The events of one part of a run, each with its time in the run and from the first. */
   const eventList = ({ events }, names) => element("ul", { class: "events", "aria-label": text.history.name }, ...events.map(one =>
     element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, withExact(one.at), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));
@@ -300,13 +300,14 @@ export function mount(host, app) {
   function workReadings(works, unknown) {
     if (!works.length && !(unknown?.approx > 0)) return "";
     const format = volumes(), show = value => format([{ value }])[0];
+    const why = known.failure.time?.no_delivery_reason;
     const amount = item => element("td", { class: "number", title: item && exactText(item) },
-      item == null ? notRecorded : item.approx === 0 ? "0" : show(item));
+      item == null ? why ? tip(element("span", {}, why.state), why.message) : notRecorded : show(item));
     return element("section", { class: "event-works" },
       works.length ? element("h3", {}, text.workReadings) : "",
       works.length ? element("table", { class: "facts", "aria-label": text.workReadings },
         element("thead", {}, element("tr", {}, ...[runText.plan, runText.lost, runText.alone].map((label, index) =>
-          element("th", { scope: "col", class: index ? "number" : null }, label)))),
+          element("th", { scope: "col", class: index ? "number" : null }, index === 1 ? tip(element("span", {}, label), text.sharedLoss) : label)))),
         element("tbody", {}, ...works.map(row => element("tr", {},
           element("td", {}, row.label, row.events.length ? element("div", {},
             element("small", {}, row.events.map(({ at, kind }) =>
@@ -385,9 +386,14 @@ export function mount(host, app) {
   const simulated = course => course.whole_run ? course.whole_run.end - course.whole_run.start : course.duration;
   /** How often the variant has this case, over all its runs, as the list of the study counts it. */
   const frequency = often => often ? element("div", { class: "metric", role: "group", "aria-label": text.often.title },
-    element("div", { class: "metric-name" }, tip(element("span", { class: "metric-label" }, text.often.title), text.often.tip)),
+    element("div", { class: "metric-name" }, oftenName(often, { class: "metric-label" })),
     element("output", { class: "metric-value" }, oftenText(often))) : "";
-  const oftenText = often => often.total ? text.often.of(often.times, often.total) : percent(often.share);
+  const oftenText = often => often.total ? text.often.of(often.times, often.total, often.seeds) : percent(often.share);
+  /** Its name says in the tooltip which kinds of failure are counted together, and how often this run alone has the case. */
+  const oftenName = ({ kinds, runs }, options = {}) => {
+    const { weight } = known.failure;
+    return tip(element("span", options, text.often.title), text.often.tip(runs), { lines: [...kinds.length ? [[text.often.kind, kinds.join(", ")]] : [], ...runs > 1 && weight?.kind === "occurrences" ? [[text.often.run, text.weight.draws(weight.amount, weight.total)]] : []] });
+  };
   /** Whether the simulation ended with another loss than the placement has, as far as a page writes that. */
   const differs = ({ simulated, after, readings }) => Boolean(simulated) && (!after || apart(readings.simulated, readings.after));
 
@@ -400,7 +406,7 @@ export function mount(host, app) {
     const often = ofStudyOverTime() ? known.walk?.often : null;
     const facts = [
       ...ofStudyOverTime() && reference?.loss?.share > 0 ? [[metricName(calmName(reference.kind)), readingText(reference.reading)]] : [],
-      ...often ? [[tip(element("span", {}, text.often.title), text.often.tip), oftenText(often)]] : [],
+      ...often ? [[oftenName(often), oftenText(often)]] : [],
       ...weight ? [[tip(element("span", {}, text.weight.title), text.weight.tip), [weight.kind === "occurrences" ? text.weight.draws(weight.amount, weight.total) : percent(weight.share), weight.study].filter(Boolean).join(" ")]] : [],
       ...row.stretch ? [[metricName("case_stretch", { share }), text.times(row.stretch)]] : [],
       ...row.during?.interval ? [[metricName("loss_before"), span(row.during.interval)]] : [],
@@ -565,7 +571,7 @@ export function mount(host, app) {
       },
     }) : null;
     scene = { top: element("div", { class: "case-top" }), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }), mapRoom: scene?.mapRoom ?? element("div", { class: "map-room" }) };
-    host.replaceChildren(scene.top, element("div", { class: failure.time ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? "", failure.time && !failure.time.loss_recorded ? element("p", { class: "note" }, text.chart.unknown) : ""), scene.mapRoom,
+    host.replaceChildren(scene.top, element("div", { class: failure.time ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? "", failure.time && !failure.time.loss_recorded ? note(text.chart.unknown, failure.time.no_delivery_reason?.message) : ""), scene.mapRoom,
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
 

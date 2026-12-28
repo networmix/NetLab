@@ -6,8 +6,10 @@ import json
 import re
 import secrets
 import socket
+import sys
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import asdict
@@ -249,6 +251,28 @@ def _json_bytes(obj: JsonObject) -> bytes:
     return json.dumps(obj, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
+def _log_failure(error: Exception) -> None:
+    """Say which lines of NetLab the error passed.
+
+    Its message, source lines and paths of files could hold project data.
+    """
+    if sys.stderr is None:
+        return
+    # The log can be closed. The answer does not depend on it.
+    with suppress(Exception):
+        places = [
+            f"{module}:{line}"
+            for frame, line in traceback.walk_tb(error.__traceback__)
+            if (module := str(frame.f_globals.get("__name__"))).partition(".")[0]
+            in {"netlab", "netlab_ui"}
+        ]
+        print(
+            f"netlab ui: internal error {type(error).__name__} at {', '.join(places)}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 class Handler(BaseHTTPRequestHandler):
     @property
     def _service(self) -> "LocalServer":
@@ -436,9 +460,12 @@ class Handler(BaseHTTPRequestHandler):
                     error.message,
                     issues=error.issues,
                 )
-        except Exception:
+        except Exception as error:
             if not self._started:
-                self._error(500, "internal", "NetLab could not do this.")
+                try:
+                    self._error(500, "internal", "NetLab could not do this.")
+                finally:
+                    _log_failure(error)
 
     def _method(self, allowed: str) -> None:
         self._error(

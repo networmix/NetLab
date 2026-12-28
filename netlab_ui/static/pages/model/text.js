@@ -73,7 +73,7 @@ export const text = {
   outline: {
     censusUnavailable: "To build a map from Census data, run pip install 'netlab[geography]' in NetLab's Python environment, then choose Census again.",
     title: "Outline", recipe: "Generation", compare: "Compare", metrics: "Metrics", network: "Network", domains: "Routing", demands: "Traffic", failures: "Failures", questions: "Questions", components: "Equipment", units: "Units", vars: "Variables", blueprints: "Blueprints",
-    rules: "Rules", maintenance: "Planned work", campaigns: "Campaigns", health: "Health policies", more: "More", less: "Less", add: name => `Add to ${name}`, all: "Between every pair of nodes", one: "Between two nodes",
+    rules: "Rules", maintenance: "Planned maintenance", campaigns: "Campaigns", health: "Health policies", more: "More", less: "Less", add: name => `Add to ${name}`, all: "Between every pair of nodes", one: "Between two nodes",
     runs: n => count(n, "run"), noAdmission: "no admission", counted: { places: "Places", nodes: "Nodes", links: "Links", cables: "Cables" },
     tips: {
       recipe: "Steps that make the network, from the first to the last.", network: "What the model has now.", domains: "How nodes choose paths and admit traffic.", demands: "Who sends how much to whom.", failures: "What can fail and how often.", questions: "What NetLab computes.", compare: "Values that differ between the runs.", metrics: "What the results show for every variant, with default readings until you choose some.",
@@ -114,7 +114,7 @@ export const text = {
   changes: {
     title: "Changes", tip: "What differs from the saved file.", none: "No changes", fresh: "Not in the saved file", freshTip: "The saved file does not have this variant.", more: n => `and ${n.toLocaleString("en-US")} more`, unset: "not set",
     said: { added: "added", removed: "deleted" }, from: (before, after) => `${before} → ${after}`,
-    kinds: { units: "Units", physical: "Cable or place", nodes: "Node", links: "Link", components: "Equipment", domains: "Routing", demands: "Traffic", failures: "Failure", questions: "Question", campaigns: "Campaign", maintenance: "Planned work", health: "Health policy" },
+    kinds: { units: "Units", physical: "Cable or place", nodes: "Node", links: "Link", components: "Equipment", domains: "Routing", demands: "Traffic", failures: "Failure", questions: "Question", campaigns: "Campaign", maintenance: "Planned maintenance", health: "Health policy" },
   },
   optics: {
     prices: "Price and power", hint: "Change copies the optics to Equipment, where you can edit their price and power.",
@@ -128,7 +128,7 @@ export const text = {
     referenced: n => n ? `Delete, referenced by ${count(n, "record")}` : "Delete",
     unset: "Not set", yes: "Yes", no: "No", standard: value => `Default: ${value}`, default: "Default", add: "+ Add a field", find: "Find a field", reset: "Remove this value", yaml: "Show in YAML", duplicate: "Duplicate", remove: "Delete",
     more: name => `More for ${name}`, actions: "Actions", value: "Value", unit: "Unit", step: n => `Step ${n}`, earlier: "Earlier", later: "Later", choose: "Choose a file", perMega: rate => `${rate} per MW`, mixed: "Different", all: "All", some: (n, all) => `${n} of ${all}`, role: "Role", platform: "Platform", optic: "Optic", designed: names => names.length ? `${names.join?.(", ") ?? names} (design)` : "As designed", noneHere: "None in this run", everyDc: "Power of every data centre", eachDc: "One by one", rule: n => `Rule ${n}`, needNumber: "Enter a number.", needValue: "Enter a value.", needWhole: "Enter a whole number.", units: { W: "W", percent: "%" },
-    asks: { placement: "Lost traffic", max_scale: "Traffic growth limit", max_flow: "Maximum flow", loss_over_time: "Lost traffic during convergence" },
+    asks: { placement: "Lost traffic", max_scale: "Traffic growth limit", max_flow: "Maximum flow", loss_over_time: "Lost traffic over time" },
     askTips: {
       placement: "Places the traffic in every case and shows what is lost.", max_scale: "Finds how many times the traffic can grow.", max_flow: "The most traffic that can go between two groups of nodes, whatever the demands are.", loss_over_time: "Simulates failures, detection and recovery in time.",
     },
@@ -147,7 +147,7 @@ export const text = {
   metrics: {
     bac: ["Available bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],
     cost_power: ["Cost and power", "Price and power of the equipment for each unit of delivered traffic."], latency_stretch: ["Path stretch", "Length of the paths compared with the shortest ones."], delivered: ["Delivered traffic", "Traffic that is delivered without failures."], time_metrics: ["Loss over time", "Largest and average lost traffic during convergence."],
-    campaigns: ["Software campaigns", "How the campaigns end."], maintenance: ["Planned work", "How long planned work takes and waits."], health: ["Health of groups", "How often groups break their policy."], finish_by: ["Work done in time", "The part of the runs in which the work ends before the deadline."],
+    campaigns: ["Software campaigns", "How the campaigns end."], maintenance: ["Planned maintenance", "How long planned maintenance takes and waits."], health: ["Health of groups", "How often groups break their policy."], finish_by: ["Maintenance done in time", "The part of the runs in which the maintenance ends before the deadline."],
   },
   study: {
     bw_levels: ["Availability levels", "For each level, the traffic that is delivered in at least this part of the cases."], reliable_bw_level: ["Level for reliable cost", "Cost and power are also divided by the traffic that is delivered in this part of the cases."],

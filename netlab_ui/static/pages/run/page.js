@@ -32,8 +32,8 @@ const combinedText = (combined, shown, { largest = false } = {}) => {
   return explanation || options.lines?.length ? tip(element("span", {}, number), explanation, options) : number;
 };
 const precise = (label, ...args) => value(label, reading(...args));
-const value = (label, amount) => element("div", { role: "group", "aria-label": label },
-  element("dt", {}, label), element("dd", { role: "status" }, amount));
+const value = (label, amount, explanation) => element("div", { role: "group", "aria-label": label },
+  element("dt", {}, stateNote(label, explanation)), element("dd", { role: "status" }, amount));
 const span = (bounds, clock) => bounds.map(one => clock(one, bounds)).join(" – ");
 const exactly = bounds => bounds.map(momentText).join(" – ");
 /** Moments as the clock of the run has them, with the exact ones in a tooltip. */
@@ -192,10 +192,8 @@ function lossBreakdown(app, state, data, showVolume) {
     const key = serial(row.key), selected = by === participant_by && key === serial(participant);
     const chose = { ...state, participant_by: by, participant: key, offset: null, breakdown_offset: null };
     const name = row.label ?? nameText(row.key);
-    const reading = (label, item, shown, className) => {
-      const value = item?.approx === 0 ? "0" : shown;
-      return element("span", { class: className, title: item && tooltipQuantityText(item), "aria-label": `${label}: ${value}` }, value);
-    };
+    const reading = (label, item, shown, className) =>
+      element("span", { class: className, title: item && tooltipQuantityText(item), "aria-label": `${label}: ${shown}` }, shown);
     return element("li", {},
       element("a", { class: "run-participant", href: app.href("run", selected ? clear : chose),
         "aria-current": selected ? "true" : null, "aria-label": name },
@@ -204,16 +202,16 @@ function lossBreakdown(app, state, data, showVolume) {
           reading(text.breakdown.element, null, row.failures, "run-extra-reading"),
           reading(text.downTime, row.down_time, duration(row.down_time, durations[index]), "run-extra-reading")] : [],
         failures || works ? reading(text.alone, row.alone, row.alone == null ? notRecorded : showVolume(row.alone)) : "",
-        reading(text.lost, row.lost, row.lost == null ? notRecorded : showVolume(row.lost), "run-participant-lost")));
+        reading(failures || works ? text.lostDuring : text.lost, row.lost, row.lost == null ? notRecorded : showVolume(row.lost), "run-participant-lost")));
   });
   const list = rows => element("ul", { class: `run-participants ${layout}` }, ...rows);
   return element("section", { class: "run-breakdown", "aria-label": text.groupLoss },
     figures.length ? element("div", { class: `run-roster ${layout}` },
-      element("div", { class: "run-participant run-participant-head", "aria-hidden": failures ? null : "true" }, element("span", {}, groupName),
+      element("div", { class: "run-participant run-participant-head", "aria-hidden": failures || works ? null : "true" }, element("span", {}, groupName),
         ...failures ? [element("span", { class: "run-lane" }), ...[text.breakdown.element, text.downTime]
           .map(label => element("span", { class: "run-extra-reading" }, label))] : [],
         failures || works ? element("span", {}, text.alone) : "",
-        failures ? tip(element("span", {}, text.lost), text.involvedLoss) : element("span", {}, text.lost)),
+        failures || works ? tip(element("span", {}, text.lostDuring), text.involvedLoss) : element("span", {}, text.lost)),
       list(figures.slice(0, 6)),
       figures.length > 6 ? disclosure("run-participants", text.more(figures.length - 6), list(figures.slice(6)), text.fewer) : "")
       : unknown?.approx > 0 ? "" : element("p", { class: "note" }, stateNote(text.noParticipantLoss, text.noParticipantLossHelp)),
@@ -300,7 +298,7 @@ function schedule(data, choose, clock, showVolume) {
       tip(element("span", { class: "run-moment-reading", role: "status" },
         element("strong", {}, span(instant.span, clock)), " ",
         loss ? element("span", {}, `${text.share} `, loss.share == null ? loss.reason?.state ?? notRecorded : percent(loss.share),
-          loss.lost == null ? "" : ` · ${showVolume(loss.lost)}`) : ""),
+          loss.lost == null ? "" : ` · ${text.momentInterval} · ${showVolume(loss.lost)}`) : ""),
       loss?.reason?.message, { lines }),
       move(next, "›", text.nextTime)) : "",
   };
@@ -311,16 +309,17 @@ function maintenance(app, state, work, showVolume, clock) {
   const items = (entries, content) => element("ul", { class: "run-items" }, ...entries.map(entry =>
     element("li", {}, content(entry))));
   const amount = item => element("td", { class: "number", title: item && tooltipQuantityText(item) },
-    item == null ? notRecorded : item.approx === 0 ? "0" : showVolume(item));
-  const amounts = [text.lost, text.alone].map(label => element("th", { scope: "col", class: "number" }, label));
-  const waited = ({ start, end, label, forecast, more }) => {
+    item == null ? notRecorded : showVolume(item));
+  const amounts = [element("th", { scope: "col", class: "number" }, stateNote(text.lostDuring, text.involvedLoss)),
+    element("th", { scope: "col", class: "number" }, text.alone)];
+  const waited = ({ start, end, label, fields, forecast, more }) => {
     const interval = moments([start, end], clock);
-    if (!forecast) return element("span", {}, interval, " · ", label);
-    return element("span", {}, interval, " · ", stateNote(gateFields(forecast, more).join(" · "), label));
+    const shown = forecast ? gateFields(forecast, more) : fields;
+    return element("span", {}, interval, " · ", shown ? stateNote(shown.join(" · "), label) : label);
   };
   return element("section", { class: "run-work" },
     element("h2", {}, text.maintenanceForRun),
-    element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent),
+    element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent, text.concurrentHelp),
       finish ? value(text.by, moments([finish.deadline], clock, ` · ${finish.status}`)) : "",
       finish?.end ? value(text.ended, moments([finish.end], clock)) : "",
       finish?.late?.approx > 0 ? value(text.late, timeText(finish.late)) : ""),
@@ -575,7 +574,7 @@ export function mount(host, app) {
           course?.legend ?? "",
           course?.omitted ?? "",
           !isSchedule && showBreakdown ? lossBreakdown(app, pinned, data.breakdown, showVolume) : "",
-          lossLegend(data.chart, showVolume,
+          lossLegend(data.chart, showVolume, zoomed ? text.range : text.whole,
             !isSchedule && data.breakdown?.by === "element" && data.breakdown.rows.some(row => row.bands.length)),
           data.traffic_saved ? disclosure("run-time-range", text.range, element("div", {},
             range(data, zoom),
@@ -599,6 +598,7 @@ export function mount(host, app) {
       const others = files.filter(one => one.name !== address.record && one.name !== own);
       const names = savedFileLabels(others, { stem: true });
       const options = others.map(one => element("option", { value: one.name }, names.get(one.name) ?? one.name));
+      compareSelect.options[0].textContent = options.length ? text.chooseCompare : text.noCompare;
       compareSelect.append(...options);
       nameSavedFiles(visit, others, differences => {
         const names = savedFileLabels(others, { stem: true, differences });

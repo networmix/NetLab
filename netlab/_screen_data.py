@@ -18,7 +18,7 @@ from ._comparison import (
     scalar_facts,
     unpack_scalar,
 )
-from ._run_course import NEEDS_RECOVERY
+from ._run_course import NEEDS_DELIVERY, NEEDS_RECOVERY
 from ._scale_stop import scale_message, scale_stop
 from ._screen_groups import FailureGroups, failure_kind_facts, object_key
 from ._time_failures import time_causes
@@ -119,6 +119,20 @@ _READING_REASONS = {
         "The selected records do not contain this reading.",
     ),
     "routes-not-recorded": (_NOT_RECORDED, f"{NEEDS_RECOVERY}."),
+    "routes-not-simulated": (
+        "Not simulated",
+        "Forwarding tables come from a loss_over_time question with the same failure.",
+    ),
+    "loss-places-of-placement": (
+        _NOT_RECORDED,
+        "A placement does not say where traffic is lost. A loss_over_time question "
+        "that keeps its link loads does.",
+    ),
+    "loss-places-not-recorded": (
+        _NOT_RECORDED,
+        "Where traffic is lost is recorded with the link loads over time, which this "
+        "run did not keep.",
+    ),
     "closed-link": (
         "Not applicable",
         "Utilization is undefined at zero open capacity.",
@@ -315,7 +329,7 @@ _READING_REASONS = {
     "question-refused": ("Question refused", "The question was refused."),
     "delivery-not-recorded": (
         _NOT_RECORDED,
-        "Delivery over time is not recorded: set delivery: true under study.time_outputs.",
+        f"{NEEDS_DELIVERY}.",
     ),
     "stopped": (_NOT_REACHED, "Not reached before the end of the run."),
     "not_reached": (_NOT_REACHED, "Not reached before the end of the run."),
@@ -391,6 +405,26 @@ def _reading_message(reason: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class Coverage:
+    used: int
+    total: int
+    kind: Literal["case", "row"]
+
+    @property
+    def complete(self) -> bool:
+        return self.used == self.total
+
+    @property
+    def label(self) -> str:
+        noun = self.kind if self.total == 1 else self.kind + "s"
+        status = "answered" if self.kind == "case" else "recorded"
+        return f"{self.used} of {self.total} {noun} {status}"
+
+    def view(self) -> Object:
+        return {"used": self.used, "total": self.total, "label": self.label}
+
+
+@dataclass(frozen=True, slots=True)
 class Reading:
     value: Fraction | None
     unit: Unit = None
@@ -403,6 +437,8 @@ class Reading:
     # A scale of a search is written with the digits that tell it from the next probe.
     digits: int | None = None
     recording_unit: Literal["runs"] | None = None
+    coverage: Coverage | None = None
+    bound: Literal["at_least"] | None = None
 
     @property
     def inapplicable(self) -> bool:
@@ -470,6 +506,10 @@ class Reading:
                     ],
                 )
             result["recording"] = recording
+        if self.coverage is not None:
+            result["coverage"] = self.coverage.view()
+        if self.bound is not None and self.value is not None:
+            result["bound"] = self.bound
         if self.evidence is not None:
             result["evidence"] = self.evidence
         return result
