@@ -357,6 +357,14 @@ test("a column is as high as the loss of its own traffic and says how it counts 
   assert.deepEqual(mixed.find("text").map(one => one.textContent).slice(0, 4), [0, 0.2, 0.4, 0.6].map(one => quantityText(share(one), "percent")));
   const [whole] = shown([bar(1, 600, 1)]).find("title");
   assert.doesNotMatch(whole.textContent, /Offered/);
+  // What the total is of, and the limit of the question, whose draws may not be there.
+  const note = facts => profile({ sources: [{ variant: "100", runs: { used: 1, planned: 1 }, profile: { unanswered: share(0), answered: share(1), total: share(1 / 3), limit: null, bars: [bar(1 / 3, 3, 1)], ...facts } }] }, variant, 900);
+  const classed = (shown, tag, name) => shown.find(tag).filter(one => one.attributes.class === name);
+  const third = quantityText(share(1 / 3), "percent"), half = quantityText(share(0.5), "percent");
+  assert.equal(classed(note({}), "p", "note")[0].textContent, `${third} of all offered traffic across 1 run`);
+  assert.equal(classed(note({ unanswered: share(0.5), answered: share(0.5) }), "p", "note")[0].textContent, `${third} of the traffic of the cases with a result · ${half} of the weight`);
+  assert.equal(classed(note({}), "line", "limit").length, 0);
+  assert.equal(classed(note({ limit: { value: share(0.3), text: "max_loss_ratio 30%" } }), "line", "limit").length, 1);
 });
 
 test("a limit that only some draws have says how many", () => {

@@ -172,6 +172,20 @@ def _availability(
 # What loses traffic
 
 
+def _traffic_share_limit(
+    study: ScreenStudy, question: str, revisions: set[str]
+) -> Object | None:
+    """The limit of the lost share of all traffic, if these records state the same one."""
+    stated = [
+        row.question_facts[question]["traffic_share_limits"]
+        for row in study.rows
+        if row.revision in revisions
+    ]
+    if any(limits != stated[0] for limits in stated) or len(stated[0]) != 1:
+        return None
+    return stated[0][0]
+
+
 def _sources(
     study: ScreenStudy,
     selection: Object,
@@ -289,8 +303,11 @@ def _sources(
     if profile and len(profile) <= 512 and all(not row.ref.timed for row in rows):
         mean = Fraction(loss.offered) / (total - unanswered)
         loss_profile = {
+            "answered": _share(total - unanswered, total),
             "unanswered": _share(unanswered, total),
+            # Of the traffic of the cases with an answer.
             "total": _share(all_lost, Fraction(loss.offered)),
+            "limit": _traffic_share_limit(study, rows[0].ref.question, used),
             "bars": [
                 {
                     "kinds": kinds,

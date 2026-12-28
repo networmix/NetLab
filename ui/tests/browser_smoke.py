@@ -4566,9 +4566,7 @@ def check_study_question_scope(
             != west
         )
         assert answer["descriptive"]["question"] == "east"
-        assert (
-            answer["draw_losses"]["limits"][0]["traffic_share_limit"]["exact"] == "1/5"
-        )
+        assert answer["sources"][0]["profile"]["limit"]["value"]["exact"] == "1/5"
     incomplete = re.sub(
         r"^  east: .*",
         "  east: {type: max_scale, resolution: 0.01}",
