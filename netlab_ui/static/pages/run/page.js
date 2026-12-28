@@ -274,7 +274,8 @@ function schedule(data, choose, clock, showVolume) {
       move(previous, "‹", text.previousTime),
       tip(element("span", { class: "run-moment-reading", role: "status" },
         element("strong", {}, span(instant.span, clock)), " ",
-        loss ? element("span", {}, `${text.share} ${loss.share == null ? gapText(loss.status) : percent(loss.share)}`) : ""),
+        loss ? element("span", {}, `${text.share} ${loss.share == null ? gapText(loss.status) : percent(loss.share)}`,
+          loss.lost == null ? "" : ` · ${showVolume(loss.lost)}`) : ""),
       "", { lines }),
       move(next, "›", text.nextTime)) : "",
   };
