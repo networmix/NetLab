@@ -298,9 +298,9 @@ function subject(item, row) {
   return tip(element("span", {}, name || text.run), exact);
 }
 
-export function readingTable(variants) {
+export function readingTable(variants, explanation) {
   return variants.map(variant =>
-    element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
+    element("section", { class: "answer-variant" }, element("h3", {}, tip(element("span", {}, variant.label), explanation)),
       ...variant.rows.map(row => element("div", {},
         row.seed ? element("h4", {}, seedName(row.seed)) : "",
         ...row.readings.length ? row.readings.map(reading =>
