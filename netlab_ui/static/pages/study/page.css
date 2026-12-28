@@ -24,6 +24,13 @@
 .study .study-runs:has(.picker + .picker) select { max-inline-size: 12.5rem; }
 .study .study-axes select { max-inline-size: 11rem; }
 .study-versus { align-items: baseline; column-gap: var(--space-3); }
+@media (min-width: 1200px) {
+  .study-navigation:has(> .study-runs:not(.study-axes, .study-versus)):has(.study-versus > .picker:nth-child(3)) { align-items: end; }
+  .study-navigation:has(> .study-runs:not(.study-axes, .study-versus)):has(.study-versus > .picker:nth-child(3)) > .study-runs > .picker {
+    display: grid;
+    gap: var(--space-1);
+  }
+}
 .study-seed { margin-block: var(--space-2); }
 .study-versus .note { margin-block: 0; }
 .study-versus:has(> .picker:nth-child(2)) .note { flex-basis: 100%; }
