@@ -12,7 +12,7 @@ Each tab is a set of failures that a question asks about, or an answer without f
 ## Questions
 - The tooltip of a tab names its question. If two tabs have the same kind of failure, they say what the questions ask differently.
 - The tabs keep the order of the model file. A question over time shares the tab of the same failures without time, which stands where the first of the two is written. If it has one run, the tab opens that run.
-- A question with several runs over time lists them by the volume that they lost. A bar with a gap stands for a loss so large that the others would not be seen beside it. If the runs have planned work, two curves show the greatest loss of each run during and after convergence, and Cases has these numbers in a table.
+- A question with several runs over time lists them by the volume that they lost. A bar with a gap stands for a loss so large that the others would not be seen beside it. If the runs have planned maintenance, two curves show the greatest loss of each run during and after convergence, and Cases has these numbers in a table.
 - Questions without an answer and limits that are broken stand above the tabs.
 - All answers has the main values of every answer. Point at them to read the whole answer as the terminal prints it. A question with several sets of failures or states of maintenance has an answer for each of them.
 - Below Path stretch stands the failure for which it is greatest.

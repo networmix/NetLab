@@ -439,7 +439,7 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Run** shows the lost traffic of a run over time above the times when each element was
   down, and divides it by failed element, work, node, AS or demand for the chosen interval,
   also as CSV. The events can be sorted by their loss during and after convergence, their
-  convergence time and their lost volume. A run with planned work shows the work on the same
+  convergence time and their lost volume. A run with planned maintenance shows the work on the same
   time axis, with a legend for the work shown and a finish deadline across the work rows.
   At a chosen moment, it shows the traffic of each node and colors links by their recorded
   loads. Select a time range to focus on it and clear it with the cross beside the range.
