@@ -6271,6 +6271,7 @@ def check_results_return(
     reason = "The study has no such variants to compare"
     late_reason = "The readers could not finish the distribution"
     ready = publish_study(entrypoint, root / "results-return-ready", mixed_study())
+    ready_run = min(ready.parent.glob("*.run.json"))
     timed = publish_study(entrypoint, root / "results-return-timed", OUTAGE_STUDY)
     record = min(timed.parent.glob("*.run.json"))
 
@@ -6370,6 +6371,9 @@ def check_results_return(
             root / f"ready-return-{width}",
             ready.parent,
             refusals=("/api/v1/screens/study",),
+            allow_refusal=lambda path, status, body: path.endswith("/variants")
+            and status == 400
+            and reason in body,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             header = page.locator("header")
@@ -6401,6 +6405,21 @@ def check_results_return(
             model.click()
             expect(results).to_have_attribute("href", overview)
             results.click()
+            expect(page.locator(".study-overview-table")).to_be_visible()
+            redirect = urlencode(
+                {
+                    "record": ready_run.name,
+                    "variant": '["str","shared"]',
+                    "tab": "growth",
+                }
+            )
+            screen(page, f"study?{redirect}")
+            expect(page.get_by_role("main").get_by_role("alert")).to_have_text(reason)
+            assert opened_record(page) == ready.name
+            model.click()
+            expect(results).to_have_attribute("href", overview)
+            results.click()
+            expect(page).to_have_url(re.compile(re.escape(overview) + "$"))
             expect(page.locator(".study-overview-table")).to_be_visible()
         print(
             f"PASS Results returns while a finished study is read and restores Overview after a late refusal at {width} px",
