@@ -855,7 +855,11 @@ def test_the_capacity_of_a_boundary_is_compared_with_what_must_cross():
         **view,
         "status": "established",
         "next_scale": dict(exact="21/10", text="2.1"),
-        "boundary": {**boundary, "needed_next": rate("10.0000001")},
+        "boundary": {
+            **boundary,
+            "needed_next": rate("10.0000001"),
+            "corridor_count": 1,
+        },
     }
     facts = [(one["label"], one["value"]) for one in bottleneck_facts(held)]
     assert facts == [

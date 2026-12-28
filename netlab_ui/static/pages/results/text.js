@@ -27,7 +27,7 @@ export const text = {
     late: (time, many) => `${many ? "up to " : ""}${time} late`, early: time => `${time} early`,
     measured: (measured, total) => `${measured} of ${total} runs recorded`, readings: "Readings", stopped: (end, horizon) => `ended at ${end} of ${horizon}`, partlyHelp: "Runs that ended early may have lost more traffic and could rank differently.", cases: "Cases", inTime: "Finish by", finish: { late: "Late", unfinished: "Unfinished", closed: "Closed", stopped: "Stopped" } },
   or: " or ", others: n => `${n} more`, healthy: "No failure", scale: (factor, fit, name = "No failure") => `${name}, traffic ${fit === "at_least" ? "at least " : ""}${factor}`, upTo: value => `up to ${value}`, lossIn: (n, all, one) => `${n} of ${many(all, one)}`,
-  readingValue: "Value", witness: "Case", atLeast: value => `at least ${value}`,
+  readingValue: "Value", witness: "Case", atLeast: value => `at least ${value}`, ofWhole: (part, whole) => `${part} of ${whole}`, range: (low, high) => `${low} to ${high}`, interval: (level, range) => `${level} interval ${range}`, caseNumber: n => `case ${n}`,
   one: { failure: "failure", draw: "draw" },
   change: (more, less, all, one) => `higher in ${more}, lower in ${less} of ${many(all, one)}`,
   noLossIn: (n, all) => `no loss in ${n} of ${all}`, restIn: (n, all) => `no change in ${n} of ${all}`, idleIn: (n, all) => `no traffic in ${n} of ${all}`, noLoss: "without loss", span: (from, to) => `${from} to ${to}`,

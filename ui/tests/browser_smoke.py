@@ -4599,7 +4599,7 @@ def check_results_words(
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             timed = answers(page).get_by_role("row").filter(has_text="nights")
-            lost = timed.get_by_text(re.compile("^Lost volume 14\\.4 Tb"))
+            lost = timed.get_by_text(re.compile("^Largest lost volume 14\\.4 Tb"))
             expect(lost).to_be_visible()
             for name in ("cuts", "dark"):
                 (line,) = [
@@ -4608,10 +4608,11 @@ def check_results_words(
                 assert line["text"].startswith("finish_by ")
                 deadline = f"{name}: {line['text']}"
                 assert deadline in cli["nights"]
-                (met,) = line["facts"]
-                if not isinstance(value := met["value"], str):
-                    value = f"{100 * value['approx']:.1f}%"
-                shown = timed.get_by_text(f"{name}: {met['label']} {value}", exact=True)
+                due, met = line["facts"][:2]
+                if not isinstance(said := met["value"], str):
+                    said = f"Met {100 * said['approx']:.1f}% ({met['count']['total']} runs)"
+                begins = f"{name}: finish_by {due['value']['text']} · {said}"
+                shown = timed.get_by_text(re.compile(f"^{re.escape(begins)}"))
                 expect(shown).to_be_visible()
                 # The words of the terminal are the tooltip.
                 if width == 390:
@@ -4622,9 +4623,8 @@ def check_results_words(
             expect(
                 page.get_by_role("heading", name="Under cuts", exact=True)
             ).to_be_visible()
-            expect(page.get_by_text(re.compile("^Lost traffic without"))).to_have_count(
-                2
-            )
+            healthy = page.get_by_text(re.compile("Lost traffic without failures 0%"))
+            expect(healthy).to_have_count(2)
             fits(page)
     print("PASS Results capitals and exact deadline names at both widths", flush=True)
 
@@ -4761,7 +4761,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             page.mouse.move(0, 400)
         top = page.get_by_text("Broken limits", exact=True)
         expect(top).to_be_in_viewport()
-        expect(page.get_by_text(re.compile("^by-link: Violated cases"))).to_be_visible()
+        expect(page.get_by_text(re.compile(r"^by-link: Violated \("))).to_be_visible()
         expect(page.get_by_text(re.compile("^late: "))).to_be_visible()
         expect(table(page, "Questions")).to_have_count(0)
         rows = table(page, "Any one link (3)").locator("tbody tr")
@@ -4883,7 +4883,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             assert opened_record(page) == first
             words = answers(page)
             expect(
-                words.get_by_text(re.compile("^Limits Violated in 2 of 4 cases"))
+                words.get_by_text(re.compile(r"^Limits Violated \(2 of 4 cases\)"))
             ).to_be_visible()
             fits(page)
     case_tip(first)
