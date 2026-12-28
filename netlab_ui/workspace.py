@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from difflib import unified_diff
 from hmac import digest as keyed_digest
 from importlib import import_module
+from json import dump
 from math import inf, isfinite
 from os import fsencode
 from os.path import join, normpath
@@ -20,7 +21,7 @@ from re import compile as compile_pattern
 from secrets import token_bytes, token_hex, token_urlsafe
 from shlex import quote
 from sys import getsizeof
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Condition, Event, Lock, RLock, Thread, Timer
 from time import monotonic
 from typing import TYPE_CHECKING, Any
@@ -214,7 +215,7 @@ _RECORD_VIEWS: dict[str, AbstractSet[str]] = {
     "network": frozenset(),
     "record_map": frozenset(),
     "record_links": {"query", "offset"},
-    "failures": {"question", "study", "query", "limit", "open_run"},
+    "failures": {"question", "study", "query", "limit", "open_run", "compare"},
     "failure": _FAILURE | {"failure_group", "late"},
     "failure_demands": (_FAILURE - {"at"}) | {"query", "limit"},
     "failure_moment": _FAILURE
@@ -2793,6 +2794,26 @@ class Workspace:
             if name in options:
                 _index(options[name])
         key = options.pop("id")
+        orders = []
+        if "compare" in options:
+            other = _body(options.pop("compare"), {"id", "revision"})
+            comparison = self._compare_records(
+                key,
+                other["id"],
+                expected,
+                _text(other["revision"], limit=128),
+                abandoned,
+            )
+            orders = [
+                (one["question"], one["study"], one["loss_order"])
+                for one in comparison["lists"]
+                if one["loss_order"]
+                and (
+                    "question" not in options
+                    or (one["question"], one["study"])
+                    == (options["question"], options.get("study", 0))
+                )
+            ]
         with self._changed:
             project = self._project
             entry = self._entry(key, "run")
@@ -2803,13 +2824,26 @@ class Workspace:
                 raise _unknown("file")
             self._check_artifact(project, artifact, run=True)
 
-        with self._run_reader(
-            project,
-            entry.relative,
-            artifact.parent,
-            case_check=check_current,
-            abandoned=abandoned,
-        ) as (session, stop):
+        with ExitStack() as stack:
+            if orders:
+                # The ranks can cover many cases. The reader's command stays bounded.
+                ranks = stack.enter_context(
+                    NamedTemporaryFile(
+                        mode="w", encoding="utf-8", prefix="netlab-loss-order-"
+                    )
+                )
+                dump(orders, ranks, separators=(",", ":"))
+                ranks.flush()
+                options["loss_order_file"] = ranks.name
+            session, stop = stack.enter_context(
+                self._run_reader(
+                    project,
+                    entry.relative,
+                    artifact.parent,
+                    case_check=check_current,
+                    abandoned=abandoned,
+                )
+            )
             _check_record_revision(expected, session.summary["content_sha256"])
             reply = session.reader.case(options, cancel=stop.is_set)
         if view in {"failure", "failures"}:
@@ -2836,9 +2870,28 @@ class Workspace:
             _text(request[name], limit=128) if name in request else None
             for name in ("revision", "other_revision")
         )
+        reply = self._compare_records(
+            request["id"], request["other"], expected, other, abandoned
+        )
+        return {
+            **reply,
+            "lists": [
+                {name: value for name, value in one.items() if name != "loss_order"}
+                for one in reply["lists"]
+            ],
+        }
+
+    def _compare_records(
+        self,
+        key: str,
+        other_key: str,
+        expected: str | None,
+        other: str | None,
+        abandoned: Callable[[], bool] | None,
+    ) -> dict:
         with self._changed:
             project = self._project
-            entries = [self._entry(request[name], "run") for name in ("id", "other")]
+            entries = [self._entry(name, "run") for name in (key, other_key)]
             artifacts = tuple(
                 self._artifact(project, entry.relative, parent=entry.parent)
                 for entry in entries

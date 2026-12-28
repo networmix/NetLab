@@ -1109,28 +1109,49 @@ def test_the_failures_of_two_records_are_compared_by_their_checked_versions(
     run_inspection = workspace_module.inspect
     monkeypatch.setattr(workspace_module, "inspect", inspect)
     path = tmp_path / "other.run.json"
+    primary = deepcopy(_MODEL)
+    primary["questions"]["second"] = deepcopy(primary["questions"]["q"])
+    left = tmp_path / "r.run.json"
 
     def publish(rate):
-        model = deepcopy(_MODEL)
+        model = deepcopy(primary)
         model["demands"]["d"]["rate"] = rate
         run_jobs((ModelJob("other", model, path, workers=1),), overwrite=True)
 
-    run_jobs((ModelJob("r", _MODEL, tmp_path / "r.run.json", workers=1),))
+    run_jobs((ModelJob("r", primary, left, workers=1),))
     publish(14)
     with closing(open_workspace(tmp_path)) as workspace:
         ids = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
         body = {"id": ids["r.run.json"], "other": ids["other.run.json"]}
         found = workspace.screen_compare(body)
-        (listed,) = found["lists"]
+        listed, second = found["lists"]
         after = listed["metrics"]["after"]
         assert (after["before"]["exact"], after["after"]["exact"]) == ("7/12", "9/14")
         assert after["delta"] is None and "offered traffic" in after["reason"]
         assert all(
-            row.keys() <= {"case", "after", "fullest", "their_fullest"}
+            row.keys() <= {"case", "after", "their_after", "fullest", "their_fullest"}
             for row in listed["rows"]
         )
         pinned = {**body, "other_revision": found["other_revision"]}
         assert workspace.screen_compare(pinned) == found
+        ordered = {
+            "id": body["id"],
+            "revision": read_run(left).content_sha256,
+            "view": "failures",
+            "compare": {"id": body["other"], "revision": found["other_revision"]},
+        }
+        assert listed["show_losses"] and listed["theirs"]["after"]["at_case"]["causes"]
+        for tab in (listed, second):
+            scope = {**ordered, "question": tab["question"], "study": tab["study"]}
+            limited = workspace.screen_record({**scope, "limit": 1})["list"]
+            (worst,) = limited["rows"]
+            assert limited["found"] == 2
+            their_row = next(one for one in tab["rows"] if one["case"] == worst["case"])
+            assert their_row["their_after"]["value"]["exact"] == "9/14"
+            full = workspace.screen_record({**scope, "query": "A", "limit": 1000})[
+                "list"
+            ]
+            assert full["rows"][0]["case"] == worst["case"] and len(full["rows"]) == 2
         assert asked.count("compare_failures") == 1
         with pytest.raises(WorkspaceError) as caught:
             workspace.screen_compare({**pinned, "revision": "0" * 64})
@@ -1139,7 +1160,10 @@ def test_the_failures_of_two_records_are_compared_by_their_checked_versions(
         with pytest.raises(WorkspaceError) as caught:
             workspace.screen_compare(pinned)
         assert caught.value.code == "comparison_changed"
-        (listed,) = workspace.screen_compare(body)["lists"]
+        with pytest.raises(WorkspaceError) as caught:
+            workspace.screen_record(ordered)
+        assert caught.value.code == "comparison_changed"
+        listed, _ = workspace.screen_compare(body)["lists"]
         assert listed["metrics"]["after"]["after"]["exact"] == "2/3"
         with pytest.raises(WorkspaceError):
             workspace.screen_compare({"id": body["id"]})

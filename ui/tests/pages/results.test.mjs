@@ -586,7 +586,7 @@ const list = (name, kind, failures, more) => ({ question: name, study: 0, name: 
 const lost = (address, share) => ({ case: 1, causes: [{ kind: "link", address, ends: null }], cause_sets: null, draw: null, base: { approx: 0 }, after: { share, interval: null }, during: null, simulated: null, fullest: null, readings: { after: exact(share), during: cut(null, "not_run"), simulated: cut(null, "not_run"), peak: exact(share) } });
 const filled = (address, fullest) => { const one = lost(address, 0); return { ...one, fullest, readings: { ...one.readings, ...fullest ? { utilization: exact(fullest.share) } : {} } }; };
 /** The page of results after `answer`, the view of a record. `files` are the results of its model. */
-async function results(answer, { state = {}, files = [], truncated = false, running = false, job = null, project = { rows: [], job: null }, compared = null, simulating = null } = {}) {
+async function results(answer, { state = {}, files = [], truncated = false, running = false, job = null, project = { rows: [], job: null }, compared = null, simulating = null, read = null } = {}) {
   const host = new Node("section"), moves = [], asked = [], opened = [], pins = [], said = [], ends = [];
   const app = { href: (page, to = {}) => writeAddress(page, to), state: { record: "a.run.json", ...state }, job, running, draft: { file: null }, files: { project },
     simulating, ended: () => new Promise(done => { ends.push(done); }), move: (...change) => moves.push(change), open: (...to) => opened.push(to), say: text => said.push(text) };
@@ -597,9 +597,14 @@ async function results(answer, { state = {}, files = [], truncated = false, runn
     return lists.length ? lists.map(({ study }) => ({ question: name, study })) : [{ question: name, study: null }];
   }), ...answer };
   Object.assign(visit, { signal: new AbortController().signal, pin: change => pins.push(change), record: app.state.record ? { id: "a", kind: "run", revision: "one" } : undefined,
-    request: async (path, body) => { asked.push([path, body]); if (path === "/screens/compare") return compared(host); return path === "/results" ? { files, truncated } : path === "/project" ? project : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer }; } });
-  await mount(host, app).show(app.state, visit);
-  return { host, moves, asked, opened, pins, said, app, visit, end: async () => { app.simulating = null; ends.forEach(done => done()); await null; await null; } };
+    request: async (path, body) => { asked.push([path, body]); if (path === "/screens/compare") return compared(host); return path === "/results" ? { files, truncated } : path === "/project" ? project : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer, ...read?.(body) }; } });
+  const page = mount(host, app);
+  await page.show(app.state, visit);
+  const navigate = change => {
+    app.state = { ...app.state, ...change };
+    return page.show(app.state, visit);
+  };
+  return { host, moves, asked, opened, pins, said, app, visit, navigate, end: async () => { app.simulating = null; ends.forEach(done => done()); await null; await null; } };
 }
 
 test("two losses of one failure have one decimal place each", async () => {
@@ -994,6 +999,33 @@ test("another run stands below each figure and in a column of the list", async (
   picker.value = "c.run.json";
   picker.listeners.change();
   assert.deepEqual(moves, [[{ versus: "c.run.json", versus_revision: null }]]);
+});
+
+test("another tab and search read ranked rows without comparing the records again", async () => {
+  const first = two(), nodes = list("nodes", "node", 1), row = { ...lost("A", 0), causes: [{ kind: "node", address: "A" }] };
+  const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "small.yaml", 25)];
+  const answer = { ...first, questions: [...first.questions, question("nodes")], lists: [...first.lists, nodes] };
+  const readingOf = (question, share) => ({ question, study: 0, reason: null, warnings: [], show_losses: true,
+    theirs: {}, metrics: { after: reading(0, share) }, rows: [{ case: 1, their_after: exact(share) }] });
+  const compared = () => ({ other_revision: "two", changes: [], warnings: [], lists: [readingOf("lost", 0.1), readingOf("nodes", 0.2)] });
+  const read = ({ question, compare }) => {
+    if (question === "nodes") return { list: { ...nodes, rows: [row], found: 1, rest: null } };
+    if (compare) return { list: { ...first.list, rows: [...first.list.rows].reverse() } };
+  };
+  const { host, navigate, asked, visit } = await results(answer, { files, state: { versus: "b.run.json" }, compared, read });
+  assert.equal(tagged(classed(host, "losses")[0], "tbody")[0].children[0].children[0].textContent, "b-c");
+  await navigate({ question: "nodes", study: 0, versus_revision: "two" });
+  assert.deepEqual(classed(classed(host, "losses")[0], "other").map(one => one.textContent), ["small", "20.0%"]);
+  await navigate({ find: "A", all: true });
+  assert.deepEqual(classed(classed(host, "losses")[0], "other").map(one => one.textContent), ["small", "20.0%"]);
+  assert.equal(visit.compared.revision, "two");
+  assert.equal(asked.filter(([path]) => path === "/screens/compare").length, 1);
+  assert.deepEqual(asked.filter(([path]) => path === "/screens/record").slice(1).map(([, body]) =>
+    [body.question, body.query, body.limit, body.compare]), [
+    [undefined, undefined, 40, { id: "id-b.run.json", revision: "two" }],
+    ["nodes", undefined, 40, { id: "id-b.run.json", revision: "two" }],
+    ["nodes", "A", 1000, { id: "id-b.run.json", revision: "two" }],
+  ]);
 });
 
 test("two runs without a difference say why, and keep the readings that they have", async () => {

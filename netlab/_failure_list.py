@@ -468,6 +468,18 @@ class Failure:
         return part
 
 
+def has_loss(failures: Iterable[Failure]) -> bool:
+    """Whether any case or run of a list lost traffic."""
+    for one in failures:
+        if any(loss and loss.lost for loss in (one.after, one.during, one.simulated)):
+            return True
+        # A run without its loss over time still says how much it lost.
+        volume = None if one.timed is None else one.timed.run.lost
+        if volume is not None and volume.amount > 0:
+            return True
+    return False
+
+
 def case_fullest(case: Case | None) -> Fullest | None:
     """The fullest link direction of a placement, if it is recorded."""
     return None if case is None or not case.has_fullest else case.fullest

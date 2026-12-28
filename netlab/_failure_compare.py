@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from fractions import Fraction
+from functools import cached_property
+from typing import TYPE_CHECKING, Any, cast
 
 from ._diff import compare_projected, project
 from ._diff_answers import (
@@ -13,15 +15,18 @@ from ._diff_answers import (
     timed_key,
     timed_largest,
 )
+from ._failure_case import Failures
 from ._failure_list import (
     Failure,
     FailureList,
     _time_lists,
     combined,
     gather,
+    has_loss,
     reading_view,
 )
 from ._traffic import rounding_view
+from .topology import topology
 
 if TYPE_CHECKING:
     from .results import Run
@@ -80,6 +85,12 @@ class _Compared:
             for one in gather(after)
             if one.type != "loss_over_time"
         }
+        self.time_lists: dict[Timed, FailureList] = {}
+
+    @cached_property
+    def after_reader(self) -> Failures:
+        assert self.after.model is not None
+        return Failures(self.after, topology(self.after.model))
 
     def timed(self, source: Timed) -> tuple:
         """The key of a study over time of the first run."""
@@ -95,8 +106,14 @@ class _Compared:
         outcome = self.after[question]
         for index, study in enumerate(outcome.time_studies):
             if (study.name, _key(study.task or [])) == (name, state):
-                lists = _time_lists(question, outcome)
-                return [x for one in lists if one.study == index for x in one.failures]
+                key = (question, index)
+                if key not in self.time_lists:
+                    self.time_lists.update(
+                        ((question, one.study), one)
+                        for one in _time_lists(question, outcome)
+                    )
+                listed = self.time_lists.get(key)
+                return [] if listed is None else list(listed.failures)
         return []
 
     def same_runs(self, rows: list[Failure]) -> list[Failure]:
@@ -147,6 +164,16 @@ def _sources(rows: list[Failure]) -> list[Timed]:
     return list(dict.fromkeys(found))
 
 
+def _loss_key(*values: Fraction | None) -> tuple[int, Fraction]:
+    highest = max((value for value in values if value is not None), default=Fraction(0))
+    return (0 if highest else 1 if None in values else 2), -highest
+
+
+def _loss_of(failure: Failure | None) -> Fraction | None:
+    reading = None if failure is None else failure.part("after")
+    return None if reading is None else cast(Fraction | None, reading.value)
+
+
 def _list(listed: FailureList, compared: _Compared) -> Object:
     over_time = listed.type == "loss_over_time"
     rows = list(listed.failures)
@@ -156,6 +183,7 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
         else (listed.question, listed.name, _key(listed.state or []))
     )
     match, pair = compared.pairs[key]
+    other = None
     if over_time:
         metrics, others, placed = {}, compared.other_time(match), []
     else:
@@ -174,28 +202,52 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
     # What the second run says itself. The comparison has only what both of them know.
     failed = [one for one in others if not one.healthy]
     theirs = {}
+
+    def largest(label: str, cases: list[Failure], phase: str) -> None:
+        reading = combined(cases, [phase])
+        theirs[label] = reading.view()
+        if reading.value is None:
+            return
+        tied = [
+            one
+            for one in cases
+            if (part := one.part(phase)) is not None and part.value == reading.value
+        ]
+        at = tied[0]
+        scope = other
+        if at.timed is not None:
+            scope = compared.time_lists.get((at.timed.question, at.timed.study), scope)
+        if scope is not None:
+            theirs[label]["at_case"] = compared.after_reader._case_name(scope, at) | {
+                "tied": len(tied) - 1
+            }
+
     if over_time or placed:
-        theirs["after"] = combined(failed if over_time else placed, ["after"])
+        largest("after", failed if over_time else placed, "after")
     if placed:
-        theirs["fullest"] = combined(placed, ["utilization"])
+        largest("fullest", placed, "utilization")
     if _sources(failed):
         for name in ("during", "convergence"):
-            theirs[name] = combined(failed, [name])
+            largest(name, failed, name)
         if not over_time:
             # Without a placement, the runs have it as the loss after convergence.
             last = "simulated" if failed[0].static is not None else "after"
-            theirs["simulated"] = combined(failed, [last])
+            largest("simulated", failed, last)
     twins = {timed_key(one.timed): one for one in others if one.timed is not None}
     same = {placed_key(one.case): one for one in placed if one.case is not None}
     found, known = [], set()
+    loss_order = {}
+    show_losses = has_loss(rows) or has_loss(placed) or has_loss(others)
     for one in rows:
         row: Object = {"case": one.position}
+        twin = None
         if one.case is not None:
             known.add(name := placed_key(one.case))
             row |= compared.case(key, name, _CASE)
             sides = (side["cases"].get(name, {}) for side in (pair.before, pair.after))
             if name in same and _alike(*sides):
-                part = same[name].part("utilization")
+                twin = same[name]
+                part = twin.part("utilization")
                 row["their_fullest"] = None if part is None else reading_view(part)
         if one.timed is not None:
             name = timed_key(one.timed)
@@ -204,11 +256,14 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
             source = compared.timed((one.timed.question, one.timed.study))
             row |= compared.case(source, name, _RUN | {end: _RUN_END})
             if over_time and name is not None and name in twins:
-                part = twins[name].part("after")
-                assert part is not None
-                row["their_after"] = reading_view(part)
+                twin = twins[name]
+        if twin is not None and (part := twin.part("after")) is not None:
+            row["their_after"] = reading_view(part)
+        if show_losses:
+            loss_order[one.position] = _loss_key(_loss_of(one), _loss_of(twin))
         found.append(row)
     left, right = pair.before["cases"], pair.after["cases"]
+    places = {key: index for index, key in enumerate(sorted(set(loss_order.values())))}
     return {
         "question": listed.question,
         "study": listed.study,
@@ -218,7 +273,9 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
         "rounding": rounding and rounding_view(rounding),
         "warnings": compared.warnings[key],
         "metrics": metrics,
-        "theirs": {name: one.view() for name, one in theirs.items()},
+        "theirs": theirs,
+        "show_losses": show_losses,
+        "loss_order": {case: places[key] for case, key in loss_order.items()},
         "stopped": {
             side: sum(
                 one.timed is not None and one.timed.run.gap is not None for one in each

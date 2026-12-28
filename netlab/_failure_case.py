@@ -33,6 +33,7 @@ from ._failure_list import (
     following,
     fullest_view,
     gather,
+    has_loss,
     instant,
     kind_of,
     largest_scale,
@@ -981,18 +982,6 @@ class Reference:
         }
 
 
-def _loses(listed: FailureList) -> bool:
-    """Whether any case or run of a list lost traffic."""
-    for one in listed.failures:
-        if any(loss and loss.lost for loss in (one.after, one.during, one.simulated)):
-            return True
-        # A run without its loss over time still says how much it lost.
-        volume = None if one.timed is None else one.timed.run.lost
-        if volume is not None and volume.amount > 0:
-            return True
-    return False
-
-
 def record_source(run: Run) -> dict:
     """The file and the row of a study that a record answers."""
     files = run.input_files
@@ -1334,10 +1323,17 @@ class Failures:
             self._steady[question] = found is not None and found.at is None
         return self._steady[question] or one.timed.offers_as_first(when)
 
-    def _case_name(self, listed: FailureList, one: Failure, named: dict) -> dict:
+    def _case_name(
+        self, listed: FailureList, one: Failure, named: dict | None = None
+    ) -> dict:
+        causes = (
+            [cause_view(cause, self.topology, self._parallel) for cause in one.causes]
+            if named is None
+            else named["causes"][one.position]
+        )
         return {
             "case": one.position,
-            "causes": named["causes"][one.position],
+            "causes": causes,
             "cause_sets": self._sets(one),
             "draw": self._draw(listed, one),
             "standing": self._standing(listed, one),
@@ -1733,7 +1729,7 @@ class Failures:
             return self._list(question, study)
         return first_question(
             [one for _, one in self._tabs() if one is not None],
-            loses=_loses,
+            loses=lambda one: has_loss(one.failures),
             has_failures_or_works=lambda one: bool(one.rows),
         )
 
@@ -1758,6 +1754,7 @@ class Failures:
         study: int = 0,
         query: str = "",
         limit: int = 50,
+        loss_orders: Mapping[tuple[str, int], Mapping[int, int]] | None = None,
     ) -> dict:
         """Every question of the record, and the failures of one list, worst first."""
         _check_page(query, limit)
@@ -1812,10 +1809,26 @@ class Failures:
         }
         if listed is None:
             return view
-        named = self._named(listed)
         if (course := self._time_course(listed)) is not None:
             view["course"] = course
             view["course_runs"] = self._course_rows(listed, limit, course["schedule"])
+        order = (
+            None
+            if loss_orders is None
+            else loss_orders.get((listed.question, listed.study))
+        )
+        view["list"] = self._page(listed, query, limit, order)
+        return view
+
+    def _page(
+        self,
+        listed: FailureList,
+        query: str,
+        limit: int,
+        loss_order: Mapping[int, int] | None = None,
+    ) -> dict:
+        _check_page(query, limit)
+        named = self._named(listed)
         # The number of a draw is whole, so that 1 does not also find 10.
         numbers = {int(found) for found in _DRAW.findall(query)}
         # A title joins its names with signs of its own, such as "Draw 2: B – D".
@@ -1830,7 +1843,9 @@ class Failures:
             if (not numbers or {one.draw} == numbers)
             and all(word in self._words(listed, one, named) for word in words)
         ]
-        view["list"] = {
+        if loss_order is not None:
+            found.sort(key=lambda one: loss_order.get(one.position, len(loss_order)))
+        return {
             "question": listed.question,
             "study": listed.study,
             "kind": named["kind"],
@@ -1844,7 +1859,6 @@ class Failures:
             if len(found) > limit
             else None,
         }
-        return view
 
     # One failure ------------------------------------------------------------------
 
