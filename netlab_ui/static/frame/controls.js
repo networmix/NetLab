@@ -20,6 +20,10 @@ export function focusOn(old, host = document) {
 
 const inSight = node => { const { top, bottom } = node.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight; };
 
+let restoringFocus = false;
+/** A redraw can give the same control its focus again without any action by the person. */
+export const isRestoringFocus = () => restoringFocus;
+
 /**
  * Changes a part of the page without taking the focus away from the control that a person just used, and without moving
  * the page: a page that scrolls loses its place when its content is replaced. With the keyboard the control also stays in
@@ -31,10 +35,14 @@ export function keepFocus(host, change) {
   change();
   if (place > 0 && host.scrollTop !== place) host.scrollTop = place;
   if (!old || document.activeElement === old) return;
-  // A control that the change has moved lost the focus on the way.
-  if (old.isConnected) { if (document.activeElement === document.body) old.focus({ preventScroll: true }); return; }
-  const node = focusOn(old, host);
-  if (node && shown) node.scrollIntoView({ block: "nearest" });
+  const wasRestoring = restoringFocus;
+  restoringFocus = true;
+  try {
+    // A control that the change has moved lost the focus on the way.
+    if (old.isConnected) { if (document.activeElement === document.body) old.focus({ preventScroll: true }); return; }
+    const node = focusOn(old, host);
+    if (node && shown) node.scrollIntoView({ block: "nearest" });
+  } finally { restoringFocus = wasRestoring; }
 }
 
 export function field(label, control, help, after) {

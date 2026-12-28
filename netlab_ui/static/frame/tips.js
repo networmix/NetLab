@@ -1,6 +1,6 @@
 // Explanations that open over a name: on hover, on a tap, and with the keyboard. The page itself shows only names and
 // values. The explanation of a button belongs to the button and not to a part of it, because a tooltip takes the focus.
-import { button, element } from "./controls.js";
+import { button, element, isRestoringFocus } from "./controls.js";
 import { text } from "./text.js";
 
 const notes = new WeakMap(), own = "button, a, input, select, textarea, summary";
@@ -187,8 +187,12 @@ export function watchTips() {
   document.addEventListener("focusin", event => {
     const node = held(event);
     if (inBox(event.target)) return;
-    if (pointed || focused) hideTip();
-    if (node !== event.target || !node?.matches(":focus-visible")) return;
+    const show = node === event.target && node.matches(":focus-visible");
+    if (isRestoringFocus()) dropDetachedTips();
+    // Restoring focus during a redraw leaves the tooltip under the resting mouse alone.
+    if (isRestoringFocus() && (!show || pointed?.node !== node)) focused = drop(focused);
+    else if (pointed || focused) hideTip();
+    if (!show) return;
     focused = open(node, "tip-focus");
     watch();
   });

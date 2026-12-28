@@ -251,10 +251,14 @@ def workspace(
                             # The browser drops the body of a request that the page
                             # has left, or with the page that asked. Whoever still
                             # needs the answer asks anew.
-                            dropped = re.search(
-                                "No (resource with|data found for resource with) "
-                                "given identifier",
-                                str(error),
+                            dropped = (
+                                re.search(
+                                    "No (resource with|data found for resource with) "
+                                    "given identifier",
+                                    str(error),
+                                )
+                                or "Target page, context or browser has been closed"
+                                in str(error)
                             )
                             if status == 409 and path not in refusals and dropped:
                                 return
@@ -3374,14 +3378,38 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     def tabs(page: Page) -> Locator:
         return page.get_by_role("group", name="Failures", exact=True)
 
-    def first_screen(page: Page, width: int) -> None:
+    def reopen(page: Page, width: int) -> list[Route] | None:
+        results = link(page, "Results")
+        if width == 390:
+            results.click()
+            return None
+        inputs: list[Route] = []
+        pattern = "**/api/v1/screens/inputs"
+        page.route(pattern, lambda route: inputs.append(route), times=1)
+        with page.expect_request(pattern):
+            results.click()
+        return inputs
+
+    def first_screen(page: Page, width: int, inputs: list[Route] | None = None) -> None:
         expect(tabs(page).get_by_role("button")).to_have_text(kinds)
         # Only the failure of a link loses traffic here.
         expect(tabs(page).locator("[aria-pressed=true]")).to_have_text(kinds[0])
         expect(tabs(page).locator("[aria-pressed=true]")).to_be_in_viewport(ratio=0.9)
         if width > 390:
             tabs(page).get_by_role("button").nth(1).hover()
-            expect(page.get_by_role("tooltip")).to_have_text("Question by-node")
+            tooltip = page.get_by_role("tooltip")
+            expect(tooltip).to_have_text("Question by-node")
+            if inputs is not None:
+                # Reading the inputs redraws the header and restores focus to
+                # Results. The pointer is still over the same question.
+                results = link(page, "Results")
+                expect(results).to_be_focused()
+                old = results.element_handle()
+                (request,) = inputs
+                request.continue_()
+                page.wait_for_function("old => !old.isConnected", arg=old)
+                expect(results).to_be_focused()
+                expect(tooltip).to_have_text("Question by-node")
             page.mouse.move(0, 400)
         top = page.get_by_text("Broken limits", exact=True)
         expect(top).to_be_in_viewport()
@@ -3401,6 +3429,54 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         page.go_back()
         page.go_back()
         expect(rows).to_have_count(3)
+
+    def case_tip(record: str) -> None:
+        held: dict[str, Route] = {}
+
+        def hold(route: Route) -> None:
+            view = route.request.post_data_json["view"]
+            if view in ("failure_moment", "record_map") and view not in held:
+                held[view] = route
+            else:
+                route.continue_()
+
+        def prepare(page: Page) -> None:
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.route("**/api/v1/screens/record", hold)
+
+        def request(page: Page, view: str) -> Route:
+            deadline = monotonic() + WAIT / 1000
+            while view not in held and monotonic() < deadline:
+                page.wait_for_timeout(20)
+            assert view in held, f"Case did not ask for {view}"
+            return held[view]
+
+        with workspace(
+            browser,
+            entrypoint,
+            root / "case-tip",
+            project,
+            touch=True,
+            address=f"/#/case?record={record}&question=by-link&case=0",
+            prepare=prepare,
+        ) as page:
+            moment = request(page, "failure_moment")
+            name = page.locator("main .figures").get_by_text(
+                "Lost traffic without failures", exact=True
+            )
+            old = name.element_handle()
+            name.tap()
+            tooltip = page.get_by_role("tooltip")
+            expect(tooltip).to_contain_text("lost when nothing has failed")
+            moment.continue_()
+            drawing = request(page, "record_map")
+            try:
+                # The moment replaces the name before the map has been read.
+                page.wait_for_function("old => !old.isConnected", arg=old)
+                expect(name).to_be_visible()
+                expect(tooltip).to_have_count(0)
+            finally:
+                drawing.continue_()
 
     with workspace(browser, entrypoint, root / "results-first", project) as page:
         model_file(page, "net.yaml")
@@ -3431,10 +3507,10 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(saved).to_have_count(2)
             link(page, "Model").click()
             model_file(page, "net.yaml")
-            link(page, "Results").click()
+            inputs = reopen(page, width)
             expect(tabs(page)).to_be_visible()
             assert opened_record(page) == second
-            first_screen(page, width)
+            first_screen(page, width, inputs)
             runs = page.get_by_label("Saved results", exact=True)
             expect(runs.locator("option")).to_have_text(
                 [re.compile(": as the model is now$")] * 2
@@ -3447,6 +3523,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             words = answers(page)
             expect(words.get_by_text(re.compile("^Violated in"))).to_be_visible()
             fits(page)
+    case_tip(first)
     print("PASS Results open with failures, and after a restart the newest", flush=True)
 
     # Two models of one name each keep their own results, and a third one has none.
