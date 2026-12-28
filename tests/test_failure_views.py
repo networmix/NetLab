@@ -181,6 +181,15 @@ def test_a_measured_run_does_not_replace_a_failed_placement(tmp_path):
     assert (shown["time"]["question"], shown["time"]["run"]) == ("timed", timed)
     assert page["row"]["failure"] is None and page["row"]["after"]["share"] == 0.25
 
+    compared = netlab.diff(path, path)
+    ((pair,),) = (group["pairs"] for group in compared["groups"])
+    placement = next(
+        answer for answer in pair["answers"] if answer["question"] == "static"
+    )
+    assert placement["metrics"]["largest.lost_share"]["incomplete"] == dict.fromkeys(
+        ("before", "after"), f"1 calculation gave no result ({reason})"
+    )
+
 
 def test_a_list_can_be_searched_and_cut(small):
     found = small.failures(query="d b")["list"]

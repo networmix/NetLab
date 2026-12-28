@@ -637,22 +637,26 @@ test("Results begin with the kinds of failure, and all that is said in words is 
   assert.deepEqual(cells.map(one => [one.textContent, one.attributes.class.includes("strong")]), [["25.0%", true], ["0", false]]);
 });
 
-test("Results shows a recorded failure beside a measured zero", async () => {
-  const failure = "Capacity sharing did not settle on A–B";
-  const initial = list("fit", "link", 2);
-  const after = read(.25, 2, { bound: "at_least", known: 1, total: 2, gaps: [{ kind: "calculation_failed", count: 1 }] });
+test("Results shows failed calculations beside a measured zero", async () => {
+  const failure = "128 rounds of the loss rule were not enough on A–B";
+  const initial = list("fit", "link", 3);
+  const after = read(.25, 3, { bound: "at_least", known: 1, total: 3, gaps: [{ kind: "calculation_failed", count: 2 }] });
   const range = { ...initial, summary: { ...initial.summary, after } };
-  const row = { ...lost("A–B", 0), failure, after: null, readings: { after: cut(null, "calculation_failed") } };
+  const refused = { after: null, readings: { after: cut(null, "calculation_failed") } };
+  const row = { ...lost("A–B", 0), ...refused, failure };
+  const second = { ...lost("C–D", 0), ...refused, case: 3, failure: "No stable forwarding" };
   const { host: resultsHost } = await results({
     questions: [question("fit")], lists: [range],
-    list: { ...range, rows: [row, { ...lost("B–C", 0), case: 2 }], found: 2, rest: null },
+    list: { ...range, rows: [row, { ...lost("B–C", 0), case: 2 }, second], found: 3, rest: null },
   });
   const cells = classed(resultsHost, "losses")[0].children[1].children.map(one => one.children[1]);
-  assert.equal(cells[0].textContent, "No stable forwarding");
+  assert.equal(cells[0].textContent, "No result");
   assert.equal(cells[0].children[0].dataset.tip, "");
   assert.match(cells[1].textContent, /^0%?$/);
+  assert.equal(cells[2].textContent, "No result");
+  assert.equal(cells[2].children[0].dataset.tip, "");
   const summary = classed(resultsHost, "metric").find(one => one.attributes["data-metric"] === "loss_after").textContent;
-  assert.match(summary, /1 calculation gave no result/);
+  assert.match(summary, /2 calculations gave no result/);
   assert.doesNotMatch(summary, /not simulated/i);
   const failedCase = tagged(resultsHost, "a").find(one => one.textContent === "A–B");
   assert.equal(readAddress(failedCase.attributes.href).state.case, "1");

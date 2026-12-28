@@ -334,7 +334,7 @@ export function mount(host, app) {
     const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, readings } = row, last = simulated ?? after;
     if (row.failure && !course) return element("p", { class: "note", role: "status" }, row.failure);
     const placed = highest(now), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
-    const placedLoss = row.failure ? element("small", {}, row.failure) : figure(readings.after, percent);
+    const placedLoss = row.failure ? element("small", { class: "placement-reason" }, row.failure) : figure(readings.after, percent);
     if (whole && !row.failure) return element("div", { class: "figures" }, metric(least, placedLoss), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },

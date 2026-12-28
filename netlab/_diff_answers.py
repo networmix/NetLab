@@ -311,7 +311,7 @@ def _failure_metrics(
     ]
     # A case without an answer can have more of everything than the others.
     unknown = [
-        PartReading(None, ReadingGap("not_run", case.failure.message))
+        PartReading(None, ReadingGap("calculation_failed", case.failure.message))
         for case in cases
         if case.failure is not None
     ]
