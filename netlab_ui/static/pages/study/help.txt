@@ -18,6 +18,7 @@ Overview has a row for each metric and a column for each variant of the study.
 ## Distribution and Loss
 - Both take the cases of all runs together, which can give another number than the median in Overview. The table says beside each number which of the two it is.
 - Distribution shows how large a value is in each share of the cases. The thin lines are the single seeds. Type a limit to see in which share of the cases it is broken, by the kind of failure.
+- For lost volume, the horizontal axis is the volume and the vertical axis is the share of cases at or below it. The shaded range spans the share confirmed at or below that volume and the share that could still be at or below it. The CSV records both limits of the range for each plotted step. Point at the chart or use the arrow keys to read a step.
 - Click a kind of failure to see which elements failed in its cases, or a share to open its cases in Tables. The metric and the limit stay in the address.
 - Loss lists the failed elements of a variant with the loss of the cases in which they failed. Click the largest loss of an element to open that case.
 ## Growth and cost

@@ -392,6 +392,8 @@ and with `random_failures` over time.
   and loses. Cases names parallel links separately and exports the exact failed
   elements and effects in a JSON column. Cases and Demands CSV keep the same
   headings and units when a search narrows the rows.
+  The lost volume chart and its CSV give lower and upper bounds on the share of
+  cases at or below each volume when runs stop early or some volumes are missing.
 - **Two studies side by side**: **Compare with** sets a second study beside the first. It
   says what differs between the networks and gives a difference where the questions, the
   seeds and the traffic are the same, or else the reason why there is none. See [See what a

@@ -834,6 +834,37 @@ def _within(
     )
 
 
+def _loss_bounds(
+    exact: Mapping[Fraction, Fraction],
+    minima: Mapping[Fraction, Fraction],
+    total: Fraction,
+    unit: Unit,
+    limits: Sequence[Limit],
+) -> list[Object]:
+    """The possible share at or below each volume, over all eligible case weight."""
+    if not total:
+        return []
+    volumes = {Fraction(), *exact, *minima}
+    volumes.update(limit.value for limit in limits if limit.value >= 0)
+    within = Fraction()
+    possible = (
+        total - sum(exact.values(), Fraction()) - sum(minima.values(), Fraction())
+    )
+    points = []
+    for volume in sorted(volumes):
+        weight = exact.get(volume, Fraction())
+        within += weight
+        possible += weight + minima.get(volume, Fraction())
+        points.append(
+            dict(
+                value=_quantity(volume, unit),
+                lower=_share(within, total),
+                upper=_share(possible, total),
+            )
+        )
+    return points
+
+
 def _series(
     snapshot: str,
     selection: Object,
@@ -842,6 +873,8 @@ def _series(
     observations: list[Observation],
     kind: str,
     planned: int | None,
+    *,
+    timed_loss: bool,
 ) -> Object:
     with_traffic = [
         row for row in observations if metric != "loss" or not _no_traffic(row)
@@ -851,20 +884,36 @@ def _series(
     points: dict[Unit, defaultdict[Fraction, Fraction]] = defaultdict(
         lambda: defaultdict(Fraction)
     )
+    minima: dict[Unit, defaultdict[Fraction, Fraction]] = defaultdict(
+        lambda: defaultdict(Fraction)
+    )
+    loss_units: set[Unit] = set()
     measured_runs: set[str] = set()
     for row in with_traffic:
-        reading = row.readings.get(metric)
-        if reading is not None and reading.value is not None and row.weight:
+        if not row.weight:
+            continue
+        reading, minimum = (
+            _loss_reading(row) if timed_loss else (row.readings.get(metric), False)
+        )
+        if timed_loss and (stored := row.readings.get("loss")) is not None:
+            loss_units.add(stored.unit)
+        if reading is None or reading.value is None:
+            continue
+        if minimum:
+            minima[reading.unit][reading.value] += row.weight
+        else:
             points[reading.unit][reading.value] += row.weight
             measured_runs.add(row.ref.record_revision)
-    if len(points) > 1:
+    units = points.keys() | minima.keys() or loss_units
+    if len(units) > 1:
         raise ValueError(f"{metric} has more than one unit; select comparable records")
-    unit, weights = next(iter(points.items()), (None, {}))
+    unit = next(iter(units), None)
+    weights = points[unit]
     measured = sum(weights.values(), Fraction())
     descending = metric in _HIGHER_IS_BETTER
     result = []
     remaining = Fraction(measured)
-    for value, weight in sorted(weights.items()):
+    for value, weight in sorted(weights.items()) if not timed_loss else ():
         result.append(
             dict(
                 value=_quantity(value, unit),
@@ -875,6 +924,8 @@ def _series(
             )
         )
         remaining -= weight
+    if timed_loss and units:
+        result = _loss_bounds(weights, minima[unit], total, unit, limits)
     judgments: dict[bool | None, Fraction] = defaultdict(Fraction)
     # A decision contributes even when the case has only a recorded minimum.
     decided_runs: set[str] = set()
@@ -1571,6 +1622,7 @@ def study_view(
     if metric not in (*METRICS, "capex", "power", "alpha_star"):
         raise ValueError("Unknown screen metric")
     distributed = metric in METRICS
+    timed_loss = timed and metric == "loss"
     if limits is None:
         levels = study.report.get("bw_levels", ()) if "delivery" in available else ()
         requested = tuple(
@@ -1690,6 +1742,7 @@ def study_view(
                     rows,
                     key[-1],
                     planned[key[0]] if seed is None else None,
+                    timed_loss=timed_loss,
                 ),
             )
         )
@@ -2003,7 +2056,11 @@ def study_view(
             metric=metric,
             label=_METRIC_NOTES[metric] + traffic,
             display=DISPLAY.get(metric, "number"),
-            curve="at_or_above" if metric in _HIGHER_IS_BETTER else "above",
+            curve="loss_bounds"
+            if timed_loss
+            else "at_or_above"
+            if metric in _HIGHER_IS_BETTER
+            else "above",
             unit=chosen["unit"] if chosen else None,
             limit=limit,
             past={"label": past_label + traffic},

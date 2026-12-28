@@ -1668,7 +1668,17 @@ def test_incomplete_timed_case_bounds_the_volume_but_does_not_rank(
             ],
         )
         (series,) = answer["distribution"]["series"]
-        assert all(point["value"]["exact"] != "250/1" for point in series["points"])
+        assert answer["distribution"]["curve"] == "loss_bounds"
+        bounds = {
+            point["value"]["exact"]: (point["lower"]["exact"], point["upper"]["exact"])
+            for point in series["points"]
+        }
+        assert bounds["0/1"] == ("0/1", "0/1")
+        assert bounds["100/1" if proven else "250/1"] == (
+            "0/1",
+            "0/1" if proven else "1/1",
+        )
+        assert bounds["250/1"] == ("0/1", "1/1")
         assert series["runs"] == {"used": 0, "planned": 1}
         past = series["past"]
         assert past["runs"] == {"used": int(proven), "planned": 1}

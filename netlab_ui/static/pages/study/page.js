@@ -354,7 +354,7 @@ export function mount(host, app) {
     const unanswered = currentQuestion?.status === "unanswered";
     const growthOverviewOpen = currentQuestion?.panel === "growth" && tab === "overview";
     const view = { overview, loss, growth, cases: readingRows, demands: readingRows,
-      distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", { role: "status" }, text.wait)],
+      distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, record: state.record, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", { role: "status" }, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }),
         download: saveCsv })] }[tab];
     const reading = list.find(one => one.id === tab).reading;
