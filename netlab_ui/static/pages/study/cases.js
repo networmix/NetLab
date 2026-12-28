@@ -2,7 +2,7 @@
 import { button, element, input, segmented, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
-import { absent, exactInputText, numberFormat, quantityReadingTexts, quantityText, readableReadingFormatter, unitText, volumeInUnit } from "../../quantity.js";
+import { absent, axisPercent, exactInputText, numberFormat, quantityReadingTexts, quantityText, readableReadingFormatter, unitText, volumeInUnit } from "../../quantity.js";
 import { curves } from "./curve.js";
 import { lossCurves, saveLossCurve } from "./loss-curve.js";
 import { swatch } from "./marks.js";
@@ -58,7 +58,7 @@ export function distribution(found, variants, { width, move, table, every, point
   const { display, unit } = shown, limit = limits[shown.limit], at = one => placeOf(variants, one.variant_key);
   const bounded = shown.curve === "loss_bounds";
   const number = value => quantityText({ approx: value }, display);
-  const tick = (value, digits) => `${numberFormat({ maximumSignificantDigits: digits })(display === "percent" ? 100 * value : value)}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
+  const tick = display === "percent" ? axisPercent : (value, digits) => `${numberFormat({ maximumSignificantDigits: digits })(value)}${display === "ratio" ? "×" : ""}`;
   const unitKey = one => JSON.stringify(one.points[0]?.value.unit);
   const valuesByUnit = new Map();
   if (bounded) {

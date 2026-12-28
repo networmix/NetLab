@@ -2,6 +2,7 @@
 import { svgElement as svg } from "../../dom.js";
 import { button, element, keepFocus } from "../../frame/controls.js";
 import { ticks, time } from "../../metrics/values.js";
+import { axisPercent } from "../../quantity.js";
 import { text } from "./text.js";
 
 const causes = ["down", "loop", "no_route", "capacity"];
@@ -34,7 +35,7 @@ export function createTimeline({ course, axis, down = [], without = [], withoutN
     const downs = floor + 44, bars = down.length ? downs + down.length * row : floor, first = bars + (down.length ? 24 : 44), height = shown.length ? first + shown.length * row + 2 : down.length ? bars + 2 : floor + 24, x = when => left + (Math.min(when, end) - start) / (end - start) * (width - left - right);
     scale = { x, when: place => Math.min(end, Math.max(start, start + (place - left) / (width - left - right) * (end - start))) };
     const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": text.chart.lost }, svg("text", { class: "axis", x: 0, y: 12 }, text.chart.lost));
-    for (const mark of marks) root.append(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(mark), y2: y(mark) }), svg("text", { class: "axis", x: left - 6, y: y(mark) + 4, "text-anchor": "end" }, `${Number((mark * 100).toPrecision(3))}%`));
+    for (const mark of marks) root.append(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(mark), y2: y(mark) }), svg("text", { class: "axis", x: left - 6, y: y(mark) + 4, "text-anchor": "end" }, axisPercent(mark)));
     parts.forEach(part => {
       let sum = 0;
       for (const cause of used.filter(one => part.loss_shares[one] > 0)) {

@@ -10,7 +10,7 @@ import { runLabels } from "../../../netlab_ui/static/pages/results/labels.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { metricText } from "../../../netlab_ui/static/metrics/text.js";
-import { greatest, readingText } from "../../../netlab_ui/static/metrics/reading.js";
+import { exactEnd, exactShares, greatest, readingText } from "../../../netlab_ui/static/metrics/reading.js";
 import { exactNumber, ticks, time, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { percent, readableQuantities } from "../../../netlab_ui/static/quantity.js";
 import { beside, drawn, limiting, mount as casePage, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
@@ -602,12 +602,12 @@ async function results(answer, { state = {}, files = [], truncated = false, runn
   return { host, moves, asked, opened, pins, said, app, visit, end: async () => { app.simulating = null; ends.forEach(done => done()); await null; await null; } };
 }
 
-test("two losses of one failure get the digits that tell them apart, and those of two failures do not", async () => {
+test("two losses of one failure have one decimal place each", async () => {
   const row = (address, after, during) => { const one = lost(address, after); return { ...one, during: { share: during, interval: null }, readings: { ...one.readings, during: exact(during) } }; };
   const one = list("cut", "link", 3);
   const { host } = await results({ questions: [question("cut")], lists: [one], list: { ...one, rows: [row("a", 0.2251, 0.2254), row("b", 0.2252, 0.4), row("c", 0, 0.0005)], found: 3 } });
   const shown = tagged(tagged(host, "tbody")[0], "tr").map(line => tagged(line, "td").slice(0, 2).map(cell => cell.textContent));
-  assert.deepEqual(shown, [["22.54%", "22.51%"], ["40.0%", "22.5%"], ["0.05%", "0%"]]);
+  assert.deepEqual(shown, [["22.5%", "22.5%"], ["40.0%", "22.5%"], ["0.05%", "0%"]]);
 });
 
 test("Results capitalizes its words and keeps the spelling of names and keywords", async () => {
@@ -707,7 +707,7 @@ test("Case opens a failed calculation without figures and keeps the next address
   assert.match(host.textContent, /Loss details are unavailable because the calculation gave no result/);
 });
 
-test("the losses of a case that stand beside each other read alike only if they are equal", async () => {
+test("the losses of a case have one decimal place, and the one at the end stands apart from 0.05 percentage points on", async () => {
   const shown = async (after, during, without, end = null) => {
     const host = new Node("section"), app = { state: { record: "a.run.json", question: "lost", case: "1" }, href: writeAddress, say() {} }, visit = async work => work;
     const loss = share => ({ share, lost: share, offered: 1, excused: 0, interval: null }), one = lost("a-b", after);
@@ -721,11 +721,9 @@ test("the losses of a case that stand beside each other read alike only if they 
     await casePage(host, app).show(app.state, visit);
     return classed(host, "metric").map(one => [one.attributes["data-metric"], one.children[1].textContent]);
   };
-  assert.deepEqual(await shown(0.2254, 0.5, 0.2251), [["loss_after", "22.54%"], ["loss_before", "50.0%"], ["loss_healthy", "22.51%"]]);
-  assert.deepEqual(await shown(0.2254, 0.5, 0.2254), [["loss_after", "22.5%"], ["loss_before", "50.0%"], ["loss_healthy", "22.5%"]]);
-  // The loss at the end of the run is shown where it is another, however close it is.
-  assert.deepEqual(await shown(0.2249, 0.5, 0, 2248 / 9999), [["loss_after", "22.49%"], ["loss_before", "50.0%"], ["loss_simulated", "22.48%"]]);
-  assert.deepEqual(await shown(0.2249, 0.5, 0, 0.2249), [["loss_after", "22.5%"], ["loss_before", "50.0%"]]);
+  assert.deepEqual(await shown(0.2254, 0.5, 0.2251), [["loss_after", "22.5%"], ["loss_before", "50.0%"], ["loss_healthy", "22.5%"]]);
+  assert.deepEqual(await shown(0.2249, 0.5, 0, 0.2254), [["loss_after", "22.5%"], ["loss_before", "50.0%"], ["loss_simulated", "22.5%"]]);
+  for (const end of [0.2249, 0.22535, 0.22445]) assert.deepEqual(await shown(0.2249, 0.5, 0, end), [["loss_after", "22.5%"], ["loss_before", "50.0%"]]);
 });
 
 test("times and rates stand in a readable unit, and a failure says how much of it was simulated", async () => {
@@ -740,13 +738,13 @@ test("times and rates stand in a readable unit, and a failure says how much of i
   assert.deepEqual(cells, ["at least 50.0%1 of 2 simulated", "50.0%"]);
 });
 
-test("the loss at the end of a run stands apart only where it is another", async () => {
+test("the loss at the end of a run stands apart from 0.05 percentage points on", async () => {
   const names = async end => {
     const links = list("lost", "link", 1, { summary: { ...list("lost", "link", 1).summary, simulated: read(end, 1, { losing: 1, higher: 1, differs: Number(end !== 0.25) }) } });
     const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, rows: [{ ...lost("a-b", 0.25), simulated: { share: end, interval: null }, readings: { ...lost("a-b", 0.25).readings, simulated: exact(end) } }], found: 1, rest: null } });
     return [classed(host, "metric").some(one => one.attributes["data-metric"] === "loss_simulated"), classed(host, "losses")[0].children[1].children[0].children[1].textContent];
   };
-  assert.deepEqual([await names(0.25), await names(0.25001), await names(0.5)], [[false, "25.0%"], [true, "25.0%25.001% at the end"], [true, "25.0%50.0% at the end"]]);
+  assert.deepEqual([await names(0.25), await names(0.25049), await names(0.2505), await names(0.5)], [[false, "25.0%"], [false, "25.0%"], [true, "25.0%25.1% at the end"], [true, "25.0%50.0% at the end"]]);
 });
 
 test("the loss with outages only is one figure if all rows have it, and else stands in each row", async () => {
@@ -771,6 +769,8 @@ test("without any loss the fullest link stands for each failure, and what was no
   };
   assert.deepEqual(await shown([full(0.972, 2, true), full(0.5, 0, false), full(0, 7, false), null], full(0.972, 2, true), true, 0.9),
     { figure: ["up to 97.2%", "x – y"], rows: [["x → y and 2 more", "97.2%"], ["x – y", "50.0%"], ["–", "0%"], ["", "–"]], over: 2, key: ["above the limit of 90.0%"] });
+  // The exact share is judged, also where it reads like its limit.
+  assert.deepEqual(await shown([full(0.9001, 0, true)], full(0.9001, 0, true), true, 0.9), { figure: ["up to 90.0%", "x – y"], rows: [["x – y", "90.0%"]], over: 2, key: ["above the limit of 90.0%"] });
   assert.deepEqual(await shown([full(0.95)], full(0.95), true), { figure: ["up to 95.0%", "x – y"], rows: [["x – y", "95.0%"]], over: 0, key: [] });
   assert.deepEqual((await shown([full(0)], full(0), true)).figure, ["0%"]);
   assert.deepEqual((await shown([full(0.5), null], full(0.5), "some")).figure, ["at least 50.0%", "x – y"]);
@@ -1047,7 +1047,7 @@ test("the fullest links of a second run stand in the column, or why there are no
   assert.deepEqual(await shown(read(0.25, 1, { bound: "at_least", total: 2, gaps: [gap] }), exact(0.25), none), [["other run: at least 25.0% · 1 not recorded"], ["25.0%", "Not recorded"]]);
 });
 
-test("readings of two runs that stand beside each other read alike only if they are equal", async () => {
+test("readings of two runs stand beside each other as each of them is written alone", async () => {
   const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25)];
   const amount = (exact, unit = null) => { const [top, bottom] = exact.split("/").map(Number); return { exact, approx: top / bottom, unit }; };
   const known = value => ({ value, bound: "exact", gap: null }), all = value => ({ ...read(null, 2), value, bound: "exact" }), pair = (before, after) => ({ before, after, delta: amount("1/1000"), reason: null });
@@ -1062,8 +1062,7 @@ test("readings of two runs that stand beside each other read alike only if they 
   const [one, two] = [amount("4/15"), amount("273/1024")], row = { ...lost("a-b", one.approx), base: amount("1/3") };
   const own = { ...row, readings: { ...row.readings, after: known(one) } };
   assert.deepEqual(await shown({ after: { ...all(one), base: amount("0/1") } }, own, { metrics: { after: pair(one, two) }, rows: [{ case: 1, after: pair(one, two) }] }),
-    [[["loss_after", "up to 26.67%", "up to 26.66%"]], ["26.67%", "26.66%"]]);
-  // Equal ones keep one decimal place, whichever part of the answer has them.
+    [[["loss_after", "up to 26.7%", "up to 26.7%"]], ["26.7%", "26.7%"]]);
   assert.deepEqual(await shown({ after: { ...all(one), base: one } }, own, { metrics: { after: pair(one, one), healthy: pair(one, one) }, rows: [{ case: 1, after: pair(one, one) }] }),
     [[["loss_after", "up to 26.7%", "up to 26.7%"], ["loss_healthy", "26.7%", "26.7%"]], ["26.7%", "26.7%"]]);
   // The fullest link, a time, a multiple of the path and the traffic without a path, each beside its own.
@@ -1072,8 +1071,8 @@ test("readings of two runs that stand beside each other read alike only if they 
     { ...calm, readings: { ...calm.readings, utilization: known(full) } },
     { theirs: { fullest: all(fuller), convergence: { ...all(amount("30004/10000", "s")), same: true } }, rows: [{ case: 1, fullest: pair(full, fuller), their_fullest: known(fuller) }],
       metrics: { excused: pair(amount("1/3", "Gb/s"), amount("1/3", "Gb/s")), stretch: pair(amount("5/4"), amount("12504/10000")), convergence: pair(amount("3/1", "s"), amount("30004/10000", "s")) } });
-  assert.deepEqual(cells, ["79.99%", "80.0%"]);
-  assert.deepEqual(figures.slice(1), [["convergence", "3 s", "3.0004 s"], ["utilization", "up to 79.99%", "up to 80.0%"], ["case_stretch", "up to 1.25×", "up to 1.2504×"], ["excused", "up to 333 Mb/s", "up to 333 Mb/s"]]);
+  assert.deepEqual(cells, ["80.0%", "80.0%"]);
+  assert.deepEqual(figures.slice(1), [["convergence", "3 s", "3 s"], ["utilization", "up to 80.0%", "up to 80.0%"], ["case_stretch", "up to 1.25×", "up to 1.25×"], ["excused", "up to 333 Mb/s", "up to 333 Mb/s"]]);
 });
 
 test("results that cannot be compared leave this record on the screen", async () => {
@@ -1275,4 +1274,14 @@ test("each check of the inputs tells the page which model is on disk, and none i
   // The file goes from the old text to the new one and back, is removed, comes back and cannot be read.
   for (found of [[], [change("sha256:new")], [], [change(null)], [change("sha256:new")], null]) await versions.read(visit);
   assert.deepEqual(marks, [["old/plan.json"], ["new/plan.json"], ["old/plan.json"], [], ["new/plan.json"], []]);
+});
+
+test("a tooltip has the exact shares that stand beside each other, and their difference where there is one", () => {
+  const known = (exact, bound = "exact") => ({ value: { exact }, bound }), read = (one, other, ...more) => exactShares(["This run", { ...one, value: { ...one.value, approx: 1 } }], ["other", { ...other, value: { ...other.value, approx: 1 } }], ...more).map(line => line.join(" "));
+  assert.deepEqual(read(known("99256/100000"), known("99257/100000")), ["This run 99.256%", "other 99.257%", "Difference −0.001 pp"]);
+  assert.deepEqual(read(known("99256/100000"), known("99257/100000"), false), ["This run 99.256%", "other 99.257%"]);
+  assert.deepEqual(read(known("1/2", "at_least"), known("1/4")), ["This run at least 50%", "other 25%"]);
+  assert.deepEqual(exactShares(["This run", null], ["other", known("1/4")]), []);
+  const end = (one, other) => exactEnd({ value: { exact: one, approx: 1 } }, { value: { exact: other, approx: 1 } });
+  assert.deepEqual([end("1/4", "1/4"), end("1/4", "2501/10000").at(-1)], [[], ["Difference", "−0.01 pp"]]);
 });

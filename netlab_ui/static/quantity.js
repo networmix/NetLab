@@ -31,10 +31,44 @@ export function sameDifference(before, after, otherBefore, otherAfter) {
 }
 
 /**
- * A share as a percentage, written alike on every page: with one decimal place, or with two digits of what separates it
- * from nothing or all where that is less than 0.1%.
+ * A share as a percentage, written alike on every page, alone or beside another one: with one decimal place, or with two
+ * digits of what separates it from nothing or all where that is less than 0.1%. A bound is rounded outward.
  */
-export const percent = share => quantityReadingText({ value: share }, { display: "percent" });
+export function percent(share, bound) {
+  const [top, bottom] = percentFraction(asQuantity(share)) ?? [];
+  if (bottom == null) return "–";
+  const places = percentPlaces(top, bottom);
+  return directed(bound) ? percentOf(top, bottom, roundAtPlaces(top, bottom, places, bound))
+    : percentOf(top, bottom, roundAtPlaces(top, bottom, Math.min(places, sharePlaces)));
+}
+
+/**
+ * The difference of two shares in percentage points, with its sign and one decimal place. Below 0.05 it is "", because
+ * the two are the same to a reader. The tooltip has the exact ones.
+ */
+export function pointsText(difference) {
+  const [top, bottom] = percentFraction(asQuantity(difference)) ?? [0n, 1n], rounded = roundAtPlaces(top, bottom, 1);
+  return rounded.number ? `${top > 0n ? "+" : ""}${decimalText(rounded, 1)} pp` : "";
+}
+
+/** One share less another, or null where one is not known. */
+export function shareDifference(one, other) {
+  const [a, b] = percentFraction(asQuantity(one)) ?? [], [c, d] = percentFraction(asQuantity(other)) ?? [];
+  return b && d ? { exact: `${a * d - c * b}/${100n * b * d}` } : null;
+}
+
+/** The mark of an axis at a round share. The marks are read as a scale, so 25% has no decimal place. */
+export const axisPercent = (share, digits = 6) => `${Number((100 * share).toPrecision(digits))}%`;
+
+/** A share for a tooltip, as a percentage. */
+export const tooltipShareText = share => `${tooltipNumber(...percentFraction(asQuantity(share))).text}%`;
+
+/** One share less another for a tooltip, with no fewer decimal places than either of them has there. */
+export function tooltipPointsText(one, other) {
+  const places = [one, other].map(share => tooltipNumber(...percentFraction(asQuantity(share))).places);
+  const [top, bottom] = percentFraction(shareDifference(one, other)), { text } = tooltipNumber(top, bottom, Math.max(...places));
+  return `${top > 0n ? text.replace(/^(≈ )?/, "$1+") : text} pp`;
+}
 
 // A rate times a time is a volume: Gb/s and ms give Mb.
 export function unitText(unit) {
@@ -67,9 +101,9 @@ function amountFraction(quantity) {
   return [BigInt(whole + decimal) * 10n ** BigInt(Math.max(-places, 0)), 10n ** BigInt(Math.max(places, 0))];
 }
 
-/** The percentage of a share as a fraction. */
+/** The percentage of a share as a fraction, or undefined. */
 function percentFraction(share) {
-  const [top, bottom] = amountFraction(share) ?? [];
+  const [top, bottom] = absent(share) ? [] : amountFraction(share) ?? [];
   return bottom && [100n * top, bottom];
 }
 
@@ -90,33 +124,31 @@ const compareBounds = ({ top: a, bottom: b }, { top: c, bottom: d }) => {
 export const quantityReadingText = (reading, options) => quantityReadingTexts([reading], options)[0];
 
 /**
- * Comparable bounds share the fewest extra decimal places that keep their exact order. Percentages are those that a reader
- * compares in one row: different ones that would read alike get the places that tell them apart.
+ * Comparable bounds share the fewest extra decimal places that keep their exact order. A percentage is written as it is
+ * alone.
  */
 export function quantityReadingTexts(readings, { display = "number", showUnit = false, digits, minPlaces = -Infinity, writeExact, compareExact = false } = {}) {
-  const texts = [], groups = new Map(), percentDisplay = display === "percent";
+  if (display === "percent") return readings.map(reading => percent(reading?.value, reading?.bound));
+  const texts = [], groups = new Map();
   for (const [index, reading] of readings.entries()) {
     const { value, bound } = reading ?? {};
     const quantity = asQuantity(value);
-    const amount = !absent(quantity) && (percentDisplay ? percentFraction(quantity) : (compareExact || directed(bound)) && amountFraction(quantity));
+    const amount = !absent(quantity) && (compareExact || directed(bound)) && amountFraction(quantity);
     if (!amount) {
-      texts[index] = percentDisplay ? "–" : writeExact ? writeExact(quantity) : quantityText(quantity, display, showUnit);
+      texts[index] = writeExact ? writeExact(quantity) : quantityText(quantity, display, showUnit);
       continue;
     }
-    const [top, bottom] = amount, most = percentDisplay && !directed(bound) ? sharePlaces : Infinity;
-    const exponent = decimalExponent(top, bottom);
-    const unit = percentDisplay ? "" : unitText(quantity.unit);
-    const places = percentDisplay ? Math.min(percentPlaces(top, bottom), most)
-      : digits == null ? Math.max(0, shortDigits - 1 - exponent) : Math.max(minPlaces, digits - 1 - exponent);
+    const [top, bottom] = amount, exponent = decimalExponent(top, bottom), unit = unitText(quantity.unit);
+    const places = digits == null ? Math.max(0, shortDigits - 1 - exponent) : Math.max(minPlaces, digits - 1 - exponent);
     if (!groups.has(unit)) groups.set(unit, []);
-    groups.get(unit).push({ index, bound: directed(bound) ? bound : undefined, top, bottom, places, most });
+    groups.get(unit).push({ index, bound: directed(bound) ? bound : undefined, top, bottom, places });
   }
   for (const [unit, group] of groups) {
     // At an equal value, the upper bound sorts after the lower bound. Compare
     // the closest displayed pair at every change of exact value.
     const rank = { at_least: 0, undefined: 1, at_most: 2 };
     group.sort((a, b) => compareBounds(a, b) || rank[a.bound] - rank[b.bound]);
-    if (!compareExact && !percentDisplay) {
+    if (!compareExact) {
       let places = group.reduce((most, one) => Math.max(most, one.places), -Infinity);
       let rounded;
       do {
@@ -129,9 +161,9 @@ export function quantityReadingTexts(readings, { display = "number", showUnit = 
     const places = distinctPlaces(group);
     group.forEach((one, i) => write(one, roundedValueAt(one, places[i])));
 
-    function write({ index, top, bottom }, rounded) {
+    function write({ index }, rounded) {
       const number = decimalText(rounded);
-      texts[index] = percentDisplay ? percentOf(top, bottom, rounded) : showUnit && unit ? `${number} ${unit}` : number;
+      texts[index] = showUnit && unit ? `${number} ${unit}` : number;
     }
   }
   return texts;
@@ -156,11 +188,9 @@ function distinctPlaces(group) {
     if (previous && compareBounds(previous.low, one) === 0) {
       previous.high = one;
       previous.end = i + 1;
-      previous.most = Math.max(previous.most, one.most);
-    } else ranges.push({ begin: i, end: i + 1, low: one, high: one, places: one.places, most: one.most });
+    } else ranges.push({ begin: i, end: i + 1, low: one, high: one, places: one.places });
   }
   const overlap = (before, after) => {
-    if (Math.max(before.places, after.places) >= Math.max(before.most, after.most)) return false;
     const high = roundedValueAt(before.high, before.places), low = roundedValueAt(after.low, after.places);
     return high.number * low.scale >= low.number * high.scale;
   };
@@ -311,17 +341,29 @@ export function exactText(quantity, showUnit = true) {
   return showUnit && units ? `${amount} ${units}` : amount;
 }
 
-/** A reading for a tooltip, in its source unit with up to six decimal places. */
+const tooltipPlaces = 6, wholePlaces = 10;
+/**
+ * A number for a tooltip: a decimal that ends within ten places is whole. Any other is "≈" with at least six places and
+ * two digits, and with more of them, up to ten places, where the last ones would be zeros and hide the rest.
+ */
+function tooltipNumber(top, bottom, least = tooltipPlaces) {
+  const whole = roundAtPlaces(top, bottom, wholePlaces), exact = top * whole.scale === whole.number * bottom;
+  let places = Math.max(least, 1 - decimalExponent(top, bottom)), rounded = exact ? whole : roundAtPlaces(top, bottom, places);
+  while (!exact && rounded.number % 10n === 0n && places < wholePlaces) {
+    places += 1;
+    rounded = roundAtPlaces(top, bottom, places);
+  }
+  const text = decimalText(rounded, exact ? 0 : tooltipPlaces);
+  return { text: exact ? text : `≈ ${text}`, places: text.split(".")[1]?.length ?? 0 };
+}
+
+/** A reading for a tooltip, in its source unit. */
 export function tooltipQuantityText(quantity) {
   if (quantity == null) return "Unavailable";
   const amount = amountFraction(quantity), unit = unitText(quantity.unit);
   if (!amount) return quantityText(quantity, "number", true);
-  const [top, bottom] = amount, rounded = roundAtPlaces(top, bottom, 6);
-  const prefix = top * rounded.scale === rounded.number * bottom ? "" : "≈ ";
-  const label = top && !rounded.number
-    ? top > 0n ? "<0.000001" : ">−0.000001"
-    : prefix + decimalText(rounded);
-  return unit ? `${label} ${unit}` : label;
+  const { text } = tooltipNumber(...amount);
+  return unit ? `${text} ${unit}` : text;
 }
 
 /** A moment for a tooltip, which can stand close to another: its exact decimals, or where these are too many the fraction. */

@@ -5,14 +5,14 @@
 // list, which shows the list also when its only run would open at once, and versus (the record beside it) with its revision.
 import { button, element, input, keepFocus, placesOf, segmented, select } from "../../frame/controls.js";
 import { exactText, svgElement as svg } from "../../dom.js";
-import { percent, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
+import { axisPercent, percent, quantityReadingText, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { readingEnds, whileReading } from "../../frame/visit.js";
 import { opensRow, tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
-import { greatest, greatestText, leftOut, lacking, needed, numberOf, readingText, readingTexts, sharesOf, unlike } from "../../metrics/reading.js";
+import { apart, exactEnd, exactShares, greatest, leftOut, lacking, needed, numberOf, readingText, readingTexts } from "../../metrics/reading.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { ticks, time } from "../../metrics/values.js";
 import { isStudy } from "../study/running.js";
@@ -98,10 +98,9 @@ export function mount(host, app) {
   const runName = one => one.draw ? text.runs.drawn(one.case, one.draw.number === null ? text.runs.mean : text.runs.draw(one.draw.number)) : text.runs.name(one.case);
   const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
-  /** A measured value in a unit that is easy to read, also with the one `beside` it. The tooltip has it in the unit of the model. */
+  /** A measured value in a unit that is easy to read, the same as that of the one `beside` it. The tooltip has it in the unit of the model. */
   const readable = (reading, { largest = false, beside = null } = {}) => {
-    const { value: quantity, bound } = reading, both = beside ? [reading, beside] : [reading];
-    const [value] = readableReadingFormatter(both.map(one => one.value))(both);
+    const { value: quantity, bound } = reading, [value] = readableReadingFormatter([quantity, beside?.value])([reading]);
     return element("span", { title: time(quantity.approx, quantity.unit) },
       bound === "at_least" ? text.atLeast(value) : bound === "at_most" ? text.upTo(value) : largest ? greatest(value, quantity.approx) : value);
   };
@@ -309,10 +308,7 @@ export function mount(host, app) {
 
   /** A measured quantity as a reading, or null. */
   const measured = value => value ? { value, bound: "exact" } : null;
-  /** Multiples of a shortest path that stand beside each other. */
-  const multiples = values => quantityReadingTexts(values.map(measured), { digits: 3, minPlaces: 0, compareExact: true }).map((shown, i) => {
-    return values[i]?.approx > 1 ? greatest(text.times(shown), values[i].approx) : text.times(shown);
-  });
+  const stretchText = ({ approx }) => approx > 1 ? greatest(text.times(approx), approx) : text.times(approx);
 
   function figures(list, units, view, other) {
     const second = besideOf(list, other), pairs = second?.metrics ?? {}, told = second?.theirs ?? {};
@@ -324,37 +320,37 @@ export function mount(host, app) {
     const calm = summary.after.base?.approx > 0 && list.failures ? measured(summary.after.base) : null;
     /** What the second record says itself of each figure, or else its side of the comparison, which has only what both of them know. */
     const beside = Object.fromEntries(Object.values(figuresOf).map(name => [name, told[name] ?? measured(pairs[name]?.after)]));
-    const shares = new Map([[after, during, simulated, calm, beside.after, beside.during, beside.simulated, beside.healthy], [utilization, beside.fullest]].flatMap(row => [...sharesOf(row.filter(Boolean))]));
-    const most = reading => greatestText(reading, shares.get(reading));
+    const own = { after, during, simulated, healthy: calm, fullest: utilization };
     const spared = excused > 0 ? measured(pairs.excused?.before ?? { approx: excused, unit: units.rate }) : null;
-    const [longest, theirLongest] = multiples([pairs.stretch?.before ?? (stretch && { approx: stretch.most }), pairs.stretch?.after]);
-    const theirText = { convergence: found => settled(found, units.time, convergence), excused: found => readable(found, { largest: true, beside: spared }), stretch: () => theirLongest, healthy: found => shares.get(found) };
+    const theirText = { convergence: found => settled(found, units.time, convergence), excused: found => readable(found, { largest: true, beside: spared }), stretch: found => stretchText(found.value), healthy: found => readingText(found) };
     /** What the second record says of itself. Its reasons stand at its number, because this record can have others. */
     function theirs(name) {
       const found = beside[name], more = told[name] ? unknown(found, name === "during" || name === "convergence" ? "during" : "after", { convergence: text.restIn, fullest: text.idleIn }[name]) : [];
-      return element("span", {}, found ? (theirText[name] ?? most)(found) : "–", ...more.length ? [` · ${more.join(" · ")}`] : []);
+      return element("span", {}, found ? (theirText[name] ?? lossText)(found) : "–", ...more.length ? [` · ${more.join(" · ")}`] : []);
     }
     const metric = (id, value, options) => {
       const name = figuresOf[id], node = plainMetric(id, value, options), reason = pairs[name]?.reason;
-      if (told[name] || pairs[name]) node.append(element("small", { class: "vs" }, `${other.name}: `, tip(theirs(name), whyApart(second, other.name) ?? (reason ? text.noDifference(reason) : ""))));
+      if (told[name] || pairs[name]) node.append(element("small", { class: "vs" }, `${other.name}: `, tip(theirs(name), whyApart(second, other.name) ?? (reason ? text.noDifference(reason) : ""),
+        { lines: exactShares([text.ownRun, own[name]], [other.name, beside[name]], !second.reason && !reason) })));
       return node;
     };
     const loss = (id, found, phase, counts) => {
       const count = counts && numberOf(found) !== null ? [found.base?.approx !== 0 ? text.change(found.higher, found.lower, found.total, one) : text.lossIn(found.losing, found.total, one)] : [];
-      return metric(id, most(found), { below: [...count, ...unknown(found, phase)].join(" · ") || null });
+      const lines = id === "loss_after" ? exactEnd(found, simulated) : [];
+      return metric(id, lines.length ? tip(element("span", {}, lossText(found)), null, { lines }) : lossText(found), { below: [...count, ...unknown(found, phase)].join(" · ") || null });
     };
     const [run, count] = list.ask ? simulateAll(view, list) : [];
     const before = () => run && !part ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : loss("loss_before", during, "during", !part);
-    const timed = [before(), simulated.differs && unlike(simulated, summary.after) ? loss("loss_simulated", simulated, "after", !part) : "",
+    const timed = [before(), simulated.differs && apart(simulated, summary.after) ? loss("loss_simulated", simulated, "after", !part) : "",
       ...convergence ? [metric("convergence", settled(convergence, units.time, beside.convergence), { below: [...unknown(simulatedOnly(convergence), "during", text.restIn), needed(convergence)].filter(Boolean).join(" · ") || null })] : []];
     return element("div", { class: "figures" },
       loss("loss_after", after, "after", failed),
       // What some of the runs say is told once for all that they measured, with an offer of the others.
       ...part ? [element("div", { class: "part", role: "group", "aria-label": text.part(runs.timed, runs.total) }, element("div", { class: "figures" }, ...timed), element("small", {}, text.part(runs.timed, runs.total), ...run ? [" ", run] : []))] : timed,
-      ...calm ? [metric(calmMetric(list), shares.get(calm))] : [],
+      ...calm ? [metric(calmMetric(list), readingText(calm))] : [],
       // The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero.
-      ...utilization?.gaps.length || fullest ? [metric("utilization", most(utilization), { below: fullest?.share > 0 ? named(text.between(fullest.from, fullest.to), fullest) : null })] : [],
-      ...stretch ? [metric("case_stretch", longest, { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
+      ...utilization?.gaps.length || fullest ? [metric("utilization", lossText(utilization), { below: fullest?.share > 0 ? named(text.between(fullest.from, fullest.to), fullest) : null })] : [],
+      ...stretch ? [metric("case_stretch", stretchText(pairs.stretch?.before ?? { approx: stretch.most }), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
       ...spared ? [metric("excused", readable(spared, { largest: true, beside: beside.excused }))] : []);
   }
 
@@ -381,33 +377,33 @@ export function mount(host, app) {
   const span = (loss, unit) => loss?.interval ? text.span(time(loss.interval.start, unit), time(loss.interval.end, unit)) : null;
   /** The cell of a loss, and below it the loss at the `end` of the run where that is another. The time at which a loss of a simulation held is in its tooltip, and a placement has no time. */
   /** A value of the placement. It says which traffic it has, unless the simulation of the failure ends with the same. */
-  const ofPlacement = (row, value) => {
+  const ofPlacement = (row, value, lines = []) => {
     if (row.failure) return tip(element("span", {}, text.placementFailed), row.failure);
-    return row.traffic_changes === false ? value : tip(element("span", {}, value), placedTraffic(row.traffic_changes));
+    return row.traffic_changes === false && !lines.length ? value
+      : tip(element("span", {}, value), row.traffic_changes === false ? null : placedTraffic(row.traffic_changes), { lines });
   };
-  const cell = (row, name, unit, labels, { strong = false, sets = null, end = null, calm = null } = {}) => {
+  const cell = (row, name, unit, { strong = false, sets = null, end = null, calm = null } = {}) => {
     const reading = row.readings[name], part = sets && sets.timed > 0 && sets.timed < sets.total;
     // Some sets of causes of this case have no run, and one of them may lose more.
-    const value = part && numberOf(reading) === null && reading.gap.kind === "not_run" ? "–" : labels.get(reading);
-    return element("td", { class: `number ${strong ? "strong" : ""}${numberOf(reading) === null ? " why" : ""}`, title: numberOf(reading) === null ? null : span(row[name], unit) }, name === "after" ? ofPlacement(row, value) : value,
+    const value = part && numberOf(reading) === null && reading.gap.kind === "not_run" ? "–" : readingText(reading);
+    return element("td", { class: `number ${strong ? "strong" : ""}${numberOf(reading) === null ? " why" : ""}`, title: numberOf(reading) === null ? null : span(row[name], unit) }, name === "after" ? ofPlacement(row, value, exactEnd(reading, row.readings.simulated)) : value,
       part ? element("small", {}, text.part(sets.timed, sets.total)) : "",
       calm && numberOf(reading) !== null ? element("small", {}, calm) : "",
-      end && unlike(row.readings.simulated, reading) ? element("small", { title: span(end, unit) }, text.atEnd(labels.get(row.readings.simulated))) : "");
+      end && apart(row.readings.simulated, reading) ? element("small", { title: span(end, unit) }, text.atEnd(readingText(row.readings.simulated))) : "");
   };
 
   function table(list, view, other) {
     const { rows } = list, base = Math.max(0, ...rows.map(row => row.base.approx)), apiece = view.summary.after.base === null && base > 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
-    const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), apart = whyApart(second, other?.name);
+    const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), whyNot = whyApart(second, other?.name);
     const said = second && new Map(second.rows.map(row => [row.case, full ? row.their_fullest : row.their_after]));
-    const beside = new Map(rows.map(row => [row, said?.get(row.case) ?? measured(matched?.get(row.case)?.after)])), calm = new Map(rows.map(row => [row, apiece ? measured(row.base) : null]));
-    const labels = new Map(rows.flatMap(row => [...sharesOf((full ? [row.readings.utilization, beside.get(row)]
-      : [row.readings.after, timed && row.readings.during, row.simulated && unlike(row.readings.simulated, row.readings.after) && row.readings.simulated, calm.get(row), beside.get(row)]).filter(Boolean))]));
+    const beside = new Map(rows.map(row => [row, said?.get(row.case) ?? measured(matched?.get(row.case)?.after)]));
     /** What the second record says itself of a failure, with the reason why the two have no difference. */
     function theirs(row) {
       if (!second) return [];
       const own = said.get(row.case), pair = matched.get(row.case), alike = own && !(full && pair?.before && pair.after);
       return [element("td", { class: `number other${own && numberOf(own) === null ? " why" : ""}` },
-        own || pair ? tip(element("span", {}, labels.get(beside.get(row)) ?? "–"), apart ?? (pair?.reason && !alike ? text.noDifference(pair.reason) : "")) : "–")];
+        own || pair ? tip(element("span", {}, beside.get(row) ? readingText(beside.get(row)) : "–"), whyNot ?? (pair?.reason && !alike ? text.noDifference(pair.reason) : ""),
+          { lines: exactShares([text.ownRun, row.readings[full ? "utilization" : "after"]], [other.name, beside.get(row)], !whyNot && !pair?.reason) }) : "–")];
     }
     const theirName = second ? [element("th", { class: "number other" }, tip(element("span", {}, other.name), other.about))] : [];
     // No scale stands where nothing was recorded, because it would look like no loss.
@@ -416,12 +412,12 @@ export function mount(host, app) {
     const line = row => {
       const link = element("a", { href: opens(list, row) }, caseName(row));
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
-        ...full ? [element("td", {}, row.fullest ? fullestLink(row.fullest) : ""), element("td", { class: row.failure && !row.fullest ? "number why" : "number strong" }, row.fullest || row.failure ? ofPlacement(row, labels.get(row.readings.utilization)) : "–"), ...theirs(row),
+        ...full ? [element("td", {}, row.fullest ? fullestLink(row.fullest) : ""), element("td", { class: row.failure && !row.fullest ? "number why" : "number strong" }, row.fullest || row.failure ? ofPlacement(row, row.readings.utilization ? readingText(row.readings.utilization) : undefined) : "–"), ...theirs(row),
           element("td", { class: "bars" }, svg("svg", { class: "bar room", "aria-hidden": "true" }, svg("rect", { class: row.fullest?.over_limit ? "full over" : "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
-          : [...timed ? [cell(row, "during", view.units.time, labels, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, labels, { strong: row.after?.share > row.base.approx, end: row.simulated, calm: apiece ? `${labels.get(calm.get(row))} ${calmName(view)}` : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base.approx, end))] : []]);
+          : [...timed ? [cell(row, "during", view.units.time, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, { strong: row.after?.share > row.base.approx, end: row.simulated, calm: apiece ? `${percent(row.base)} ${calmName(view)}` : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base.approx, end))] : []]);
       return opensRow(node);
     };
-    const scale = svg("svg", { class: "scale", "aria-hidden": "true" }, ...marks.map((one, i) => svg("text", { x: `${one / end * 100}%`, y: 12, "text-anchor": i ? i === marks.length - 1 ? "end" : "middle" : "start" }, `${Number((one * 100).toPrecision(3))}%`)));
+    const scale = svg("svg", { class: "scale", "aria-hidden": "true" }, ...marks.map((one, i) => svg("text", { x: `${one / end * 100}%`, y: 12, "text-anchor": i ? i === marks.length - 1 ? "end" : "middle" : "start" }, axisPercent(one))));
     const heads = full ? [element("th", {}, text.fullest), element("th", { class: "number" }, metricName("utilization")), ...theirName, element("th", { class: "bars" })]
       : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], element("th", { class: "number" }, metricName("loss_after")), ...theirName, ...bars ? [element("th", { class: "bars" }, scale)] : []];
     const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, row.base.approx));

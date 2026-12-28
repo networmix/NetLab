@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exactInputText, exactText, isLong, momentText, nameText, percent, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, runClock, scaleReading, timeText, timeTexts, tooltipQuantityText, volumeInUnit } from "../../netlab_ui/static/quantity.js";
+import { exactInputText, exactText, isLong, momentText, nameText, percent, pointsText, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, runClock, scaleReading, shareDifference, timeText, timeTexts, tooltipPointsText, tooltipQuantityText, tooltipShareText, volumeInUnit } from "../../netlab_ui/static/quantity.js";
 
 const quantity = (exact, approx, unit = null) => ({ exact, approx, unit });
 
@@ -20,13 +20,7 @@ test("bounds round outwards from the exact value and keep a tiny positive bound"
   assert.equal(quantityReadingText(scaleReading(duration, 3, "ms")), "29.55");
 });
 
-test("bounds share just enough precision to keep numerical order, including different directions", () => {
-  const lower = { value: quantity("500010/1000000", 0.50001), bound: "at_least" };
-  const higher = { value: quantity("500011/1000000", 0.500011), bound: "at_least" };
-  const write = readings => quantityReadingTexts(readings, { display: "percent" });
-  assert.deepEqual(write([lower, higher]), ["50.001%", "50.0011%"]);
-  assert.deepEqual(write([higher, { ...higher, bound: "exact" }, lower]), ["50.0011%", "50.0011%", "50.001%"]);
-  assert.deepEqual(write([{ ...lower, bound: "at_most" }, higher]), ["50.001%", "50.0011%"]);
+test("bounds of an amount share just enough precision to keep numerical order", () => {
   const values = [491515 / 16384, 122875 / 4096, 25.00019, 21].map(value => ({ value, bound: "at_least" }));
   assert.deepEqual(quantityReadingTexts(values), ["29.999", "29.998", "25", "21"]);
   assert.deepEqual(quantityReadingTexts(values.toReversed()), ["21", "25", "29.998", "29.999"]);
@@ -88,7 +82,10 @@ test("tooltips round decimal readings while fields keep their exact values", () 
   assert.equal(tooltipQuantityText(quantity("4836/1", 4836, "kb")), "4,836 kb");
   assert.equal(tooltipQuantityText(quantity("1/8", 0.125)), "0.125");
   assert.equal(tooltipQuantityText(quantity("1/3", 1 / 3)), "≈ 0.333333");
-  assert.equal(tooltipQuantityText(quantity("1/10000000", 1e-7)), "<0.000001");
+  assert.equal(tooltipQuantityText(quantity("1/10000000", 1e-7)), "0.0000001");
+  // Ten decimal places are whole. What goes on has at least six of them, two digits, and no zeros that hide the rest.
+  assert.deepEqual([["225400000001/10000000000"], ["1/209104896"], ["-1/209104896"], ["1000000003/20000000000"], ["3000001/60000000"], ["1/10000000000000"]].map(([exact]) => tooltipQuantityText({ exact })),
+    ["22.5400000001", "≈ 0.0000000048", "≈ −0.0000000048", "≈ 0.0500000002", "≈ 0.05000002", "≈ 0.0000000000001"]);
   assert.equal(tooltipQuantityText(quantity("0/1", 0)), "0");
 
   const s = (exact, approx) => quantity(exact, approx, "s");
@@ -121,7 +118,7 @@ test("a rounded share does not claim all or nothing", () => {
   assert.equal(quantityText(quantity("851/1250", 0.6808), "percent"), "68.1%");
 });
 
-test("a share has one decimal place, and more only near nothing or all or beside one that would read alike", () => {
+test("a share has one decimal place, alone or beside another one, and more only near nothing or all", () => {
   // The same share reads alike whether an answer carries its fraction or only a number.
   assert.deepEqual([quantity("451/2000", 0.2255), { approx: 0.2255 }, 0.2255].map(percent), Array(3).fill("22.6%"));
   assert.deepEqual([0, 1.75e-7, 0.00052, 0.001, 0.0014, 0.998, 0.99952, 1, 1.2].map(percent), ["0%", "0.000018%", "0.052%", "0.1%", "0.1%", "99.8%", "99.952%", "100%", "120.0%"]);
@@ -129,12 +126,24 @@ test("a share has one decimal place, and more only near nothing or all or beside
   assert.deepEqual([1e-9, 1 - 1e-9, 0.99999999999999, 1 + 2e-16].map(percent), ["<0.000001%", ">99.999999%", ">99.999999%", ">100%"]);
   assert.deepEqual([null, undefined, NaN].map(percent), ["–", "–", "–"]);
   const row = (...shares) => quantityReadingTexts(shares.map(([value, bound]) => ({ value, bound })), { display: "percent" });
-  assert.deepEqual(row([0.2251], [0.2254], [0.4]), ["22.51%", "22.54%", "40.0%"]);
-  assert.deepEqual(row([0.2251], [0.2251]), ["22.5%", "22.5%"]);
-  assert.deepEqual(row([0.5], [0.5000000001]), ["50.0%", "50.0%"]);
+  assert.deepEqual(row([0.2251], [0.2254], [0.4]), ["22.5%", "22.5%", "40.0%"]);
+  assert.deepEqual(row([0.99256], [0.99257]), ["99.3%", "99.3%"]);
+  assert.deepEqual(row([0.50001, "at_most"], [0.50001, "at_least"]), ["50.1%", "50.0%"]);
   // A bound is rounded outward from its exact value, also where only its last digits lack to the next step.
   for (const value of [0.22599999999999, quantity("22599999999999/100000000000000", 0.22599999999999)]) assert.deepEqual(row([value, "at_least"]), ["22.5%"]);
   assert.deepEqual(row([0.22600000000001, "at_most"]), ["22.7%"]);
+});
+
+test("a difference of two shares is written from 0.05 percentage points on, and a tooltip has the exact one", () => {
+  const less = (one, other) => shareDifference(quantity(one, null), quantity(other, null)), points = (...pair) => pointsText(less(...pair));
+  assert.deepEqual([points("2005/10000", "2/10"), points("2/10", "2005/10000"), points("20049999/100000000", "2/10"), points("1/3", "1/3")], ["+0.1 pp", "−0.1 pp", "", ""]);
+  assert.deepEqual([0.0895, -0.00786, 1, { approx: 0.00049 }, null].map(pointsText), ["+9.0 pp", "−0.8 pp", "+100.0 pp", "", ""]);
+  assert.equal(shareDifference(null, quantity("1/2", 0.5)), null);
+  assert.deepEqual([["1/2", "1/4"], ["1/3", "1/2"], ["1/3", "1/3"], ["100000001/500000000", "1/5"], ["1/5", "1000000001/5000000000"]].map(pair => tooltipPointsText(...pair.map(exact => quantity(exact, null)))),
+    ["+25 pp", "≈ −16.666667 pp", "0 pp", "+0.0000002 pp", "−0.00000002 pp"]);
+  // The difference tells a value at the limit of 0.05 from one just above it, and is as long as the two numbers.
+  assert.deepEqual([[0.225400000001, 0.2249], [0.2254, 0.2249], [quantity("1/209104896", null), 0]].map(pair => tooltipPointsText(...pair)), ["+0.0500000001 pp", "+0.05 pp", "≈ +0.00000048 pp"]);
+  assert.deepEqual([quantity("4/15", null), 0.5, quantity("0/1", 0)].map(tooltipShareText), ["≈ 26.666667%", "50%", "0%"]);
 });
 
 test("numbers keep their unit, their absence and their exact form", () => {

@@ -2,13 +2,11 @@
 // keeps them: a value holds up to the share where the next one begins.
 import { svgElement as svg } from "../../dom.js";
 import { element } from "../../frame/controls.js";
-import { quantityReadingText, quantityReadingTexts } from "../../quantity.js";
+import { axisPercent, quantityReadingText, quantityReadingTexts } from "../../quantity.js";
 import { hue } from "./names.js";
 import { text } from "./text.js";
 
 const high = 264, right = 12, top = 12, base = top + high;
-/** A round share on an axis. */
-export const percent = (share, digits = 6) => `${Number((100 * share).toPrecision(digits))}%`;
 const nines = share => -Math.log10(1 - share);
 
 /** The step [cases, low, median, high] that holds at a share of the cases. */
@@ -46,7 +44,7 @@ function axisWidth(labels) {
  * names, `number` writes a value and `tick` a round one, and `limit` is a value with a line of its own. `thin` are the
  * curves { at, steps } of single seeds.
  */
-export function curves(lines, levels, width, { title = text.curve.title, number = null, tick = percent, limit = null, thin = [] } = {}) {
+export function curves(lines, levels, width, { title = text.curve.title, number = null, tick = axisPercent, limit = null, thin = [] } = {}) {
   const known = lines.filter(line => line.steps.length);
   // The scale begins where the first curve falls, and each nine has the same room.
   const full = Math.min(...known.map(({ steps }) => { const at = steps.findIndex(step => Math.abs(step[1] - steps[0][1]) > 1e-9); return at > 0 ? steps[at - 1][0] : at < 0 ? 0.95 : 0; }));
@@ -65,7 +63,7 @@ export function curves(lines, levels, width, { title = text.curve.title, number 
   for (const [i, mark] of scale.entries()) root.append(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(mark), y2: y(mark) }), svg("text", { class: "axis", x: left - 8, y: y(mark) + 4 }, labels[i]));
   let last = -Infinity;
   const shares = [...new Set([start, 0.5, 0.9, 0.95, 0.99, 0.999, end])].filter(one => one >= start && one <= end).sort((a, b) => a - b);
-  const shareLabels = tickLabels(shares, percent);
+  const shareLabels = tickLabels(shares, axisPercent);
   for (const [i, share] of shares.entries()) {
     root.append(svg("line", { class: "grid", x1: x(share), x2: x(share), y1: top, y2: base }));
     if (x(share) - last < 40) continue;

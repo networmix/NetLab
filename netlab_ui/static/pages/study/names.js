@@ -2,7 +2,7 @@
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { element } from "../../frame/controls.js";
 import { metricName } from "../../metrics/metric.js";
-import { percent, quantityText } from "../../quantity.js";
+import { percent, pointsText, quantityText } from "../../quantity.js";
 import { text } from "./text.js";
 
 // [pattern of the reading in a report, group, id of its text, shown at first]
@@ -45,15 +45,13 @@ export function medianOf(metric, cell, { compact = false } = {}) {
   return !compact ? quantityText(cell.median, ratio ? "ratio" : "number") : `${number(cell.median.approx)}${ratio ? "×" : ""}`;
 }
 
-/** An effect as a factor, or as a signed difference: in percentage points for a share. A small one has two digits. */
+/** An effect as a factor, or as a signed difference. That of a share is in percentage points, or "" where it is not written. */
 export function effectText({ normalization, estimate, text }, share) {
   if (estimate?.approx == null) return text ?? "–";
   if (normalization !== "difference") return `×${Number(estimate.approx.toPrecision(4))}`;
+  if (share) return pointsText(estimate);
   const size = Math.abs(estimate.approx);
-  const said = !share ? size && size < 0.005 ? number(size, 2) : Number(size.toPrecision(3))
-    : size && size < 0.000001 ? (100 * size).toExponential(1).replace("-", "−")
-    : size && size < 0.001 ? number(100 * size, 2) : percent(size).slice(0, -1);
-  return `${signed(estimate.approx)}${said}${share ? " pp" : ""}`;
+  return `${signed(estimate.approx)}${size && size < 0.005 ? number(size, 2) : Number(size.toPrecision(3))}`;
 }
 
 /** The place of the variant that a part of an answer names by its key. Two variants can have one label. */

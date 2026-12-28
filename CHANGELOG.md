@@ -137,7 +137,9 @@ and with `random_failures` over time.
   says how long traffic was lost. `--json` and Python keep the units of the model.
 - **Rounded numbers**: a value and its limit, or two values that are compared, get as
   many digits as it takes to tell them apart. Before, a confidence level of 99.999% read
-  `100%`.
+  `100%`. The pages of the workspace write a share with one decimal place, and with more
+  only below 0.1% and above 99.9%. They write a difference of two shares from 0.05
+  percentage points on. The tooltips have the exact numbers.
 - **Time of convergence**: **BREAKING** `convergence` was the moment from which a run is
   stable, counted from time zero. It is now the longest time from an event until the last
   change of a route that it caused, in `TimeRun.convergence`, `largest_convergence`,
