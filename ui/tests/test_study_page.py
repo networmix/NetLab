@@ -193,8 +193,19 @@ def test_two_runs_of_a_project_stand_side_by_side(project, monkeypatch):
     workspace.open_file({"id": files["first/study.plan.json"]})
 
     # The sole variant supplies its own median for each plan variant, without pairing cases.
-    single = ready(workspace, {"other": files["alone/copy.run.json"]})["other"]
+    single = networks_ready(workspace, {"other": files["alone/copy.run.json"]})["other"]
     assert single["progress"]["total"] == 1
+    assert single["network_comparison"] == {
+        "pairs": 2,
+        "pending": 0,
+        "unavailable": 0,
+        "missing": 0,
+    }
+    assert [
+        name
+        for difference in single["network_differences"]
+        for name in difference["own"]
+    ] == ["thin-10", "wide-10"]
     first, second = area(single)
     assert first["median"] == second["median"] is not None
     assert not single["paired"]

@@ -1431,7 +1431,8 @@ def _other_run(
         grouped["other"].append(right)
 
     if scope is not None and chosen is not None:
-        for name, other_name in _network_rows(keys, other_keys, metric_pairs, selected):
+        row_pairs = _network_rows(keys, other_keys, metric_pairs, selected)
+        for name, other_name in dict.fromkeys(row_pairs):
             before, after = ready.get(name), others.get(other_name)
             if (
                 study.unavailable.get(name, {}).get("reason") == "record-reading"
