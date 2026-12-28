@@ -890,6 +890,7 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         screen_report,
         study_view,
         table_view,
+        variants_view,
     )
 
     try:
@@ -898,33 +899,45 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         )
     except ValueError as error:
         raise ValueError(f"{args.request}: {error}") from error
-    report, readings, expected, receipts = {}, {}, None, None
-    if args.plan is not None:
-        plan = read_plan(args.plan)
-        report = screen_report(
-            plan.report,
-            title=args.plan.resolve().parent.name,
-            coordinates={job.row: job.coordinates for job in plan.rows},
+    if args.screen != "variants" and (args.other_plan or args.other_runs):
+        raise ValueError("--other-plan and --other-runs are for the variants screen")
+    if args.other_plan and not args.other_runs:
+        raise ValueError("--other-plan requires --other-runs")
+    if request.pop("other", None) is not None:
+        raise ValueError("Choose other run records with --other-runs")
+
+    def read_study(paths: Sequence[Path], plan_path: Path | None):
+        report, readings, expected, receipts = {}, {}, None, None
+        if plan_path is not None:
+            plan = read_plan(plan_path)
+            report = screen_report(
+                plan.report,
+                title=plan_path.resolve().parent.name,
+                coordinates={job.row: job.coordinates for job in plan.rows},
+            )
+            readings = screen_report(plan.report)
+            expected = tuple(job.row for job in plan.rows)
+            receipts = plan.receipts
+        records: dict[str, tuple[Path, dict]] = {}
+
+        def summaries() -> Iterator[dict]:
+            found = screen_cache.record_summaries(paths, readings, processes=args.jobs)
+            for path, summary in zip(paths, found, strict=True):
+                revision = summary["revision"]
+                if receipts is not None and receipts.get(summary["row"]) != revision:
+                    raise ScreenConflict(
+                        f"{path}: the record does not match the plan receipt"
+                    )
+                records[revision] = path, summary
+                yield summary
+
+        study = ScreenStudy.from_summaries(
+            summaries(), expected=expected, report=report, plan_receipts=receipts
         )
-        readings = screen_report(plan.report)
-        expected = tuple(job.row for job in plan.rows)
-        receipts = plan.receipts
-    records: dict[str, tuple[Path, dict]] = {}
+        return study, records
 
-    def summaries() -> Iterator[dict]:
-        found = screen_cache.record_summaries(args.runs, readings, processes=args.jobs)
-        for path, summary in zip(args.runs, found, strict=True):
-            revision = summary["revision"]
-            if receipts is not None and receipts.get(summary["row"]) != revision:
-                raise ScreenConflict(
-                    f"{path}: the record does not match the plan receipt"
-                )
-            records[revision] = path, summary
-            yield summary
-
-    study = ScreenStudy.from_summaries(
-        summaries(), expected=expected, report=report, plan_receipts=receipts
-    )
+    study, records = read_study(args.runs, args.plan)
+    other = read_study(args.other_runs, args.other_plan)[0] if args.other_runs else None
     screen_cache.prune_summaries()
     retained = None
 
@@ -945,6 +958,8 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
     if args.screen == "study":
         populations = partial(parts, "composition")
         answer = study_view(study, load=load, populations=populations, **request)
+    elif args.screen == "variants":
+        answer = variants_view(study, other=other, **request)
     elif args.screen == "case":
         answer = case_screen_view(study, load=load, **request)
     else:
@@ -1191,7 +1206,7 @@ def _parser() -> _Parser:
         "Print the data behind the Study, Tables and Case screens",
     )
     screens.add_argument(
-        "screen", choices=("study", "table", "case"), help="Screen to print"
+        "screen", choices=("study", "variants", "table", "case"), help="Screen to print"
     )
     screens.add_argument(
         "runs",
@@ -1209,6 +1224,19 @@ def _parser() -> _Parser:
     )
     screens.add_argument(
         "--plan", type=Path, metavar="PLAN", help="Plan of the study, if it has one"
+    )
+    screens.add_argument(
+        "--other-runs",
+        type=Path,
+        nargs="+",
+        metavar="RUN",
+        help="Reference records for the variants screen",
+    )
+    screens.add_argument(
+        "--other-plan",
+        type=Path,
+        metavar="PLAN",
+        help="Plan of the reference records, if available",
     )
     screens.add_argument(
         "--jobs", type=int, default=1, help="Records to read at once (default: 1)"

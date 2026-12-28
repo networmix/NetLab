@@ -39,6 +39,7 @@ def question_facts(
     from ._planned import _UnavailableDemand
     from ._question_definition import definition, demand_facts
     from ._view_summary import answer_readings, limit_text, limit_view
+    from .metrics.losses import study_losses
     from .metrics.model import (
         _placement_availability,
         _study_index,
@@ -85,6 +86,7 @@ def question_facts(
         return {
             **facts,
             "sampled": bool(sampled),
+            "sample_sizes": sorted({study.iterations for study in sampled}),
             "seeds": sorted(
                 {study.seed for study in sampled if study.seed is not None}
             ),
@@ -142,7 +144,9 @@ def question_facts(
                 ):
                     continue
                 try:
-                    curve, *_ = _placement_availability(study.judged_cases, curve=True)
+                    curve, _, area, _ = _placement_availability(
+                        study.judged_cases, curve=True
+                    )
                 except _UnavailableReading:
                     pass
                 else:
@@ -155,6 +159,32 @@ def question_facts(
                         "curve": facts,
                         "scope": scope,
                     }
+                    if "bac" not in report.get("metrics", ()):
+                        availability_by_study[name_of_study].update(
+                            area=json_value(area),
+                            ranks=list(curve._cumulative_counts),
+                            thresholds=[
+                                json_value(value) for value in curve._rank_thresholds
+                            ],
+                        )
+            if "draw_losses" not in report.get("metrics", ()):
+                for study in named:
+                    if counts[study.name] != 1:
+                        continue
+                    try:
+                        losses = study_losses(outcome, study)
+                    except _UnavailableReading:
+                        continue
+                    if losses is None:
+                        continue
+                    totals = losses.classes[0]
+                    target = availability_by_study.setdefault(study.name, {})
+                    target.update(
+                        loss_basis=losses.basis,
+                        lost_volume_ratio=json_value(totals.lost_volume_ratio),
+                        loss_probability=json_value(totals.loss_probability.share),
+                        worst_lost_ratio=json_value(totals.worst_lost_ratio),
+                    )
         scoped = len(study_names) > 1
         scale = model.questions.value("scale", model.questions.row(name))
         questions[name] = {
@@ -205,7 +235,7 @@ def scope_facts(row: ScreenRow, scope: QuestionScope) -> Object:
 def matching_question(
     ready: Mapping, scope: QuestionScope | None, others: Mapping, chosen: QuestionScope
 ) -> bool:
-    if scope is None or scope.study != chosen.study:
+    if scope is None:
         return False
 
     return any(
@@ -223,7 +253,7 @@ def same_question(
 ) -> bool:
     from ._question_definition import same_definition
 
-    if own is None or other is None or scope.study != chosen.study:
+    if own is None or other is None:
         return False
     a = scope_facts(own, scope).get("definition")
     b = scope_facts(other, chosen).get("definition")
@@ -242,7 +272,9 @@ def same_point(
     chosen: QuestionScope,
     right: str,
 ) -> bool:
-    return same_question(ready.get(left), scope, others.get(right), chosen)
+    return scope.study == chosen.study and same_question(
+        ready.get(left), scope, others.get(right), chosen
+    )
 
 
 def demand_difference(own: Object, other: Object) -> str | None:
@@ -281,19 +313,51 @@ def demand_rounding(own: Object, other: Object) -> Object | None:
 
 
 def different_samples(first: Object, second: Object) -> bool:
-    return (first["sampled"] or second["sampled"]) and first["link_roster"] != second[
+    return bool(first.get("sampled") or second.get("sampled")) and first.get(
         "link_roster"
-    ]
+    ) != second.get("link_roster")
 
 
-def selections_added(before: Object, after: Object) -> list[Object]:
+def failure_difference(first: Object, second: Object) -> list[str]:
+    """Describe different failure laws without treating extra equipment as a new law."""
+    own, other = first.get("definition"), second.get("definition")
+    if own is None or other is None:
+        return []
+    before, after = (
+        own.get("link_failure_units", {}),
+        other.get("link_failure_units", {}),
+    )
+    units = {
+        (before[key], after[key])
+        for key in before.keys() & after.keys()
+        if before[key] != after[key]
+    }
+    if len(units) == 1:
+        return list(next(iter(units)))
+    if units or any(
+        own["options"].get(key) != other["options"].get(key)
+        for key in ("failures", "outages")
+    ):
+        return ["Failure laws differ"]
+    if first.get("link_roster") == second.get("link_roster") and any(
+        item["action"] == "fails" for item in selections_added(own, other)
+    ):
+        return ["Failure selections differ"]
+    return []
+
+
+def selections_added(before: Object | None, after: Object | None) -> list[Object]:
     """Name extra selected equipment, including equipment unique to one network."""
+    if before is None or after is None:
+        return []
     found = []
-    for name, old in before["selected"].items():
-        new = after["selected"][name]
+    own, other = before["selected"], after["selected"]
+    for name in sorted(own.keys() | other.keys()):
+        old = own.get(name, {}).get("members", {})
+        new = other.get(name, {}).get("members", {})
         for side, addresses in (
-            ("own", old["members"].keys() - new["members"].keys()),
-            ("other", new["members"].keys() - old["members"].keys()),
+            ("own", old.keys() - new.keys()),
+            ("other", new.keys() - old.keys()),
         ):
             if addresses:
                 action = (
@@ -408,6 +472,14 @@ def pair_readings(
                 scope_facts(ready[row["row"]], scope),
                 scope_facts(others[match["row"]], chosen),
             )
+            if (
+                failure_difference(*facts)
+                or different_samples(*facts)
+                or facts[0].get("seeds") != facts[1].get("seeds")
+                or facts[0].get("sample_sizes") != facts[1].get("sample_sizes")
+            ):
+                reasons["The cases have different identities"] = None
+                continue
             if why := demand_difference(*facts):
                 reasons[why] = None
             identity = ("study", "state", "basis")

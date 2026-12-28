@@ -468,7 +468,7 @@ numbers.
 ## Export the study, tables and cases
 
 The [workspace](../ui/README.md) shows results on its Study, Tables and Case screens.
-`netlab screens study|table|case RUN... --request FILE` prints the same data, so that
+`netlab screens study|variants|table|case RUN... --request FILE` prints the same data, so that
 you can use it in a script, a notebook or a spreadsheet. The command only reads the
 records.
 
@@ -476,6 +476,25 @@ records.
 its plan with `--plan`. The plan gives the variants, the baseline, the claims and the
 rows that have no record yet. The format of requests and answers follows the screens and
 can change between versions.
+
+Use `variants` for the Study overview and `--other-runs` with the optional
+`--other-plan` to add a reference. An empty request chooses the reference question
+by definition, then by a unique match of name and type, then by a unique match of
+type. To choose it explicitly, set `other_scope` to an object with `question` and
+`study`.
+
+```bash
+printf '{}\n' > request.json
+netlab screens variants before/*.run.json --plan before/plan.json \
+  --other-runs after/*.run.json --other-plan after/plan.json \
+  --request request.json
+```
+
+The two estimates describe their own networks, failures and samples. Compatible
+metrics can report a difference without a paired interval. A difference of losses
+requires the same offered traffic. Amounts and durations require matching units and
+horizons, and limits, bandwidth levels and probability bases must be compatible.
+The output uses the same [comparison fields as the SDK](python.md#set-a-second-study-beside-the-first).
 
 The first example runs a [study of three capacities](examples/study/capacity.yaml) and
 prints the share that each one delivers and its ratio to the baseline.

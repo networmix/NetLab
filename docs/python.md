@@ -1695,7 +1695,7 @@ before = opened("build/cli/before/capacity.plan.json")
 after = opened("build/cli/after/spare.plan.json")
 for metric in variants_view(before, other=after)["other"]["metrics"]:
     for one in metric["variants"]:
-        change = one["difference"]["text"] if one["comparable"] else one["reason"]
+        change = one.get("difference", {}).get("text", one.get("reason", ""))
         print(one["variant"]["value"], one["text"], change)
 ```
 
@@ -1708,34 +1708,39 @@ for metric in variants_view(before, other=after)["other"]["metrics"]:
 With the spare link the variant of 8 Gb/s delivers 10 Gb/s. The difference is that of
 the first study from the second, so 8 of 10 Gb/s is `×0.8`.
 
-A variant matches the one with the same value of the same type. For this the baselines of
-both studies must be on the same axis, or both studies have none. There is a difference
-only if the two answers mean the same: their questions have the same definition, whatever
-their names are, and the same points were measured in one unit, with one horizon and with
-the same offered demand. Otherwise `comparable` is false and `reason` says what differs.
-If the demand is the same and the rows used different quanta, the difference stays and
-`roundings` has, for each pair of rows, both values of `quantum` and the traffic `moved`
-to other pairs, which is null if the amounts change, as in the search of a scale.
-If it is the demand, `offered` has the total of each pair of rows. A second study with
-only one variant, such as a single record, stands beside every variant of the first one,
-also without a match.
+With a common axis, each variant uses the reference with the same typed value. A
+single reference variant can stand beside several variants. Set `other_variant` to
+choose it explicitly. When the axes differ and the reference plan names a baseline,
+that baseline is the initial reference.
 
-The rest of the `other` answer is about the second study itself. `questions` lists what
-it can show and `matching` those with the definition of the first study's question.
-`other_question` and `other_variant` in the call choose from its questions and variants.
-`declared_metrics` has its own medians, and `separate_availability` the curves that
-cannot be drawn on the scale of the first study.
+Each number estimates its own network, failure law and samples. When the metrics
+agree, `beside` is true and the second estimate can be shown below the first.
+`difference` compares the two medians in the order shown, without a paired confidence
+interval. Amounts and durations must use the same units and horizons. Bandwidth
+levels and limits must agree, and a share of sampled draws and a probability over
+exact cases can have different meanings. With different offered traffic, loss
+estimates keep their own values and `difference` is absent. `offered` and
+`roundings` describe the offered totals and rounding by row.
 
-If a plan declares no metrics, the answer has the [readings](#the-readings-of-a-question)
-of each row in place of medians, in `descriptive` for `study` and in `descriptions` for
-`other`. `paired` has those that can be compared, and `reading_notes` says why others
-cannot.
+The other question is picked by effective definition first, then by a unique match
+of name and type, then by a unique match of type. Pass `other_scope` with
+`question` and `study` to choose it explicitly. `scopes` lists the choices and
+`matching_scopes` lists those with a matching definition. `availability` and
+`timed_series` give independent reference curves that can share the scale of the
+first study. `separate_availability` gives the curves without a counterpart.
+The `paired` descriptive readings still require the same case identities and
+compatible coverage.
 
-The networks themselves are compared only if you pass `network_changes`. It gets the
-`model_digest` of two rows and returns a dictionary with the `total` number of changes,
-one with the reason under `unavailable`, or `None` if the comparison is not ready yet.
-`network_differences` groups the pairs of rows by what differs. Without this function
-nothing in the answer says whether the networks are equal.
+A plan without declared metrics can supply comparable placement readings from its
+checked answers. For a requested bandwidth level, the SDK reads the reference curve
+at that same level. Each study's other available descriptive values remain in
+`descriptive` or `descriptions`.
+
+Pass `network_changes` to detail network changes by row. It receives two
+`model_digest` values and returns a dictionary with the `total` number of changes,
+one with a reason under `unavailable`, or `None` if the comparison is pending.
+Without it, the SDK can report which resolved models differ. That digest does not
+identify which network fields changed.
 
 ### The readings of a question
 

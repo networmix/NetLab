@@ -645,17 +645,17 @@ def test_descriptive_comparison_uses_the_same_question_and_typed_points(solved):
 @pytest.mark.parametrize(
     "change, reason",
     [
-        ("disjoint", "The questions have different definitions"),
-        ("rewired", "The questions have different definitions"),
-        ("groups", "The offered demand has different endpoints"),
-        ("ends", "The offered demand has different endpoints"),
-        ("rate", "The runs offer different demand"),
-        ("shares", "The runs offer different demand"),
-        ("substitution", "The questions have different definitions"),
-        ("added_selection", "The questions have different definitions"),
+        ("disjoint", None),
+        ("rewired", None),
+        ("groups", "Offered traffic differs"),
+        ("ends", "Offered traffic differs"),
+        ("rate", "Offered traffic differs"),
+        ("shares", "Offered traffic differs"),
+        ("substitution", None),
+        ("added_selection", None),
         ("rules", None),
         ("extra", None),
-        ("sampled", "The samples come from different link sets"),
+        ("sampled", None),
     ],
 )
 def test_study_checks_resolved_failures_and_demand(tmp_path, change, reason):
@@ -759,6 +759,7 @@ def test_study_checks_resolved_failures_and_demand(tmp_path, change, reason):
     (metric,) = other["metrics"]
     (cell,) = metric["variants"]
     assert cell.get("reason") == reason
+    assert cell["beside"]
     assert ("difference" in cell) is (reason is None)
     if change in {"disjoint", "rewired", "substitution"}:
         assert not other["matching"]
@@ -983,7 +984,7 @@ def test_study_names_both_seeds_when_its_draws_differ(tmp_path):
     assert not diff["different_samples"]
 
 
-def test_changed_demand_keeps_availability_curves_apart(tmp_path):
+def test_changed_demand_keeps_the_two_availability_curves(tmp_path):
     import yaml
 
     from tests.test_screen_views import STATIC
@@ -997,7 +998,8 @@ def test_changed_demand_keeps_availability_curves_apart(tmp_path):
     assert same["availability"] and not same["separate_availability"]
     changed = variants_view(own, other=beside)["other"]
     assert changed["matching"] == ["placed"]
-    assert changed["separate_availability"] and not changed["availability"]
+    assert changed["availability"] and not changed["separate_availability"]
+    assert changed["offered_differs"]
 
 
 def _recalled(solved, variants, axis=None):
@@ -1056,12 +1058,12 @@ def test_descriptive_pairs_require_exact_points_and_readings(solved, kind):
         assert view["reading_notes"]
 
 
-def test_a_curve_uses_the_same_points_as_its_overlay(solved):
+def test_a_curve_and_its_overlay_each_report_their_points(solved):
     jobs, plan, whole = solved
     partial = _screen(plan.study, [job for job in jobs if job.row != "thin-8"])
     view = variants_view(whole, other=partial)["other"]
-    assert view["availability"] == []
-    assert [line["runs"]["used"] for line in view["separate_availability"]] == [1, 1]
+    assert [line["runs"]["used"] for line in view["availability"]] == [1, 1]
+    assert view["separate_availability"] == []
 
 
 def test_choosing_the_second_variant_keeps_all_matches(solved):
@@ -1260,13 +1262,18 @@ def test_another_run_differs_only_where_its_numbers_compare(solved, tmp_path):
     assert mega["delivered"]["units"] == ["Mb/s"]
     for cell in mega["delivered"]["variants"]:
         assert cell["reason"] == "Different units: Gb/s and Mb/s"
-        assert "difference" not in cell and cell["median"]["approx"] == 9000
+        assert not cell["beside"] and "difference" not in cell
+        assert cell["median"]["approx"] == 9000
     for cell in mega["bac.area"]["variants"]:
         assert cell["difference"]["estimate"] == {"approx": 0}
 
     fewer = beside("fewer", rates=(10,), variants={"thin": (6, 4), "ring": (8, 8)})
     thin, wide = fewer["bac.area"]["variants"]
-    assert thin["reason"] == "Different points: 2 and 1, 1 the same"
+    assert thin["runs"] == {"used": 1, "planned": 1}
+    assert thin["difference"]["estimate"]["approx"] == pytest.approx(
+        _metric(variants_view(study), "bac.area")["variants"][0]["median"]["approx"]
+        - thin["median"]["approx"]
+    )
     assert wide["reason"] == "The other run has no such variant"
 
     # 5% and 15% of each demand of 10 come back with links of 8 and 5.
@@ -1293,3 +1300,44 @@ def test_each_number_counts_its_own_runs(tmp_path):
         assert [one["runs"] for one in found] == [
             {"used": count, "planned": 2} for count in used
         ]
+
+
+def test_other_question_can_read_placement_metrics_without_a_report(tmp_path):
+    import yaml
+
+    from tests.test_screen_views import STATIC
+
+    left = yaml.safe_load(STATIC)
+    right = yaml.safe_load(STATIC)
+    for document in (left, right):
+        document.pop("study")
+        document["failures"]["cable"]["any"] = 1
+    left["questions"]["placed"].update(iterations=12, seed=7)
+    right["questions"]["fit"] = right["questions"].pop("placed")
+    right["demands"]["d"]["rate"] = 8
+    runs, _ = _published_pair(tmp_path, [left, right])
+    report = {
+        "metrics": ["bac", "draw_losses"],
+        "placement": "placed",
+        "failure_study": "cable",
+        "bw_levels": [0.99],
+    }
+    own = ScreenStudy.from_runs(runs[:1], report=report)
+    other = ScreenStudy.from_runs(runs[1:])
+    result = variants_view(own, other=other)["other"]
+    assert result["question"] == "fit"
+    assert result["offered_differs"]
+    cells = {
+        metric["metric"]: metric["variants"][0]
+        for metric in result["metrics"]
+        if "variants" in metric
+    }
+    assert cells["bac.bw_at_99"]["median"]["approx"] == 0
+    assert cells["draw_losses.lost_volume_ratio"]["median"]["approx"] == 1
+    assert cells["draw_losses.lost_volume_ratio"]["beside"]
+    assert "difference" not in cells["draw_losses.lost_volume_ratio"]
+    assert cells["draw_losses.loss_probability"]["reason"] == (
+        "The readings use different probability bases."
+    )
+    assert not cells["draw_losses.loss_probability"]["beside"]
+    assert result["availability"] and not result["paired"]

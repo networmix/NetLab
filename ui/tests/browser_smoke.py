@@ -4341,8 +4341,8 @@ def check_study_comparison_scope(
             choices = compare.get_by_role("combobox", name="Its question")
             expect(compare.get_by_role("combobox", name="Its variant")).to_be_visible()
             headings = page.locator(".overview h2").first
-            expect(headings).to_contain_text("west · gone")
-            expect(other.locator("h2").first).to_contain_text("west · gone")
+            expect(headings).to_contain_text("Available bandwidth")
+            expect(choices.locator("option:checked")).to_have_text("west · gone")
             violation = '[data-metric="draw_losses.violation_rate"]'
             rate = '[data-metric="cost_power.cost_per_healthy_delivery"]'
             cedar = page.locator('.paired-answers table[aria-label="Cedar"]').filter(
@@ -4351,7 +4351,7 @@ def check_study_comparison_scope(
             expect(cedar).to_contain_text("6 Gb/s")
             expect(other.locator(violation)).to_have_count(0)
             expect(other.locator(rate)).to_have_count(0)
-            gone_curve = other.locator(".availability path.curve")
+            beside_curves = page.locator(".overview .availability path.curve.other")
             choices.select_option(label="west · mix")
             expect(other.locator("h2").first).to_contain_text("west · mix")
             expect(
@@ -4361,11 +4361,13 @@ def check_study_comparison_scope(
             ).to_be_visible()
             expect(other.locator(rate).filter(has_text="39").first).to_be_visible()
             expect(page.locator(".paired-answers")).to_have_count(0)
-            expect(gone_curve).to_have_count(3)
-            comparison_status = page.locator(".study-versus").get_by_role("status")
-            expect(comparison_status).to_contain_text("different failure studies")
+            expect(beside_curves).to_have_count(3)
+            comparison_status = page.locator(".study-network-differences").get_by_role(
+                "status"
+            )
+            expect(comparison_status).to_contain_text("Failures differ")
             page.go_back()
-            expect(other.locator("h2").first).to_contain_text("west · gone")
+            expect(choices.locator("option:checked")).to_have_text("west · gone")
             expect(cedar).to_contain_text("6 Gb/s")
             expect(other.locator(violation)).to_have_count(0)
     print(
@@ -4395,16 +4397,19 @@ def check_study_comparison_labels(
         page.get_by_role("combobox", name="Compare with").select_option(
             value="after/study.plan.json"
         )
-        rows = page.locator(".other-study table.stacked > tbody > tr")
-        for design in ("Pine", "Cedar", "Oak"):
-            row = rows.filter(has=page.get_by_role("button", name=design, exact=True))
-            loss = row.locator('[data-metric="draw_losses.lost_volume_ratio"] dt')
-            price = row.locator(
-                '[data-metric="cost_power.cost_per_healthy_delivery"] dt'
+        table = page.locator(".study-overview-table table")
+        loss = table.locator('[data-metric="draw_losses.lost_volume_ratio"]')
+        price = table.locator('[data-metric="cost_power.cost_per_healthy_delivery"]')
+        expect(loss.locator("th")).to_contain_text("Lost traffic")
+        expect(price.locator("th")).to_contain_text("CAPEX/(Gb/s)")
+        for index, design in enumerate(("Pine", "Cedar", "Oak")):
+            expect(table.locator("thead th").nth(index + 1)).to_contain_text(design)
+            expect(loss.locator("td").nth(index).locator(".beside")).to_contain_text(
+                "vs"
             )
-            expect(loss).to_contain_text("Lost traffic")
-            expect(price).to_contain_text("CAPEX/(Gb/s)")
-            expect(price.locator("[data-tip]")).to_have_count(1)
+            expect(
+                price.locator("td").nth(index).locator(".beside[data-tip]")
+            ).to_contain_text("vs")
         # The numbers of both studies stand there before the map of the first one has come.
         drawing = page.locator(".study-map-room")
         assert maps, "nobody asked for the map"

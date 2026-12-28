@@ -5,7 +5,7 @@ import { greatest } from "../../metrics/reading.js";
 import { quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { swatch } from "./marks.js";
-import { over } from "./names.js";
+import { over, same } from "./names.js";
 import { text } from "./text.js";
 
 const phases = ["loss_after", "loss_during"];
@@ -135,7 +135,7 @@ function worstCases(rows, variants, link) {
   });
 }
 
-export function timedComparison(rows, variants, chosen, choose, axis, width, link, more, comparison) {
+export function timedComparison(rows, variants, chosen, choose, axis, width, link, more, comparison, other = []) {
   const words = text.timed, byVariant = new Map(rows.map(row => [row.variant_key, row]));
   const table = element("table", { class: "compare", "aria-label": words.title });
   const minimum = 128 + 112 * variants.length;
@@ -158,9 +158,12 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
   table.append(element("thead", {}, element("tr", {},
     element("th", { scope: "col" }, axis ?? text.variant), ...headings)));
   const body = keys.map(key => {
+    const beside = variants.map(variant => other.find(line => line.own_variants.some(value => same(value, variant.variant)))?.phases?.[key]);
     const values = maximumTexts(key, compared);
+    const theirValues = quantityReadingTexts(beside, { display: "percent" });
     const cells = variants.map((variant, i) =>
-      element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i], variant)));
+      element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i], variant),
+        beside[i]?.value ? element("span", { class: "beside" }, text.vs(beside[i].bound === "at_least" ? words.atLeast(theirValues[i]) : theirValues[i])) : ""));
     return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);
   });
   table.append(element("tbody", {}, ...body));

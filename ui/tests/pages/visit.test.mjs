@@ -392,7 +392,8 @@ test("Study polls the network line without replacing its details, numbers or pic
   globalThis.getComputedStyle = () => ({ paddingLeft: "0", paddingRight: "0" });
   const variant = { variant: { type: "str", value: "thin" }, label: "thin", rows: [] };
   const entry = {
-    own: ["thin-10"], other: ["thin-10"], network: { total: 1, fields: [] },
+    own: ["thin-10"], other: ["thin-10"],
+    network: { total: 1, fields: [{ kind: "links", status: "changed", field: "capacity", count: 1 }] },
     selection: [], different_seeds: [], different_samples: false,
   };
   const first = {
@@ -402,7 +403,7 @@ test("Study polls the network line without replacing its details, numbers or pic
   const reply = (pending, unavailable = 0) => ({
     ...first, other_revision: "other",
     other: {
-      variants: [variant], metrics: [], declared_metrics: [], scopes: [], paired: [], matching_scopes: [],
+      variants: [variant], metrics: [], declared_metrics: [], scopes: [{ question: "fit", study: "wires" }], paired: [], matching_scopes: [],
       network_comparison: { pairs: 2, pending, unavailable, missing: 0 },
       network_differences: [entry, ...unavailable ? [{
         ...entry, own: ["wide-10"], other: ["wide-10"], network: { unavailable: "Reading stopped" },
@@ -445,7 +446,8 @@ test("Study polls the network line without replacing its details, numbers or pic
   await settled();
   const line = host.querySelector(".study-network-differences");
   const [status, details] = line.children, [summary] = details.children;
-  assert.equal(status.textContent, "Comparing networks…");
+  assert.equal(status.textContent, "Networks differ");
+  assert.match(status.getAttribute("data-comparison"), /Comparing networks/);
   details.setAttribute("open", "");
   const table = host.querySelector(".overview");
   const pickers = descendants(host).filter(node => node.tag === "select");
