@@ -5,7 +5,7 @@ import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/pages/study/cases.js";
 import { stepAt, tickLabels } from "../../../netlab_ui/static/pages/study/curve.js";
-import { apart, comparison, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
+import { comparison, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
@@ -43,7 +43,7 @@ test("near medians are rounded, and a small effect does not read as none", () =>
   assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { exact: "10009/10000", approx: 1.0009, text: "1.0009" } }), "1.0009×");
   assert.equal(medianOf(share, { median: null, text: "none (0 of 5)" }), "none (0 of 5)");
   const effect = (normalization, approx) => ({ normalization, estimate: { approx }, text: "exact" });
-  assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10].map(one => effectText(effect("difference", one), true)), ["+8.95 pp", "−8.95 pp", "0.00 pp", "<0.01 pp"]);
+  assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10].map(one => effectText(effect("difference", one), true)), ["+8.95 pp", "−8.95 pp", "0.00 pp", "+0.000000053 pp"]);
   assert.equal(effectText(effect("log_ratio", 1.77812), false), "×1.778");
   assert.equal(effectText({ normalization: "ratio", estimate: null, text: "none" }, false), "none");
 });
@@ -287,15 +287,15 @@ test("cases without a failure say that nothing failed, not that they keep the li
   assert.ok(said.endsWith("Nothing failed in these cases"), said);
 });
 
-test("the reasons for no difference are those of the metrics on the page", () => {
-  const metrics = [metric("shown", [point("r1", true)]), metric("hidden", [point("r1", false, "x")])];
-  const other = { metrics: [metric("shown", []), metric("hidden", [])].map((one, i) => ({ ...one, variants: [{ reason: `reason ${i}` }, { reason: `reason ${i}` }] })) };
-  assert.equal(apart({ metrics, other }, {}).textContent, "No difference from the other run: reason 0");
-  assert.equal(apart({ metrics, other: null }, {}), "");
-  // A seed that the other run lacks is the reason for all of them.
-  const seeds = [{ key: "7", value: 7 }], chosen = { seed: "7", versus: "other/plan.json" };
-  assert.equal(apart({ metrics, seeds, other: { ...other, seeds: [] } }, chosen).textContent, "No seed 7 in other/plan.json");
-  assert.equal(apart({ metrics, seeds, other: { ...other, seeds } }, chosen).textContent, "No difference from the other run: reason 0");
+test("the reasons for no difference live in the comparison tooltip", () => {
+  const other = { metrics: [metric("loss", [])].map(one => ({
+    ...one, variants: [{ reason: "Different units" }, { reason: "Unselected", shown: false }],
+  })) };
+  const [line] = networkDifferences(other, "First", "Second");
+  assert.equal(line.textContent, "About these readings");
+  assert.match(line.attributes["data-comparison"], /Different units/);
+  assert.doesNotMatch(line.attributes["data-comparison"], /Unselected/);
+  assert.deepEqual(networkDifferences(null), []);
 });
 
 test("a named tab stays selected while its records are being read", () => {
@@ -469,11 +469,20 @@ test("the network comparison names different seeds and joins matching row detail
     selection: [{ addresses: ["w1", "w2", "w3"], count: 5, action: "fails", side: "other" }],
   });
   const [line, details] = networkDifferences(other, "First", "Second");
-  assert.match(line.textContent, /^Networks differ in all 2 pairs · capacity of 1 link/);
-  assert.match(line.textContent, /Draws use seeds 1 and 2/);
+  assert.equal(line.textContent, "Networks differ");
+  assert.match(line.attributes["data-comparison"], /Draws use seeds 1 and 2/);
+  assert.match(details.textContent, /capacity of 1 link/);
   assert.equal(details.attributes.open, undefined);
   assert.match(details.textContent, /w1, w2, w3 and 2 more also fail in Second/);
   assert.equal(details.find("summary").length, 1);
+});
+
+test("the comparison line waits for the other run before stating differences", () => {
+  const other = { offered_differs: true, network_comparison: { pairs: 2, pending: 1 } };
+  const [reading, details] = networkDifferences(other, "First", "Second", true);
+  assert.equal(reading.textContent, "Reading the other run");
+  assert.equal(details, undefined);
+  assert.match(networkDifferences(other, "First", "Second")[0].textContent, /Offered traffic differs/);
 });
 
 test("a missing network is named at its row and is not counted as matching", () => {
@@ -484,7 +493,7 @@ test("a missing network is named at its row and is not counted as matching", () 
       network: { missing: { other: "Row exceeded its 0.0005 s limit" } }, selection: [],
     }],
   }, "First", "Second");
-  assert.equal(line.textContent, "Networks match in 1 of 2 pairs");
+  assert.equal(line.textContent, "Some networks could not be read");
   assert.match(details.textContent, /First · first-20 and Second · second-20/);
   assert.match(details.textContent, /Second · Row exceeded its 0.0005 s limit/);
 });
@@ -504,15 +513,18 @@ test("a comparable median says once how the rows rounded their traffic", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 2, planned: 2 };
   const cell = { variant, median: { approx: 1 }, text: "1", points: [point("first", true)], runs };
   const rounding = row => ({ row, other_row: row, quantum: [{ exact: "1/4", unit: "Gb/s" }, { exact: "1/2", unit: "Gb/s" }], moved: null });
-  const result = comparison({
+  const answer = {
     variants: [{ variant, label: "a", baseline: false }],
     metrics: [{ metric: "delivered", label: "Delivered", units: ["Gb/s"], variants: [cell] }],
     other: { metrics: [{ metric: "delivered", units: ["Gb/s"], variants: [{
       variant, median: { approx: 7 }, comparable: true, text: "7", runs, roundings: [rounding("first"), rounding("second")],
     }] }] },
-  }, { wide: true, every: true, choose() {} });
+  };
+  const result = comparison(answer, { wide: true, every: true, choose() {} });
   assert.match(result.textContent, /vs 7/);
-  assert.equal(result.textContent.split("Amounts rounded by 1/4 and 1/2 Gb/s").length, 2);
+  assert.doesNotMatch(result.textContent, /Amounts rounded/);
+  const [line] = networkDifferences(answer.other, "First", "Second");
+  assert.equal(line.attributes["data-comparison"].split("Amounts rounded by 1/4 and 1/2 Gb/s").length, 2);
 });
 
 test("timed medians display close values distinctly within and across studies", () => {
@@ -530,23 +542,43 @@ test("timed medians display close values distinctly within and across studies", 
   assert.match(result.textContent, /4\.836 Mb.*vs 4\.841 Mb.*4\.844 Mb/);
 });
 
-test("an incomparable median stays on its own plan and both offers are visible", () => {
+test("another study increases share precision within each variant and keeps a small difference signed", () => {
+  const [a, b] = ["a", "b"].map(value => ({ type: "str", value }));
+  const runs = { used: 1, planned: 1 };
+  const cell = (variant, approx) => ({ variant, median: { approx }, points: [point("first", true)], runs });
+  const metric = { ...share, label: "Bandwidth at 99%" };
+  const result = comparison({
+    variants: [a, b].map(variant => ({ variant, label: variant.value })),
+    metrics: [{ ...metric, variants: [cell(a, 0.805507026), cell(b, 0.805507022)] }],
+    other: { metrics: [{ ...metric, variants: [
+      { ...cell(a, 0.726), beside: true },
+      { ...cell(b, 0.805515822), beside: true,
+        difference: { normalization: "difference", estimate: { approx: -0.0000088 } } },
+    ] }] },
+  }, { wide: true, overview: true, every: true, choose() {} });
+  assert.match(result.textContent, /80\.6%.*vs 72\.6%/);
+  assert.match(result.textContent, /−0\.00088 pp/);
+});
+
+test("a loss without a difference keeps its reference and moves the offers to the tooltip", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };
   const cell = { variant, median: { approx: 1 }, text: "1", points: [point("first", true)], runs };
   const offered = (row, value) => ({ row, exact: String(value), approx: value, unit: "Gb/s" });
-  const result = comparison({
+  const answer = {
     variants: [{ variant, label: "a", baseline: false }],
     metrics: [{ metric: "delivered", label: "Delivered", units: ["Gb/s"], variants: [cell] }],
-    other: { metrics: [{ metric: "delivered", units: ["Gb/s"], variants: [{
-      variant, median: { approx: 999 }, comparable: false, text: "999", runs,
-      reason: "The runs offer different demand",
+    other: { offered_differs: true, metrics: [{ metric: "delivered", units: ["Gb/s"], variants: [{
+      variant, median: { approx: 999 }, beside: true, comparable: false, text: "999", runs,
+      reason: "Offered traffic differs",
       offered: [{ row: "first", other_row: "second", own: offered("first", 10), other: offered("second", 8) }],
     }] }] },
-  }, { wide: true, every: true, choose() {} });
-  assert.doesNotMatch(result.textContent, /vs/);
-  assert.match(result.textContent, /The runs offer different demand/);
-  assert.match(result.textContent, /10 Gb\/s.*8 Gb\/s/);
-  assert.doesNotMatch(result.textContent, /999/);
+  };
+  const result = comparison(answer, { wide: true, every: true, choose() {} });
+  assert.match(result.textContent, /vs 999/);
+  assert.doesNotMatch(result.textContent, /Offered traffic differs/);
+  const [line] = networkDifferences(answer.other, "First", "Second");
+  assert.equal(line.textContent, "Offered traffic differs");
+  assert.match(line.attributes["data-comparison"], /10 Gb\/s.*8 Gb\/s/);
 });
 
 test("a study opens with the bandwidth levels of 99% and more, and otherwise with its highest one", () => {

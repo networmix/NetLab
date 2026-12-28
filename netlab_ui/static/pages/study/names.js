@@ -51,7 +51,8 @@ export function effectText({ normalization, estimate, text }, share) {
   if (estimate?.approx == null) return text ?? "–";
   if (normalization !== "difference") return `×${Number(estimate.approx.toPrecision(4))}`;
   const value = share ? 100 * estimate.approx : estimate.approx, size = Math.abs(value), unit = share ? " pp" : "";
-  return size && size < 0.005 ? `<0.01${unit}` : `${signed(value)}${share ? size.toFixed(2) : Number(size.toPrecision(3))}${unit}`;
+  const amount = size && size < 0.005 ? number(size, 2) : share ? size.toFixed(2) : Number(size.toPrecision(3));
+  return `${signed(value)}${amount}${unit}`;
 }
 
 /** The place of the variant that a part of an answer names by its key. Two variants can have one label. */
