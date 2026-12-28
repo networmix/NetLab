@@ -32,7 +32,7 @@ def study_reader_limit() -> int:
 
 
 def study_row_memory(file_size: int, *, limit: int = PROCESS_MEMORY) -> int:
-    """A budget for admission only; the worker's own memory limit still applies."""
+    """Estimate the memory needed to read a saved record from its file size."""
     return min(limit, max(_MIN_ROW_MEMORY, _RECORD_EXPANSION * file_size))
 
 

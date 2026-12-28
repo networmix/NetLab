@@ -1953,7 +1953,7 @@ def _execute_jobs(
                 _timed,
                 function,
                 arguments,
-                stage.clock,
+                None if stage.sealing else stage.clock,
                 record_staging(stage.job),
                 timeout=limit,
             )
@@ -2102,7 +2102,7 @@ def _execute_jobs(
                 return _error(stage.job, error)
             if stage.sealing:
                 try:
-                    sealed = future.result()
+                    _, sealed = future.result()
                 except MemoryError as error:
                     reason = _error(stage.job, error)
                     _with_prepared_model(reason, stage.expected)

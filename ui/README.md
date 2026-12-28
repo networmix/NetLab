@@ -289,8 +289,9 @@ exceeds available memory, NetLab refuses the explicit budget before starting.
 Each process in a run is capped at one row budget. The coordinator and workers
 share the sum of the budgets for the rows that can run at the same time. Run
 starts alongside any readers. At least one Study or Tables reader keeps working,
-and additional readers wait until memory is available. The sealed result is
-staged beside the output and removed after publication or a stop.
+and additional readers wait until memory is available. When two large views
+cannot both fit, the new view asks you to close another record or free memory.
+The sealed result is staged beside the output and removed after publication or a stop.
 
 If the browser loses its connection while it saves or runs, reload the page and look at
 the files before you repeat the action.

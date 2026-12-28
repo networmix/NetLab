@@ -953,12 +953,13 @@ class Workspace:
                 ],
             }
 
-    def _run_readers_headroom(self) -> int:
+    def _run_readers_headroom(self, *, opening_only: bool = False) -> int:
         # The free memory counter already excludes memory used by these workers.
         return sum(
             max(0, session.memory - session.reader.memory_in_use())
             for session in self._run_sessions.values()
             if session.memory > PROCESS_MEMORY
+            and (not opening_only or not session.revision)
         )
 
     def _screen_readers_headroom(
@@ -967,13 +968,30 @@ class Workspace:
         awaiting = max(0, self._screen_rows_active - len(busy))
         return max(0, self._screen_rows_memory - sum(busy) - sum(warm[:awaiting]))
 
-    def _run_reader_memory(self, file_size: int) -> int:
+    def _run_reader_memory(self, file_size: int, *, summary: bool = False) -> int:
         requested = study_row_memory(file_size, limit=SCREEN_MEMORY)
         if requested <= PROCESS_MEMORY or (available := study_memory_budget()) is None:
             return PROCESS_MEMORY
-        busy, warm = self._screen_row_readers.memory_in_use()
-        available -= self._run_readers_headroom()
-        available -= self._screen_readers_headroom(busy, warm)
+        another_large = any(
+            session.memory > PROCESS_MEMORY for session in self._run_sessions.values()
+        )
+        if summary:
+            # Keep room for an opening record. Once it is open, its resident
+            # memory is already reflected in the system counter.
+            available -= self._run_readers_headroom(opening_only=True)
+            overlapping = another_large
+        else:
+            busy, warm = self._screen_row_readers.memory_in_use()
+            available -= self._run_readers_headroom()
+            available -= self._screen_readers_headroom(busy, warm)
+            overlapping = another_large or self._screen_rows_active > 0
+        if overlapping and available < requested:
+            raise WorkspaceError(
+                f"Reading this record needs up to {memory_label(requested)}, "
+                "so close another record or free memory before trying again.",
+                code="reader-memory",
+                status=413,
+            )
         return max(PROCESS_MEMORY, min(available, requested))
 
     def _close_run_reader(
@@ -1864,9 +1882,8 @@ class Workspace:
         receipt: str | None,
         report: dict,
     ) -> dict:
-        memory = max(
-            PROCESS_MEMORY, study_row_memory(artifact.stamp[2], limit=SCREEN_MEMORY)
-        )
+        with self._changed:
+            memory = self._run_reader_memory(artifact.stamp[2], summary=True)
         return inspect(
             "screen_summary",
             artifact,
@@ -2481,7 +2498,16 @@ class Workspace:
             self._screen_reads[key] = reading
             self._screen_read_bytes += reading.size
         reading.entries = set(entries)
-        for stale in reading.rows.keys() - reading.entries:
+        stale_rows = reading.rows.keys() - reading.entries
+        for entry in reading.rows.keys() & reading.entries:
+            issues = reading.rows[entry].get("issues", ())
+            if issues and issues[0]["rule"] == "reader-memory":
+                try:
+                    self._run_reader_memory(entry.artifact.stamp[2], summary=True)
+                except WorkspaceError:
+                    continue
+                stale_rows.add(entry)
+        for stale in stale_rows:
             del reading.rows[stale]
             size = reading.sizes.pop(stale)
             reading.size -= size
