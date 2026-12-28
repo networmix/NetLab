@@ -2057,70 +2057,77 @@ def test_run_uses_current_memory_and_actual_row_count(
             )
 
 
-def test_large_record_reader_counts_only_unused_reader_memory(tmp_path, monkeypatch):
-    gib = 1024**3
-    memory = 21 * gib
-    monkeypatch.setattr(service, "study_memory_budget", lambda: memory)
-    with closing(open_workspace(tmp_path)) as workspace:
-        size = 512 * 1024**2
-        assert workspace._run_reader_memory(size) == 10 * gib
-        reader = MagicMock()
-        reader.memory_in_use.return_value = 0
-        key = (workspace._project, Mock())
-        workspace._run_sessions[key] = service._RunSession(reader, {}, "", 9 * gib)
-        workspace._screen_rows_active = 2
-        workspace._screen_rows_memory = 3 * gib
-        with pytest.raises(WorkspaceError, match="needs up to 10 GiB"):
-            workspace._run_reader_memory(size)
-        reader.memory_in_use.return_value = 4 * gib
-        monkeypatch.setattr(
-            workspace._screen_row_readers, "memory_in_use", lambda: ((2 * gib,), ())
-        )
-        memory -= 6 * gib
-        with pytest.raises(WorkspaceError, match="needs up to 10 GiB"):
-            workspace._run_reader_memory(size)
-        memory += gib
-        assert workspace._run_reader_memory(size) == 10 * gib
-        assert workspace._run_reader_memory(8 * 1024**2) == 3 * gib
-
-
-def test_large_tables_summary_refuses_before_loading_a_second_copy(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("free_gib", "limit_mib"),
+    [(10, 4500), (6, 4096), (3, 3072)],
+)
+def test_large_tables_summary_starts_beside_an_open_record(
+    tmp_path, monkeypatch, free_gib, limit_mib
 ):
-    gib = 1024**3
-    free = 16 * gib - int(4.48 * gib)
+    mib = 1024**2
     monkeypatch.setattr(_reader_budget.sys, "platform", "darwin")
-    monkeypatch.setattr(_reader_budget, "_mac_memory_available", lambda: free)
+    monkeypatch.setattr(
+        _reader_budget, "_mac_memory_available", lambda: free_gib * 1024 * mib
+    )
     inspect = Mock(return_value={"revision": "checked"})
     monkeypatch.setattr(service, "inspect", inspect)
     with closing(open_workspace(tmp_path)) as workspace:
         reader = Mock()
-        reader.memory_in_use.return_value = int(4.48 * gib)
+        reader.memory_in_use.return_value = 4 * 1024 * mib
         project = workspace._project
         artifact = _project_files.Artifact(
             project.path,
             project.identity,
             ("large.run.json",),
             project.identity,
-            (0, 0, 520_932_392, 0, 0),
+            (0, 0, 300 * mib, 0, 0),
         )
-        session = service._RunSession(reader, {}, "opened", 10 * gib)
-        workspace._run_sessions[(project, artifact)] = session
-        with pytest.raises(WorkspaceError, match=r"needs up to 9.7 GiB") as error:
-            workspace._screen_summary(artifact, None, None, {})
-        assert error.value.status == 413
-        assert error.value.code == "reader-memory"
-        inspect.assert_not_called()
-        reader.close.assert_not_called()
-        free += gib
-        session.revision = ""
-        with pytest.raises(WorkspaceError, match=r"needs up to 9.7 GiB"):
-            workspace._screen_summary(artifact, None, None, {})
-        session.revision = "opened"
+        key = (project, artifact)
+        session = service._RunSession(reader, {}, "opened", 6 * 1024 * mib)
+        workspace._run_sessions[key] = session
+        assert workspace._run_reader_memory(artifact.stamp[2]) == limit_mib * mib
+        assert workspace._run_reader_memory(8 * mib) == 3072 * mib
         assert workspace._screen_summary(artifact, None, None, {}) == {
             "revision": "checked"
         }
-        assert inspect.call_args.kwargs["memory"] == artifact.stamp[2] * 20
+        assert inspect.call_args.kwargs["memory"] == limit_mib * mib
+        assert workspace._run_sessions[key] is session
+        reader.close.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["model", "study"])
+def test_run_closes_open_record_reader(tmp_path, kind):
+    make_example("shared", tmp_path)
+    source = "shared.yaml"
+    if kind == "study":
+        source = "study.yaml"
+        write_study_without_steps(tmp_path / source)
+    record = tmp_path / "previous.run.json"
+    netlab.run_jobs(
+        [
+            netlab.ModelJob(
+                "previous",
+                tmp_path / "rerouted.yaml",
+                record,
+                names="duct-cut",
+                workers=1,
+            )
+        ]
+    )
+    with closing(open_workspace(tmp_path)) as workspace:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        selected = workspace.input_revision({"id": files[source]})
+        assert (
+            workspace.screen_record({"id": files[record.name], "view": "failures"})[
+                "source"
+            ]["name"]
+            == "rerouted.yaml"
+        )
+        assert workspace._run_sessions
+        started = workspace.start({kind: selected})
+        assert not workspace._run_sessions
+        finished = _finished(workspace, started)
+        assert finished["status"] == "completed", finished["reason"]
 
 
 def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypatch):

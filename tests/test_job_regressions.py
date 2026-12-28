@@ -750,6 +750,28 @@ def test_memory_refuses_one_row_and_spools_beside_each_output(tmp_path, monkeypa
     assert not list(temporary.iterdir())
 
 
+def test_many_output_folders_release_spools_after_publication(tmp_path):
+    import resource
+
+    rows = [
+        _row(tmp_path / str(index), str(index), names="healthy", workers=1)
+        for index in range(300)
+    ]
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(
+        resource.RLIMIT_NOFILE,
+        (256 if soft == resource.RLIM_INFINITY else min(soft, 256), hard),
+    )
+    try:
+        records = run_jobs(rows, processes=2)
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+    assert len(records) == len(rows)
+    for job in rows:
+        assert records[job.row].status == "completed", records[job.row].issues
+        assert set(job.output.parent.iterdir()) == {job.output}
+
+
 def test_changed_worker_file_cannot_replace_the_previous_record(tmp_path, monkeypatch):
     job = _row(tmp_path, "same", names="healthy", workers=1)
     run_jobs([job])

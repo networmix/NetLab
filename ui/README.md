@@ -288,10 +288,12 @@ exceeds available memory, NetLab refuses the explicit budget before starting.
 
 Each process in a run is capped at one row budget. The coordinator and workers
 share the sum of the budgets for the rows that can run at the same time. Run
-starts alongside any readers. At least one Study or Tables reader keeps working,
-and additional readers wait until memory is available. When two large views
-cannot both fit, the new view asks you to close another record or free memory.
-The sealed result is staged beside the output and removed after publication or a stop.
+releases the open record readers. At least one Study or Tables reader keeps working,
+and additional Study readers wait until memory is available. A record reader gets
+at least 3 GiB, up to the estimate from the file size and the available memory, and
+stops if it reaches its limit. The sealed result is staged beside the output and
+removed after publication or a stop. A `.netlab-spool-…` folder may remain after
+`kill -9`.
 
 If the browser loses its connection while it saves or runs, reload the page and look at
 the files before you repeat the action.

@@ -252,6 +252,7 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 - **`overwrite`**: **BREAKING** `run_jobs` and `write_plan` no longer
   replace existing files. Pass `overwrite=True` to replace them.
+- A row that runs out of memory with `MemoryError` is published as `refused`, and the remaining rows continue.
 - **Settings of a run**: **BREAKING** `run` and `ModelJob` take
   `StaticSelection` and `TimeSelection`, no longer the `Outputs` of NetGraph and
   NetLab-Sim.

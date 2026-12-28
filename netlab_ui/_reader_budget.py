@@ -15,7 +15,10 @@ _FOREGROUND_MEMORY = 2 * 1024**3
 STUDY_BASELINE_MEMORY_ALLOWANCE = 1024**3
 _MIN_ROW_MEMORY = 512 * 1024**2
 # A 49 MiB Interconnect row peaked at 754 MiB while it was checked and summarized.
-_RECORD_EXPANSION = 20
+_SMALL_ROW_EXPANSION = 20
+# Results peaked at 5.55 GiB while reading a 497 MiB record (about 11.4 times
+# the saved size). Allow about 30% more for large record readers.
+_LARGE_RECORD_EXPANSION = 15
 
 
 def study_reader_limit() -> int:
@@ -31,9 +34,16 @@ def study_reader_limit() -> int:
     return max(1, min(MAX_STUDY_READERS, (processors or 1) - 1))
 
 
+def record_reader_memory(file_size: int, *, limit: int) -> int:
+    return min(limit, _LARGE_RECORD_EXPANSION * file_size)
+
+
 def study_row_memory(file_size: int, *, limit: int = PROCESS_MEMORY) -> int:
-    """Estimate the memory needed to read a saved record from its file size."""
-    return min(limit, max(_MIN_ROW_MEMORY, _RECORD_EXPANSION * file_size))
+    """Reserve enough memory for a Study reader before admitting more rows."""
+    small_row = min(
+        PROCESS_MEMORY, max(_MIN_ROW_MEMORY, _SMALL_ROW_EXPANSION * file_size)
+    )
+    return max(min(limit, small_row), record_reader_memory(file_size, limit=limit))
 
 
 def _mac_memory_available() -> int:

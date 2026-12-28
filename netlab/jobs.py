@@ -669,20 +669,10 @@ def _run_job(
             time_outputs=job.time_outputs,
             publish=True,
         )
-        memory_issues = [
-            issue
-            for outcome in (run, *run.values())
-            for issue in outcome.issues
-            if issue["rule"] in {"MemoryError", "_ArrayMemoryError"}
-        ]
-        if memory_issues or run.status != "completed":
+        if run.status != "completed":
             return {
-                **_record(
-                    job,
-                    "refused" if memory_issues else run.status,
-                    duration=perf_counter() - start,
-                ),
-                "issues": _located_issues(memory_issues or run.issues, names),
+                **_record(job, run.status, duration=perf_counter() - start),
+                "issues": _located_issues(run.issues, names),
                 "provenance": provenance,
             }
         _price_model(job, model, provenance)
@@ -1911,7 +1901,10 @@ def _execute_jobs(
         ExitStack() as workers,
     ):
         clock_root = Path(staging).resolve()
-        staging_dirs: dict[Path, tuple[Path, _OutputParent]] = {}
+        staging_dirs: dict[
+            Path, tuple[tuple[Path, _OutputParent], ExitStack, set[str]]
+        ] = {}
+        staging_parents: dict[str, Path] = {}
         solve_slots = count - width
         queues = [
             workers.enter_context(
@@ -1926,21 +1919,45 @@ def _execute_jobs(
         # It may hold a custom step that must not be replayed after a solve dies.
         protected = len(lanes) if width == 1 else 0
 
+        def close_remaining_spools() -> None:
+            # The worker queues have stopped before this cleanup runs.
+            with ExitStack() as remaining:
+                for _, owned, _ in staging_dirs.values():
+                    remaining.callback(owned.close)
+
+        spools.callback(close_remaining_spools)
+
         def record_staging(job: ModelJob) -> tuple[Path, _OutputParent]:
-            target = targets.get(job.row)
+            row = job.row
+            if row in staging_parents:
+                return staging_dirs[staging_parents[row]][0]
+            target = targets.get(row)
             parent = (
                 job.output.absolute().parent if target else job.output.parent.resolve()
             )
+            if clock_root.parent.parent == parent and target is not None:
+                # The UI supervisor owns this entire tree, including on forced stop.
+                status = clock_root.stat()
+                return clock_root, (status.st_dev, status.st_ino)
             if parent not in staging_dirs:
-                if clock_root.parent.parent == parent and target is not None:
-                    # The UI supervisor owns this entire tree, including on forced stop.
-                    status = clock_root.stat()
-                    staging_dirs[parent] = clock_root, (status.st_dev, status.st_ino)
-                else:
-                    if target is None:
-                        target = _AtomicTarget.capture(parent / f".spool-{uuid4().hex}")
-                    staging_dirs[parent] = spools.enter_context(target.spool())
-            return staging_dirs[parent]
+                if target is None:
+                    target = _AtomicTarget.capture(parent / f".spool-{uuid4().hex}")
+                with ExitStack() as owned:
+                    identity = owned.enter_context(target.spool())
+                    staging_dirs[parent] = identity, owned.pop_all(), set()
+            identity, _, rows = staging_dirs[parent]
+            rows.add(row)
+            staging_parents[row] = parent
+            return identity
+
+        def release_staging(row: str) -> None:
+            parent = staging_parents.pop(row, None)
+            if parent is not None:
+                _, owned, rows = staging_dirs[parent]
+                rows.remove(row)
+                if not rows:
+                    del staging_dirs[parent]
+                    owned.close()
 
         def start_stage(
             function: Callable,
@@ -2232,6 +2249,7 @@ def _execute_jobs(
             result = finish_stage(stage, future, arrived)
             if result is not None:
                 publish(stage.job, result)
+                release_staging(stage.job.row)
                 if job := next(waiting, None):
                     submit(job, builds.get(job.row))
 

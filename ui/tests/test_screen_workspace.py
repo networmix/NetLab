@@ -166,7 +166,7 @@ def test_study_reader_progresses_with_large_record_open(tmp_path, monkeypatch):
                 )
                 assert len(reading.active) == 1
                 assert len(reading.pending) == 1
-                assert workspace._screen_rows_memory == 10_000 * 1024**2
+                assert workspace._screen_rows_memory == 7500 * 1024**2
         finally:
             release.set()
         wait_for_screen_rows(workspace, timeout=10)
