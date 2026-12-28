@@ -5317,9 +5317,20 @@ def check_study_tips(page: Page, *, width: int) -> None:
         unit: null, limit: null, past: { label: 'Cases losing traffic' }, series },
         limits: [], metrics: [{ distribution: 'loss', label: 'Loss' }],
         failure_kinds: [noFailure], participants: { label: 'No failure', focus: noFailure, rows: [] } };
-      host.append(distribution(found, [study], { width: 300, move() {}, table: () => '#' }),
+      const options = { width: 300, move() {}, table: () => '#' };
+      const cable = { ...noFailure, kinds: ['cable'], label: 'Cable', share: share(0), table_query: 'cable' };
+      const partialRuns = { used: 1, planned: 2 };
+      const partial = { ...series[0], runs: partialRuns, past: { ...past, runs: partialRuns, share: share(0) } };
+      const noCasesOverLimit = { ...found, distribution: { ...found.distribution, series: [partial] },
+        failure_kinds: [cable], participants: { label: 'Cable', focus: cable, rows: [] } };
+      const unknownLoss = { ...healthyLoss, no_failure: share(0), unknown: share(1), unanswered: share(0.25) };
+      const zeroLoss = { ...healthyLoss, no_failure: share(0), lost: share(0), lost_share: share(0) };
+      const lossSource = one => sources({ sources: [one] }, study, () => null, () => {});
+      host.append(distribution(found, [study], options),
+        distribution(noCasesOverLimit, [study], options),
+        distribution({}, [study], options),
         ...timedComparison([row], [study], study, () => {}, 'Design', 300, () => null, true),
-        sources({ sources: [healthyLoss] }, study, () => null, () => {}),
+        lossSource(healthyLoss), lossSource(unknownLoss), lossSource(zeroLoss),
         often({ draw_losses: { columns: [], rows: [], limits: [], priorities: [], findings } }),
         profile({ sources: [{ variant: study.variant, runs: { used: 1, planned: 1 },
           profile: { bars, total: share(0.25), answered: share(0.5), unanswered: share(0.5) } }] }, study, 300));
@@ -5334,10 +5345,10 @@ def check_study_tips(page: Page, *, width: int) -> None:
     stopped = after.get_by_text("2 stopped", exact=True)
     expect(stopped).to_be_visible()
     loss = host.locator(".sources")
-    expect(loss.locator(".figures")).to_contain_text(
+    expect(loss.first.locator(".figures")).to_contain_text(
         re.compile("Lost without failures.*100%")
     )
-    expect(loss.get_by_role("table")).to_have_count(0)
+    expect(loss.first.get_by_role("table")).to_have_count(0)
     expect(host.get_by_role("heading", name="Losses by draw")).to_be_visible()
     expect(host.locator(".often .scroll + p")).to_have_text(
         "Uncertain demand: gold lognormal, sigma 0.5"
@@ -5350,6 +5361,18 @@ def check_study_tips(page: Page, *, width: int) -> None:
         (
             host.locator("p [data-tip]").filter(has_text=re.compile(r"^No failure$")),
             ("Nothing failed in these cases.",),
+        ),
+        (
+            host.locator(".inside").get_by_text("None", exact=True),
+            ("No case of this kind is over the limit.",),
+        ),
+        (
+            host.locator("p.keys").get_by_text("1 of 2 runs", exact=True),
+            ("Only these runs have measured values.",),
+        ),
+        (
+            host.get_by_text("No values", exact=True),
+            ("No case has a measured value.",),
         ),
         (
             count,
@@ -5378,6 +5401,22 @@ def check_study_tips(page: Page, *, width: int) -> None:
         (
             loss.get_by_text("Lost without failures", exact=True).last,
             ("This traffic was lost in cases without failures.",),
+        ),
+        (
+            loss.locator(".figures").get_by_text("Cause not recorded", exact=True),
+            ("No failed element is recorded for this loss.",),
+        ),
+        (
+            loss.get_by_text("Unanswered cases", exact=True),
+            ("Cases without an answer.",),
+        ),
+        (
+            loss.get_by_text("No loss", exact=True),
+            ("This variant loses no traffic.",),
+        ),
+        (
+            profile.get_by_text("Unanswered 50.0%", exact=True),
+            ("This share of cases has no answer.",),
         ),
         (
             profile.locator("svg g[data-tip]").first,
