@@ -7,8 +7,8 @@ import netlab_model as nm
 import pytest
 import yaml
 
-from netlab import TimeSelection, run
-from netlab._view_summary import loss_text, time_run_lines
+from netlab import TimeSelection, answer_readings, run
+from netlab._view_summary import loss_text, time_run_lines, timed_excused
 from netlab.results import TimeRun
 from netlab.views import _number, outcome_view, summary_view
 from tests.record_samples import answer_text
@@ -298,7 +298,7 @@ def test_the_line_of_several_runs_states_its_role_and_causes():
     ("changes", "expected"),
     [
         ({"demands/d/rate": 0}, "no traffic offered"),
-        ({"failures/cut": {"nodes": "A"}}, "no loss, all traffic excused"),
+        ({"failures/cut": {"nodes": "A"}}, "no loss · 1000 Mb excused (all traffic)"),
         ({f"{ASKED}/failures": None}, "no loss"),
         # Only one of the two runs has all of its traffic excused.
         (
@@ -308,10 +308,61 @@ def test_the_line_of_several_runs_states_its_role_and_causes():
                 "failures/spare": {"links": "A-C"},
                 f"{ASKED}/failures": ["a", "spare"],
             },
-            "no loss",
+            "no loss · most excused 1000 Mb (case 1 under a, node A down)",
         ),
     ],
 )
 def test_no_loss_says_whether_traffic_was_offered(changes, expected):
     result = answered("timed_loads", changes, time_outputs=TimeSelection(delivery=True))
     assert answer_text(result, "timed") == [expected]
+
+
+def test_time_excused_volume_comes_from_a_different_run_than_the_largest_loss():
+    result = answered(
+        "timed_loads",
+        {"failures/source": {"nodes": "A"}, f"{ASKED}/failures": ["cut", "source"]},
+        time_outputs=TimeSelection(delivery=True),
+    )
+    (question,) = summary_view(result)["questions"]
+    excused = question["largest_excused"]
+    assert question["largest_loss"]["ref"]["study"] == "cut"
+    assert excused["ref"]["study"] == "source"
+    assert excused["bound"] == "exact"
+    assert excused["value"]["exact"] == "1000/1"
+    assert excused["value"]["unit"] == ["Gb/s", "ms"]
+    worst, reading = answer_readings(result["timed"])
+    assert worst["study"] == "cut"
+    assert (reading["basis"], reading["study"]) == ("most_excused", "source")
+    assert reading["values"]["excused_volume"] == {**excused["value"], "bound": "exact"}
+    assert "lost 250 Mb" in question["text"][0]
+    assert (
+        "most excused 1000 Mb (case 1 under source, node A down)" in question["text"][0]
+    )
+
+
+def test_recorded_excused_volume_uses_time_and_ignores_control_runs():
+    run = {
+        "status": "gate_refused",
+        "horizon": 100,
+        "covered": [0, 60],
+        "rate_unit": "Gb/s",
+        "time_unit": "ms",
+    }
+    delivery = [
+        {"interval": [0, 10], "excused": "5/2"},
+        {"interval": [10, 60], "excused": "3/2"},
+    ]
+    measured = TimeRun({"run": run, "case": {"count": 1}, "delivery": delivery}, None)
+    control = TimeRun(
+        {
+            "run": run,
+            "case": {"count": 0},
+            "delivery": [{"interval": [0, 60], "excused": 100}],
+        },
+        None,
+    )
+    missing = TimeRun({"run": run, "case": {"count": 1}}, None)
+    (chosen, volume, bound) = timed_excused([control, missing, measured])
+    assert chosen is measured
+    assert (volume.amount, volume.unit, bound) == (100, ("Gb/s", "ms"), "at_least")
+    assert missing.excused_volume is None

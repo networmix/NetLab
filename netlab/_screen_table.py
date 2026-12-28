@@ -192,6 +192,7 @@ _COLUMNS = {
         *_METRICS,
         Column("lost", "Lost", "metric", "weighted_mean"),
         Column("path", "No path", "metric", "weighted_mean"),
+        Column("excused", "Excused traffic", "metric", "weighted_mean"),
     ),
     "runs": (
         *_DIMENSIONS[:2],
@@ -829,6 +830,9 @@ def _base_rows(
             base["_loss_reading"] = loss, lower_bound
             if table == "runs" and lower_bound:
                 base["recorded_loss"] = loss
+        if table in {"cases", "case_summary"}:
+            key = "excused_volume" if ref.timed else "excused"
+            base[key] = observation.readings.get(key, unavailable)
         if table == "case_summary":
             delivery = base["delivery"]
             base["loss_share"] = (
@@ -2028,6 +2032,8 @@ def _csv_reading_reason(reading: Reading) -> str | None:
     if reading.coverage and not reading.coverage.complete:
         return reading.coverage.label
     if reading.bound == "at_least":
+        if reading.reason == "incomplete-horizon":
+            return "The run stopped before its horizon"
         return "Some selected cases have no reading"
     if reading.recording and reading.recording[0] < reading.recording[1]:
         return reading.recording_label()

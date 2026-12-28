@@ -12,7 +12,7 @@ import netlab_model as nm
 import pytest
 import yaml
 
-from netlab import ModelJob, read_run, run_jobs
+from netlab import ModelJob, answer_readings, read_run, run_jobs
 from netlab._view_summary import _study_label
 from netlab.artifacts import fingerprint
 from netlab.cli import main
@@ -516,6 +516,32 @@ def test_a_drawn_line_states_the_verdict_apart_from_its_draws(failover):
         assert verdicts(failover, name)[0] == verdict
 
 
+def test_most_excused_names_its_own_case(tmp_path):
+    document = yaml.safe_load(FAILOVER.read_text())
+    document["network"]["links"]["m2"]["capacity"] = 20
+    document["failures"]["site"] = {"nodes": ["M2", "M3"], "any": 1}
+    document["questions"] = {
+        "sites": {"type": "placement", "demands": "tm", "failures": "site"}
+    }
+    source = tmp_path / "sites.yaml"
+    source.write_text(yaml.safe_dump(document))
+    job = ModelJob("sites", source, tmp_path / "sites.run.json", workers=1)
+    result = _completed(run_jobs([job]))["sites"]
+    outcome = result["sites"]
+    (study,) = summary_view(result)["questions"][0]["studies"]
+    largest = study["largest_excused"]
+    (_, worst, excused) = answer_readings(outcome)
+    assert worst["values"]["lost"]["exact"] == "10/1"
+    assert largest["ref"]["index"] == excused["case"] != worst["case"]
+    assert largest["value"] == {"exact": "30/1", "approx": 30.0, "unit": "Gb/s"}
+    assert excused["basis"] == "most_excused"
+    assert excused["values"]["excused"] == {**largest["value"], "bound": "exact"}
+    assert (
+        f"most excused 30 Gb/s, case {largest['ref']['offset']}"
+        in answer_text(result, "sites")[0]
+    )
+
+
 def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
     document = yaml.safe_load(FAILOVER.read_text())
     document["questions"] = {
@@ -534,8 +560,8 @@ def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
         "  no_draws_lost   violated in the healthy reference (0 draws): "
         f"max_loss 0 Gb/s · healthy 100 of 104 Gb/s · {empty}",
         "  reference_lost  violated in the healthy reference (all 4 draws held): "
-        "max_loss 0 Gb/s · healthy 100 of 104 Gb/s · no case loses traffic (that of failed sites is "
-        "excused) · BW@90 0.000 · BAC 0.000",
+        "max_loss 0 Gb/s · healthy 100 of 104 Gb/s · no case loses traffic"
+        " · most excused 104 Gb/s, case 1 · BW@90 0.000 · BAC 0.000",
         "                  traffic lost in 0% of draws",
         "                  max_loss 0 Gb/s broken in 0% of draws",
     ]

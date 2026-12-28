@@ -2261,9 +2261,7 @@ def variants_view(
             else {"question": None, "study": None}
         ),
         "declared": declared,
-        "descriptions": []
-        if declared
-        else describe(
+        "descriptions": describe(
             study,
             ready,
             overview_scope,

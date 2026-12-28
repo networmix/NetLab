@@ -150,6 +150,7 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
                 "path",
                 "path_share",
                 "loss_share",
+                "excused",
             ):
                 item[field] = row[field]
 
@@ -427,6 +428,7 @@ def study_table(
         timed = any("run_index" in row["case_ref"] for row in rows)
         if timed:
             layout += (
+                Column("excused_volume", "Excused volume", "metric"),
                 Column("row", "Run"),
                 Column("seed", "Seed"),
                 Column(
@@ -455,6 +457,8 @@ def study_table(
                 Column("time_status", "Reason"),
                 Column("time_coverage", "Covered start / end / horizon"),
             )
+        else:
+            layout += (Column("excused", "Excused traffic", "metric"),)
     elif table == "demand_summary":
         rows, coverage = _demands(study, selection, load)
         layout, default_order = _DEMANDS, ("loss", "desc")

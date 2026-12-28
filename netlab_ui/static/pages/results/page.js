@@ -12,7 +12,7 @@ import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { readingEnds, whileReading } from "../../frame/visit.js";
 import { opensRow, tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
-import { placedTraffic } from "../../metrics/text.js";
+import { metricText, placedTraffic } from "../../metrics/text.js";
 import { apart, exactEnd, exactShares, greatest, leftOut, lacking, lackingTip, numberOf, readingText, readingTexts } from "../../metrics/reading.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { ticks, time } from "../../metrics/values.js";
@@ -203,15 +203,15 @@ export function mount(host, app) {
   /** The address of the case or run that an answer names, if something opens it. A run that joins the list of a placement opens by its own question. */
   const placeOf = (question, lists) => ({ study, case: position, run }) => {
     if (position === null && run === null) return null;
-    const at = { record: app.state.record, question: question.name, study: study || null };
+    const at = { record: app.state.record, question, study: study || null };
     if (run === null) return app.href("case", { ...at, case: position, ...withVersus() });
-    return lists.some(one => one.question === question.name && one.study === study && one.several_events) ? app.href("run", { ...at, run }) : app.href("case", { ...at, run, ...withVersus() });
+    return lists.some(one => one.question === question && one.study === study && one.several_events) ? app.href("run", { ...at, run }) : app.href("case", { ...at, run, ...withVersus() });
   };
   /** Why a question has no answer, or its answer in words. Below each study of a question with failures is the link to their list. */
   function answer(question, lists, chosen) {
     if (question.status !== "answered") return [element("strong", {}, text.states[question.status] ?? question.status), ...question.messages.map(one => element("p", { class: "problem" }, one))];
     const own = lists.filter(one => one.question === question.name || one.time_questions.includes(question.name));
-    const words = lines => lines.map(one => element("p", {}, answerFacts(one, placeOf(question, lists))));
+    const words = lines => lines.map(one => element("p", {}, answerFacts(one, placeOf(question.name, lists))));
     const scales = own.length ? [] : largest(question);
     return [...words(question.text), ...scales, ...own.flatMap(list => {
       const { after, during, convergence } = list.summary, joined = list.time_questions.includes(question.name), shown = isShown(list, chosen);
@@ -360,7 +360,8 @@ export function mount(host, app) {
     /** What the second record says itself of each figure, or else its side of the comparison, which has only what both of them know. */
     const beside = Object.fromEntries(Object.values(figuresOf).map(name => [name, told[name] ?? measured(pairs[name]?.after)]));
     const own = { after, during, simulated, healthy: calm, fullest: utilization };
-    const spared = excused > 0 ? measured(pairs.excused?.before ?? { approx: excused, unit: units.rate }) : null;
+    const spared = excused > 0 ? { value: pairs.excused?.before ?? { approx: excused, unit: units.rate }, bound: summary.excused_bound ?? "exact" } : null;
+    const excusedMetric = metricText(list.type === "loss_over_time" ? "excused_after" : "largest_excused");
     const theirText = { convergence: found => numberOf(found) === null ? lacking(found) : settled({ ...found, at_case: null }, units.time, convergence), excused: found => readable(found, { largest: true, beside: spared }), stretch: found => stretchText(found.value), healthy: found => readingText(found) };
     /** What the second record says of itself. Its reasons stand at its number, because this record can have others. */
     function theirs(name) {
@@ -398,11 +399,24 @@ export function mount(host, app) {
       // The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero.
       ...utilization?.gaps.length || fullest ? [metric("utilization", atCase(lossText(utilization), utilization.at_case, [], utilization), { below: fullest?.share > 0 ? named(text.between(fullest.from, fullest.to), fullest) : null })] : [],
       ...stretch ? [metric("case_stretch", atCase(stretchText(pairs.stretch?.before ?? { approx: stretch.most }), stretch.most > 1 ? stretch : null), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
-      ...spared ? [metric("excused", readable({ ...spared, at_case: summary.excused_case }, { largest: true, beside: beside.excused }))] : []);
+      ...spared ? [metric("excused",
+        readable({ ...spared, at_case: summary.excused_case }, { largest: true, beside: beside.excused }),
+        { label: excusedMetric.name, description: `${excusedMetric.shows} ${excusedMetric.computed}`,
+          below: summary.excused_case ? element("a", { href: opens(list, summary.excused_case) }, caseName(summary.excused_case)) : null })] : []);
   }
 
   /** A link by its two nodes, and by its own name too where several links join them. */
   const named = (ends, { label }) => label ? `${ends} · ${label}` : ends;
+
+  function excusedVolume(list) {
+    const reading = list?.summary?.excused_volume;
+    if (!reading) return "";
+    const witness = reading.at_case;
+    const href = placeOf(list.question, [list])({ study: list.study, run: witness.case });
+    const below = element("a", { href }, `${runName(witness)} · ${caseName(witness)}`);
+    return element("div", { class: "figures" }, plainMetric("largest_excused_volume",
+      readable(reading), { below }));
+  }
   /** The fullest link of a failure. Others as full are counted by direction, so the arrow gives the direction of this one. */
   const fullestLink = link => !link.share ? "–" : link.ties ? text.tied(named(text.flow(link.from, link.to), link), link.ties) : named(text.between(link.from, link.to), link);
 
@@ -516,13 +530,13 @@ export function mount(host, app) {
     const told = problems(view);
     const course = chosen && isShown(chosen, list) ? view.course : null;
     const single = course && !app.state.find, compares = Boolean(chosen) && !single && !chosen.several_events;
-    const body = () => !shown ? [] : !chosen ? [...shown.question.text.map(one => element("p", {}, answerFacts(one, placeOf(shown.question, view.lists)))), ...largest(shown.question)]
+    const body = () => !shown ? [] : !chosen ? [...shown.question.text.map(one => element("p", {}, answerFacts(one, placeOf(shown.question.name, view.lists)))), ...largest(shown.question)]
       : single ? [timeRuns(view, course, app.state.record, course.schedule && course.count > 1 && Boolean(app.state.overview))]
       : chosen.several_events ? histories(list, chosen)
       : [comparison(chosen, other), figures(chosen, chosen.units, view, other), ...chosen.failures ? [search(list, chosen), ...table(list, chosen, other)]
         : [element("p", {}, element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.map))]];
     const below = [warnings([...view.warnings, ...view.notice ? [] : view.issues]), view.questions.length && !view.notice?.empty ? more("answers", text.answers, questions(view)) : ""];
-    const drawn = [head(tabs, shown, tables, compares), ...body(), ...below];
+    const drawn = [head(tabs, shown, tables, compares), excusedVolume(chosen), ...body(), ...below];
     places.unfold(drawn);
     host.replaceChildren(recordNotice(app, view.notice), ...told, ...drawn);
     // On a narrow screen the tabs scroll, and the chosen one may stand outside.

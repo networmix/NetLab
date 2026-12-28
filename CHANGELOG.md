@@ -155,6 +155,12 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   `--jobs 1` took 3.7 s of CPU time instead of 6.7 s.
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by
   what failed, and links to the source rows. The loss overview says when it combines all runs.
+- **Excused traffic** appears in `run` and `inspect` even when every
+  case delivers its offer. They name the positive-weight case with the greatest
+  excused rate, or the run with the greatest recorded excused volume over time.
+  Study and Python give the same reading. Cases and their CSV exports show the
+  amounts of the cases they name. Excused traffic is still taken out of the offer
+  before loss is calculated.
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
 - **`BW@90` and `BAC`** are described as shares of the failures that a question asks
