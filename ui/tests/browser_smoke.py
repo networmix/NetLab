@@ -2,7 +2,8 @@
 
 Run with python -IB after installing the NetLab wheel with the sim extra,
 Python Playwright, and its Chromium browser. Use --section to run one independent section
-(repeat it for several sections). Use --single-process if Chromium cannot
+(repeat it for several sections), or --part K/N to run one part of the full suite.
+Use --single-process if Chromium cannot
 start its renderer subprocesses.
 """
 
@@ -9518,25 +9519,83 @@ SECTIONS = {
     "refresh": check_refresh,
 }
 
+# Rounded seconds from the installed smoke logs. Sections without a measurement
+# here, including new sections, use the same default estimate.
+LONG_SECTION_SECONDS = {
+    "results": 150,
+    "busy-server": 60,
+    "map-credits": 50,
+    "model-actions": 50,
+    "old-numbers": 50,
+    "record-status": 50,
+    "run-event-return": 50,
+    "record-header": 40,
+}
+
+
+def smoke_part(value: str) -> tuple[int, int]:
+    match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", value)
+    if match is not None:
+        part, total = map(int, match.groups())
+        if 1 <= part <= total <= len(SECTIONS):
+            return part, total
+    raise argparse.ArgumentTypeError(
+        f"expected K/N with 1 <= K <= N <= {len(SECTIONS)}"
+    )
+
+
+def section_parts(total: int) -> list[list[str]]:
+    if unknown := LONG_SECTION_SECONDS.keys() - SECTIONS.keys():
+        raise ValueError(f"no such browser sections: {sorted(unknown)}")
+    positions = {name: index for index, name in enumerate(SECTIONS)}
+    seconds = {name: LONG_SECTION_SECONDS.get(name, 20) for name in SECTIONS}
+    parts: list[list[str]] = [[] for _ in range(total)]
+    part_seconds = [0] * total
+    for name in sorted(SECTIONS, key=seconds.__getitem__, reverse=True):
+        index = min(range(total), key=part_seconds.__getitem__)
+        parts[index].append(name)
+        part_seconds[index] += seconds[name]
+    for part in parts:
+        part.sort(key=positions.__getitem__)
+    if not all(parts) or sorted(name for part in parts for name in part) != sorted(
+        SECTIONS
+    ):
+        raise ValueError("browser parts must contain every section exactly once")
+    return parts
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
         "--section",
         action="append",
         choices=SECTIONS,
         help="run a named section (repeat to select several, default: all)",
     )
+    selection.add_argument("--part", type=smoke_part, metavar="K/N")
     parser.add_argument(
         "--single-process",
         action="store_true",
         help="launch a separate single-process Chromium for each context",
     )
     options = parser.parse_args()
+    marker = "PASS installed NetLab UI browser smoke"
+    if options.part is not None:
+        part, total = options.part
+        selected = section_parts(total)[part - 1]
+        marker += f" part {part}/{total}"
+    else:
+        selected = [
+            name
+            for name in SECTIONS
+            if options.section is None or name in options.section
+        ]
     for key in ("DEBUG", "PWDEBUG", "NODE_DEBUG"):
         os.environ.pop(key, None)
     entrypoint = installed_entrypoint()
     expect.set_options(timeout=WAIT)
+    completed = []
     with (
         TemporaryDirectory(prefix="netlab-ui-smoke-") as temporary,
         sync_playwright() as pw,
@@ -9548,11 +9607,21 @@ def main() -> None:
             else closing(pw.chromium.launch())
         ) as browser:
             for name, section in SECTIONS.items():
-                if options.section is None or name in options.section:
+                if name in selected:
                     print(f"RUN {name}", flush=True)
+                    started = monotonic()
                     section(browser, entrypoint, root)
+                    completed.append(name)
+                    if options.part is not None:
+                        print(
+                            f"DONE {name} ({monotonic() - started:.2f} s)", flush=True
+                        )
+    if completed != selected:
+        raise ValueError(
+            f"browser sections incomplete: expected {selected}, ran {completed}"
+        )
     if options.section is None:
-        print("PASS installed NetLab UI browser smoke", flush=True)
+        print(marker, flush=True)
 
 
 if __name__ == "__main__":
