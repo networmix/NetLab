@@ -676,8 +676,8 @@ class ScreenStudy:
             for key, values in selection.get("coordinates", {}).items()
         }
         coordinates_asked = _coordinate_selection(selection)
-        records = set(selection.get("records", ()))
-        if records - {row.revision for row in self.rows}:
+        records: set[str] = set(selection.get("records", ()))
+        if not records <= {row.revision for row in self.rows}:
             raise self.missing("The study does not have this record", ScreenConflict)
         ready = {row.row: row for row in self.rows}
         planned = self.report.get("coordinates", {})
