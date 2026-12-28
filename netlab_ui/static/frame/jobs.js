@@ -3,6 +3,9 @@ import { text } from "./text.js";
 // The run that the server computes now. It goes on while the person is on another page, so the frame follows it.
 const pause = 1000, tries = 5;  // A lost connection is tried again this often before the person is asked.
 export const active = job => job?.status === "running" || job?.status === "cancelling";
+export const jobState = job => ({
+  running: text.run.running, cancelling: text.run.stopping, cancelled: text.run.stopped, failed: text.run.failed,
+})[job?.status];
 
 /** The page that shows the records of a run: a study has its variants side by side. */
 export const shownBy = ({ rows }) => rows.length > 1 || Object.keys(rows[0]?.coordinates ?? {}).length ? "study" : "results";
@@ -27,7 +30,8 @@ export function tellsHowMuch(job, { page, state }) {
 
 /** The result of a job in the frame, even when its records open elsewhere. A stopped one tells how much of it is there. */
 export function jobMessage(job, found) {
-  if (job.status === "cancelled") return text.run.ready(job.rows.filter(row => row.record).length, job.rows.length);
+  if (job.status === "cancelled") return `${jobState(job)} · ${text.run.ready(job.rows.filter(row => row.record).length, job.rows.length)}`;
+  if (job.status === "failed") return [jobState(job), job.reason ?? (!found ? text.run.none : null)].filter(Boolean).join(" · ");
   if (job.reason != null) return job.reason;
   if (!found) return text.run.none;
   if (found.missing) return text.run.without(found.missing);

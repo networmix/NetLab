@@ -26,7 +26,7 @@ export const text = {
   colorsTooLarge: "Use the loss table to see all readings",
   mapTable: "Show the table",
   breakdown: { element: "Failures", operation: "Works", as: "AS", node: "Nodes", pair: "Demands", demand: "Demands" },
-  involvedLoss: "A loss counts for every failure involved. Adding the rows can count the same loss more than once.",
+  involvedLoss: "A loss counts for every failure that takes part, so the rows can add up to more than the total.",
   alone: "Sole cause", wholeSelection: "All traffic",
   downTime: "Down time",
   more: count => `and ${count} more`, fewer: "Show fewer", omitted: count => `${count} more rows were left out.`,

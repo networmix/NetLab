@@ -8,8 +8,8 @@ export const isStudy = job => Boolean(job) && (job.rows.length > 1 || Object.key
 /** Whether a record belongs to the study that the server computes. */
 export const holds = (job, record) => isStudy(job) && folderOf(record) === job.location.split("/").at(-1);
 
-/** How many runs of a study are finished, with an answer or without one, and how many it has. The records of the job
- * lead while it runs, because the server reads each of them after that. */
+/** How many runs of a study are finished and how many it has. The job counts publications as soon as they happen,
+ * including after it ends while the server is still reading the records. */
 export const finished = (job, answer) => job
   ? [job.rows.filter(row => row.record).length, job.rows.length]
   : [answer.progress.total - answer.run_status.missing, answer.progress.total];
