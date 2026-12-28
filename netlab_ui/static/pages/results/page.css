@@ -15,15 +15,15 @@
 .stopped { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--round); background: var(--danger-light); font-weight: 600; }
 .problems { margin-bottom: var(--space-4); padding: var(--space-2) var(--space-4); border-radius: var(--round); background: var(--warn-light); overflow-wrap: anywhere; }
 .problems p { margin: 0; }
-.beside { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; margin-left: auto; }
+.results .beside { display: flex; flex: 1 1 min-content; min-inline-size: 0; justify-content: flex-end; gap: var(--space-2) var(--space-4); align-items: center; }
 .earlier { min-inline-size: 0; max-inline-size: 100%; }
 .earlier:empty { display: none; }
 .earlier label { display: flex; gap: var(--space-2); align-items: center; color: var(--muted); }
 .earlier label > :first-child { flex-shrink: 0; }
+.earlier select { field-sizing: content; min-inline-size: 0; text-overflow: ellipsis; }
 .results .part .figures { margin: 0; }
 .results .metric .vs { display: block; color: var(--muted); }
 .versus { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); align-items: baseline; }
-.beside select { max-width: min(320px, 60vw); }
 .versus details { overflow-wrap: anywhere; }
 .versus summary { color: var(--muted); cursor: pointer; }
 .losses th.other span { display: inline-block; min-width: 56px; max-width: 96px; overflow-wrap: anywhere; }
@@ -61,15 +61,14 @@
 .run-curve polyline { fill: none; stroke: var(--lost); stroke-width: 2; vector-effect: non-scaling-stroke; }
 
 @media (min-width: 1200px) {
-  .results .beside:has(.earlier:not(:empty) + .earlier:not(:empty)) .earlier select { max-inline-size: min(320px, 17vw); }
   .losses th.other span { min-inline-size: min(9ch, 100%); }
 }
 
 @media (max-width: 599px) {
   .results { padding: var(--space-4); }
-  .results .head > .beside { inline-size: 100%; min-inline-size: 0; }
-  .results .head .earlier { flex: 1 1 100%; }
-  .results .head .earlier select { flex: 1; min-inline-size: 0; }
+  .results .beside { flex-basis: 100%; flex-wrap: wrap; justify-content: flex-start; }
+  .earlier { flex-basis: 100%; }
+  .earlier select { flex: 1; }
   .results :is(th, td) { padding-right: var(--space-3); }
   .losses tr > :first-child, .losses.two tr > :first-child { min-width: 56px; }
   .results .losses :is(th, td) { padding-right: var(--space-2); }
