@@ -378,13 +378,16 @@ def kept_loads(
 
     None if the record has none and solving the case again can give them.
     """
+    from ._screen_data import _reading_reason
+
     case = answer["result"]["studies"][study_index]["cases"][index]
     recorded = case.get("selected_loads")
     if isinstance(recorded, dict):
         return {
             "source": "unavailable",
-            "reason": recorded["unavailable"],
-            "message": recorded["unavailable"],
+            **_reading_reason(
+                "loads-calculation-failed", message=recorded["unavailable"]
+            ),
         }
     unit = answer["rate_unit"]
     if recorded is not None or any("loads" in row for row in case.get("scopes", ())):
@@ -402,12 +405,10 @@ def kept_loads(
     kind = answer["result"]["kind"]
     if "failed" in case:
         reason = "case-has-no-result"
-        message = "Link loads are not available: this case has no result."
     elif kind == "replay":
         reason = "given-forwarding-table"
-        message = "Link loads are not available for a given forwarding table."
     elif kind == "max_scale" and case.get("scale") is None:
-        from ._scale_stop import scale_message, scale_stop
+        from ._scale_stop import scale_stop
 
         if selected is None:
             offset = sum(
@@ -416,15 +417,11 @@ def kept_loads(
             )
             selected = record[answer["question"]].cases[offset + index]
         reason = scale_stop(selected)
-        message = scale_message(reason)
     elif kind not in {"placement", "max_scale"}:
         reason = "case-has-no-placement"
-        message = (
-            "Link loads are unavailable because this case has no computed placement."
-        )
     else:
         return None
-    return {"source": "unavailable", "reason": reason, "message": message}
+    return {"source": "unavailable", **_reading_reason(reason)}
 
 
 def case_loads(
@@ -437,19 +434,23 @@ def case_loads(
     from netlab_model import Refused
     from ngraph import InputError
 
+    from ._screen_data import _reading_reason
+
     kept = kept_loads(record, answer, study_index, index)
     if kept is not None:
         return kept
     if not replay:
         return {
             "source": "unavailable",
-            "reason": "loads-unpublished",
-            "message": "Link loads can be recomputed for this case.",
+            **_reading_reason("loads-unpublished"),
         }
     try:
         scopes = _collect(
             _request(record, answer["question"]), answer, study_index, index
         )
     except (Refused, InputError, ValueError) as error:
-        return {"source": "unavailable", "reason": str(error), "message": str(error)}
+        return {
+            "source": "unavailable",
+            **_reading_reason("loads-calculation-failed", message=str(error)),
+        }
     return {"source": "recomputed", "unit": answer["rate_unit"], "scopes": scopes}

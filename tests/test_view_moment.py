@@ -135,7 +135,7 @@ def test_the_map_follows_the_events_between_intervals(tmp_path):
         assert answer["map"]["losses"]["scale"]["exact"] == "2/1"
         assert answer["loads"]["source"] == "unavailable"
         assert (
-            answer["loads"]["message"] == "Link loads were not recorded for this run."
+            answer["loads"]["message"] == "Link loads were not requested for this run."
         )
     assert seen == [("[0, 1) s", "up"), ("[1, 3) s", "down"), ("[3, 4) s", "up")]
 
@@ -163,7 +163,12 @@ def test_missing_delivery_leaves_the_recorded_total_and_explains_the_missing_map
     )
     assert view["timeline_message"] == message
     assert view["map"] == {"status": "unavailable", "message": message}
-    assert view["loads"] == {"source": "unavailable", "message": message}
+    assert view["loads"] == {
+        "source": "unavailable",
+        "reason": "time-loads-unavailable",
+        "state": "Not recorded",
+        "message": message,
+    }
 
 
 def test_the_map_marks_unknown_forwarding_when_loss_continues_after_repair(tmp_path):

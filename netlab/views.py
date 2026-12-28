@@ -20,6 +20,12 @@ from . import _screen_cache
 from ._limits import delay_percentile, limit_label, limit_unit
 from ._link_label import LinkLabels
 from ._screen_data import (
+    ScreenReason as ScreenReason,
+)
+from ._screen_data import (
+    _reading_reason,
+)
+from ._screen_data import (
     screen_record_identity as screen_record_identity,
 )
 from ._screen_data import (
@@ -978,10 +984,7 @@ def _endpoints(item: Any, *names: str) -> dict:
 
 
 def _replay_loss() -> dict:
-    return _reading(
-        "inapplicable",
-        reason="A replay reports admitted, unadmitted and dropped rates",
-    )
+    return _reading("inapplicable") | _reading_reason("replay-loss")
 
 
 def _demand_rows(case: Case) -> Callable[[str], dict]:
@@ -1050,7 +1053,7 @@ def _placement(case: Case, window: _CaseWindow | None) -> dict:
             # The caller reads one scope's directions on the frame's wires.
             result["loads"] = _reading("observed")
         else:
-            result["loads"] = _reading("not_requested")
+            result["loads"] = _load_status("not_requested")
     if case.has_delay_reading:
         result["delay_within"] = _reading(
             "observed",
@@ -1156,7 +1159,7 @@ def _load_period(period: LoadPeriod) -> dict:
     share = (
         _reading("observed", _exact(period.value.amount / period.capacity.amount))
         if period.capacity.amount
-        else _reading("unavailable", reason="zero_capacity")
+        else _reading("unavailable") | _reading_reason("zero_capacity")
     )
     return {
         **_fields(period, "interval", "value", "capacity"),
@@ -1216,12 +1219,21 @@ def _loss_periods(run: TimeRun, key: tuple[str, str, str]) -> list[dict] | None:
     return periods
 
 
+def _load_status(status: str) -> dict:
+    reading = _reading(status)
+    return (
+        reading
+        if status == "observed"
+        else reading | _reading_reason(status, scope="loads")
+    )
+
+
 def _loads_view(
     run: TimeRun, key: tuple[str, str, str] | None, list_directions: bool
 ) -> dict:
     """Describe a run's loads and, for one direction, read its whole series."""
     loads = run.loads
-    view = {**_reading(loads.status), "loss": _loss_view(run, list_directions)}
+    view = {**_load_status(loads.status), "loss": _loss_view(run, list_directions)}
     if loads.limit is not None:
         view["limit"] = _fields(
             loads.limit, "reason", "name", "value", "unit", "context", "advice"
@@ -1243,9 +1255,9 @@ def _loads_view(
         return view
     position = positions.get(key)
     if loads.status != "observed":
-        series = _reading(loads.status)
+        series = _load_status(loads.status)
     elif position is None:
-        series = _reading("not_selected")
+        series = _load_status("not_selected")
     else:
         series = {
             **_reading("observed", list(map(_load_period, loads._periods(position)))),

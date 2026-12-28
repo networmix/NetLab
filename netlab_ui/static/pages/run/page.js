@@ -2,7 +2,7 @@
 import { chooser, exactText } from "../../dom.js";
 import { isLong, momentText, nameText, percent, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, tooltipQuantityText, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
-import { gapText, greatest, lacking, needed } from "../../metrics/reading.js";
+import { greatest, lacking, needed } from "../../metrics/reading.js";
 import { button, element, focusOn, input, placesOf, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { readAddress } from "../../frame/address.js";
@@ -276,7 +276,7 @@ function schedule(data, choose, clock, showVolume) {
       move(previous, "‹", text.previousTime),
       tip(element("span", { class: "run-moment-reading", role: "status" },
         element("strong", {}, span(instant.span, clock)), " ",
-        loss ? element("span", {}, `${text.share} ${loss.share == null ? gapText(loss.status) : percent(loss.share)}`,
+        loss ? element("span", {}, `${text.share} ${loss.share == null ? loss.reason.state : percent(loss.share)}`,
           loss.lost == null ? "" : ` · ${showVolume(loss.lost)}`) : ""),
       "", { lines }),
       move(next, "›", text.nextTime)) : "",
@@ -523,7 +523,7 @@ export function mount(host, app) {
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))
             : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${clock(deadline)}`), momentText(deadline)) : "" })
           : "", data.scheduled ? "" : convergence()] : [
-        metric("run_loss", reading(share, percent(share), gapText(data.chart.share_status)),
+        metric("run_loss", reading(share, percent(share), data.chart.share_reason?.state),
           { label: shareLabel, description: zoomed ? text.intervalShareHelp : undefined }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0]),
           { description: zoomed ? text.intervalLossTime : undefined }),

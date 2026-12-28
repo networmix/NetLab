@@ -21,6 +21,7 @@ from ._screen_data import (
     Reading,
     ScreenRow,
     Unit,
+    _reading_reason,
     runs_view,
     shared_source,
     source_view,
@@ -1228,8 +1229,7 @@ def _attribution(
             focused = dict(
                 cell(None, unknown, unresolved_cause),
                 status="unavailable",
-                reason=unavailable["reason"],
-                message=unavailable["message"],
+                **_reading_reason(unavailable["reason"]),
                 focus=focus,
                 total_weight=_quantity(total),
                 rows=[],
@@ -1826,8 +1826,7 @@ def study_view(
     groups = []
     participants: Object = {
         "status": "unavailable",
-        "reason": "choose-failure-kinds",
-        "message": "No measured draws match this failure selection.",
+        **_reading_reason("choose-failure-kinds"),
         "rows": [],
     }
     attributed = {}

@@ -129,6 +129,10 @@ def test_the_view_and_the_line_name_each_gap_once():
     ]
     assert view["gaps"][0]["end"]["approx"] == 50
     assert view["gaps"][1]["horizon"] is None
+    assert [(gap["state"], gap["message"]) for gap in view["gaps"]] == [
+        ("Not reached", "Not reached before the end of the run: budget exceeded."),
+        ("Not simulated", "Record not found."),
+    ]
 
 
 def test_wrong_readings_are_refused():
@@ -136,6 +140,10 @@ def test_wrong_readings_are_refused():
         PartReading(None)
     with pytest.raises(ValueError, match="cannot have a value"):
         PartReading(Fraction(0), ReadingGap("no_traffic"))
+    from netlab._screen_data import Reading
+
+    with pytest.raises(ValueError, match="Unknown screen reason"):
+        Reading(None, reason="unrecognized").view()
     with pytest.raises(ValueError, match="Unknown kind"):
         ReadingGap("lost")
     with pytest.raises(ValueError, match="Unknown way"):

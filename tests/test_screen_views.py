@@ -949,7 +949,11 @@ def test_table_aggregates_report_incomplete_readings(checked):
     values = {row["coordinate:design"]: row["p99"] for row in grouped["rows"]}
     assert values["Partial"]["recording"] == {"recorded": 1, "total": 2}
     assert values["Empty"]["recording"] == {"recorded": 0, "total": 2}
-    assert values["Empty"]["message"] == "Not recorded"
+    assert values["Empty"]["state"] == "Not recorded"
+    assert (
+        values["Empty"]["message"]
+        == "The selected records do not contain this reading."
+    )
     assert "exact" not in values["Empty"]
 
     for dimensions in (grouping, {"pivot": "coordinate:design", "value": "p99"}):
@@ -993,6 +997,9 @@ def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(chec
     assert raw["Unrecorded"]["reason"] == "not-recorded"
     assert raw["Inapplicable"]["reason"] == "placement-unavailable"
     assert raw["Undefined"]["reason"] == "no-delivered-paths"
+    assert raw["Unrecorded"]["state"] == "Not recorded"
+    assert raw["Inapplicable"]["state"] == "Not calculated"
+    assert raw["Undefined"]["state"] == "No delivered paths"
 
     def assert_partial(value):
         assert value["exact"] == "3/2"
@@ -1005,6 +1012,19 @@ def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(chec
         }
         assert "No traffic reached a destination" in value["recording"]["message"]
         assert "Not recorded" in value["recording"]["message"]
+        assert {
+            item["reason"]: (item["state"], item["message"])
+            for item in value["recording"]["omissions"]
+        } == {
+            "not-recorded": (
+                "Not recorded",
+                "The selected records do not contain this reading.",
+            ),
+            "no-delivered-paths": (
+                "No delivered paths",
+                "No traffic reached a destination.",
+            ),
+        }
 
     assert_partial(plain["summary"]["p99"])
     grouping = {"group_by": ["coordinate:design"]}
@@ -1537,7 +1557,7 @@ def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):
         ]
         if source == "recomputed":
             assert all(
-                row["load"]["message"] == "Not recorded" for row in cross_case["rows"]
+                row["load"]["state"] == "Not recorded" for row in cross_case["rows"]
             )
             assert {col["key"] for col in cross_case["columns"]} >= {"load", "capacity"}
             csv_rows = list(
@@ -1619,6 +1639,37 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
     assert variant["metrics"]["loss"]["case_ref"] == failed.ref.view()
     assert variant["worst"]["case_ref"] == failed.ref.view()
     assert variant["worst"]["readings"]["time_with_loss"]["exact"] == "50/1"
+    unavailable = {
+        "missing": {
+            "reason": "record-missing",
+            "message": "Record not found at missing.json.",
+            "args": {},
+        },
+        "reading": {
+            "reason": "record-reading",
+            "message": "The published record is still being read.",
+            "args": {},
+        },
+    }
+    planned = ScreenStudy.from_rows(
+        study.rows,
+        expected=(run.row, *unavailable),
+        report={
+            "axis": "design",
+            "coordinates": {
+                name: {"design": "Plan", "seed": seed}
+                for seed, name in enumerate((run.row, *unavailable), 1)
+            },
+        },
+        unavailable=unavailable,
+    )
+    (partial,) = variants_view(
+        planned, question="timed", failures=failed.study, use_study_question=True
+    )["timed_overview"]
+    gaps = partial["metrics"]["loss"]["gaps"]
+    assert {(gap["state"], gap["message"], gap["count"]) for gap in gaps} == {
+        ("Not recorded", item["message"], 1) for item in unavailable.values()
+    }
     table = table_view(study, selection={"question": "timed"}, table="runs")
     tabs = {item["key"]: item for item in table["tables"]}
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
@@ -2754,7 +2805,11 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
     filtered_variant = filtered["variants"][1]
     area = filtered_variant["values"]["area"]
     assert area["ratio"]["approx"] == pytest.approx(7 / 5)
-    assert area["comparison"]["reason"] == "missing-pairs"
+    assert area["comparison"] == {
+        "reason": "missing-pairs",
+        "state": "Not compared",
+        "message": "Some planned pairs are unavailable.",
+    }
     assert area["comparison"]["message"]
     assert area == filtered_variant["values_by_weight_kind"]["chance"]["area"]
     old1, new1, old2, new2 = study.rows
@@ -2796,13 +2851,19 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
         {
             "row": new2.row,
             "reason": "record-unavailable",
+            "state": "Not recorded",
             "message": "Published record is unavailable.",
         }
     ]
     refused_table = table_view(with_refusal, selection={})
     assert refused_table["status"] == "partial"
     assert refused_table["missing"] == [
-        {"row": new2.row, "reason": "record-refused", "message": "Run was refused."}
+        {
+            "row": new2.row,
+            "reason": "record-refused",
+            "state": "Refused",
+            "message": "Run was refused.",
+        }
     ]
 
 

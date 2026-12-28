@@ -23,6 +23,7 @@ from ._screen_data import (
     Object,
     Reading,
     Unit,
+    _reading_reason,
     demand_address,
     demand_units,
     runs_view,
@@ -1668,7 +1669,7 @@ def _csv(
 
 
 def _csv_reading_reason(reading: Reading) -> str | None:
-    if reading.reason == "closed-link":
+    if reading.reason in ("closed-link", "zero-healthy-delivery"):
         from ._screen_data import _reading_message
 
         return _reading_message(reading.reason)
@@ -1707,34 +1708,15 @@ def _missing_readings(
     missing: list[Object] = []
     for name, row, _, _, _ in study.selected_rows(selection, axis):
         if row is None:
-            missing.append(
-                dict(
-                    row=name,
-                    reason="record-pending" if study.running else "record-unavailable",
-                    message=(
-                        "The record has not been published yet."
-                        if study.running
-                        else "Published record is unavailable."
-                    ),
-                )
-            )
+            code = "record-pending" if study.running else "record-unavailable"
+            missing.append({"row": name, **_reading_reason(code)})
         elif row.status != "completed":
-            missing.append(
-                dict(
-                    row=row.row,
-                    reason="record-refused"
-                    if row.status == "refused"
-                    else "record-incomplete",
-                    message=next(
-                        (
-                            issue["message"]
-                            for issue in row.issues
-                            if issue.get("message")
-                        ),
-                        "The record lacks a completed result.",
-                    ),
-                )
+            code = "record-refused" if row.status == "refused" else "record-incomplete"
+            message = next(
+                (issue["message"] for issue in row.issues if issue.get("message")),
+                "The record lacks a completed result.",
             )
+            missing.append({"row": row.row, **_reading_reason(code, message=message)})
     failures = {
         (row["row"], _key(row["case_ref"])): row["failed"]
         for row in bases
@@ -1742,7 +1724,7 @@ def _missing_readings(
     }
     counts = Counter((row, message) for (row, _), message in failures.items())
     return missing + [
-        dict(row=row, reason="solver-refused", message=message, cases=count)
+        dict(row=row, cases=count, **_reading_reason("solver-refused", message=message))
         for (row, message), count in counts.items()
     ]
 

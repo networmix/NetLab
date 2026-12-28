@@ -51,6 +51,7 @@ from ._question_traffic import stated, traffic_of, traffic_share
 from ._recovery import _Walks
 from ._run_course import ConvergencePeriod, ConvergenceSpan
 from ._scale_stop import scale_stop_text
+from ._screen_data import _gap_reason
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import _FAILURE_EVENTS, operation_label, phase_reader, timeline_facts
 from ._time_losses import operation_events
@@ -391,9 +392,9 @@ class Course:
                     "lasting": last == self.end and after,
                     "unknown": None
                     if last != self.end or after
-                    else gap.kind
-                    if gap is not None
-                    else "no_time",
+                    else _gap_reason("no_time", None)
+                    if gap is None
+                    else _gap_reason(gap.kind, gap.reason),
                     "volume": _number(volume),
                 }
             )

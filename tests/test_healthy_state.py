@@ -297,6 +297,7 @@ def test_replay_names_the_given_table_in_case(replayed):
     assert screen["loads"] == {
         "source": "unavailable",
         "reason": "given-forwarding-table",
+        "state": "Not applicable",
         "message": _NO_LOADS,
     }
 
