@@ -159,6 +159,12 @@
   .run-extra-reading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .run-map { position: static; height: clamp(240px, 42vh, 380px); }
 }
+@container (max-width: 430px) {
+  .run-history { --run-axis-name: var(--space-12); --run-axis-end: 0px; }
+  .failures .run-participant { grid-template-columns: minmax(0, 1fr) repeat(2, var(--run-reading-width)); }
+  .run-roster.failures .run-lane { grid-column: 1 / -1; grid-row: 2; margin-inline-start: var(--run-axis-name); }
+  .run-roster.failures .run-participant-head .run-lane { display: none; }
+}
 @media (max-width: 839px) {
   .run { padding: var(--space-4); }
   .run-chart svg { height: calc(var(--space-12) * 2); }

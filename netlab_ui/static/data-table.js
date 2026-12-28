@@ -1,6 +1,7 @@
 // The one table of the screens. It draws the columns and rows of an answer; sorting and filtering are
 // requests, so a caller gets the person's choice and draws the next answer.
 import { element } from "./dom.js";
+import { tip } from "./frame/tips.js";
 import { absent, nameText, quantityText, unitText } from "./quantity.js";
 
 const orders = { asc: "ascending", desc: "descending" };
@@ -36,7 +37,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     }
     return element("th", { scope: "col", "data-kind": column.kind, "aria-sort": order ? orders[order] : null,
       "data-numeric": column.numeric ? "" : null,
-      "aria-current": column.current ? "true" : null }, ...column.control ? [column.control] : control ? [control] : content);
+      "aria-current": column.current ? "true" : null }, ...column.control ? [column.control] : control ? [tip(control, column.explanation)] : content);
   }
 
   function filter(column) {

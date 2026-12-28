@@ -15,6 +15,13 @@ export const causeLook = cause => causes.includes(cause) ? `cause-${cause}` : "c
 export const swatch = look => element("i", { class: `swatch ${look}` });
 const short = (name, most) => name.length > most ? `${name.slice(0, most - 1)}…` : name;
 
+/** The fields of an event sit beside its name on Run and in the history of a Case. */
+export function eventFields({ display }, fallback) {
+  if (!display) return element("span", {}, fallback);
+  return element("span", { class: "event-fields" }, display.name,
+    ...display.fields.flatMap(field => [" · ", element("span", {}, field)]));
+}
+
 /** `down` has the elements that fail or recover here: { name, start, end }, null for what lies outside.
  * `without` has the loss at the same times without this failure, as steps { start, end, share }, and `withoutName` its name. `withoutUntil` says why it is not known up to the end.
  * `axis` writes the times: { unit, text(at), ticks(start, end, most) } counts from the start of an event, or from that of the run. `unit` is that of a duration.

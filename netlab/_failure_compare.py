@@ -6,7 +6,7 @@ from fractions import Fraction
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, cast
 
-from ._diff import compare_projected, project
+from ._diff import _PACKAGE_WARNINGS, compare_projected, project
 from ._diff_answers import (
     INCOMPLETE,
     _key,
@@ -295,9 +295,15 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
 
 def compared_failures(before: Run, after: Run) -> Object:
     compared = _Compared(before, after)
+    # Warnings explain why two answers may differ, so there have to be two.
+    warnings = compared.group["pairs"][0]["warnings"] if compared.answered else []
     return {
         "changes": compared.group["changes"],
-        # They tell why two answers may differ, so there have to be two.
-        "warnings": compared.group["pairs"][0]["warnings"] if compared.answered else [],
+        "warnings": warnings,
+        "warning_states": {
+            message: state
+            for state, message in _PACKAGE_WARNINGS.values()
+            if message in warnings
+        },
         "lists": [_list(listed, compared) for listed in gather(before)],
     }

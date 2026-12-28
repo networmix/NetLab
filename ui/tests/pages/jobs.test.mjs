@@ -144,7 +144,7 @@ test("a study without the row that was asked for names it, and opens with the ro
 
 test("a completed job reports the statuses of its published records", () => {
   for (const [status, message] of Object.entries({
-    completed: "The run has finished.", refused: "Run refused.", timeout: "Run timed out.",
+    completed: "Run finished", refused: "Run refused.", timeout: "Run timed out.",
     failed: "Run failed.", not_answered: "Run not answered.",
   })) {
     const job = state(1, "completed", { ...done(1), status });

@@ -3,6 +3,8 @@
 const percent = share => `${Number((share * 100).toFixed(6))}%`;
 const levels = { bw_at: 0.99, cost_reliable: 0.99, power_reliable: 0.99, stretch: 0.99, case_stretch: 0.99 };
 
+export const notRecorded = "Not recorded";
+
 const list = {
   loss_probability: () => ["Loss probability", "How likely it is that failures lead to lost traffic.",
     "The weights of the cases that lose traffic are added up and divided by the weight of all cases, also of the one in which nothing failed. The weight of a case is its probability, or the number of times it was drawn."],
@@ -42,7 +44,7 @@ const list = {
     "Lost traffic is divided by offered traffic in each interval of the simulation, and the largest value is taken."],
   loss_after: () => ["Lost traffic after convergence", "The share of traffic that is still lost once routes have stopped changing.",
     "Lost traffic is divided by offered traffic in the last interval of the simulation, or in the placement of that case."],
-  loss_simulated: () => ["Lost traffic at the end of the simulation", "The share of traffic that is lost when the simulation ends, if routes have stopped changing by then.",
+  loss_simulated: () => ["Lost traffic at simulation end", "The share of traffic that is lost when the simulation ends, if routes have stopped changing by then.",
     "Lost traffic is divided by offered traffic in the last interval of the simulation. It can differ from the loss of the placement when the demand changes with time."],
   convergence: () => ["Convergence time", "The time from a failure or a repair until routes stop changing.",
     "With many events the time counts from the event that found the routes at rest. Events that come before they rest again belong to it."],

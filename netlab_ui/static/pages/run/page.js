@@ -1,8 +1,9 @@
 // The checked run at the project-relative address shared with Case.
 import { chooser, exactText } from "../../dom.js";
 import { isLong, momentText, nameText, percent, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, tooltipQuantityText, unitText } from "../../quantity.js";
+import { notRecorded } from "../../metrics/text.js";
 import { metric } from "../../metrics/metric.js";
-import { greatest, lacking, needed } from "../../metrics/reading.js";
+import { greatest, lacking, lackingTip } from "../../metrics/reading.js";
 import { button, element, focusOn, input, placesOf, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { readAddress } from "../../frame/address.js";
@@ -12,20 +13,23 @@ import { readingEnds, whileReading } from "../../frame/visit.js";
 import { resultOverlays } from "../../map/layers.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf } from "../../map/network.js";
+import { eventFields } from "../case/timeline.js";
 import { nameSavedFiles, savedFileLabels } from "../results/labels.js";
 import { comparePicker } from "../study/compare-picker.js";
 import { lossChart, lossLegend, timeOnAxis } from "./chart.js";
 import { text } from "./text.js";
 
 const sections = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
-const reading = (amount, shown, missing = text.notRecorded) => amount
+const stateNote = (shown, explanation) => explanation ? tip(element("span", {}, shown), explanation) : shown;
+const gapNote = reason => stateNote(reason?.state, reason?.message);
+const reading = (amount, shown, missing = notRecorded) => amount
   ? element("span", { title: tooltipQuantityText(amount) }, shown) : missing;
 const combinedText = (combined, shown, { largest = false } = {}) => {
-  const { value, bound, complete, reason } = combined;
+  const { value, bound } = combined;
   const said = !value ? lacking(combined) : bound === "at_least" ? text.atLeast(shown) : bound === "at_most" ? text.upTo(shown) : largest ? greatest(shown, value.approx) : shown;
-  // The words for one missing reading are its reason.
-  if (complete || !reason || !value && said !== "–") return reading(value, said, said);
-  return element("span", {}, reading(value, said, said), " · ", reason);
+  const [explanation, options] = lackingTip(combined);
+  const number = reading(value, said, said);
+  return explanation || options.lines?.length ? tip(element("span", {}, number), explanation, options) : number;
 };
 const precise = (label, ...args) => value(label, reading(...args));
 const value = (label, amount) => element("div", { role: "group", "aria-label": label },
@@ -95,17 +99,23 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
     return reading.value?.unit === "s" ? scaleReading(reading, 3, "ms") : reading;
   })) : [];
   const volumes = saved ? showVolumeReadings(events.rows.map(row => row.lost_reading)) : [];
-  const cell = (item, shown, className = "number", missing = text.notRecorded) => element("td", {
+  const cell = (item, shown, className = "number", missing = notRecorded) => element("td", {
     class: className, title: item && tooltipQuantityText(item),
   }, item == null ? missing : shown);
   const { record, question, study, run, from, to, revision, by, participant, participant_by } = state;
   const caseAddress = { record, question, study, run, from, to, revision, by, participant, participant_by, order: state.order, run_above: state.above };
-  const eventText = (event, group) => `${clock(event.at, group.map(one => one.at))} · ${event.label}`;
-  const open = ([first, ...others]) => first ? element("a", {
-    href: app.href("case", { ...caseAddress, event: first.at.exact }),
-    title: [first, ...others].map((event, _, group) => eventText(event, group)).join("\n"),
-    class: `run-event-link${first.at.exact === instant?.at.exact ? " run-at" : ""}`,
-  }, element("span", {}, first.label), others.length ? element("span", {}, ` +${others.length}`) : "") : "";
+  const open = ([first, ...others]) => {
+    if (!first) return "";
+    const group = [first, ...others], structured = group.some(one => one.display);
+    const times = group.map(one => one.at);
+    const lines = group.map(event => [clock(event.at, times), structured ? event.description : event.label]);
+    const link = element("a", {
+      href: app.href("case", { ...caseAddress, event: first.at.exact }),
+      title: structured ? null : lines.map(line => line.join(" · ")).join("\n"),
+      class: `run-event-link${first.at.exact === instant?.at.exact ? " run-at" : ""}`,
+    }, eventFields(first, first.label), others.length ? element("span", {}, ` +${others.length}`) : "");
+    return structured ? tip(link, null, { lines, number: true }) : link;
+  };
   const rows = events.rows.map((row, index) => [
     element("td", {}, !row.events.length && row.start.exact === begin.exact ? text.start : open(row.events)),
     element("td", {},
@@ -180,8 +190,8 @@ function lossBreakdown(app, state, data, showVolume) {
         ...failures ? [bars(row.bands, "failed"),
           reading(text.breakdown.element, null, row.failures, "run-extra-reading"),
           reading(text.downTime, row.down_time, duration(row.down_time, durations[index]), "run-extra-reading")] : [],
-        failures || works ? reading(text.alone, row.alone, row.alone == null ? text.notRecorded : showVolume(row.alone)) : "",
-        reading(text.lost, row.lost, row.lost == null ? text.notRecorded : showVolume(row.lost), "run-participant-lost")));
+        failures || works ? reading(text.alone, row.alone, row.alone == null ? notRecorded : showVolume(row.alone)) : "",
+        reading(text.lost, row.lost, row.lost == null ? notRecorded : showVolume(row.lost), "run-participant-lost")));
   });
   const list = rows => element("ul", { class: `run-participants ${layout}` }, ...rows);
   return element("section", { class: "run-breakdown", "aria-label": text.groupLoss },
@@ -193,12 +203,12 @@ function lossBreakdown(app, state, data, showVolume) {
         failures ? tip(element("span", {}, text.lost), text.involvedLoss) : element("span", {}, text.lost)),
       list(figures.slice(0, 6)),
       figures.length > 6 ? disclosure(text.more(figures.length - 6), list(figures.slice(6)), text.fewer) : "")
-      : unknown?.approx > 0 ? "" : element("p", { class: "note" }, text.noParticipantLoss),
+      : unknown?.approx > 0 ? "" : element("p", { class: "note" }, stateNote(text.noParticipantLoss, text.noParticipantLossHelp)),
     participant_by === undefined ? "" : element("p", {}, `${text.breakdown[participant_by]} · ${participant_label ?? nameText(participant)}`, " ",
       element("a", { href: app.href("run", clear) }, text.wholeSelection)),
-    unknown?.approx > 0 ? element("p", { class: "note" }, `${allTraffic}${text.unknown} `,
-      element("span", { title: `${tooltipQuantityText(unknown)} · ${unknownReason}` }, showVolume(unknown))) : "",
-    noFailure?.approx > 0 ? element("p", { class: "note" }, `${allTraffic}${text.noFailure} `, element("span", { title: tooltipQuantityText(noFailure) }, showVolume(noFailure))) : "",
+    unknown?.approx > 0 ? element("p", { class: "note" }, allTraffic, stateNote(text.unknown, unknownReason), " ",
+      element("span", { title: tooltipQuantityText(unknown) }, showVolume(unknown))) : "",
+    noFailure?.approx > 0 ? element("p", { class: "note" }, allTraffic, stateNote(text.noFailureRun, text.noFailureHelp), " ", element("span", { title: tooltipQuantityText(noFailure) }, showVolume(noFailure))) : "",
     pages(app, state, data, "breakdown_offset"));
 }
 
@@ -276,9 +286,9 @@ function schedule(data, choose, clock, showVolume) {
       move(previous, "‹", text.previousTime),
       tip(element("span", { class: "run-moment-reading", role: "status" },
         element("strong", {}, span(instant.span, clock)), " ",
-        loss ? element("span", {}, `${text.share} ${loss.share == null ? loss.reason.state : percent(loss.share)}`,
+        loss ? element("span", {}, `${text.share} `, loss.share == null ? loss.reason.state : percent(loss.share),
           loss.lost == null ? "" : ` · ${showVolume(loss.lost)}`) : ""),
-      "", { lines }),
+      loss?.share == null ? loss?.reason?.message : null, { lines }),
       move(next, "›", text.nextTime)) : "",
   };
 }
@@ -288,8 +298,16 @@ function maintenance(app, state, work, showVolume, clock) {
   const items = (entries, content) => element("ul", { class: "run-items" }, ...entries.map(entry =>
     element("li", {}, content(entry))));
   const amount = item => element("td", { class: "number", title: item && tooltipQuantityText(item) },
-    item == null ? text.notRecorded : item.approx === 0 ? "0" : showVolume(item));
+    item == null ? notRecorded : item.approx === 0 ? "0" : showVolume(item));
   const amounts = [text.lost, text.alone].map(label => element("th", { scope: "col", class: "number" }, label));
+  const waited = ({ start, end, label, forecast, more }) => {
+    const interval = moments([start, end], clock);
+    if (!forecast) return element("span", {}, interval, " · ", label);
+    const { gate, at, message, metric, demands, study, value, limit } = forecast;
+    const values = message ? text.gateRefused : [metric, demands, quantityText(value, "number", true), `${text.gateLimit} ${quantityText(limit, "number", true)}`, study].filter(Boolean).join(" · ");
+    return element("span", {}, interval, " · ", tip(element("span", {}, `${text.gate} ${gate} · ${timeText(at)} · ${values}`,
+      more ? ` · ${text.omitted(more)}` : ""), label));
+  };
   return element("section", { class: "run-work" },
     element("h2", {}, text.maintenanceForRun),
     element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent),
@@ -302,7 +320,7 @@ function maintenance(app, state, work, showVolume, clock) {
       item.rollback.length ? element("p", {}, text.rollback(item.rollback.join(", "))) : "",
       items(item.stages, stage => element("div", {},
         element("strong", {}, `${text.stage(stage.index)} · `, stage.start ? moments([stage.start], clock) : text.pending),
-        element("div", { class: "note" }, stage.gate ? text.stageGate(stage.gate.done, timeText(stage.gate.hold))
+        element("div", { class: "note" }, stage.gate ? stateNote(text.stageGate(stage.gate.done, timeText(stage.gate.hold)), text.stageGateHelp)
           : tip(element("span", {}, text.scheduled(clock(stage.scheduled))), momentText(stage.scheduled))))))),
     tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.ended, ...amounts, text.phases, text.waits], tasks.map(task => [
       element("td", {}, element("span", { class: "run-work-name", title: task.plan }, task.plan)),
@@ -310,7 +328,7 @@ function maintenance(app, state, work, showVolume, clock) {
       element("td", {}, text.workStatus[task.status]), element("td", {}, task.end ? moments([task.end], clock) : "–"),
       amount(task.lost), amount(task.alone),
       element("td", {}, items(task.phases, phase => moments([phase.start, phase.end], clock, ` · ${phase.label}`))),
-      element("td", {}, items(task.waits, wait => moments([wait.start, wait.end], clock, ` · ${wait.label}`))),
+      element("td", {}, items(task.waits, waited)),
     ])) : "", pages(app, state, work, "work_offset"));
 }
 
@@ -506,12 +524,13 @@ export function mount(host, app) {
     const convergence = () => {
       const reading = data.convergence_reading;
       const [shown] = readableReadingFormatter([reading.value])([reading]);
-      return metric("convergence", combinedText(reading, shown, { largest: reading.complete }), { below: needed(reading) });
+      return metric("convergence", combinedText(reading, shown, { largest: reading.complete }));
     };
     const interval = zoomed ? span([data.start, data.end], clock) : "";
     host.replaceChildren(element("div", { class: "run-head" }, lead, questions, compare),
       recordNotice(app, notice),
-      data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
+      data.complete ? "" : element("p", { role: "status", class: "note" },
+        stateNote(text.incomplete(...readableQuantities([data.covered[1], data.horizon])), data.incomplete_window)),
       zoomed ? element("a", { class: "run-range-chip", title: exactly([data.start, data.end]),
         href: app.href("run", without(pinned, "from", "to", "at", "offset", "breakdown_offset")), "aria-label": text.reset,
         "aria-description": `${text.interval} · ${interval}` },
@@ -523,7 +542,7 @@ export function mount(host, app) {
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))
             : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${clock(deadline)}`), momentText(deadline)) : "" })
           : "", data.scheduled ? "" : convergence()] : [
-        metric("run_loss", reading(share, percent(share), data.chart.share_reason?.state),
+        metric("run_loss", reading(share, percent(share), gapNote(data.chart.share_reason)),
           { label: shareLabel, description: zoomed ? text.intervalShareHelp : undefined }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0]),
           { description: zoomed ? text.intervalLossTime : undefined }),
@@ -543,7 +562,7 @@ export function mount(host, app) {
             range(data, zoom),
             element("dl", { class: "run-values" }, value(text.covered, moments(data.covered, clock)),
               precise(text.peak, data.chart.peak, readableQuantities([data.chart.peak])[0]),
-              data.stable_from == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable_from, clock(data.stable_from))))) : ""),
+              data.stable_from == null ? value(text.stable, gapNote(data.stable_reason)) : precise(text.stable, data.stable_from, clock(data.stable_from))))) : ""),
         mapRoom, isSchedule ? annotations : "", isSchedule && showBreakdown ? element("div", { class: "run-schedule-loss" },
           lossChoices(), lossBreakdown(app, pinned, data.breakdown, showVolume)) : "", detail),
       several || state.above ? "" : listLink);
@@ -572,7 +591,7 @@ export function mount(host, app) {
       if (error.name === "AbortError" || error.code === "record_changed") throw error;
     }
 
-    const mapNotice = explanation => element("p", { class: "note", role: "status" }, explanation, " ",
+    const mapNotice = (state, explanation) => element("p", { class: "note", role: "status" }, stateNote(state, explanation), " ",
       button(text.mapTable, () => {
         const table = host.querySelector(".run-details");
         table?.focus();
@@ -583,7 +602,7 @@ export function mount(host, app) {
         network = recordNetworkOf(await visit.request("/screens/record", { id: file.id, revision: data.revision, view: "record_map" }));
         map = createMap(element("div", {}), { network, layers: { ...resultOverlays(), ...isSchedule ? { defaultColor: "utilization" } : { color: null } },
           shortFailureCounts: isSchedule, legendBelow: isSchedule,
-          drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: (selected, _drawn, links) => focus?.(selected, links),
+          drawingFallback: () => mapNotice(text.mapTooLarge, text.mapTooLargeHelp), onSelect: (selected, _drawn, links) => focus?.(selected, links),
           onOpen: () => host.querySelector(".run-link-card")?.replaceChildren() });
       } catch (error) {
         if (error.name === "AbortError" || error.code === "record_changed") throw error;
@@ -591,7 +610,7 @@ export function mount(host, app) {
         else { mapRoom.replaceChildren(mapNotice(error.message)); return; }
       }
     }
-    if (!map) { mapRoom.replaceChildren(mapNotice(mapError)); return; }
+    if (!map) { mapRoom.replaceChildren(mapNotice(mapError, text.mapTooLargeHelp)); return; }
     focus = null;
     map.measure(null);
     map.show(null);
@@ -619,7 +638,7 @@ export function mount(host, app) {
           }, row.node)),
           element("td", { class: row.loss_share > 0 ? "number run-losing" : "number", title: tooltipQuantityText(row.delivered_rate) }, quantityText(row.delivered_rate)),
           element("td", { class: "number", title: tooltipQuantityText(row.offered_rate) }, quantityText(row.offered_rate))])) : element("p", { class: "note" },
-          moment.nodes == null ? text.notRecorded : text.noDestination),
+          moment.nodes == null ? notRecorded : stateNote(text.noDestination, text.noDestinationHelp)),
           moment.nodes?.length > nodes.length ? element("p", { class: "note" }, text.omitted(moment.nodes.length - nodes.length)) : "");
         places.scroll();
       } catch (error) {
@@ -644,7 +663,7 @@ export function mount(host, app) {
         ({ map_losses } = await visit.request("/screens/run", { ...request, revision: data.revision, map_losses_only: true }));
       } catch (error) {
         if (error.name === "AbortError" || error.code === "record_changed") throw error;
-        mapRoom.append(mapNotice(error.code === "too_large" ? text.colorsTooLarge : error.message));
+        mapRoom.append(error.code === "too_large" ? mapNotice(text.colorsTooLarge, text.colorsTooLargeHelp) : mapNotice(error.message));
       }
     }
     if (map_losses?.element.length || map_losses?.node.length) mapRoom.append(element("p", { class: "note run-map-legend" },

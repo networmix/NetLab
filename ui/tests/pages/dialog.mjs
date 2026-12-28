@@ -17,6 +17,7 @@ class Node {
     const [, tag, name, value] = /^(\w+)(?:\[(\w+)=(\w+)\])?$/.exec(selector);
     return this.children.filter(one => one instanceof Node).flatMap(one => [...one.tagName === tag && (!name || one.attributes[name] === value) ? [one] : [], ...one.querySelectorAll(selector)]);
   }
+  matches(selector) { return selector.split(",").some(tag => tag.trim() === this.tagName); }
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
   addEventListener(name, run) { (this.listeners[name] ??= []).push(run); }
   /** Every listener runs at the event itself, as in a browser. Resolves when all of them have finished. */

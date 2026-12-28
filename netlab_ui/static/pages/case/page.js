@@ -10,6 +10,7 @@
 // loads (compute them), late (find the demands that miss a limit of the delay), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study), run_above (the parent of Run when this Case shows one of its events),
 // versus with its revision (the record that Results sets beside this one).
+import { notRecorded } from "../../metrics/text.js";
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { enterCard, nameCard } from "../../frame/focus.js";
 import { leaveNow, settle } from "../../frame/stale.js";
@@ -40,7 +41,7 @@ import { text as runText } from "../run/text.js";
 import { simulate } from "./simulate.js";
 import { studyWalk } from "./study-walk.js";
 import { text } from "./text.js";
-import { createTimeline } from "./timeline.js";
+import { createTimeline, eventFields } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
 const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
@@ -296,7 +297,7 @@ export function mount(host, app) {
     if (!works.length && !(unknown?.approx > 0)) return "";
     const format = volumes(), show = value => format([{ value }])[0];
     const amount = item => element("td", { class: "number", title: item && exactText(item) },
-      item == null ? runText.notRecorded : item.approx === 0 ? "0" : show(item));
+      item == null ? notRecorded : item.approx === 0 ? "0" : show(item));
     return element("section", { class: "event-works" },
       works.length ? element("h3", {}, text.workReadings) : "",
       works.length ? element("table", { class: "facts", "aria-label": text.workReadings },
@@ -467,7 +468,7 @@ export function mount(host, app) {
 
   /** All events of a run with several. */
   const history = ({ history: { rows, total } }) => element("section", {}, element("h3", {}, text.history.title(total)), element("table", { class: "facts", "aria-label": text.history.name },
-    element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, withExact(one.at))), element("td", {}, one.text))))),
+    element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, withExact(one.at))), element("td", {}, one.display ? tip(eventFields(one), one.text) : one.text))))),
   total > rows.length ? element("p", { class: "note" }, text.history.first(rows.length)) : "");
 
   function link(change) {

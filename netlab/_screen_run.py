@@ -28,9 +28,12 @@ from ._screen_study import ScreenConflict
 from ._screen_table import _csv_number
 from ._screen_time import (
     _event_text,
+    _gate_forecasts,
     _Phase,
     _reason_text,
     element_labels,
+    event_display,
+    incomplete_window,
     operation_label,
     phase_reader,
     time_tracks,
@@ -42,7 +45,7 @@ from ._time_losses import (
     operation_target,
     time_losses,
 )
-from ._time_work import TaskWork, work_concurrency
+from ._time_work import TaskWork, WorkWait, work_concurrency
 from ._view_summary import _element_text
 from .results import Quantity, Run, TimeRun
 from .views import _unit_text, json_value, topology_view
@@ -409,7 +412,7 @@ def _span_loss(
 ) -> Object:
     """Measure an event interval with the offered volume of the whole network."""
     if measured is None:
-        return {"status": "not_recorded"}
+        return {"status": "not_recorded", "reason": _gap_reason("not_recorded", None)}
     measured = _span_traffic(measured, start, end)
     offered = sum(
         (
@@ -938,6 +941,21 @@ def _work(
                 "stages": stages,
             }
         )
+
+    def wait_row(wait: WorkWait) -> Object:
+        row = {"start": wait.interval[0], "end": wait.interval[1]}
+        if wait.reason["kind"] == "gate":
+            forecasts = dict(_gate_forecasts(wait.reason, run))
+            if forecasts:
+                first, *more = forecasts
+                return {
+                    **row,
+                    "label": first,
+                    "forecast": forecasts[first],
+                    "more": len(more),
+                }
+        return {**row, "label": _reason_text(wait.reason, run)}
+
     return {
         "total": len(tasks),
         "offset": offset,
@@ -977,14 +995,7 @@ def _work(
                     }
                     for phase in task.phases
                 ],
-                "waits": [
-                    {
-                        "start": wait.interval[0],
-                        "end": wait.interval[1],
-                        "label": _reason_text(wait.reason, run),
-                    }
-                    for wait in task.waits
-                ],
+                "waits": [wait_row(wait) for wait in task.waits],
             }
             for task in page
         ],
@@ -1270,6 +1281,7 @@ def time_run_view(
             "at": event["instant"],
             "label": _event_text(event, action, chosen, label) or original,
             "description": original,
+            **event_display(event, action),
         }
 
     def drawn(one: TimeRun) -> Object:
@@ -1460,9 +1472,14 @@ def time_run_view(
             **drawn(chosen),
             "complete": chosen.complete,
             "covered": chosen.covered,
+            "horizon": chosen.horizon,
+            "incomplete_window": None if chosen.complete else incomplete_window(chosen),
             "lost": lost,
             "lost_reading": loss_reading.view(),
             "stable_from": chosen.stable_from,
+            "stable_reason": _gap_reason("not_reached", None)
+            if chosen.stable_from is None
+            else None,
             "convergence_time": duration,
             "convergence_reading": convergence.view(),
             "convergence_at_least": any(

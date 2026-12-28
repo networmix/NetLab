@@ -4,6 +4,7 @@ import { chooser, exactText, redraw } from "../../dom.js";
 import { absent, nameText, numberFormat, quantityText, unitText } from "../../quantity.js";
 import { button, element, input } from "../../frame/controls.js";
 import { isRecordChange, recordNotice, recordNotices, recordReason, recordStatus } from "../../frame/record.js";
+import { tip } from "../../frame/tips.js";
 import { upLink } from "../../frame/tabs.js";
 import { readingEnds, whileReading } from "../../frame/visit.js";
 import { holds, planOf } from "../study/running.js";
@@ -16,6 +17,8 @@ const filtersOf = value => value ? JSON.parse(value) : [];
 const selectionOf = value => value ? JSON.parse(value) : {};
 const serial = value => JSON.stringify(value);
 const count = numberFormat();
+const stateNote = ({ state, message }, fallback) => state && message
+  ? tip(element("span", {}, state), message) : state ?? message ?? fallback;
 // The typed text of a value keeps 20.0 apart from 20, which are one number here.
 const sent = ({ key, op, value, typed, any }) => any ? { any: any.map(sent) } : typed ? { key, op, typed } : { key, op, value };
 
@@ -118,7 +121,6 @@ export function mount(host, app) {
     if (error.code !== "invalid" || !body.sort.length) throw error;
     await visit.request(endpoint, { ...body, sort: [], cursor: undefined });
     app.move({ sort: null, cursor: null, snapshot: null }, { replace: true });
-    app.say(text.unsorted);
   }
 
   async function read(scope) {
@@ -278,27 +280,31 @@ export function mount(host, app) {
           { "aria-label": text.remove(label) }));
       }), element("li", {}, button(text.clear, () => setFilters([]), { class: "quiet" }))) : "";
     const reasons = new Map();
-    for (const { row, message } of answer.missing ?? []) {
-      if (!reasons.has(message)) reasons.set(message, new Set());
-      reasons.get(message).add(row);
+    for (const reading of answer.missing ?? []) {
+      const { state, message, row, cases } = reading;
+      const key = JSON.stringify([state, message]);
+      if (!reasons.has(key)) reasons.set(key, { reading, names: new Set() });
+      reasons.get(key).names.add(cases ? text.missingCases(row, count(cases)) : row);
     }
     const missing = answer.missing_count ? element("details", { class: "tables-missing" },
       element("summary", { "data-focus": "missing" }, text.missing(count(answer.missing_count))),
-      element("ul", {}, ...[...reasons].map(([message, names]) => element("li", {}, [...names].join(", "), " · ", recordReason(message)))),
+      element("ul", {}, ...[...reasons.values()].map(({ reading, names }) => element("li", {}, [...names].join(", "), " · ",
+        reading.state ? stateNote(reading) : recordReason(reading.message)))),
       answer.missing_omitted ? element("p", { class: "note" }, text.missingMore(count(answer.missing_omitted))) : "") : "";
     const page = cursor => app.move({ cursor, snapshot: answer.snapshot });
     const pagination = element("div", { class: "tables-paging", "aria-label": text.pages },
       button(text.previous, () => page(answer.previous), { disabled: answer.previous && !answer.progress.running ? null : "" }),
       element("span", { role: "status" }, rows.length
         ? text.page(count(answer.offset + 1), count(answer.offset + rows.length), count(answer.total))
-        : answer.message ?? table.message ?? text.empty),
+        : stateNote(answer.message ? answer : table, text.empty)),
       button(text.next, () => page(answer.next), { disabled: answer.next && !answer.progress.running ? null : "" }));
     const lead = columns.find(one => one.key === "case")?.key ?? columns.find(one => one.key === "row")?.key
       ?? columns.find(one => one.kind === "dimension")?.key;
     const footer = !grouped && rows.length ? answer.summary : undefined;
     const grid = dataTable({
       label: table.label, columns: columns.map(one => grouped && one.summary_label
-        ? { ...one, note: [one.summary_label, unitText(one.unit)].filter(Boolean).join(" · ") } : one),
+        ? { ...one, note: [one.summary_state ?? one.summary_label, unitText(one.unit)].filter(Boolean).join(" · "),
+          explanation: one.summary_state ? one.summary_label : null } : one),
       rows, sort: sort[0], onSort: one => arrange({ sort: serial([one]) }),
       footer,
       cell(row, column) {
@@ -307,9 +313,13 @@ export function mount(host, app) {
         if (metric && !absent(value)) {
           extra.title = exactText(value);
           if (column.unit == null && value.unit) extra.text = quantityText(value, column.display, true);
+        } else if (metric && value?.state && value.message) {
+          extra.control = stateNote(value);
+          extra.title = "";
         }
         if (row === footer) return column.key === lead
-          ? { text: text.all } : { ...extra, note: !absent(value) ? column.summary_label : undefined };
+          ? { text: text.all } : { ...extra, note: absent(value) ? undefined : column.summary_state
+            ? tip(element("span", {}, column.summary_state), column.summary_label) : column.summary_label };
         if (column.key === "variant") extra.text = row.variant_label;
         else if (row.labels?.[column.key]) extra.text = row.labels[column.key];
         if (column.key === "failure_group" && row.failure_group_label) extra.text = row.failure_group_label;

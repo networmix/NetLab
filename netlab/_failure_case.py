@@ -416,6 +416,7 @@ class Course:
                 {
                     "at": instant(read_fraction(one["instant"]["exact"])),
                     "text": one["text"],
+                    **({"display": one["display"]} if "display" in one else {}),
                 }
                 for one in found[:_EVENTS]
             ],

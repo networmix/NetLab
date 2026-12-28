@@ -316,7 +316,7 @@ export async function openFrame(root, { transport, files, pages }) {
           target.blocked = true;
           showOnly(null);
           inputVersions.clear();
-          replacement.replaceChildren(element("span", { class: "record-notice-text", role: "alert", title: text.record.changed }, text.record.changed),
+          replacement.replaceChildren(tip(element("span", { class: "record-notice-text", role: "alert" }, text.record.changed), text.record.changedHelp),
             button(text.record.current, () => go(current.page, current.state, { replace: true, again: true })));
           replacement.hidden = false;
         }
@@ -385,7 +385,8 @@ export async function openFrame(root, { transport, files, pages }) {
     const status = result && usable ? result.status.map(one => element("span", { class: "draft-status" }, one)) : [];
     const [held] = waits, fileStatus = loading || switching ? held ? "" : text.loading : kept;
     footer.classList.toggle("model-status", page === "model");
-    const said = [...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : "", held ? element("span", { class: "waiting", role: "status" }, text.waits[held.reason]) : ""];
+    const said = [...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : "", held ? tip(element("span", { class: "waiting", role: "status" }, text.waits[held.reason]),
+      held.reason === "busy" ? text.busyHelp : "") : ""];
     // The part about the inputs of a run is not drawn again with the rest.
     keepFocus(footer, () => {
       for (const node of [...footer.childNodes]) if (node !== inputVersions.root) node.remove();
@@ -570,7 +571,7 @@ export async function openFrame(root, { transport, files, pages }) {
       results.replaceChildren(element("hr"), heading(text.sections.results),
         ...saved.map(one => fileRow(one, labels.get(one.name) ?? one.name)),
         ...current ? [item(labels.get(record) ?? record, () => { close(); go("results", { record }); }, false, record)] : [],
-        ...truncated ? [heading(text.file.truncated)] : []);
+        ...truncated ? [item(text.file.truncated, () => fileMenu(true))] : []);
     }
 
     const visible = list.filter(one => one.kind !== "input");
@@ -653,7 +654,7 @@ export async function openFrame(root, { transport, files, pages }) {
     closeFiles?.();
     otherProject = project;
     if (!projectPrompt?.open) projectPrompt = leaving(() => openProject(otherProject), {
-      explanation: text.file.changedElsewhere,
+      explanation: tip(element("span", {}, text.file.changedElsewhere), text.file.changedElsewhereHelp),
       keep: () => openProject(otherProject, draft.text),
     });
   });
