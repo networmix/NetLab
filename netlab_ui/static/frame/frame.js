@@ -442,13 +442,31 @@ export async function openFrame(root, { transport, files, pages }) {
     return { ...action, target: source.name.split("/").at(-1), status: action.status.map((one, at) => at ? one : `${text.run.forFile(source.name)}${one}`) };
   }
 
+  /**
+   * Reads the file of a result again when a run was refused because it has changed, and says so: the check begins again,
+   * and the next Run takes the new text. Tells whether that was the reason. Unsaved changes of the open model stay.
+   */
+  async function reread({ shown, visit }) {
+    const source = sourceOf(shown?.record), open = source?.id === draft.id;
+    if (!source?.id || open && draft.changed) return false;
+    const { revision } = await visit.request("/input", { id: source.id });
+    if (open) {
+      if (revision === draft.revision) return false;
+      await visit(draft.open(source, draft.file, visit));
+    }
+    say(text.run.reread(source.name));
+    return true;
+  }
+
   /** Runs an action of the page if it is possible at this moment. One that is off tells why, if it can. */
   function press(id) {
     const now = !switching && stage.usable && (id === "run" && resultAction() || current?.actions?.().find(one => one.id === id));
     if (now && !now.disabled) attempt(async () => {
       const owner = {};
       if (id === "run" && document.activeElement?.dataset.action === "run") focusStop = owner;
-      try { await now.run(stage.visit); } finally { if (focusStop === owner) focusStop = null; }
+      try { await now.run(stage.visit); } catch (error) {
+        if (id !== "run" || error.code !== "conflict" || !await reread(stage)) throw error;
+      } finally { if (focusStop === owner) focusStop = null; }
     }); else if (now?.waits) say(now.waits);
   }
 

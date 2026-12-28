@@ -51,8 +51,11 @@ export function timesOf(draft, view) {
   };
 }
 
-/** The fields for these times. Model shows them in a card of their own, and Case in Simulate. */
-export function timesForm(draft, view) {
+/**
+ * The fields for these times. Model shows them in a card of their own, and Case in Simulate. `before` is what a person has
+ * typed in the same form for another text: a field that is still here keeps it, and `dropped` names the others.
+ */
+export function timesForm(draft, view, before = null) {
   const { unit, start, about, repair, setAdmission, setSwitchover, facts } = timesOf(draft, view), above = ["follow", "delay"];
   const kind = name => name === "follow" ? "question" : ["compute", "decide", "period", "apply"].includes(name) ? "domain" : "node";
   const title = name => name === "delay" ? words.missing(facts.undelayed.length) : words[name];
@@ -69,13 +72,19 @@ export function timesForm(draft, view) {
     return note;
   }
   const fields = Object.fromEntries(Object.entries(start).map(([name, value]) => [name, input({ value, inputmode: "decimal" })])), local = element("input", { type: "checkbox", checked: repair ? "" : null });
+  const dropped = [], open = name => (name === "repair" || name in fields) && !about(name).fixed;
+  for (const { name, label, value } of before?.changed ?? []) {
+    if (!open(name)) dropped.push(name === "repair" ? `${label}: ${value ? words.on : words.off}` : `${label}: ${value} ${before.unit}`);
+    else if (name === "repair") local.checked = value;
+    else fields[name].value = before.unit === unit || !Number.isFinite(amount(value)) ? value : String(Number((amount(value) * perSecond[unit] / perSecond[before.unit]).toPrecision(12)));
+  }
   const lines = Object.fromEntries(Object.entries(fields).map(([name, node]) => {
     const note = control(name, node, start[name], one => amount(one.value));
     return [name, element("label", { class: "time-row" }, element("span", {}, title(name), note), node, element("span", {}, unit), element("code", {}, name === "follow" ? "horizon" : stated[name] ?? name))];
   }));
   const fits = (name, value) => Number.isFinite(value) && (above.includes(name) ? value > 0 : value >= 0);
   return {
-    lines, controls: [...Object.values(fields), local],
+    lines, dropped, controls: [...Object.values(fields), local],
     nodes: [
       [...Object.keys(fields), "repair"].some(name => !about(name).known) ? element("p", { class: "note" }, words.examples) : "", ...Object.values(lines),
       element("label", { class: "time-row" }, element("span", {}, words.repair, control("repair", local, repair, one => one.checked)), local, element("span", {}), element("code", {}, stated.repair)),
@@ -83,6 +92,11 @@ export function timesForm(draft, view) {
     ],
     /** The fields of the model that have a line here. */
     fields: Object.keys(fields).map(name => stated[name] ?? name),
+    /** What the person has changed, for the same form about another text. */
+    get typed() {
+      const changed = Object.entries(fields).filter(([name, node]) => node.value !== start[name]).map(([name, node]) => ({ name, label: title(name), value: node.value }));
+      return { unit, changed: local.checked === repair ? changed : [...changed, { name: "repair", label: words.repair, value: local.checked }] };
+    },
     /** What the person has entered, as it stands. */
     get held() { return [...Object.values(fields).map(node => node.value), local.checked]; },
     /** What is wrong with the first field that has no time in it, or null. */

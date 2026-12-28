@@ -19,7 +19,7 @@ export const text = {
     start: n => n > 1 ? `Run ${n.toLocaleString("en-US")}` : "Run", checking: "Checking the model", good: "✓ No errors", checkFailed: "Model check failed", sourceUnavailable: "The source or its inputs are unavailable.", chooseRun: "Choose a run of the study.",
     progress: "Progress", preparing: "Preparing", running: "Running", ready: (done, total) => `${done} of ${total} ${total === 1 ? "run" : "runs"} finished`, seconds: n => `${n} s`, stop: "Stop", stopping: "Stopping",
     stopFile: name => `Stop ${name}`, forFile: name => `${name} · `,
-    done: "The run has finished.",
+    done: "The run has finished.", reread: name => `Not run, because ${name} has changed, and the next Run takes the file as it is now`,
     status: { completed: "finished", refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" }, open: "Open the results", none: "The run gave no results.", without: name => `The run gave no result for ${name}.`, lost: "NetLab does not answer.",
   },
   record: {

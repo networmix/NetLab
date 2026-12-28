@@ -8,6 +8,7 @@ start its renderer subprocesses.
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -3877,29 +3878,89 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     changed.mkdir()
     file = changed / "arpanet.yaml"
     file.write_text(RESULTS_MODEL, encoding="utf-8")
-    with workspace(browser, entrypoint, root / "results-changed-ui", changed) as page:
+    with workspace(
+        browser,
+        entrypoint,
+        root / "results-changed-ui",
+        changed,
+        allow_refusal=lambda path, status, body: (
+            path == "/api/v1/jobs"
+            and error_code(body) == "conflict"
+            or '"cancelled"' in body
+        ),
+    ) as page:
         run_model(page, file.name)
         during = page.get_by_role(
             "group", name="Lost traffic during convergence", exact=True
         )
         simulate = button(during, "Simulate")
         expect(simulate).to_be_enabled(timeout=JOB_WAIT)
-        first = opened_record(page)
-        # The form reads the file that has changed meanwhile, and Run in the header runs the text that it has now.
-        file.write_text(RESULTS_MODEL.replace("rate: 8", "rate: 7"), encoding="utf-8")
-        simulate.click()
-        save = button(page.get_by_role("dialog"), "Save and simulate")
-        expect(save).to_be_enabled(timeout=JOB_WAIT)
+        form = page.get_by_role("dialog")
+        save = button(form, "Save and simulate")
         header_run = page.locator("header button[data-action=run]")
-        expect(header_run).to_be_enabled(timeout=JOB_WAIT)
-        header_run.click()
-        expect(page).not_to_have_url(
-            re.compile(re.escape(quote(first, safe="/"))), timeout=JOB_WAIT
-        )
-        expect(during).to_be_visible(timeout=JOB_WAIT)
-        record = changed / opened_record(page)
-        assert record != changed / first and record.is_file(), record
-        assert "rate: 7" in file.read_text(encoding="utf-8")
+        notice = page.locator(".notice")
+
+        def runs(text: str) -> None:
+            """Run in the header gives another record, of this text."""
+            before = opened_record(page)
+            expect(header_run).to_be_enabled(timeout=JOB_WAIT)
+            header_run.click()
+            expect(page).not_to_have_url(
+                re.compile(re.escape(quote(before, safe="/"))), timeout=JOB_WAIT
+            )
+            expect(simulate).to_be_enabled(timeout=JOB_WAIT)
+            record = json.loads((changed / opened_record(page)).read_text())
+            (source,) = [
+                one["sha256"].removeprefix("sha256:")
+                for one in record["provenance"]["input_files"]
+                if one["kind"] == "model"
+            ]
+            assert source == hashlib.sha256(text.encode()).hexdigest(), source
+
+        # The form reads the file that has changed meanwhile, and Run in the header runs the text that it has now.
+        texts = [RESULTS_MODEL.replace("rate: 8", f"rate: {n}") for n in (7, 6, 5, 4)]
+        file.write_text(texts[0], encoding="utf-8")
+        simulate.click()
+        expect(save).to_be_enabled(timeout=JOB_WAIT)
+        runs(texts[0])
+        # It changes once more under the form that is ready: a run is refused once, with the reason, and then goes on.
+        # The pages of all failures and of one have the same form.
+        for text, place, width, again in (
+            (texts[1], "results", 1280, False),
+            (texts[2], "results", 390, True),
+            (texts[3], "case", 1280, True),
+        ):
+            page.set_viewport_size({"width": width, "height": 844})
+            if place == "case":
+                record = opened_record(page)
+                screen(page, f"case?record={record}&question=by-link&study=0&case=1")
+            button(page.get_by_role("main"), "Simulate").first.click(timeout=JOB_WAIT)
+            expect(save).to_be_enabled(timeout=JOB_WAIT)
+            expect(header_run).to_be_enabled(timeout=JOB_WAIT)
+            typed = form.get_by_role("textbox").first
+            if again:
+                typed.fill("4")
+                expect(form.locator(".yaml-changes")).to_contain_text(
+                    "detection_time: 4"
+                )
+                expect(save).to_be_enabled(timeout=JOB_WAIT)
+            file.write_text(text, encoding="utf-8")
+            before = opened_record(page)
+            expect(header_run).to_be_enabled(timeout=JOB_WAIT)
+            header_run.click()
+            expect(notice).to_contain_text("Not run, because arpanet.yaml has changed")
+            expect(form).to_contain_text("The model has changed since this form")
+            expect(save).to_be_disabled()
+            assert opened_record(page) == before
+            if again:
+                button(form, "Check again").click()
+                expect(save).to_be_enabled(timeout=JOB_WAIT)
+                expect(typed).to_have_value("4")
+                expect(form.locator(".yaml-changes")).to_contain_text(
+                    "detection_time: 4"
+                )
+            runs(text)
+            assert file.read_text(encoding="utf-8") == text
     print("PASS Run beside the form takes the file as it is now", flush=True)
 
     timed = root / "results-timed"

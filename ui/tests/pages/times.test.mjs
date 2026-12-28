@@ -94,6 +94,20 @@ test("the form says what a change means, and names the field that has no time", 
   }
 });
 
+test("what was typed stays in the form about another text, in its unit, and what has no place there is named", async () => {
+  const form = async (text, before) => { const draft = new Draft(text); return timesForm(draft, modelView(await drawing(text), draft), before); };
+  const first = await form(model("bgp"));
+  assert.deepEqual([first.typed.changed, first.dropped], [[], []]);
+  for (const [name, value] of [["notice", "70"], ["decide", "300"], ["compute", "x"]]) { const box = first.lines[name].querySelector("input"); box.value = value; box.send("input"); }
+  const same = await form(model("bgp"), first.typed), box = name => same.lines[name].querySelector("input").value;
+  assert.deepEqual([box("notice"), box("decide"), box("compute"), same.dropped, same.typed], ["70", "300", "x", [], first.typed]);
+  assert.equal(same.lines.notice.querySelector("small").textContent, "Entered here");
+  const other = await form(spf(7), { ...first.typed, unit: "ms" });
+  assert.equal(other.typed.unit, "s");
+  assert.deepEqual(["notice", "compute"].map(name => other.lines[name].querySelector("input").value), ["0.07", "x"]);
+  assert.deepEqual(other.dropped, ["BGP decision process: 300 ms"]);
+});
+
 test("the times card previews the exact edits and keeps the model until Use", async () => {
   const text = model("bgp"), draft = new Draft(text), view = modelView(await drawing(text), draft);
   let written = null, form;
