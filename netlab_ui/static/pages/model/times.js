@@ -1,4 +1,4 @@
-// Asks for the times that a question about lost traffic during convergence needs, and writes them into the model.
+// Asks for the times that a question about lost traffic over time needs, and writes them into the model.
 import { tupleKey } from "../../identity.js";
 import { button, changePreview, element, form, input } from "../../frame/controls.js";
 import { changes, common, domainAt, needDomain, sharesTime } from "../../editing/changes.js";
