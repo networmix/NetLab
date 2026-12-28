@@ -288,11 +288,11 @@ export function mount(host, app) {
       answer.missing_omitted ? element("p", { class: "note" }, text.missingMore(count(answer.missing_omitted))) : "") : "";
     const page = cursor => app.move({ cursor, snapshot: answer.snapshot });
     const pagination = element("div", { class: "tables-paging", "aria-label": text.pages },
-      button(text.previous, () => page(answer.previous), { disabled: answer.previous && !answer.progress.running ? null : "" }),
+      button(text.previous, () => page(answer.previous), { "data-focus": "tables-previous", disabled: answer.previous && !answer.progress.running ? null : "" }),
       element("span", { role: "status" }, rows.length
         ? text.page(count(answer.offset + 1), count(answer.offset + rows.length), count(answer.total))
         : answer.message ?? table.message ?? text.empty),
-      button(text.next, () => page(answer.next), { disabled: answer.next && !answer.progress.running ? null : "" }));
+      button(text.next, () => page(answer.next), { "data-focus": "tables-next", disabled: answer.next && !answer.progress.running ? null : "" }));
     const lead = columns.find(one => one.key === "case")?.key ?? columns.find(one => one.key === "row")?.key
       ?? columns.find(one => one.kind === "dimension")?.key;
     const footer = !grouped && rows.length ? answer.summary : undefined;
