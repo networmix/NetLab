@@ -206,7 +206,7 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
     def largest(label: str, cases: list[Failure], phase: str) -> None:
         reading = combined(cases, [phase])
         theirs[label] = reading.view()
-        if reading.value is None:
+        if not reading.value:
             return
         tied = [
             one
