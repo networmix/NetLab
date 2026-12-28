@@ -447,6 +447,29 @@ def test_run_screen_needs_a_measurement_for_a_part_of_a_lean_run(tmp_path):
     assert [row["lost"] for row in selected["events"]["rows"]] == [None]
 
 
+@pytest.mark.parametrize("initial_loss", [False, True])
+def test_run_screen_keeps_a_start_without_events_only_when_it_has_loss(
+    tmp_path, initial_loss
+):
+    doc = _document()
+    if initial_loss:
+        doc["network"]["nodes"]["Z"] = {}
+        doc["demands"]["isolated"] = {"source": "A", "destination": "Z", "rate": 3}
+    _run(tmp_path, doc)
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    screen = explorer.time_screen(event_order="time", at="0", limit=1)
+    (first,) = screen["events"]["rows"]
+    assert first["initial_loss"] is initial_loss
+    if initial_loss:
+        assert first["start"]["exact"] == "0/1"
+        assert first["lost"]["exact"] == "3/1"
+        assert first["events"] == []
+    else:
+        assert first["start"]["exact"] == "1/1"
+        assert first["events"]
+    assert screen["instant"]["at"]["exact"] == "0/1"
+
+
 def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
     run = _run(tmp_path, _document())
     result = netlab.losses(run, by="failure")

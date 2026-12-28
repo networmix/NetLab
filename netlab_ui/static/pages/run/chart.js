@@ -1,42 +1,38 @@
 import { element, exactText, svgElement } from "../../dom.js";
-import { atLeastMinute, isLong, numberFormat, timeText } from "../../quantity.js";
+import { runClock } from "../../quantity.js";
 import { ticks } from "../../metrics/values.js";
 import { causeName } from "../case/timeline.js";
 import { text } from "./text.js";
 
 const percent = share => `${Number((share * 100).toPrecision(3))}%`;
-const clockSeconds = numberFormat({ maximumFractionDigits: 3 });
 
-export function timeOnAxis({ ticks }, schedule) {
-  const first = ticks[0]?.at, last = ticks.at(-1)?.at;
-  const second = first?.unit === "ms" ? 1000 : 1;
-  const span = (last?.approx - first?.approx) / second;
-  const [unit, scale = 1] = [["d", 86400], ["h", 3600], ["min", 60], ["s", 1]]
-    .map(([unit, seconds]) => [unit, seconds * second])
-    .find(([, size]) => span * second >= 2 * size) ?? [first?.unit];
-  const clockInSeconds = first?.unit === "s" || span >= 10;
-  const step = ticks.reduce((least, { at }, i) => {
-    const gap = (at.approx - ticks[i - 1]?.at.approx) / scale;
-    return gap > 0 ? Math.min(least, gap) : least;
-  }, Infinity);
-  // Keep the fractional part of steps such as 2.5 and 0.25, and enough of
-  // a repeating step to locate the mark within one percent of that step.
-  const places = Number.isFinite(step) ? Math.min(20, Math.max(0, Math.ceil(-Math.log10(step)) + 2)) : 0;
-  const tickNumber = numberFormat({ maximumFractionDigits: places });
-  return {
-    unit: schedule ? null : unit,
-    ticks: ticks.map(({ at }) => schedule ? timeText(at, places, atLeastMinute(at)) : tickNumber(at.approx / scale)),
-    clock(at) {
-      if (at.approx === 0) return "0";
-      if (last && isLong(last)) {
-        const total = Math.floor(at.approx / (at.unit === "ms" ? 1000 : 1));
-        const days = Math.floor(total / 86400);
-        const clock = new Date(total % 86400 * 1000).toISOString().slice(11, 19);
-        return days ? `${days} d ${clock}` : clock;
-      }
-      return clockInSeconds ? `${clockSeconds(at.approx / second)} s` : timeText(at);
-    },
-  };
+export function timeOnAxis({ covered, start, end, chart, instant, events, tracks, work, stable_from: stableFrom }, most) {
+  const [first, last] = covered;
+  const clock = runClock({ approx: last.approx - first.approx, unit: first.unit }, [
+    ...covered, start, end, instant?.at, ...instant?.span ?? [], instant?.span_loss?.peak_at,
+    stableFrom, work.finish?.deadline,
+    ...chart.positions.map(point => point.at),
+    ...events.ended.map(event => event.at),
+    ...events.rows.flatMap(row => [row.start, row.end, ...row.events.map(event => event.at)]),
+    ...tracks.flatMap(track => track.bars.flatMap(bar => [bar.start, bar.stop])),
+  ].filter(Boolean));
+  const points = [
+    [start.approx, 0], ...chart.axis_breaks.map(({ at, position }) => [at.approx, position.approx]), [end.approx, 1],
+  ];
+  const global = clock.ticks(start.approx, end.approx, most);
+  const local = points.slice(1).flatMap(([end, right], index) => {
+    const [start, left] = points[index], count = Math.floor(most * (right - left));
+    return count && points.length > 2 ? clock.ticks(start, end, count) : [];
+  });
+  const unique = new Map([...global, ...local].map(mark => [mark.at, mark]));
+  const marks = [...unique.values()].sort((a, b) => a.at - b.at).map(mark => {
+    const index = points.findIndex(([at]) => at >= mark.at);
+    if (index === 0) return { ...mark, position: 0 };
+    if (index < 0) return { ...mark, position: 1 };
+    const [from, left] = points[index - 1], [to, right] = points[index];
+    return { ...mark, position: left + (mark.at - from) / (to - from) * (right - left) };
+  }).filter(({ position }) => !chart.quiet.some(([left, right]) => left.approx < position && position < right.approx));
+  return { ...clock, marks };
 }
 
 export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoom, choose, axis, signal) {
@@ -53,6 +49,7 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
       bottom -= amount;
     }
   });
+  const drawn = Object.entries(paths).filter(([, path]) => path.length);
   const drag = svgElement("rect", { y: 0, height, class: "run-selection" });
   const at = instant && instant.position.approx * width;
   const selected = instant?.span_positions?.map(position => position.approx);
@@ -63,10 +60,10 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
     "aria-label": text.chart, "aria-describedby": saved ? "run-chart-help" : "run-chart-help run-no-traffic",
     "aria-valuemin": 0, "aria-valuemax": Math.max(1, positions.length - 1),
     "aria-valuenow": Math.max(0, positions.findIndex(one => one.at.exact === instant?.at.exact)),
-    "aria-valuetext": instant ? exactText(instant.at) : text.whole,
+    "aria-valuetext": instant ? axis.text(instant.at) : text.whole,
   }, svgElement("title", { id: "run-chart-help" }, help), ...marks.map(mark => svgElement("line", {
     x1: 0, x2: width, y1: height * (1 - mark / ceiling), y2: height * (1 - mark / ceiling), class: "run-grid",
-  })), ...Object.entries(paths).map(([cause, path]) => svgElement("path", {
+  })), ...drawn.map(([cause, path]) => svgElement("path", {
     "data-cause": cause, d: path.join(" "),
   })), ...selected && variant !== "schedule" ? [svgElement("rect", { x: selected[0] * width, y: 0, width: (selected[1] - selected[0]) * width,
     height, class: "run-selection" })] : [], drag, ...instant ? [line(at, "run-cursor")] : [],
@@ -105,14 +102,13 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
     if (next) { event.preventDefault(); choose(next.at.exact, true); }
   });
 
-  const labels = axis.ticks;
   const mark = (label, position, axis, className, title) => {
     const node = element("span", { class: className, title }, label);
     node.style[axis] = `${100 * position}%`;
     return node;
   };
-  const timeTicks = chart.ticks.map((one, index) => mark(one.at.approx === 0 ? "0" : labels[index], one.position.approx, "left",
-    `run-tick${index > 0 && index === chart.ticks.length - 1 ? " run-tick-end" : ""}`, exactText(one.at)));
+  const timeTicks = axis.marks.map(one => mark(one.text, one.position, "left",
+    `run-tick${one.position === 0 ? " run-tick-start" : one.position === 1 ? " run-tick-end" : ""}`));
   const timeAxis = element("div", { class: "run-x-axis" }, ...timeTicks,
     ...quiet.map(([from, to]) => mark("//", (from.approx + to.approx) / 2, "left", "run-quiet", text.quiet)));
   if (timeTicks.length > 2) {
@@ -131,13 +127,14 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
     observer.observe(timeAxis);
     signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   }
-  return element("figure", { class: `run-chart${saved ? "" : " no-traffic"}` },
+  const figure = element("figure", { class: `run-chart${saved ? "" : " no-traffic"}` },
     saved ? element("span", { class: "run-axis-title", "aria-hidden": "true" }, text.share)
       : element("p", { class: "note", id: "run-no-traffic" }, text.noTraffic),
     element("div", { class: "run-plot" }, saved ? element("div", { class: "run-y-axis", "aria-hidden": "true" },
       ...marks.map(value => mark(percent(value), 1 - value / ceiling, "top"))) : "", plot),
-    axis.unit || variant === "schedule" ? element("div", { class: "run-time-unit" },
-      element("span", { class: "run-axis-title" }, text.withUnit(text.time, axis.unit)), timeAxis) : timeAxis);
+    element("div", { class: "run-time-unit" },
+      element("span", { class: "run-axis-title" }, text.withUnit(text.time, axis.unit)), timeAxis));
+  return { figure, drawnCauses: causes.filter(({ cause }) => paths[cause].length) };
 }
 
 export function lossLegend(chart, showVolume, downtime = false) {

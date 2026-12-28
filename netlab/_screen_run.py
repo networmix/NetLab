@@ -226,6 +226,10 @@ def _chart(
             for index in range(pixels + 1)
         ],
         "ticks": marks(),
+        "axis_breaks": [
+            {"at": Quantity(at, run.time_unit), "position": project(at)}
+            for at in starts[1:]
+        ],
         "quiet": [
             (project(begin), project(finish))
             for begin, finish, scale in segments
@@ -1283,7 +1287,14 @@ def time_run_view(
         if right == finish and not where
         else []
     )
-    ordered = list(enumerate(window))
+    ordered = [
+        (index, row)
+        for index, row in enumerate(window)
+        if row["events"]
+        or row["start"].amount != begin
+        or row["lost"] is None
+        or row["lost"].amount != 0
+    ]
     by_peak = converged and event_order in ("during", "after")
     if event_order != "time" and converged:
         ordered = [
@@ -1326,6 +1337,12 @@ def time_run_view(
     if not by_peak:
         _period_readings(page, traffic, measurement, chosen, requested_gap)
     for row in page:
+        row["initial_loss"] = (
+            not row["events"]
+            and row["start"].amount == begin
+            and row["lost"] is not None
+            and row["lost"].amount > 0
+        )
         if (part := row.pop("_convergence", None)) is not None:
             row["lasted"] = part.value
         gap = requested_gap if row["end"].amount == finish else None
@@ -1472,7 +1489,7 @@ def time_run_view(
                 if converged
                 else None,
                 "rows": page,
-                "ended": ended if offset <= len(window) <= offset + limit else [],
+                "ended": ended if offset <= len(ordered) <= offset + limit else [],
                 "total": len(ordered),
                 "offset": offset,
                 "previous": max(0, offset - limit) if offset else None,

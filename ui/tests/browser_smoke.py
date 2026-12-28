@@ -4375,7 +4375,8 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         assert (bar := lane.bounding_box())
         assert plot["width"] > 140
         assert abs(plot["x"] - bar["x"]) < 1 and abs(plot["width"] - bar["width"]) < 1
-        window = link(interval, "00:00:01")
+        window = link(interval, "0 min 1 s")
+        expect(interval.locator("tbody tr").first).to_contain_text("A – B · wire down")
         expect(window).to_have_attribute("title", "1 s – 3 s")
         window.click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
