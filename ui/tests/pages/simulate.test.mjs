@@ -37,7 +37,7 @@ async function page(text, held) {
     const exists = body.text.includes("timed:"), missing = body.text.includes("spf_delay") ? null : "Write spf_delay on 'net'";
     const read = { inputs: body.inputs ?? [], libraries: [], results: [] };
     const about = { study: body.text.includes("study:"), row: 0, missing, read, input_changes: held.inputChanges ?? [] };
-    return missing ? about : { ...about, question: "timed", exists, times: [], changes: exists ? [] : added };
+    return missing ? about : { ...about, question: "timed", exists, times: held.times ?? [], changes: exists ? [] : added };
   };
   const once = async (path, body, { signal } = {}) => {
     if (path === "/save" || path === "/jobs") tried.push(path);
@@ -120,6 +120,27 @@ test("Simulate shows the effective changes and pins before starting a run", asyn
   await one.press();
   assert.deepEqual(one.sent.map(([path]) => path), ["/jobs"]);
   assert.deepEqual(one.sent[0][1].model.inputs, [{ id: "t", revision: "t1" }]);
+});
+
+test("a time that the form does not ask for is a row of the same form", async () => {
+  const row = (field, label, value, stated, targets, count = targets.length) => ({ field, label, value, unit: "s", stated, targets, count });
+  const one = await page(filled, { times: [row("quiet_time", "Quiet time", 0, false, ["timed"]), row("detection_time", "Failure detection", 1.5, true, ["A", "B", "C"], 18), row("spf_delay", "SPF delay", null, false, ["net"])] });
+  await one.follow();
+  await turn();
+  const rows = one.sheet().querySelectorAll("div").filter(node => node.attributes.class === "time-row");
+  assert.deepEqual(rows.map(node => node.children.map(part => part.textContent)), [
+    ["Quiet timeDefault", "0", "s", "quiet_time"], ["Failure detectionFrom the model · 18 places", "1.5", "s", "detection_time"], ["SPF delayDefault · net", "Not stated", "", "spf_delay"]]);
+  assert.equal(one.sheet().querySelectorAll("table").length, 0);
+});
+
+test("the model that is open and has not changed is not opened again", async () => {
+  const one = await page(filled, {}), { opening } = one.app.draft;
+  await one.follow();
+  assert.equal(one.app.draft.opening, opening);
+  one.sheet().close();
+  one.disk.a.turn += 1;
+  await one.follow();
+  assert.equal(one.app.draft.opening, opening + 1);
 });
 
 for (const [name, action] of Object.entries(actions)) {

@@ -140,8 +140,4 @@ span.go { opacity: .45; }
   .map-room, .scene.static .map-room { height: 420px; }
   .parts a { padding: 0 var(--space-2); }
 }
-/* The buttons stay in sight, whatever the length of the changes. */
-.sheet:has(.simulate) { max-height: calc(100dvh - 32px); padding-bottom: 0; }
-.simulate .buttons { position: sticky; bottom: 0; padding: var(--space-3) 0 var(--space-4); background: var(--surface); }
-.simulate .facts td:last-child { white-space: nowrap; }
 .case .metric-value button { font-size: var(--text-body); font-weight: 500; line-height: normal; vertical-align: middle; }

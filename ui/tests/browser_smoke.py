@@ -3711,6 +3711,17 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         expect(dialog.get_by_text("Simulate 3 failures", exact=True)).to_be_visible()
         save = button(dialog, "Save and simulate")
         expect(save).to_be_enabled(timeout=JOB_WAIT)
+        # The panel stands beside the page, which stays in use and keeps its status.
+        assert dialog.evaluate("node => !node.matches(':modal')")
+        times = dialog.get_by_role("group", name="Times of the simulation")
+        expect(times.locator(".time-row").first).to_contain_text("Quiet time")
+        expect(page.locator("footer")).to_contain_text("No errors")
+        expect(page.locator("footer")).not_to_contain_text("Possible when")
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        expect(button(during, "Simulate")).to_be_focused()
+        button(during, "Simulate").click()
+        expect(save).to_be_enabled(timeout=JOB_WAIT)
         # The page hears of the end of the run only when these go on.
         held: list[Route] | None = []
         page.route(
