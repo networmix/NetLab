@@ -1669,17 +1669,14 @@ def check_model_warning_places(
         """\
 units: {rate: Gb/s}
 components:
-  Core: {capex: 10, attrs: {capacity: 200, ports: 2}}
+  Core: {capex: 90, attrs: {capacity: 50, ports: 2}}
+  Edge: {capex: 90, attrs: {capacity: 50, ports: 2}}
   SpineRouter: {capex: 10, attrs: {capacity: 200, ports: 2}}
   Common: {power: 7, power_max: 6}
 network:
   nodes:
-    A:
-      hardware: {component: Core}
-      attrs.role: $role_a
-    B:
-      hardware: {component: Core}
-      attrs.role: $role_b
+    A: {hardware: {component: $platform}, attrs.role: spine}
+    B: {hardware: {component: SpineRouter}, attrs.role: leaf}
   links:
     ab: {ends: [A, B], capacity: 100}
 domains: {transport: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
@@ -1688,8 +1685,8 @@ questions: {busy: {type: placement, demands: flow}}
 study:
   vars:
     design:
-      Alpha: {role_a: spine, role_b: leaf, rate: 110}
-      Beta: {role_a: leaf, role_b: spine, rate: 120}
+      Alpha: {platform: Core, rate: 110}
+      Beta: {platform: Edge, rate: 120}
 """,
         encoding="utf-8",
     )
@@ -1714,18 +1711,96 @@ study:
             )
             expect(lines.filter(has_text="110 Gb/s")).to_contain_text("Alpha")
             expect(lines.filter(has_text="120 Gb/s")).to_contain_text("Beta")
-            names = lines.filter(has_text="Role spine uses Core")
-            expect(names).to_have_count(2)
-            expect(names.filter(has_text="Alpha")).to_contain_text(
-                "network.nodes.A.hardware"
-            )
-            expect(names.filter(has_text="Beta")).to_contain_text(
-                "network.nodes.B.hardware"
-            )
+            small = lines.filter(has_text="above its platform capacity of 50 Gb/s")
+            expect(small).to_have_count(2)
+            expect(small.filter(has_text="Alpha")).to_contain_text("components.Core")
+            expect(small.filter(has_text="Beta")).to_contain_text("components.Edge")
             print(
                 f"PASS warning locations distinguish Alpha and Beta at {width} px",
                 flush=True,
             )
+
+
+SLIP_MODEL = """\
+units: {rate: Gb/s}
+components:
+  Core: {capex: 90, power: 7, power_max: 6, attrs: {capacity: 200, ports: 4}}
+  SpineRouter: {capex: 10, attrs: {capacity: 200, ports: 4}}
+network:
+  nodes:
+    A: {hardware: {component: Core}, attrs.role: spine}
+    B: {hardware: {component: Core}, attrs.role: spine}
+  links:
+    ab: {ends: [A, B], capacity: $cap}
+domains: {net: {nodes: '**', forwarding: {routing: open_r, admission: none}}}
+demands: {flow: {source: A, destination: B, rate: 10}}
+questions: {busy: {type: placement, demands: flow}}
+study: {vars: {cap: [100, 110]}}
+"""
+
+
+def check_model_slips(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """A likely slip is said beside the model, and a dear platform is none. BGP brings the colors of AS."""
+    project = root / "model-slips"
+    project.mkdir()
+    (project / "slip.yaml").write_text(SLIP_MODEL, encoding="utf-8")
+    (project / "dear.yaml").write_text(
+        SLIP_MODEL.replace("power_max: 6", "power_max: 8"), encoding="utf-8"
+    )
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-slips-{width}",
+            project,
+            touch=width == 390,
+            address="/#/model?file=slip.yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            expect(page.locator("footer")).to_contain_text("No errors")
+            count = page.locator("footer").get_by_role("button", name="To check: 1")
+            expect(count).to_be_visible()
+            if width == 390:
+                model_outline(page).click()
+            card = page.locator(".model .slips")
+            expect(card).to_have_text(
+                re.compile("typical power 7 W above maximum 6 W.*Show")
+            )
+            fits(page)
+            button(card, "Show").click()
+            field = page.locator('.side [data-field="components/Core/power_max"] input')
+            expect(field).to_be_focused()
+            if width == 390:
+                model_outline(page).click()
+            button(card, "Close").click()
+            expect(card).to_be_hidden()
+            expect(count).to_be_visible()
+            open_yaml(page)
+            expect(card).to_be_hidden()
+
+            page.goto(page.url.split("#")[0] + "#/model?file=dear.yaml")
+            expect(page.locator("footer")).to_contain_text("No errors")
+            expect(page.locator("footer")).not_to_contain_text("To check")
+            expect(card).to_be_hidden()
+            legend = page.locator(".network .legend")
+            expect(button(legend, "+ New AS")).to_have_count(0)
+            page.goto(
+                page.url.split("#")[0]
+                + "#/model?file=dear.yaml&select=record:domains/net"
+            )
+            page.locator(
+                '.side [data-field="domains/net/forwarding/routing"] select'
+            ).select_option(label="BGP")
+            expect(button(legend, "AS 65000")).to_contain_text("2")
+            expect(button(legend, "+ New AS")).to_be_visible()
+            expect(page.locator(".canvas .wire.as-1")).to_have_count(1)
+            fits(page)
+    print(
+        "PASS a likely slip is said once and BGP shows its AS at both widths",
+        flush=True,
+    )
 
 
 # Three places with two nodes each, one that keeps its AS, and a mix of two kinds of failure.
@@ -7358,6 +7433,11 @@ def check_model_edit_summary(
             expect(status).to_contain_text("Total traffic 10 → 123,456,789,012 Gb/s")
             expect(status).to_contain_text("Nodes 31 → 32")
             expect(status.locator(".model-edit-summary > button")).to_have_count(0)
+            # So much traffic looks like a slip. Its sentence takes room below the text until it is closed.
+            slips = page.locator(".model .slips")
+            expect(slips).to_contain_text("needs to send at least 123456789012 Gb/s")
+            button(slips, "Close").press("Enter")
+            expect(slips).to_be_hidden()
             assert heights(main, status, editor_frame) == initial_editor
             fits(page)
             if width == 390:
@@ -8299,6 +8379,7 @@ SECTIONS = {
     "model-metric-choices": check_model_metric_choices,
     "model-background-rows": check_model_background_rows,
     "model-warning-places": check_model_warning_places,
+    "model-slips": check_model_slips,
     "show-whole-network": check_show_whole_network,
     "recipe-card": check_recipe_card,
     "deletion-notice": check_deletion_notice,

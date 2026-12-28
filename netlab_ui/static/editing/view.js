@@ -5,6 +5,8 @@ import { networkOf } from "../map/network.js";
 const step = one => one !== null && typeof one === "object" ? one.position ?? one.value : one;
 /** A path without the step of a recipe that adds this part of the model, as a Draft wants it. */
 const inner = path => path[0] === "recipe" && path[2] === "add" ? path.slice(3) : path;
+/** The path of a place that NetLab names in a file, as a Draft wants it. */
+export const pathOfPlace = ({ key_path: keys }) => inner(keys.map(step));
 
 /** Tells whether a record describes one object by its name, and not a family or the copies of a blueprint. */
 function alone({ id, path, others }) {
@@ -25,7 +27,7 @@ export function modelView(answer, draft) {
   };
   const kinds = Object.fromEntries(["places", "cables", "nodes", "holders", "links"].map(kind => [kind, network[kind].map(placed)]));
   const ours = ({ stated, without }) => ({
-    stated: stated.map(({ places, ...one }) => ({ ...one, paths: places.filter(place => place.source === answer.source).map(place => inner(place.key_path.map(step))), files: places.map(place => place.source).filter(source => source !== answer.source) })),
+    stated: stated.map(({ places, ...one }) => ({ ...one, paths: places.filter(place => place.source === answer.source).map(pathOfPlace), files: places.map(place => place.source).filter(source => source !== answer.source) })),
     without,
   });
   return {

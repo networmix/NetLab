@@ -42,9 +42,16 @@ export function settingsOf(draft, view, schema, checked) {
   /** The name of an attribute in a list. One that has the name of a field of the record is said to be an attribute. */
   const labelOf = (name, specs, label = name) => specs.some(one => one.name === name || one.label.toLowerCase() === label.toLowerCase()) ? text.settings.attribute(label) : label;
 
-  /** The default of a field, or null where there is none to list. */
-  function defaultOf(spec) {
+  /** What a variable stands for in every run, or undefined where that differs. */
+  const settled = value => { const variable = variableOf(value); return variable ? draft.value(["vars", variable]) : value; };
+
+  /** The default of a field in the record `beside`, or null where there is none to list. */
+  function defaultOf(spec, beside) {
     if (spec.standard != null) return said(spec, spec.standard);
+    // "equal under shortest_paths or pinned": a routing that the rule does not name does not read the field. One that it
+    // names with a condition, as in "other shortest_paths", leaves the default open here.
+    const cases = spec.without?.split(", ").map(one => one.split(" under "));
+    if (cases?.every(one => one.length === 2)) return cases.find(([, names]) => names.split(" or ").includes(settled(beside.routing)))?.[0] ?? null;
     const rule = without(spec);
     return rule?.length < longRule ? rule : null;
   }
@@ -56,7 +63,7 @@ export function settingsOf(draft, view, schema, checked) {
       const now = has[spec.name], inner = spec.inner ?? schema.inside(spec);
       if (spec.types.includes("record") && inner.length && isMap(now)) found.push(...rows(inner, now));
       else if (now !== undefined) found.push([spec.label, said(spec, now)]);
-      else if (spec.common) { const standard = defaultOf(spec); if (standard !== null) found.push([spec.label, standard, true]); }
+      else if (spec.common) { const standard = defaultOf(spec, has); if (standard !== null) found.push([spec.label, standard, true]); }
     }
     for (const [name, one] of Object.entries(has)) {
       if (known.has(name)) continue;

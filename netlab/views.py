@@ -52,12 +52,7 @@ from ._screen_variants import variants_view as variants_view
 from ._selections import attribute_value_counts as attribute_value_counts
 from ._selections import selection_counts as selection_counts
 from ._view_attributes import geo_location
-from ._view_equipment import (
-    fabric_optics_view as fabric_optics_view,
-)
-from ._view_equipment import (
-    platform_advice_view as platform_advice_view,
-)
+from ._view_equipment import fabric_optics_view as fabric_optics_view
 from ._view_graph import (
     _FULL_TOPOLOGY_BUDGET,
     CaseState,

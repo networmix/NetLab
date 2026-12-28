@@ -103,7 +103,7 @@ def name_sources(topology: dict, names: Mapping[str, str]) -> None:
 def editor_warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
     """The warnings of a model, each with its place apart from its words."""
     from netlab import warnings
-    from netlab.views import platform_advice_view, short_elements
+    from netlab.views import short_elements
 
     short = (
         {"code": "short-element", "message": item["text"], "place": item["place"]}
@@ -112,7 +112,6 @@ def editor_warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
     found = []
     for row in (
         *warnings(model, include_place=False),
-        *platform_advice_view(model),
         *short,
     ):
         place = row["place"]
