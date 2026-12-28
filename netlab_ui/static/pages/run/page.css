@@ -125,7 +125,8 @@
   color: inherit; font: inherit; text-align: inherit; }
 .run-event-sort:hover { text-decoration: underline; }
 .run-events [aria-sort] { color: var(--ink); }
-.run-event-link, .run-event-time { text-decoration: none; white-space: nowrap; }
+.run-event-link, .run-event-time { text-decoration: none; }
+.run-event-link { white-space: nowrap; }
 .run-event-link { display: flex; gap: var(--space-1); }
 .run-event-link > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .run-event-link:hover, .run-event-time:hover { text-decoration: underline; }

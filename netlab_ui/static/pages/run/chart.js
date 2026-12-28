@@ -15,7 +15,7 @@ export function timeOnAxis({ covered, start, end, chart, instant, events, tracks
     ...events.ended.map(event => event.at),
     ...events.rows.flatMap(row => [row.start, row.end, ...row.events.map(event => event.at)]),
     ...tracks.flatMap(track => track.bars.flatMap(bar => [bar.start, bar.stop])),
-  ].filter(Boolean));
+  ].filter(Boolean), [...events.rows.map(row => row.start), ...events.ended.map(event => event.at)]);
   const points = [
     [start.approx, 0], ...chart.axis_breaks.map(({ at, position }) => [at.approx, position.approx]), [end.approx, 1],
   ];

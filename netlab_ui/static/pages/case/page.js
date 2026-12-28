@@ -26,7 +26,7 @@ import { metric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
 import { needed, numberOf, readingText } from "../../metrics/reading.js";
 import { amount, exactNumber, percent, ticks, time, volume, volumeExactly } from "../../metrics/values.js";
-import { quantityText, readableQuantityFormatter, runClock } from "../../quantity.js";
+import { quantityText, readableQuantityFormatter, runClock, tooltipQuantityText } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
 import { demandsPanel, flowName, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
@@ -154,8 +154,12 @@ export function mount(host, app) {
   const origin = () => known.failure.time?.part ? known.failure.time.start : 0;
   /** An exact time such as 1/3, or a number, as a quantity of the run. */
   const instant = at => typeof at === "number" ? { approx: at, unit: known.failure.units.time } : { exact: at.includes("/") ? at : `${at}/1`, approx: exactNumber(at), unit: known.failure.units.time };
-  /** A time from the start of the run, or its length, in the unit of the run. */
+  /** A time from the start of the run, in the form of the run. */
   const inRun = at => known.run.text(instant(at));
+  /** The same with the exact time in a tooltip. */
+  const withExact = at => element("span", { title: tooltipQuantityText(instant(at)) }, inRun(at));
+  /** How long the run is. */
+  const lasts = at => known.run.duration(instant(at));
   /** The clock of the run, which tells all its events apart. */
   const runOfTimes = ({ time: course }) => runClock(instant(simulated(course)), [...course.history.rows, ...course.events, ...(course.works ?? []).flatMap(row => row.events)].map(one => instant(one.at)));
   /** Whether the page counts from the start of the run: it has several events, and none of them alone is shown. */
@@ -164,10 +168,10 @@ export function mount(host, app) {
   function axis() {
     const { units } = known.failure, from = origin();
     return alongRun() ? { unit: known.run.unit, text: inRun, ticks: known.run.ticks }
-      : { unit: units.time, text: at => time(at - from, units.time), ticks: (start, end, most) => ticks(end - start, most).filter(one => start + one <= end).map(one => ({ at: start + one, text: time(start + one - from) })) };
+      : { unit: units.time, text: at => time(exactNumber(at) - from, units.time), ticks: (start, end, most) => ticks(end - start, most).filter(one => start + one <= end).map(one => ({ at: start + one, text: time(start + one - from) })) };
   }
   /** An exact time as the time chart has it. */
-  const clock = at => known.axis.text(exactNumber(at));
+  const clock = at => known.axis.text(at);
   /** The event of a run with several, for the times that are words. */
   const event = () => known.failure.time?.part ? known.failure.time.instants[0].exact : null;
 
@@ -218,7 +222,7 @@ export function mount(host, app) {
     const phase = now === known.seen ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.after_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
-      course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, known.axis.text(onAxis(now))), walk(1, "›", text.later)) : "");
+      course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", alongRun() && !isWord(now) ? { title: tooltipQuantityText(instant(now)) } : {}, known.axis.text(onAxis(now))), walk(1, "›", text.later)) : "");
   }
 
   /** What the run tells of the time in the address, when it has not kept its parts. */
@@ -252,7 +256,7 @@ export function mount(host, app) {
     const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(text.event)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, crowded() ? text.period : text.event), [whole.next && toEvent(whole.next), "›", text.next(text.event)])
       : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
     return [whole ? strip(whole, course) : "", element("div", { class: "case-way" }, wayUp(), place_in), mark,
-      element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, inRun(event())) : ""),
+      element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, withExact(event())) : ""),
       app.state.case_walk ? ofStudy(known.walk) : "",
       course?.part && course.events.length > 1 ? eventList(course, names) : "",
       limits?.verdict ? element("p", { class: `verdict ${limits.verdict}` }, verdictOf(limits)) : ""];
@@ -261,7 +265,7 @@ export function mount(host, app) {
   const ofStudy = walk => { const said = [walk?.variant, walk?.seed != null && text.seed(walk.seed)].filter(Boolean).join(", "); return said ? element("p", { class: "variant" }, said) : ""; };
   /** The events of one part of a run, each with its time in the run and from the first. */
   const eventList = ({ events }, names) => element("ul", { class: "events", "aria-label": text.history.name }, ...events.map(one =>
-    element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, inRun(one.at), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));
+    element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, withExact(one.at), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));
 
   function workReadings(works, unknown) {
     if (!works.length && !(unknown?.approx > 0)) return "";
@@ -333,7 +337,7 @@ export function mount(host, app) {
   /** Up to where a run that was stopped has the numbers above. */
   function stopped() {
     const { time: course } = known.failure;
-    return !course || course.complete ? "" : element("p", { class: "note stopped" }, text.stopped(inRun(simulated(course)), inRun(course.horizon)));
+    return !course || course.complete ? "" : element("p", { class: "note stopped" }, text.stopped(lasts(simulated(course)), lasts(course.horizon)));
   }
   /** The time that a run covers, also when the page shows one event of it. */
   const simulated = course => course.whole_run ? course.whole_run.end - course.whole_run.start : course.duration;
@@ -355,7 +359,7 @@ export function mount(host, app) {
       ...row.during?.interval ? [[metricName("loss_before"), span(row.during.interval)]] : [],
       ...row.after?.interval ? [[metricName("loss_after"), span(row.after.interval)]] : [],
       ...row.simulated && !differs(row) ? [[metricName("loss_simulated"), readingText(row.readings.simulated, percent)]] : [],
-      ...course ? [[text.simulatedTime, course.complete ? inRun(simulated(course)) : text.ofTime(inRun(simulated(course)), inRun(course.horizon))]] : [],
+      ...course ? [[text.simulatedTime, course.complete ? lasts(simulated(course)) : text.ofTime(lasts(simulated(course)), lasts(course.horizon))]] : [],
       ...course?.static?.after ? [[text.when.after, element("a", { href: app.href("case", { record: app.state.record, ...place(course.static), ...pick(app.state, compared) }) }, text.twin(course.static.question, percent(course.static.after.share)))]] : [],
       ...factors?.total === 1 ? [[text.factors.demand, text.factors.of(factors.rows[0].address, quantityText(factors.rows[0].factor, "ratio"))]] : row.draw?.traffic ? [[text.factors.demand, text.factors.traffic(quantityText(row.draw.traffic, "ratio"))]] : [],
       ...same?.next && !app.state.case_walk ? [[text.same, element("a", { href: to(same.next) }, text.sameLoss(same.failures, one))]] : [],
@@ -416,7 +420,7 @@ export function mount(host, app) {
 
   /** All events of a run with several. */
   const history = ({ history: { rows, total } }) => element("section", {}, element("h3", {}, text.history.title(total)), element("table", { class: "facts", "aria-label": text.history.name },
-    element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, inRun(one.at))), element("td", {}, one.text))))),
+    element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, withExact(one.at))), element("td", {}, one.text))))),
   total > rows.length ? element("p", { class: "note" }, text.history.first(rows.length)) : "");
 
   function link(change) {
@@ -438,7 +442,7 @@ export function mount(host, app) {
     const group = readNodeGroup(state.node_group), names = group ?? (state.place && network ? nodesAt(network, state.place) : null);
     const collection = names && { name: group ? sharedName(group) ?? text.objects.group : state.place, place: !group, nodes: names,
       enter: map ? () => map.open(placeOf(map.index, { kind: "nodes", address: names })) : null };
-    const all = { moment, network, units: failure.units, course: failure.time, link, clock, now, node: state.node, names: known.names, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
+    const all = { moment, network, units: failure.units, course: failure.time, link, clock: at => alongRun() ? withExact(at) : clock(at), now, node: state.node, names: known.names, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
     const address = readWireKey(state.wire), key = address && wireKey(address);
     const chosen = identity => key === wireKey(identity);
     const details = known.details, wire = address && details?.wires.find(one => chosen(one.identity));
