@@ -678,15 +678,18 @@ test("a study opens with the bandwidth levels of 99% and more, and otherwise wit
   assert.deepEqual(shown("50", "90"), ["90"]);
 });
 
-test("a convergence time that needs recorded routes says how to have it", () => {
+test("missing own and peer convergence times each carry their reading reason", () => {
   const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0, record_revision: "rev" } };
   const needs = "Routing changes are not recorded: set recovery: true under study.time_outputs";
   const missing = { ...known, value: null, bound: null, known: 0, positive: 0, reasons: { "routes-not-recorded": 1 }, case_ref: undefined, needs };
   const zero = { ...known, value: { exact: "0/1", approx: 0 }, positive: 0 };
   const wholeRun = { ...known, several_events: true };
   const row = { variant_key: "a", metrics: { loss_after: zero, loss_during: known, loss_simulated: zero, loss: wholeRun, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
-  const variant = { variant_key: "a", label: "a", rows: [{ revision: "rev", record: "r.run.json", seed: { type: "int", value: "13" } }] };
-  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, (_, row) => row?.several_events ? "#/run" : "#/case", false);
+  const value = { type: "str", value: "a" };
+  const variant = { variant_key: "a", variant: value, label: "a", rows: [{ revision: "rev", record: "r.run.json", seed: { type: "int", value: "13" } }] };
+  const peer = { ...missing, reasons: { "no-time-elapsed": 1 } };
+  const other = { timed_series: [{ own_variants: [value], convergence: peer }] };
+  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, (_, row) => row?.several_events ? "#/run" : "#/case", false, null, other);
   const zeroLink = table.find("a").find(one => one.textContent === "0%");
   assert.equal(zeroLink.attributes.href, "#/case");
   const runLink = table.find("a").find(one => one.attributes.href === "#/run");
@@ -695,7 +698,8 @@ test("a convergence time that needs recorded routes says how to have it", () => 
   assert.match(zeroLink.attributes.title, /Seed 13 · r\.run\.json · Case 0/);
   assert.doesNotMatch(table.textContent, /up to 0%|r\.run\.json|case 0/i);
   const line = table.find("tr").find(one => one.textContent.startsWith("Convergence time"));
-  assert.equal(line.textContent, `Convergence time–${needs}`);
+  assert.equal(line.textContent, `Convergence time–${needs}vs –`);
+  assert.equal(line.find("span").find(one => one.textContent === "vs –" && "tip" in one.dataset)?.dataset.tip, "");
 });
 
 test("a loss at the end of the simulation has its own line 0.05 percentage points or more from the one after convergence", () => {

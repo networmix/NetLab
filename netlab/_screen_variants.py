@@ -1380,6 +1380,7 @@ def _other_run(
                             for kind, value in references[address]
                         ],
                         "series": overview["series"],
+                        "convergence": overview["metrics"]["convergence"],
                         "lost_volume": overview["metrics"]["loss"]
                         if address in selected
                         else None,

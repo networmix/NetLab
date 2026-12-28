@@ -85,6 +85,7 @@ function stoppedRuns(rows, variants, link) {
 }
 
 const isPhase = key => key.startsWith("loss_");
+const reasonText = (reading, reason) => reason === "routes-not-recorded" ? reading.needs : text.timed.reasons[reason];
 
 function maximumTexts(key, readings) {
   if (isPhase(key)) return quantityReadingTexts(readings, { display: "percent" });
@@ -97,9 +98,10 @@ function reading(key, row, link, value, variant, absent = "") {
   if (!row) return [absent ? marked("–") : "–"];
   const { value: maximum, bound, known, failure_total: total, positive, reasons } = measured;
   const phase = isPhase(key);
-  const said = reason => reason === "routes-not-recorded" ? measured.needs : words.reasons[reason];
-  const notes = Object.entries(reasons).map(([reason, count]) => element("small", {},
-    known || Object.keys(reasons).length > 1 ? `${said(reason)} (${count})` : said(reason)));
+  const notes = Object.entries(reasons).map(([reason, count]) => {
+    const said = reasonText(measured, reason);
+    return element("small", {}, known || Object.keys(reasons).length > 1 ? `${said} (${count})` : said);
+  });
   // A placement gives the loss after convergence of a run that stopped too, and the mark of the stop stays beside it.
   const stopped = (key === "loss_after" ? row.stopped : measured.gaps.filter(gap => gap.kind === "stopped")).reduce((n, group) => n + group.count, 0);
   if (stopped) notes.push(element("small", {}, `${stopped} ${words.stoppedReading.toLowerCase()}`));
@@ -165,12 +167,17 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
     const texts = maximumTexts(key, [...compared.map(row => row?.metrics[key]), ...beside]), values = texts.slice(0, variants.length), theirValues = texts.slice(variants.length);
     const cells = variants.map((variant, i) => {
       const peer = beside[i], absent = volume && other && !peer?.value;
+      const convergence = key === "convergence" ? references[i]?.convergence : null;
+      const reasons = convergence && !convergence.value
+        ? Object.keys(convergence.reasons).map(reason => reasonText(convergence, reason)).filter(Boolean) : [];
       const shown = peer?.bound === "at_least" ? words.atLeast(theirValues[i])
         : volume && peer?.value ? greatest(theirValues[i], peer.value.approx) : theirValues[i];
       const reference = peer?.value ? tip(element("span", { class: "beside" }, text.vs(shown)),
         volume ? (other.offered_differs ? words.differentOffer : words.volumeDifference) : null,
         { lines: volume ? [[text.otherRun, tooltipQuantityText(peer.value)]]
-          : isPhase(key) ? exactShares([text.thisRun, compared[i]?.metrics[key]], [text.otherRun, peer], false) : [] }) : "";
+          : isPhase(key) ? exactShares([text.thisRun, compared[i]?.metrics[key]], [text.otherRun, peer], false) : [] })
+        : reasons.length ? element("span", { class: "beside" },
+          tip(element("span", {}, text.vs("–")), null, { lines: [[text.otherRun, reasons.join(" · ")]] })) : "";
       return element("td", { class: column(variant) },
         ...reading(key, compared[i], link, values[i], variant, absent ? [text.noOtherReading, other.scope_reason].filter(Boolean).join(" ") : ""),
         reference);
