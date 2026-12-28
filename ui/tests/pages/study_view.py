@@ -129,6 +129,8 @@ def over_time(folder):
 
 def no_offered(folder):
     model_path = Path(__file__).resolve().parents[3] / "tests/data/models/failover.yaml"
+    if not model_path.is_file():
+        raise FileNotFoundError(f"Missing test model: {model_path}")
     path = folder / "failover.run.json"
     run_jobs(
         [ModelJob("failover", model_path, path, names=("reference_lost",), workers=1)]

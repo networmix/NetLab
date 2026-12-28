@@ -1012,15 +1012,19 @@ def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(chec
             "no-delivered-paths": 1,
         }
         assert "No traffic reached a destination" in value["recording"]["message"]
-        assert (
-            "The selected records do not contain this reading"
-            in value["recording"]["message"]
-        )
+        assert "Not recorded" in value["recording"]["message"]
         assert {
-            item["reason"]: item["state"] for item in value["recording"]["omissions"]
+            item["reason"]: (item["state"], item["message"])
+            for item in value["recording"]["omissions"]
         } == {
-            "not-recorded": "Not recorded",
-            "no-delivered-paths": "No delivered paths",
+            "not-recorded": (
+                "Not recorded",
+                "The selected records do not contain this reading.",
+            ),
+            "no-delivered-paths": (
+                "No delivered paths",
+                "No traffic reached a destination.",
+            ),
         }
 
     assert_partial(plain["summary"]["p99"])
@@ -1061,10 +1065,7 @@ def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(chec
         assert record[key] == "1.5"
         assert record[f"{key} recording"] == "1 of 3 cases"
         assert "No traffic reached a destination" in record[f"{key} reason"]
-        assert (
-            "The selected records do not contain this reading"
-            in record[f"{key} reason"]
-        )
+        assert "Not recorded" in record[f"{key} reason"]
 
 
 def test_table_refuses_a_mixed_unit_filter_and_exports_row_units(checked):
@@ -1639,6 +1640,37 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
     assert variant["metrics"]["loss"]["case_ref"] == failed.ref.view()
     assert variant["worst"]["case_ref"] == failed.ref.view()
     assert variant["worst"]["readings"]["time_with_loss"]["exact"] == "50/1"
+    unavailable = {
+        "missing": {
+            "reason": "record-missing",
+            "message": "Record not found at missing.json.",
+            "args": {},
+        },
+        "reading": {
+            "reason": "record-reading",
+            "message": "The published record is still being read.",
+            "args": {},
+        },
+    }
+    planned = ScreenStudy.from_rows(
+        study.rows,
+        expected=(run.row, *unavailable),
+        report={
+            "axis": "design",
+            "coordinates": {
+                name: {"design": "Plan", "seed": seed}
+                for seed, name in enumerate((run.row, *unavailable), 1)
+            },
+        },
+        unavailable=unavailable,
+    )
+    (partial,) = variants_view(
+        planned, question="timed", failures=failed.study, use_study_question=True
+    )["timed_overview"]
+    gaps = partial["metrics"]["loss"]["gaps"]
+    assert {(gap["state"], gap["message"], gap["count"]) for gap in gaps} == {
+        ("Not recorded", item["message"], 1) for item in unavailable.values()
+    }
     table = table_view(study, selection={"question": "timed"}, table="runs")
     tabs = {item["key"]: item for item in table["tables"]}
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
