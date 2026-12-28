@@ -994,6 +994,11 @@ the first changed router in that order gets the demand. When the old tables
 already deliver all traffic, no router gets it. If `time["last_updates_overlap"]`
 is true, some demands needed several updates and appear in more than one row.
 
+`time["last_change"]` is the update that ended the convergence, which need not have
+helped any demand: its `node`, the destination `to` if it changed only one route, and in
+`others` how many more nodes changed at the same time. A run records the routes to nodes
+with traffic. If the last change was of another route, `last_change` is `None`.
+
 `text` of a question, and of a study of a placement, is a list of lines. Each has its
 words in `text` and, if it begins with a name from the model, that name in `name`.
 `capitalize` says whether a page can begin the line with a capital letter, which would

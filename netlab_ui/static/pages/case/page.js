@@ -362,7 +362,7 @@ export function mount(host, app) {
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...first ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", share(readings.simulated)) : "",
-      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) }) : "", ...ofStudyOverTime() ? [] : calm.map(one => metric(least, share(one))),
+      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) ?? lastChange(course.last_change) }) : "", ...ofStudyOverTime() ? [] : calm.map(one => metric(least, share(one))),
       first ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk && !ofStudyOverTime() ? frequency(known.walk?.often) : "");
   }
   /** Whether this is a simulated case out of the list of a study, not an event of a run. */
@@ -451,6 +451,12 @@ export function mount(host, app) {
     const { time: course, before_mean_demand: mean } = known.failure;
     const said = now === "before" ? mean ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before : now === "after" ? stands() ? text.when.draw : text.when.after : text.when.now(known.axis.text(onAxis(now)));
     return said[0].toLowerCase() + said.slice(1);
+  }
+  /** The FIB update that ended the convergence. It opens the FIB of its node at that time. */
+  function lastChange(found) {
+    if (!found) return null;
+    const { node } = known.names ?? addresses, { at, to, others } = found, said = one => { const name = to === null ? one(found.node) : text.flow(one(found.node), one(to)); return others ? text.tied(name, others) : name; };
+    return element("a", { href: link({ tab: "fib", node: found.node, at }), title: [text.lastChange, tipOf(said(one => one), said(node))].filter(Boolean).join("\n") }, said(node));
   }
   function fullestName(found, when) {
     if (!found?.share) return when;

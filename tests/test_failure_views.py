@@ -238,6 +238,8 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
     )
     (update,) = time["last_updates"]
     assert (update["node"], update["at"]) == ("A", "3")
+    # B, which now reaches D over A, writes its FIB at the same time.
+    assert time["last_change"] == {"at": "3", "node": "A", "to": "D", "others": 1}
     assert [step["kind"] for step in update["steps"]][-1] == "fib_update"
     assert update["steps"][-1]["duration"] == 1
     run = small.failure("timed", run=time["run"])

@@ -495,6 +495,33 @@ class Course:
             for key in ordered
         ], overlap
 
+    def last_change(self) -> dict | None:
+        """The FIB update that ended the convergence, the first by name of several.
+
+        ``to`` is its destination, or None if it wrote several routes, and ``others``
+        counts the other nodes that ended at the same time. The record has only the
+        routes to nodes with traffic. It is None if a route to another came last.
+        """
+        settled = self.followed.settled
+        ending = sorted(
+            (one for one in self.changes if one.instant.amount == settled),
+            key=lambda one: one.node,
+        )
+        if not ending or settled == self.start:
+            return None
+        last = [one for one in ending if one.node == ending[0].node]
+        to = {
+            to
+            for one in last
+            for to in (*one.routes, *(to for _, to in dict(one.mesh_routes)))
+        }
+        return {
+            "at": instant(last[0].instant.amount),
+            "node": last[0].node,
+            "to": next(iter(to)) if len(to) == 1 else None,
+            "others": len({one.node for one in ending}) - 1,
+        }
+
     def steps(self, change: RoutingChange) -> list[dict]:
         assert self.recovery is not None
         if change.controller is not None:
@@ -2308,6 +2335,7 @@ class Failures:
             "flows": course.flows(),
             "last_updates": updates,
             "last_updates_overlap": overlap,
+            "last_change": course.last_change(),
         }
 
     @staticmethod

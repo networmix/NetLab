@@ -729,7 +729,8 @@ test("a simulated case from the list of a study begins with its lost volume", as
     } });
     await casePage(host, app).show(app.state, visit);
     const more = classed(host, "more")[0];
-    return [classed(host, "metric").map(one => one.attributes["data-metric"] ?? one.attributes["aria-label"]), more ? tagged(more, "dt").map(one => one.textContent) : [], classed(host, "metric")[0].textContent];
+    const figures = classed(host, "metric"), named = figures.map(one => one.attributes["data-metric"] ?? one.attributes["aria-label"]);
+    return [named, more ? tagged(more, "dt").map(one => one.textContent) : [], figures[0].textContent, tagged(host, "a").find(one => one.attributes.title?.includes("ended the convergence"))];
   };
   const walk = { above, case_walk: JSON.stringify(["lost", null, null, 0]) };
   const [first, below, volume] = await shown(true, walk);
@@ -741,6 +742,11 @@ test("a simulated case from the list of a study begins with its lost volume", as
   // From Results the loss comes first, with that of the network without failures in front.
   const [direct, more] = await shown(true, {});
   assert.deepEqual([direct[0], direct.includes("loss_healthy"), more.includes("Lost traffic without failures")], ["loss_after", true, false]);
+  // The convergence names the update that ended it, if the record has it, and opens the FIB of its node.
+  const [, , , last] = await shown(true, { course: { last_change: { at: "12", node: "PIT", to: "SAC", others: 2 } } }), { node, tab, at } = readAddress(last.attributes.href).state;
+  assert.deepEqual([last.textContent, node, tab, at], ["PIT → SAC and 2 more", "PIT", "fib", "12"]);
+  assert.equal((await shown(true, { course: { last_change: { at: "12", node: "PIT", to: null, others: 0 } } }))[3].textContent, "PIT");
+  assert.equal((await shown(true, {}))[3], undefined);
   // A case without a simulation keeps how often it comes up.
   assert.ok((await shown(false, walk))[0].includes("Frequency"));
 });

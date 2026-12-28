@@ -26,7 +26,7 @@ export const text = {
     noFile: "The model of this record is not in the project", connect: name => `Connect the recorded model ${name} to this project before continuing.`, other: name => `${name} has unsaved changes`, untitled: "The new model", tooLarge: "The model is too large to change here",
     one: (name, all) => `${name}, one of ${all} failures that leave the same network`, model: "Open the model", busy: "Another run is in progress", moved: "The model has changed", outdated: "The model has changed since this form was opened.", dropped: names => `Typed before, with no place in the model as it is now: ${names}`, elsewhere: name => `Open ${name} to undo the change to it`, saved: name => `${name} is saved with the question`, idle: why => `The run has not started: ${why}`, undo: "Undo", undoing: name => `${name} will be as it was before when the run has ended`, undone: name => `${name} is as it was before`,
   },
-  more: "More", moreEvents: n => `${many(n, "more event")}`, quiet: "Before the first event", simulatedTime: "Simulated time", volumeIn: time => `in ${time}`, same: "The same loss",
+  more: "More", moreEvents: n => `${many(n, "more event")}`, quiet: "Before the first event", lastChange: "The FIB update that ended the convergence", simulatedTime: "Simulated time", volumeIn: time => `in ${time}`, same: "The same loss",
   rank: (at, all) => `${at} of ${all}`, previous: one => `Previous ${one}`, next: one => `Next ${one}`,
   studyList: "Study cases", seed: value => `seed ${value}`,
   when: { title: "Time", before: "Before failure", beforeEvent: "Before the event", mean: "Mean demand", draw: "This draw", during: "During convergence", now: time => `At ${time}`, after: "After convergence" },
