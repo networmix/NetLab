@@ -4886,6 +4886,11 @@ def check_old_numbers(
                 following.click()
             if waits:
                 # The first answer is about the event, and the second about its network at that time.
+                # The page has sent its request a little before the route holds it.
+                deadline = monotonic() + 15
+                while not held and monotonic() < deadline:
+                    page.wait_for_timeout(20)
+                assert held, "the request about the event was not held"
                 with page.expect_request(record):
                     held.pop(0).continue_()
                 expect(shown.locator(".since")).to_have_text("150 ms")
