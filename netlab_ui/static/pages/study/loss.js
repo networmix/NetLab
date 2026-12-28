@@ -59,7 +59,7 @@ export function profile(answer, variant, width) {
     ].map(([kind, label]) => element("span", {}, element("i", { class: kind }), label))),
     element("p", { class: "note" }, data.unanswered.approx
       ? tip(element("span", {}, labels.answered(share(data.total), share(data.answered))), labels.answeredTip)
-      : tip(element("span", {}, labels.area(share(data.total), found.runs.used)), labels.areaTip)), over(found.runs));
+      : tip(element("span", {}, labels.area(share(data.total), found.runs.used, found.runs.used === found.runs.planned)), labels.areaTip)), over(found.runs));
 }
 
 /** `caseLink` gives the address of a case from its reference, and `all` asks for every failed element. */

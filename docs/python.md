@@ -1775,8 +1775,8 @@ that baseline is the initial reference.
 
 A variant has several rows if the study also varies something beside the compared axis.
 Each entry of `variants[].rows` and of the `rows` in `descriptive.descriptions` then has a
-`point`, the other coordinates in which the rows of the answer differ, such as `load high`.
-The seed stands apart in `seed`. Without such a difference there is no `point`.
+`point`, the other coordinates in which the rows of the answer differ, with the seed, such as
+`load high · seed 2`. Without such a difference there is no `point`.
 
 Each number estimates its own network, failure law and samples. When the metrics
 agree, `beside` is true and the second estimate can be shown below the first.

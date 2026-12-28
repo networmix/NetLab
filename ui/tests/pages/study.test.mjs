@@ -10,7 +10,7 @@ import { comparison, comparisonExplanation, least, leftOut, networkDifferences, 
 import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf, theirVariant } from "../../../netlab_ui/static/pages/study/page.js";
-import { runAbove, saidOf } from "../../../netlab_ui/static/pages/study/run-of.js";
+import { runAbove } from "../../../netlab_ui/static/pages/study/run-of.js";
 import { writeAddress } from "../../../netlab_ui/static/frame/address.js";
 import { tupleKey } from "../../../netlab_ui/static/identity.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
@@ -92,18 +92,18 @@ test("runs that are left out for one reason take one line", () => {
     [["All", why, "One"], ["r3", "No answer", "Two"]]);
   assert.equal(leftOut(answer([metric("one", [point("r1", true)])])), "");
   // A run has the name of its variant and what tells it apart, as in the readings above. Its row is in the tooltip.
-  const runs = [{ row: "r1", point: "load normal", issues: [] }, { row: "r2", point: "load high", seed: { type: "int", value: "2" }, issues: [] }];
+  const runs = [{ row: "r1", point: "load normal", issues: [] }, { row: "r2", point: "load high · seed 2", issues: [] }];
   const [, line] = leftOut({ axis: "cut", variants: [{ label: "one", rows: runs }], metrics: [metric("one", [point("r1", true), point("r2", false, why)])] }).find("tr");
-  assert.deepEqual([line.children[0].textContent, line.children[0].attributes.title], ["cut one · load high · Seed 2", "r2"]);
+  assert.deepEqual([line.children[0].textContent, line.children[0].attributes.title], ["cut one · load high · seed 2", "r2"]);
 });
 
 test("a run that a study or a table opened is named by the record, in the words of the page above", async () => {
-  const asked = [], row = { variant_label: "one", point: "load high", seed: 2, coordinates: { cut: "one", load: "high", seed: 2 } };
+  const asked = [], row = { variant_label: "one", point: "load high · seed 2", coordinates: { cut: "one", load: "high", seed: 2 } };
   const visit = { request: async (path, body) => { asked.push([path, body]); return { axis: "cut", rows: [row] }; } };
   const find = async name => ({ id: name, kind: name.endsWith("plan.json") ? "plan" : "run" });
-  const said = async above => saidOf(await runAbove({ above, revision: "rev", question: "q" }, visit, find));
+  const said = above => runAbove({ above, revision: "rev", question: "q" }, visit, find);
   const fixed = tupleKey([["load", JSON.stringify(["str", "high"])]]);
-  assert.equal(await said(writeAddress("study", { record: "a.plan.json", revision: "p", tab: "loss", axis: "cut", axis_values: fixed })), "cut one · load high · Seed 2");
+  assert.equal(await said(writeAddress("study", { record: "a.plan.json", revision: "p", tab: "loss", axis: "cut", axis_values: fixed })), "cut one · load high · seed 2");
   assert.deepEqual(asked[0], ["/screens/table", { plan: "a.plan.json", plan_revision: "p", table: "runs", include_axes: true, limit: 1,
     selection: { question: "q", axis: "cut", coordinate_values: { load: { type: "str", value: "high" } }, records: ["rev"] } }]);
   // A table keeps its own selection. Of that only the coordinates decide the name, and not a filter for one variant.
@@ -112,9 +112,9 @@ test("a run that a study or a table opened is named by the record, in the words 
   assert.deepEqual([target.record, target.record_revision, target.study_rows], ["a.run.json", "p", true]);
   assert.deepEqual(JSON.parse(JSON.stringify(selection)), { question: "q", axis: "load", records: ["rev"] });
   // Results and a run of its own have no variant.
-  assert.deepEqual([await said(undefined), await said("#/results?record=a.run.json")], ["", ""]);
+  assert.deepEqual([await said(undefined), await said("#/results?record=a.run.json")], [null, null]);
   Object.assign(row, { coordinates: {} });
-  assert.equal(await said(writeAddress("tables", { record: "a.run.json" })), "");
+  assert.equal(await said(writeAddress("tables", { record: "a.run.json" })), null);
 });
 
 test("a record that cannot be used has a short reason", () => {
@@ -308,36 +308,35 @@ test("the name of a saved table says that runs are missing", () => {
 
 test("a failure followed in time has its place in the list of the study, as a case has", async () => {
   const row = (run_index, more) => ({ case_ref: { record_revision: "r", question: "outage", study_index: 0, run_index }, variant_label: "50", ...more });
-  const table = { runs: { used: 3, planned: 3 }, offset: 0, total: 3, next: null, previous: null, case_records: { r: "1.run.json" }, rows: [row(3), row(12, { seed: 7 }), row(9)] };
+  const table = { runs: { used: 3, planned: 3 }, point_label: "seeds", offset: 0, total: 3, next: null, previous: null, case_records: { r: "1.run.json" }, rows: [row(3), row(12, { point: "seed 7" }), row(9)] };
   const above = "#/study?record=plan.json&revision=p&snapshot=s&tab=cases";
   const state = { record: "1.run.json", revision: "r", question: "outage", run: "12", above, case_walk: JSON.stringify(["outage", "one-line", "50", 1]) };
   const from = { href: (page, values) => `#/${page}?cursor=${values.cursor ?? ""}`, find: async () => ({ kind: "plan", id: 1 }) };
   const walk = more => studyWalk({ ...state, ...more }, { request: async () => table }, from);
-  const { rank, failures, previous, next, variant, seed } = await walk();
-  assert.deepEqual([rank, failures, variant, seed], [1, 3, "50", 7]);
+  const { rank, failures, previous, next, variant } = await walk();
+  assert.deepEqual([rank, failures, variant], [1, 3, "50 · seed 7"]);
   // One axis is named beside its value, as in the tables of the study. A label of several axes has their names.
   table.axis = "trunk";
-  assert.equal((await walk()).variant, "trunk 50");
+  assert.equal((await walk()).variant, "trunk 50 · seed 7");
   table.axis = null;
   // What the row says of the case goes with it: its name, and how often the variant has it.
   const number = approx => ({ exact: `${approx}/1`, approx }), none = { exact: null, approx: null };
-  Object.assign(table.rows[1], { name: "A – B + C – D", seed: 11, runs: 3, failure_kinds: ["cable", "line"], occurrences: number(2), total_occurrences: number(900), chance: none });
-  assert.deepEqual([(await walk()).name, (await walk()).often], ["A – B + C – D", { times: 2, total: 900, runs: 3, together: "seeds", kinds: ["cable", "line"], kindCount: 2 }]);
+  Object.assign(table.rows[1], { name: "A – B + C – D", runs: 3, runs_planned: 3, failure_kinds: ["cable", "line"], occurrences: number(2), total_occurrences: number(900), chance: none });
+  assert.deepEqual([(await walk()).name, (await walk()).often], ["A – B + C – D", { times: 2, total: 900, runs: 3, together: "all seeds", kinds: ["cable", "line"], kindCount: 2 }]);
   // The runs of the variant can differ in more than the seed. The case names its own.
-  Object.assign(table.rows[1], { point: "load high" });
+  Object.assign(table.rows[1], { point: "load high · seed 7" });
   table.point_label = "points";
-  assert.deepEqual([(await walk()).variant, (await walk()).often.together], ["50 · load high", "points"]);
+  assert.deepEqual([(await walk()).variant, (await walk()).often.together], ["50 · load high · seed 7", "all points"]);
   delete table.rows[1].point;
   table.point_label = "seeds";
-  // Not every seed counts while a run is missing, or if the list was limited to one.
-  table.runs.used = 2;
-  assert.equal((await walk()).often.together, null);
-  Object.assign(table, { runs: { used: 1, planned: 1 } });
-  table.rows[1].runs = 1;
+  // Not every seed counts while a run of the variant is missing, or if the list was limited to one.
+  table.rows[1].runs = 2;
+  assert.equal((await walk()).often.together, "2 of 3 runs");
+  Object.assign(table.rows[1], { runs: 1, runs_planned: 1 });
   const { runs, together } = (await walk({ above: `${above}&seed=11` })).often;
-  assert.deepEqual([runs, together], [1, null]);
+  assert.deepEqual([runs, together], [1, ""]);
   Object.assign(table.rows[1], { occurrences: none, total_occurrences: none, chance: number(0.25) });
-  assert.deepEqual((await walk()).often, { share: 0.25, runs: 1, together: null, kinds: ["cable", "line"], kindCount: 2 });
+  assert.deepEqual((await walk()).often, { share: 0.25, runs: 1, together: "", kinds: ["cable", "line"], kindCount: 2 });
   assert.deepEqual([previous, next].map(({ page, state: one }) => [page, one.run, one.case, JSON.parse(one.case_walk)[3]]), [["case", 3, undefined, 0], ["case", 9, undefined, 2]]);
   assert.equal(await walk({ run: undefined, case: "12" }), null);
   // A neighbour with several events has the page of a run, and that leads back to the same list.
@@ -366,9 +365,9 @@ test("the optics of each kind of link have their own row and price", () => {
   const value = approx => ({ exact: `${approx}/1`, approx }), part = (kind, link_kind, name, price) => ({ kind, link_kind, name, count: value(1), value: value(price) });
   const inventory = [part("optics", "metro", "wide", 11), part("optics", null, "optic", 6), part("optics", "fabric", "wide", 5), part("platforms", null, "box", 7), part("platforms", null, "small", 1)];
   const capex = { status: "ready", variants: [{ variant: "a", variant_key: "a", runs: { used: 1, planned: 1 }, bounds: [{ row: "r" }] }], runs: [{ row: "r", total: value(30), inventory }] };
-  const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a", rows: [{ row: "r", record: "r.run.json", seed: { value: 13 } }] }] }, { choose() {} });
+  const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a", rows: [{ row: "r", record: "r.run.json", point: "seed 13" }] }] }, { choose() {} });
   assert.equal(page.find("td").at(-1).find("span")[0].dataset.tip, "");
-  assert.equal(page.find("thead")[0].find("th")[1].textContent, "aSeed 13");
+  assert.equal(page.find("thead")[0].find("th")[1].textContent, "aseed 13");
   assert.equal(page.find("thead")[0].find("small")[0].dataset.tip, "");
   const rows = [{ row: "r", record: "r.run.json", point: "load high" }];
   const two = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, axis: "cut", variants: [{ variant_key: "a", label: "a", rows }] }, { choose() {} });
@@ -549,20 +548,20 @@ test("Tightest links adds one row for the whole corridor", () => {
 test("descriptive readings use the variant and a typed seed and keep the case in the tooltip", () => {
   const readings = [{ basis: "worst", case: 3, complete: true, values: { lost: { exact: "0", approx: 0 } } }];
   const [variant] = readingTable([{ label: "thin", rows: [
-    { row: "thin-3", seed: { type: "int", value: "12" }, readings },
+    { row: "thin-3", point: "seed 12", readings },
     { row: "another-row", readings },
   ] }]);
-  assert.match(variant.textContent, /thinSeed 12Worst/);
+  assert.match(variant.textContent, /thinseed 12Worst/);
   assert.doesNotMatch(variant.textContent, /thin-3|another-row|case 3/i);
   assert.deepEqual(variant.find("p").map(line => line.find("span")[0].dataset), [{ tip: "" }, { tip: "" }]);
 });
 
 test("a number of one run names each coordinate in which the runs of its variant differ", () => {
-  const seed = value => ({ type: "int", value }), rate = value => ({ exact: `${value}/1`, approx: value, unit: "Gb/s" });
+  const rate = value => ({ exact: `${value}/1`, approx: value, unit: "Gb/s" });
   const readings = offered => [{ basis: "worst", complete: true, values: { offered: rate(offered) } }];
   const label = "one", heads = rows => readingTable([{ label, rows }], "", null, "cut")[0].find("h4").map(one => one.textContent);
   assert.deepEqual(heads([{ row: "a", point: "load normal", readings: readings(9) }, { row: "b", point: "load high", readings: readings(14) }]), ["load normal", "load high"]);
-  assert.deepEqual(heads([{ row: "a", point: "load high · width 20", seed: seed("1"), readings: [] }]), ["load high · width 20 · Seed 1"]);
+  assert.deepEqual(heads([{ row: "a", point: "load high · width 20 · seed 1", readings: [] }]), ["load high · width 20 · seed 1"]);
   // One run needs no name beside its variant.
   assert.deepEqual(heads([{ row: "a", readings: readings(9) }]), []);
 
@@ -593,19 +592,22 @@ test("the lists of a study name the run of a largest loss and of each case", () 
   const text = key => ({ key, label: key }), measure = key => ({ key, label: key, kind: "metric" });
   const share = { exact: "2/7", approx: 2 / 7 };
   const cases = { table: "case_summary", columns: [text("name"), measure("occurrences"), { ...measure("loss_share"), display: "percent" }],
-    rows: [{ name: "a – b", kind: "one", case_ref: ref, seed: 1, point: "load high", occurrences: amount(4), total_occurrences: amount(20), loss_share: share }] };
-  assert.deepEqual(cells({ ...cases, point_label: "points" }, { tab: "cases" }), [["a – b", "4 of 20 draws · all points", "28.6%load high"]]);
+    rows: [{ name: "a – b", kind: "one", case_ref: ref, seed: 1, runs: 4, runs_planned: 4, point: "load high · seed 1", occurrences: amount(4), total_occurrences: amount(20), loss_share: share }] };
+  assert.deepEqual(cells({ ...cases, point_label: "points" }, { tab: "cases" }), [["a – b", "4 of 20 draws · all points", "28.6%load high · seed 1"]]);
   assert.deepEqual(cells({ ...cases, point_label: "points" }, { tab: "cases", seed: "1" })[0][1], "4 of 20 draws · Seed 1 · all points");
   assert.deepEqual(cells({ ...cases, point_label: "seeds" }, { tab: "cases" })[0][1], "4 of 20 draws · all seeds");
+  // Only the runs that answered count. What is missing from another variant changes nothing here.
+  const answered = (runs, runs_planned, state) => cells({ ...cases, runs: { used: 7, planned: 8 }, point_label: "points", rows: [{ ...cases.rows[0], runs, runs_planned }] }, { tab: "cases", ...state })[0][1];
+  assert.deepEqual([answered(3, 4), answered(4, 4), answered(1, 4), answered(1, 1)], ["3 of 4 runs", "all points", "1 of 4 runs", null].map(scope => ["4 of 20 draws", scope].filter(Boolean).join(" · ")));
+  assert.equal(answered(1, 2, { seed: "1" }), "4 of 20 draws · Seed 1 · 1 of 2 runs");
   const timed = { table: "case_summary", columns: [text("name"), text("row"), { ...measure("loss_share"), display: "percent" }], rows: [{ name: "a – b", kind: "one", case_ref: ref, row: "axes-3", point: "load high", loss_share: share }] };
-  assert.deepEqual(cells(timed, { tab: "cases" }, { timed: true }), [["a – b", "axes-3load high", "28.6%"]]);
+  assert.deepEqual(cells({ ...timed, point_label: "points" }, { tab: "cases" }, { timed: true }), [["a – b", "axes-3load high", "28.6%"]]);
   const demands = { table: "demand_summary", columns: [text("demand"), measure("most")], rows: [{ demand: "d", point: "load high", most: amount(4), most_case_ref: ref, most_case: { affected: ["ab"], kind: "one", seed: 1, offered: amount(14) } }] };
   assert.deepEqual(cells(demands, { tab: "demands" }), [["d", "4 Gb/sload high"]]);
-  // The cases of one demand stand for one run each. A seed that all of them share is not repeated.
-  const single = seeds => ({ table: "demands", columns: [text("case"), measure("loss")], rows: seeds.map((seed, i) => ({ case: 1, affected: ["ab"], kind: "one", case_ref: ref, seed, point: ["load normal", "load high"][i], loss: amount(4) })) });
+  // The cases of one demand stand for one run each.
+  const single = points => ({ table: "demands", columns: [text("case"), measure("loss")], rows: points.map(point => ({ case: 1, affected: ["ab"], kind: "one", case_ref: ref, point, loss: amount(4) })) });
   const state = { tab: "demands", demand: "d" };
-  assert.deepEqual(cells(single([1, 1]), state).map(([name]) => name), ["abone · load normal", "abone · load high"]);
-  assert.deepEqual(cells(single([1, 2]), state).map(([name]) => name), ["abone · load normal · Seed 1", "abone · load high · Seed 2"]);
+  assert.deepEqual(cells(single(["load normal · seed 1", "load high · seed 2"]), state).map(([name]) => name), ["abone · load normal · seed 1", "abone · load high · seed 2"]);
 });
 
 test("descriptive readings use enough precision to distinguish the variants", () => {
@@ -621,18 +623,18 @@ test("descriptive readings use enough precision to distinguish the variants", ()
 test("side-by-side readings keep each number under its own case and plan", () => {
   const reading = (index, amount) => ({ basis: "worst", case: index, values: { delivered: { exact: String(amount), approx: amount, unit: "kb/s" } } });
   const result = pairedReadings([{
-    variant: "100", row: "thin-100", other_row: "wide-100",
+    variant: "100", point: "seed 12", row: "thin-100", other_row: "wide-100",
     seed: { type: "int", value: "12" }, other_seed: { type: "int", value: "12" },
     own: reading(3, 237), other: reading(49, 144), keys: ["delivered"],
     rounding: { quantum: [{ exact: "1/4", unit: "kb/s" }, { exact: "1/1", unit: "kb/s" }], moved: null },
   }], "First plan", "Second plan");
   const [first, second] = result.find("thead")[0].find("th");
-  assert.equal(first.textContent, "First planSeed 12Worst");
-  assert.equal(second.textContent, "Second planSeed 12Worst");
+  assert.equal(first.textContent, "First planWorst");
+  assert.equal(second.textContent, "Second planWorst");
   const values = result.find("tbody")[0].find("td");
   assert.deepEqual(values.map(one => one.textContent), ["237 kb/s", "144 kb/s"]);
   const caption = result.find("caption")[0];
-  assert.equal(caption.textContent, "100");
+  assert.equal(caption.textContent, "100 · seed 12");
   assert.equal(caption.find("span")[0].dataset.tip, "");
 });
 
@@ -856,7 +858,7 @@ test("missing own and peer convergence times each carry their reading reason", (
   const wholeRun = { ...known, several_events: true };
   const row = { variant_key: "a", metrics: { loss_after: zero, loss_during: known, loss_simulated: zero, loss: wholeRun, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
   const value = { type: "str", value: "a" };
-  const variant = { variant_key: "a", variant: value, label: "a", rows: [{ revision: "rev", record: "r.run.json", seed: { type: "int", value: "13" } }] };
+  const variant = { variant_key: "a", variant: value, label: "a", rows: [{ revision: "rev", record: "r.run.json", point: "seed 13" }] };
   const peer = { ...missing, reasons: { "no-time-elapsed": 1 }, gaps: [{ kind: "no_delay", state: "No time elapsed", message: "No time elapsed before convergence.", count: 1 }],
     omissions: [{ reason: "no-time-elapsed", state: "No time elapsed", message: "No time elapsed before convergence.", count: 1 }] };
   const other = { timed_series: [{ own_variants: [value], convergence: peer }] };
@@ -866,7 +868,7 @@ test("missing own and peer convergence times each carry their reading reason", (
   const runLink = table.find("a").find(one => one.attributes.href === "#/run");
   assert.equal(runLink.textContent, "up to 4 Gb");
   assert.match(runLink.attributes.title, /Run 0$/);
-  assert.match(zeroLink.attributes.title, /Seed 13 · r\.run\.json · Case 0/);
+  assert.match(zeroLink.attributes.title, /a · seed 13 · r\.run\.json · Case 0/);
   assert.doesNotMatch(table.textContent, /up to 0%|r\.run\.json|case 0/i);
   const line = table.find("tr").find(one => one.textContent.startsWith("Convergence time"));
   assert.equal(line.textContent, "Convergence timeNot recorded · 1vs No time elapsed");
@@ -901,6 +903,12 @@ test("known convergence times stand beside each other, even when either is missi
     assert.equal(line.find("span").find(one => one.attributes.class === "beside")?.textContent, beside);
     assert.ok(line.find("span").some(one => one.textContent === beside && "tip" in one.dataset));
   }
+  // The largest number of the other study is of one of its runs too, and names it in the same words.
+  const metrics = Object.fromEntries(["loss_after", "loss_during", "loss_simulated", "loss"].map(key => [key, missing]));
+  const own = { variant_key: "a", metrics: { ...metrics, convergence: first }, stopped: [], series: { loss_after: [], loss_during: [] } };
+  const line = { own_variants: [value], convergence: { ...second, case_ref: { record_revision: "theirs" } }, rows: [{ revision: "other", point: "load normal" }, { revision: "theirs", point: "load high · seed 2" }] };
+  const [table] = timedComparison([own], [variant], variant, () => {}, "design", 900, () => null, false, null, { timed_series: [line] });
+  assert.equal(table.find("span").find(one => one.attributes.class === "beside").textContent, "vs up to 7 s load high · seed 2");
 });
 
 test("a loss at the end of the simulation has its own line 0.05 percentage points or more from the one after convergence", () => {

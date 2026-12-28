@@ -19,7 +19,15 @@ from ._screen_data import (
     runs_view,
 )
 from ._screen_groups import failure_label_fields
-from ._screen_study import ScreenStudy, _key, only_variant, page_start
+from ._screen_study import (
+    ScreenStudy,
+    _key,
+    only_variant,
+    page_start,
+    point_labels,
+    points_word,
+    told_apart,
+)
 from ._screen_table import (
     _COORDINATE,
     Column,
@@ -378,6 +386,7 @@ def _csv_coordinates(
             for name in coordinates
         )
     )
+    called = study.coordinate_names(axis)
     values: dict[str, dict[str, Object]] = defaultdict(lambda: defaultdict(dict))
     for _, _, coordinates, variant, _ in study.selected_rows(selection, axis):
         point = values[_key(variant)]
@@ -386,7 +395,9 @@ def _csv_coordinates(
             point[name][_key(value)] = value
     return tuple(Column(_COORDINATE + name, name) for name in names), {
         variant: {
-            _COORDINATE + name: next(iter(choices.values()))
+            _COORDINATE + name: told_apart(
+                next(iter(choices.values())), called.get(name, {})
+            )
             for name, choices in point.items()
             if len(choices) == 1
         }
@@ -471,7 +482,9 @@ def study_table(
             ("name", "asc"),
         )
     variants = study.variant_names(axis)
-    points = study.point_names(selection, axis)
+    points = study.points(selection, axis)
+    point_names = point_labels(points)
+    planned_runs = study.planned_runs(selection, axis, baseline=False)
     columns = tuple(
         column for column in layout if column.key != "variant" or len(variants) > 1
     )
@@ -548,12 +561,11 @@ def study_table(
             )
             # The largest loss is of one run, where the variant has several.
             largest = "most" if table == "demand_summary" else "loss_share"
-            whole = {} if timed else study.point_names(selection, axis, seed=True)
             if not timed:
                 columns += (Column(f"{largest} point", ""),)
             for row, item in zip(rows, exported, strict=True):
                 if not timed:
-                    item[f"{largest} point"] = whole.get(_source_row(row)) or None
+                    item[f"{largest} point"] = point_names.get(_source_row(row)) or None
                 variant = _key(row["variant"])
                 item.update(
                     coordinates.get(variant, {}),
@@ -582,7 +594,7 @@ def study_table(
             planned = {
                 name: entry for name, _, entry, _, _ in study.selected_rows({}, axis)
             }
-            names = dict.fromkeys(name for entry in planned.values() for name in entry)
+            names = study.coordinate_names(axis)
             columns = (
                 *layout[:2],
                 *(Column(_COORDINATE + name, name) for name in names),
@@ -593,7 +605,7 @@ def study_table(
                 item[metric] = item["value"]
                 item.update(
                     {
-                        _COORDINATE + name: value
+                        _COORDINATE + name: told_apart(value, names[name])
                         for name, value in planned[item["row"]].items()
                     }
                 )
@@ -638,8 +650,10 @@ def study_table(
             **_wire(row, {"variant": variants}),
             "variant_key": _key(row["variant"]),
         }
-        if point := points.get(_source_row(row)):
+        if point := point_names.get(_source_row(row)):
             result["point"] = point
+        if table == "case_summary":
+            result["runs_planned"] = planned_runs[_key(row["variant"])]
         if stop := row.get("time_stop"):
             result["time_status_detail"] = _stop_reason(stop["reason"])
         elif row.get("time_status") and (reading := row.get("lost")) and reading.reason:
@@ -652,7 +666,7 @@ def study_table(
         selection=selection,
         axis=axis,
         # What the rows of one variant are, for a number that all of them give together.
-        point_label="points" if any(points.values()) else "seeds",
+        point_label=points_word(points.values()),
         progress=study.progress,
         status="partial" if partial else "ready" if available else "unavailable",
         runs=runs,

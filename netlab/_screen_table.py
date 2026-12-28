@@ -53,6 +53,7 @@ from ._screen_study import (
     _loss_reading,
     page_start,
     screen_title,
+    told_apart,
     variant_label,
     variant_names,
 )
@@ -2280,13 +2281,11 @@ def table_view(
             for row, entry in planned.items()
         }
         # The names do not depend on the selection, so a link keeps them.
-        whole = [entry for _, _, entry, _, _ in study.selected_rows({}, axis)]
         called.update(
             {
-                _COORDINATE + name: variant_names(
-                    entry[name] for entry in whole if name in entry
-                )
-                for name in names
+                _COORDINATE + name: values
+                for name, values in study.coordinate_names(axis).items()
+                if name in names
             }
         )
         repeated = {"lost"}
@@ -2617,8 +2616,17 @@ def table_view(
             csv_missing.extend(missing)
         if csv_metadata is not None:
             csv_metadata["table"] = table
+        typed = called.keys() - {"variant"}
         return _csv(
-            rows,
+            [
+                {
+                    key: told_apart(value, called[key]) if key in typed else value
+                    for key, value in row.items()
+                }
+                for row in rows
+            ]
+            if typed
+            else rows,
             columns,
             raw_rows,
             value,

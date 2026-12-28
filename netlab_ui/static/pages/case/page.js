@@ -40,7 +40,7 @@ import { text as resultsText } from "../results/text.js";
 import { text as runText } from "../run/text.js";
 import { simulate } from "./simulate.js";
 import { studyWalk } from "./study-walk.js";
-import { runAbove, saidOf } from "../study/run-of.js";
+import { runAbove } from "../study/run-of.js";
 import { text } from "./text.js";
 import { createTimeline, eventFields } from "./timeline.js";
 
@@ -281,12 +281,12 @@ export function mount(host, app) {
       : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.place(rank + 1, failures, one), [next && to(next), "›", text.next(one)]);
     return [whole ? strip(whole, course) : "", element("div", { class: "case-way" }, wayUp(), place_in), mark,
       element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, withExact(event())) : ""),
-      ofStudy(app.state.case_walk && known.walk || known.variant),
+      ofStudy(app.state.case_walk && known.walk?.variant || known.variant),
       course?.part && course.events.length > 1 ? eventList(course, names) : "",
       ...limits?.verdict ? verdictOf(limits).map(said => element("p", { class: `verdict ${limits.verdict}` }, said)) : []];
   }
-  /** The variant of the study that has this case, and the seed of its draws. */
-  const ofStudy = run => { const said = saidOf(run); return said ? element("p", { class: "variant" }, said) : ""; };
+  /** The variant of the study that has this case, and the run of the variant. */
+  const ofStudy = said => said ? element("p", { class: "variant" }, said) : "";
   /** The events of one part of a run, each with its time in the run and from the first. */
   const eventList = ({ events }, names) => element("ul", { class: "events", "aria-label": text.history.name }, ...events.map(one =>
     element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, withExact(one.at), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));

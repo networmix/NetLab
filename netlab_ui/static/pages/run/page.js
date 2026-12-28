@@ -16,7 +16,7 @@ import { recordNetworkOf } from "../../map/network.js";
 import { eventFields, gateFields } from "../case/timeline.js";
 import { nameSavedFiles, savedFileLabels } from "../results/labels.js";
 import { comparePicker } from "../study/compare-picker.js";
-import { runAbove, saidOf } from "../study/run-of.js";
+import { runAbove } from "../study/run-of.js";
 import { lossChart, lossLegend, timeOnAxis } from "./chart.js";
 import { text } from "./text.js";
 
@@ -711,7 +711,7 @@ export function mount(host, app) {
   /** Say which run of the study this is. The numbers do not wait for the records of the others. */
   async function nameVariant(run, visit, key, place) {
     try {
-      const said = saidOf(await visit(runAbove(run, visit, name => app.files.find(name, visit))));
+      const said = await visit(runAbove(run, visit, name => app.files.find(name, visit))) ?? "";
       named = { key, said };
       place.textContent = said;
       place.hidden = !said;

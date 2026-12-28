@@ -1152,6 +1152,7 @@ def _other_run(
         failure_difference,
         matching_question,
         pair_readings,
+        point_field,
         selections_added,
     )
     from ._screen_study import screen_title
@@ -1411,9 +1412,8 @@ def _other_run(
         study, ready, scope, own_variants, current["row_points"]
     )
     own_selected = [item for item in own if _cell_key(item["variant"]) in selected]
-    descriptions = describe(
-        other, others, chosen, their_variants, other.point_names({}, other_axis)
-    )
+    their_points = other.point_names({}, other_axis)
+    descriptions = describe(other, others, chosen, their_variants, their_points)
     declared_pair = current["declared"] and declared_here
     timed = current["timed"]
     paired, reading_differences, shared_absences = (
@@ -1460,6 +1460,14 @@ def _other_run(
                         "own_variants": [
                             {"type": kind, "value": value}
                             for kind, value in references[address]
+                        ],
+                        "rows": [
+                            {
+                                "revision": others[name].revision,
+                                **point_field(their_points, name),
+                            }
+                            for name in item["names"]
+                            if name in others
                         ],
                         "series": overview["series"],
                         "convergence": overview["metrics"]["convergence"],
@@ -1962,6 +1970,8 @@ def variants_view(
     }
     if coordinate_values:
         rows_asked["coordinate_values"] = dict(coordinate_values)
+    # Every part of the answer has the same rows, so none adds a baseline to them.
+    study = replace(study, baseline_beside=False)
     selection = dict(rows_asked)
     groups, keys, addresses = _planned(study, selection, axis)
     if seed_keys and not groups:

@@ -553,7 +553,8 @@ variant, over all its runs. The largest loss is that of one run, which the last 
 names by the coordinates in which the runs differ: `loss_share point` or `most point`, with
 a text such as `load high · seed 2`. It is empty if the variant has one run. In
 `equipment_summary` each row is of one run, and the columns that begin with `coordinate:`
-have its coordinates.
+have its coordinates. If a study has both the number `1` and the text `"1"` for a
+coordinate, these columns say which one it is: `1 (number)` or `1 (text)`.
 
 Names are written to CSV unchanged. A spreadsheet can take a name that starts with `=`
 for a formula, so import such columns as text.

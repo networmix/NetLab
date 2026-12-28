@@ -62,12 +62,9 @@ export function effectText({ normalization, estimate, text }, share) {
 export const variantHeading = (axis, variant) => axis ? `${axis} ${variant.label}` : variant.label;
 
 /**
- * What a run is called beside its variant: the coordinates that tell the runs of the page apart, and its seed. A number
- * of one run is shown with this.
+ * The variant of a row of a table, with its `point`: what the server says beside a number of one run, every coordinate
+ * that tells the run from the others, with the seed.
  */
-export const runName = one => [one?.point, one?.seed && text.seedName(one.seed.value)].filter(Boolean).join(" · ");
-
-/** The variant of a row of a table, with the coordinates in which the runs of the variant differ. */
 export const variantOf = (axis, row) => [variantHeading(axis, { label: row.variant_label }), row.point].filter(Boolean).join(" · ");
 
 /** The place of the variant that a part of an answer names by its key. Two variants can have one label. */
@@ -98,6 +95,9 @@ export const hue = at => `var(--variant-${at < hues ? at + 1 : "more"})`;
 export function over({ used, planned }, words = text.few) {
   return used < planned ? element("small", { class: "few" }, ` ${words(used, planned)}`) : "";
 }
+
+/** What a number of several runs of one variant takes together: all of them, or how many of the planned ones. */
+export const together = ({ used, planned }, points) => used < planned ? text.few(used, planned) : used > 1 ? text.allOf(points) : "";
 
 /** The API supplies both the visible state and its explanation. */
 export function stateTip({ state, message }, label = state) {

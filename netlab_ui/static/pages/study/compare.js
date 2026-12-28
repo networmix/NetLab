@@ -8,7 +8,7 @@ import { exactShares, lacking, lackingTip, readingTexts } from "../../metrics/re
 import { amountTip, studyClock } from "./amounts.js";
 import { noteOf } from "./growth.js";
 import { dots, swatch } from "./marks.js";
-import { described, effectText, medianOf, nameOf, number, over, runName, same, variantHeading, written } from "./names.js";
+import { described, effectText, medianOf, nameOf, number, over, same, variantHeading, written } from "./names.js";
 import { text } from "./text.js";
 
 const first = 220, column = 148;  // The least widths in which the names and the values of a column can be read.
@@ -384,7 +384,7 @@ export function leftOut(answer) {
   }
   // A run without a label is one that the answer names only by its row.
   const called = new Map(answer.variants.flatMap(one => one.rows.map(row =>
-    [row.row, one.label == null ? row.row : [variantHeading(answer.axis, one), runName(row)].filter(Boolean).join(" · ")])));
+    [row.row, one.label == null ? row.row : [variantHeading(answer.axis, one), row.point].filter(Boolean).join(" · ")])));
   const names = list => list.includes(null) || list.length === answer.metrics.length ? words.all : element("ul", {}, ...list.map(one => element("li", {}, nameOf(one, answer))));
   return element("section", { class: "left" }, element("h2", {}, words.title), element("div", { class: "scroll" }, element("table", { class: "rows" },
     element("thead", {}, element("tr", {}, ...[words.run, words.reason, words.metrics].map(one => element("th", { scope: "col" }, one)))),
@@ -470,7 +470,7 @@ export function readingTable(variants, explanation, reading = null, axis = null)
   return variants.map(variant =>
     element("section", { class: "answer-variant" }, element("h3", {}, tip(element("span", {}, variantHeading(axis, variant)), explanation)),
       ...variant.rows.map(row => element("div", {},
-        runName(row) ? element("h4", {}, runName(row)) : "",
+        row.point ? element("h4", {}, row.point) : "",
         ...row.readings.length ? row.readings.map(reading =>
           element("div", {},
             element("p", { class: "note" }, subject(reading, row.row), readingCoverage(reading)),
@@ -493,9 +493,9 @@ export function pairedReadings(paired, title, other, axis) {
       return element("table", { "aria-label": name },
         element("caption", {}, tip(element("span", {}, name), pair.rounding && roundingText(pair.rounding))),
         element("thead", {}, element("tr", {}, element("td", {}),
-          element("th", { scope: "col" }, title, pair.seed ? element("small", {}, runName({ seed: pair.seed })) : "",
+          element("th", { scope: "col" }, title,
             element("small", {}, subject(pair.own, pair.row))),
-          element("th", { scope: "col" }, other, pair.other_seed ? element("small", {}, runName({ seed: pair.other_seed })) : "",
+          element("th", { scope: "col" }, other,
             element("small", {}, subject(pair.other, pair.other_row))))),
         element("tbody", {}, ...pair.keys.map(key => element("tr", {},
           element("th", { scope: "row" }, quantityName(key)),

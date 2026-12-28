@@ -6,8 +6,10 @@ from io import StringIO
 
 import pytest
 
-from netlab._screen_study import point_labels
+from netlab import read_run
+from netlab._screen_study import point_labels, points_word
 from netlab.cli import main
+from netlab.views import ScreenStudy, study_view, table_view, variants_view
 
 MODEL = """\
 units: {rate: Gb/s, resolution: 1}
@@ -191,6 +193,10 @@ def test_csv_names_the_run_of_the_largest_loss_and_of_each_bill(study, ask):
     ("points", "labels"),
     [
         ([{"load": 1, "seed": 1}, {"load": 1, "seed": 2}], ["seed 1", "seed 2"]),
+        (
+            [{"load": 1, "seed": 1}, {"load": 2, "seed": 1}, {"load": 2, "seed": 2}],
+            ["load 1 · seed 1", "load 2 · seed 1", "load 2 · seed 2"],
+        ),
         ([{"load": 1}, {"load": 1}], ["", ""]),
         ([], []),
         # Values that look alike show their types, and a name decides nothing.
@@ -203,3 +209,132 @@ def test_csv_names_the_run_of_the_largest_loss_and_of_each_bill(study, ask):
 def test_a_point_is_named_by_what_differs(points, labels):
     rows = {f"r{i}": point for i, point in enumerate(points)}
     assert list(point_labels(rows).values()) == labels
+
+
+@pytest.mark.parametrize(
+    ("points", "word"),
+    [
+        ([{"seed": 1}, {"seed": 2}], "seeds"),
+        # A coordinate that the page has chosen does not make the seeds into points.
+        ([{"load": 1, "seed": 1}, {"load": 1, "seed": 2}], "seeds"),
+        ([{"load": 1, "seed": 1}, {"load": 2, "seed": 1}], "points"),
+    ],
+)
+def test_a_number_of_all_runs_says_what_they_are(points, word):
+    assert points_word(points) == word
+
+
+SEEDS = (
+    MODEL.replace("failures: fail}", "failures: fail, iterations: 5, seed: $seed}")
+    .replace("width: 10}\n", "width: 10, seed: 1}\n", 1)
+    .replace("    width: WIDTHS\n", "    seed: [1, 2]\n")
+)
+
+
+@pytest.fixture(scope="module")
+def seeded(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("seeds")
+    (folder / "axes.yaml").write_text(SEEDS, encoding="utf-8")
+    main(["run", str(folder / "axes.yaml"), "--output-dir", str(folder / "out")])
+    return [read_run(path) for path in sorted((folder / "out").glob("*.run.json"))]
+
+
+def screen(runs, coordinates=None, expected=None):
+    coordinates = coordinates or {run.row: dict(run.coordinates) for run in runs}
+    report = {"axis": "cut", "baseline": "one", "coordinates": coordinates}
+    return ScreenStudy.from_runs(runs, expected=expected or coordinates, report=report)
+
+
+def test_the_run_of_a_largest_loss_is_named_with_its_seed(seeded):
+    study = screen(seeded)
+    points = study.point_names({}, "cut")
+    assert len(set(points.values())) == 4 and all(
+        "seed" in one for one in points.values()
+    )
+    of_revision = {row.revision: points[row.row] for row in study.rows}
+    for table, ref, column in (
+        ("case_summary", "case_ref", "loss_share point"),
+        ("demand_summary", "most_case_ref", "most point"),
+    ):
+        asked = {"selection": CHOSEN, "table": table}
+        shown = table_view(study, **asked)["rows"]
+        assert shown
+        for row in shown:
+            assert row["point"] == of_revision[row[ref]["record_revision"]]
+        exported = csv.DictReader(StringIO(table_view(study, **asked, format="csv")))
+        assert [row[column] for row in exported] == [row["point"] for row in shown]
+    # Loss reads the names of the runs of the variant.
+    for one in variants_view(study)["variants"]:
+        assert {row["revision"]: row["point"] for row in one["rows"]}.items() <= (
+            of_revision.items()
+        )
+
+
+def test_a_case_says_how_many_runs_of_its_variant_answered(seeded):
+    whole = screen(seeded)
+    asked = {"selection": CHOSEN, "table": "case_summary"}
+    assert {
+        (row["runs"], row["runs_planned"]) for row in table_view(whole, **asked)["rows"]
+    } == {(4, 4)}
+    names = [row.row for row in whole.rows]
+    coordinates = {run.row: dict(run.coordinates) for run in seeded}
+    (lost,) = [
+        name
+        for name, one in coordinates.items()
+        if one == {"cut": "one", "load": "high", "seed": 2}
+    ]
+    part = screen(
+        [run for run in seeded if run.row != lost], coordinates, expected=names
+    )
+    found = table_view(part, **asked)
+    assert {
+        (row["variant"], row["runs"], row["runs_planned"]) for row in found["rows"]
+    } == {("one", 3, 4), ("two", 4, 4)}
+    # The seeds of one page are planned on their own.
+    high = {**CHOSEN, "coordinates": {"load": ["high"]}}
+    slice_ = table_view(part, selection=high, table="case_summary")["rows"]
+    assert {(row["variant"], row["runs"], row["runs_planned"]) for row in slice_} == {
+        ("one", 1, 2),
+        ("two", 2, 2),
+    }
+    seed = table_view(
+        part, selection={**CHOSEN, "seed_keys": ["1"]}, table="case_summary"
+    )
+    assert {(row["runs"], row["runs_planned"]) for row in seed["rows"]} == {(2, 2)}
+
+
+@pytest.mark.parametrize(
+    "table", ["case_summary", "demand_summary", "equipment_summary", "cases", "demands"]
+)
+def test_csv_keeps_a_number_and_a_text_apart(study, table):
+    folder, _ = study
+    runs = [read_run(path) for path in sorted((folder / "out").glob("*.run.json"))]
+    pair = [run for run in runs if run.coordinates.get("width", 10) == 10][:2]
+    typed = {pair[0].row: {"cut": 1, "load": 1}, pair[1].row: {"cut": 2, "load": "1"}}
+    for run in pair:
+        run.coordinates.clear()
+        run.coordinates.update(typed[run.row])
+    found = screen(pair, typed)
+    asked = {"selection": CHOSEN, "table": table, "include_axes": True}
+    rows = list(csv.DictReader(StringIO(table_view(found, **asked, format="csv"))))
+    assert {row["coordinate:load"] for row in rows} == {"1 (number)", "1 (text)"}
+    # Other values stay as they are, so a program still reads numbers.
+    assert {row["coordinate:cut"] for row in rows} == {"1", "2"}
+
+
+def test_coordinates_outside_the_baseline_answer_without_it(study):
+    folder, points = study
+    runs = [read_run(path) for path in sorted((folder / "out").glob("*.run.json"))]
+    found = screen(runs)
+    view = variants_view(found, coordinates={"cut": ["two"]})
+    assert [(one["label"], one["baseline"]) for one in view["variants"]] == [
+        ("two", False)
+    ]
+    assert len(view["variants"][0]["rows"]) == len(points)
+    # The same question with one typed value has the same numbers.
+    value = {"cut": {"type": "str", "value": "two"}}
+    typed = variants_view(found, coordinate_values=value)
+    for key in ("variants", "metrics", "extra_capacity", "bottleneck"):
+        assert view[key] == typed[key]
+    assert variants_view(found, coordinates={"cut": ["none"]})["variants"] == []
+    assert study_view(found, selection={**CHOSEN, "coordinates": {"cut": ["two"]}})

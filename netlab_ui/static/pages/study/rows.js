@@ -5,7 +5,7 @@ import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { absent, momentText, percent, readableReadingFormatter, runClock, tooltipQuantityText, unitText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
-import { number, over, runName, stateTip, variantHeading } from "./names.js";
+import { number, over, stateTip, together, variantHeading } from "./names.js";
 import { axisSelection } from "./selection.js";
 import { text } from "./text.js";
 
@@ -100,8 +100,6 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     const labels = format(found.rows.map(row => ({ value: row.lost, bound: row.loss_bound })));
     found.rows.forEach((row, i) => losses.set(row, labels[i]));
   }
-  // The cases of one demand are of single runs, and a seed that they share is not repeated.
-  const seeded = direct && new Set(found.rows.map(row => row.seed)).size > 1;
   function cell(row, column) {
     const key = column.key, value = row[key];
     if (cases && key === "name") {
@@ -119,11 +117,10 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     if (direct && key === "case") {
       const kind = row.failure_label ?? row.kind;
       const href = open(row.case_ref, row), affected = row.affected?.join(", ");
-      const run = runName({ point: row.point, seed: seeded && row.seed != null ? { value: row.seed } : null });
       const about = affected && kind ? tip(element("span", {}, kind), row.failure_address) : null;
       return {
         href, text: affected || kind || String(row.case),
-        note: about && run ? element("span", {}, about, ` · ${run}`) : about ?? run,
+        note: about && row.point ? element("span", {}, about, ` · ${row.point}`) : about ?? row.point,
         control: !affected && row.failure_address
           ? tip(element("a", { href }, kind), row.failure_address, { tapFirst: true }) : null,
       };
@@ -135,7 +132,8 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       title: row.demand,
     };
     if (key === "variant") return { control: element("span", { class: "row-variant" }, variantHeading(found.axis, { label: row.variant_label })) };
-    if (key === "row") return { note: row.point };
+    // The seed has a column of its own here, so seeds alone need no name beside the run.
+    if (key === "row") return { note: found.point_label === "points" ? row.point : null };
     if (key === "time_status" && row.time_status_detail) return { control: stateTip(row.time_status_detail) };
     const evidence = value?.recording;
     const recording = evidence?.omissions?.length ? tip(element("span", {}, evidence.label), null, {
@@ -143,8 +141,8 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     }) : undefined;
     if (absent(value)) return value?.state ? { control: stateTip(value), title: "", recording } : {};
     if (key === "occurrences" && !absent(row.total_occurrences)) {
-      const together = found.point_label === "points" ? words.allPoints : state.seed ? null : words.allSeeds;
-      const scope = timed ? words.thisRun : [state.seed && text.seedName(row.seed), together].filter(Boolean).join(" · ");
+      const scope = timed ? words.thisRun
+        : [state.seed && text.seedName(row.seed), together({ used: row.runs, planned: row.runs_planned }, found.point_label)].filter(Boolean).join(" · ");
       const label = words.occurrences(number(value.approx, 12), number(row.total_occurrences.approx, 12), scope);
       const cause = row.failure_kinds?.length === 1 ? row.failure_label ?? row.kind : null;
       const lines = cause ? [[cause, tooltipQuantityText(value)]] : [];

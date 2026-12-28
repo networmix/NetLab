@@ -231,13 +231,30 @@ def variant_names(variants: Iterable[Any]) -> dict[str, str]:
     }
 
 
+def told_apart(value: Any, names: Mapping[str, str]) -> Any:
+    """A value for a table, or its name with the type if another value looks the same."""
+    name = names.get(_key(value))
+    return value if name is None or name == variant_label(value) else name
+
+
+def differing_coordinates(points: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The coordinates that do not have one value at all points."""
+    points = list(points)
+    return [
+        name
+        for name in dict.fromkeys(name for point in points for name in point)
+        if len({_key(p[name]) if name in p else None for p in points}) > 1
+    ]
+
+
+def points_word(points: Iterable[Mapping[str, Any]]) -> str:
+    """What the points of a variant are called when a number takes them together."""
+    return "points" if set(differing_coordinates(points)) - {"seed"} else "seeds"
+
+
 def point_labels(points: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
     """Name the point of each row by the coordinates that differ among the points."""
-    kept = [
-        name
-        for name in dict.fromkeys(name for point in points.values() for name in point)
-        if len({_key(p[name]) if name in p else None for p in points.values()}) > 1
-    ]
+    kept = differing_coordinates(points.values())
     differing = {
         row: {name: point.get(name, "–") for name in kept}
         for row, point in points.items()
@@ -434,6 +451,8 @@ class ScreenStudy:
     # Why a planned row has no summary: its reason, message and args, if they are known.
     unavailable: Mapping[str, Object] = field(default_factory=dict, compare=False)
     _records: Mapping[str, Run] = field(default_factory=dict, repr=False, compare=False)
+    # Whether a comparison adds the baseline to variants and coordinates without it.
+    baseline_beside: bool = field(default=True, compare=False)
 
     @classmethod
     def from_rows(
@@ -524,13 +543,13 @@ class ScreenStudy:
         return replace(study, _records=records)
 
     def planned_runs(
-        self, selection: Mapping[str, Any], axis: str | None
+        self, selection: Mapping[str, Any], axis: str | None, *, baseline: bool = True
     ) -> Counter[str]:
         """How many runs the study plans for each variant, whether or not they are ready."""
         return Counter(
             _key(variant)
             for _, _, _, variant, _ in self.selected_rows(
-                selection, axis, baseline=True
+                selection, axis, baseline=baseline
             )
         )
 
@@ -626,6 +645,14 @@ class ScreenStudy:
             variant for _, _, _, variant, _ in self.selected_rows({}, axis)
         )
 
+    def coordinate_names(self, axis: str | None) -> dict[str, dict[str, str]]:
+        """The name of every planned value of each coordinate, whatever is selected."""
+        found: dict[str, list[Any]] = {}
+        for _, _, coordinates, _, _ in self.selected_rows({}, axis):
+            for name, value in coordinates.items():
+                found.setdefault(name, []).append(value)
+        return {name: variant_names(values) for name, values in found.items()}
+
     @staticmethod
     def shared(coordinates: Mapping[str, Any], axis: str | None) -> Object:
         """Coordinates of one point apart from its variant."""
@@ -635,30 +662,32 @@ class ScreenStudy:
             if (key == "seed" if axis is None else key != axis)
         }
 
-    def point_names(
-        self, selection: Mapping[str, Any], axis: str | None, *, seed: bool = False
-    ) -> dict[str, str]:
-        """What to say beside the variant of each row, or an empty text.
+    def points(
+        self, selection: Mapping[str, Any], axis: str | None
+    ) -> dict[str, Object]:
+        """The coordinates of each row beside its variant, in the selected slice.
 
-        The rows of one variant can differ in other coordinates than the compared
-        axis. The pages name the seed on their own, so it is left out unless asked for.
-        The names do not depend on the selected variants and seeds, so a link keeps them.
+        The selected variants, seeds and records do not limit the slice, so the names
+        of its points stay the same on the page that a link opens.
         """
         scope = {
             key: selection[key]
             for key in ("coordinates", "coordinate_values")
             if selection.get(key)
         }
-        return point_labels(
-            {
-                name: {
-                    key: value
-                    for key, value in self.shared(coordinates, axis).items()
-                    if seed or key != "seed"
-                }
-                for name, _, coordinates, _, _ in self.selected_rows(scope, axis)
-            }
-        )
+        return {
+            name: self.shared(coordinates, axis)
+            for name, _, coordinates, _, _ in self.selected_rows(scope, axis)
+        }
+
+    def point_names(
+        self, selection: Mapping[str, Any], axis: str | None
+    ) -> dict[str, str]:
+        """What to say beside the variant of a number of one row, or an empty text.
+
+        It has every coordinate that tells the row from the others, with the seed.
+        """
+        return point_labels(self.points(selection, axis))
 
     def selected_rows(
         self, selection: Mapping[str, Any], axis: str | None, *, baseline: bool = False
@@ -688,7 +717,9 @@ class ScreenStudy:
             coordinates = planned.get(name, row.coordinates if row is not None else {})
             variant = screen_variant(name, coordinates, axis)
             seed = coordinates.get("seed")
-            is_baseline = baseline and self.is_baseline(variant)
+            is_baseline = (
+                baseline and self.baseline_beside and self.is_baseline(variant)
+            )
             if variants and _key(variant) not in variants and not is_baseline:
                 continue
             if seeds and _key(seed) not in seeds:
@@ -1414,8 +1445,7 @@ class StudyPoints:
         self.keys = {row: _key(point) for row, point in coordinates.items()}
         self.labels = point_labels(coordinates)
         self.total = len(set(self.keys.values()))
-        seeds = all(point.keys() == {"seed"} for point in coordinates.values())
-        self.label = "seeds" if seeds else "points"
+        self.label = points_word(coordinates.values())
 
     @property
     def median(self) -> str:
