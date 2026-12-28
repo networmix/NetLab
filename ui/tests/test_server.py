@@ -567,7 +567,9 @@ def test_workspace_errors_and_unexpected_failures(service, capsys):
     assert status == 500
     assert json.loads(body)["error"]["code"] == "internal"
     assert b"private project data" not in body
-    assert "private project data" not in capsys.readouterr().err
+    written = capsys.readouterr().err
+    assert "internal error RuntimeError" in written and "project_view" in written
+    assert "private project data" not in written
     service.workspace.failure = None
     assert request(service, "GET", "/api/v1/project")[0] == 200
 

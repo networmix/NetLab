@@ -6,8 +6,10 @@ import json
 import re
 import secrets
 import socket
+import sys
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import asdict
@@ -249,6 +251,17 @@ def _json_bytes(obj: JsonObject) -> bytes:
     return json.dumps(obj, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
+def _log_failure(error: Exception) -> None:
+    """Say where the code failed. The message of the error could hold project data."""
+    places = "".join(traceback.format_tb(error.__traceback__))
+    print(
+        f"netlab ui: internal error {type(error).__name__}\n{places}",
+        end="",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
     @property
     def _service(self) -> "LocalServer":
@@ -436,8 +449,9 @@ class Handler(BaseHTTPRequestHandler):
                     error.message,
                     issues=error.issues,
                 )
-        except Exception:
+        except Exception as error:
             if not self._started:
+                _log_failure(error)
                 self._error(500, "internal", "NetLab could not do this.")
 
     def _method(self, allowed: str) -> None:
