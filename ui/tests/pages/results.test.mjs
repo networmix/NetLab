@@ -280,8 +280,8 @@ test("a case without time names the reasons of its loss, also when only the whol
 test("a cause of loss has one word on Case, Run and Study and among the metrics", () => {
   const { causes } = caseText, recorded = ["capacity", "down", "drop", "hard_drain", "loop", "no_route"];
   for (const cause of recorded) {
-    const legend = shown([lossLegend({ causes: [{ cause, volume: { exact: "4", approx: 4, unit: "Gb" } }] }, () => "4 Gb")]);
-    assert.equal(legend, `${causes[cause]} 4 Gb`);
+    const legend = shown([lossLegend({ causes: [{ cause, volume: { exact: "4", approx: 4, unit: "Gb" } }] }, () => "4 Gb", "Whole run")]);
+    assert.equal(legend, `Whole run · 4 Gb · ${causes[cause]}`);
   }
   assert.equal(new Set(Object.values(causes)).size, Object.keys(causes).length);
   for (const id of ["lost_path", "lost_capacity"]) assert.equal(metricText(id).name, causes[id]);
@@ -1179,7 +1179,7 @@ test("another run stands below each figure and in a column of the list", async (
   const { host, moves, asked, pins, visit } = await results(two(), { files, state: { versus: "d.run.json" }, compared });
   const [, picker] = tagged(host, "select");
   assert.deepEqual(picker.children.map(one => one.tag === "optgroup" ? [one.attributes.label, ...one.children.map(each => each.attributes.value)] : one.textContent),
-    ["Nothing", ["This model", "b.run.json"], ["Other models", "c.run.json", "d.run.json"]]);
+    ["Choose a run", ["This model", "b.run.json"], ["Other models", "c.run.json", "d.run.json"]]);
   assert.deepEqual(asked.at(-1), ["/screens/compare", { id: "a", revision: "one", other: "id-d.run.json" }]);
   // The address keeps the version that was compared, and the frame checks both records.
   assert.deepEqual([pins, visit.compared.revision], [[{ versus_revision: "two" }], "two"]);

@@ -36,12 +36,18 @@ export function jobMessage(job, found) {
   if (!found) return text.run.none;
   if (found.missing) return text.run.without(found.missing);
   const statuses = job.rows.filter(row => row.record).map(row => row.status);
-  if (statuses.length === 1 && text.record.status[statuses[0]]) return `${text.record.status[statuses[0]]}.`;
-  if (!statuses.some(status => text.record.status[status])) return text.run.done;
-  return Object.entries(text.run.status).flatMap(([status, label]) => {
+  if (!statuses.some(status => text.record.status[status])) {
+    return job.model ? text.run.result(job.model, text.run.status.completed) : text.run.done;
+  }
+  const file = job.source ?? job.model;
+  if (statuses.length === 1) {
+    return file ? text.run.result(file, text.run.status[statuses[0]]) : `${text.record.status[statuses[0]]}.`;
+  }
+  const summary = Object.entries(text.run.status).flatMap(([status, label]) => {
     const count = statuses.filter(value => value === status).length;
-    return count ? [`${count} ${label}`] : [];
+    return count ? [`${count} ${label.toLowerCase()}`] : [];
   }).join(" · ");
+  return text.run.result(file, summary);
 }
 
 /**

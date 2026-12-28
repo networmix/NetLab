@@ -37,6 +37,7 @@ from ._screen_time import (
     operation_label,
     phase_reader,
     time_tracks,
+    wait_fields,
 )
 from ._time_failures import failure_spans
 from ._time_losses import (
@@ -946,7 +947,11 @@ def _work(
         row = {"start": wait.interval[0], "end": wait.interval[1]}
         if gate := gate_wait(wait.reason, run):
             return {**row, "label": gate[0], **gate[1]}
-        return {**row, "label": _reason_text(wait.reason, run)}
+        return {
+            **row,
+            "label": _reason_text(wait.reason, run),
+            "fields": wait_fields(wait.reason),
+        }
 
     return {
         "total": len(tasks),

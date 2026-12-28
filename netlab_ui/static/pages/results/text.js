@@ -5,7 +5,7 @@ export const text = {
   none: "No results", reading: "Reading…", run: "Run", status: "Status", study: "Study", tables: "Tables", course: "Over time", questions: "Questions", question: "Question", answer: "Answer", failures: "Failures",
   earlier: "The saved results of this model, the newest first.",
   ended: { completed: "completed", refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" },
-  versus: "Compare with", noVersus: "Nothing", thisModel: "This model", otherModels: "Other models", otherRun: "other run", comparing: "Comparing…", lostOther: "The comparison record is missing from this folder, so choose another record.", simulating: "simulating",
+  versus: "Compare with", noVersus: "Choose a run", thisModel: "This model", otherModels: "Other models", otherRun: "other run", comparing: "Comparing…", lostOther: "The comparison record is missing from this folder, so choose another record.", simulating: "simulating",
   notCompared: "Not compared", noComparison: reason => `No comparison: ${reason}`, thisRun: "this run", ownRun: "This run", neither: "neither run has an answer to this question",
   lacks: { answers: "has no answers", question: "does not ask this question", answer: "has no answer to this question", study: "answers this question only for other failures or states" },
   reasonIn: (reason, whose) => `${reason} in ${whose}`, and: " and ",

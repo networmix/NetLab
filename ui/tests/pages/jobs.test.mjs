@@ -152,6 +152,11 @@ test("a completed job reports the statuses of its published records", () => {
   }
   const job = state(1, "completed", { ...done(1), status: "completed" }, { ...done(2), status: "refused" });
   assert.equal(jobMessage(job, outcome(job)), "1 finished · 1 refused");
+  assert.equal(jobMessage({ ...job, model: "north/gate.yaml" }, outcome(job)), "north/gate · 1 finished · 1 refused");
+  const refused = { ...state(1, "completed", { ...done(1), status: "refused" }), model: "gate.yaml" };
+  assert.equal(jobMessage(refused, outcome(refused)), "gate · Refused");
+  const completed = { ...state(1, "completed", { ...done(1), status: "completed" }), model: "trunks.yaml" };
+  assert.equal(jobMessage(completed, outcome(completed)), "trunks · Finished");
 });
 
 test("a stopped run names its state before the count of available runs", () => {

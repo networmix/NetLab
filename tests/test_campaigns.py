@@ -519,7 +519,7 @@ def test_the_events_of_a_campaign_read_as_sentences(closed):
     texts = [event["text"] for event in events]
     assert texts[:2] == [
         "Campaign sw: stage 1 begins",
-        "Maintenance starts for reload on A: attrs.version 41",
+        "Maintenance started for reload on A: attrs.version 41",
     ]
     assert "Campaign sw: 1 of 2 targets unhealthy: A" in texts
     assert "Campaign sw: 1 different targets unhealthy so far, new: A" in texts
