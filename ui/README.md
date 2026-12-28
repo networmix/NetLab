@@ -269,7 +269,7 @@ The screens show rounded numbers. JSON and Python have the exact fractions.
 | Operation | Limit |
 | --- | --- |
 | Solving a row | 60 seconds unless you change it, one thread and the run memory budget described below |
-| Building a row from a recipe | 60 seconds unless you change it. Builds in a run use its memory budget. A Census draft build gets 600 seconds and 12 GiB |
+| Building a row from a recipe | 60 seconds by default, or 600 seconds when building a map from Census data. Builds in a run use its memory budget. A Census draft build gets 12 GiB |
 | Text in the editor | 2 MiB. A larger file can still be checked and run as it is |
 | Opening a record in Results or Case | 60 seconds and 3 GiB. Large records can use up to 12 GiB when memory is available |
 | Reading a study or its tables | 300 seconds and 12 GiB |
