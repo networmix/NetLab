@@ -2755,6 +2755,7 @@ def table_view(
         missing=missing[:25] if include_axes else missing,
         **(
             dict(
+                axis=axis,
                 choices=choices,
                 missing_count=sum(entry.get("cases", 1) for entry in missing),
                 missing_omitted=sum(entry.get("cases", 1) for entry in missing[25:]),

@@ -67,6 +67,9 @@ export const variantHeading = (axis, variant) => axis ? `${axis} ${variant.label
  */
 export const runName = one => [one?.point, one?.seed && text.seedName(one.seed.value)].filter(Boolean).join(" · ");
 
+/** The variant of a row of a table, with the coordinates in which the runs of the variant differ. */
+export const variantOf = (axis, row) => [variantHeading(axis, { label: row.variant_label }), row.point].filter(Boolean).join(" · ");
+
 /** The place of the variant that a part of an answer names by its key. Two variants can have one label. */
 export const placeOf = (variants, key) => variants.findIndex(one => one.variant_key === key);
 

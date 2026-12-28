@@ -676,10 +676,15 @@ class ScreenStudy:
             for key, values in selection.get("coordinates", {}).items()
         }
         coordinates_asked = _coordinate_selection(selection)
+        records = set(selection.get("records", ()))
+        if records - {row.revision for row in self.rows}:
+            raise self.missing("The study does not have this record", ScreenConflict)
         ready = {row.row: row for row in self.rows}
         planned = self.report.get("coordinates", {})
         for name in self.expected:
             row = ready.get(name)
+            if records and (row is None or row.revision not in records):
+                continue
             coordinates = planned.get(name, row.coordinates if row is not None else {})
             variant = screen_variant(name, coordinates, axis)
             seed = coordinates.get("seed")

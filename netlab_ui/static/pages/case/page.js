@@ -40,6 +40,7 @@ import { text as resultsText } from "../results/text.js";
 import { text as runText } from "../run/text.js";
 import { simulate } from "./simulate.js";
 import { studyWalk } from "./study-walk.js";
+import { runAbove, saidOf } from "../study/run-of.js";
 import { text } from "./text.js";
 import { createTimeline, eventFields } from "./timeline.js";
 
@@ -280,12 +281,12 @@ export function mount(host, app) {
       : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.place(rank + 1, failures, one), [next && to(next), "›", text.next(one)]);
     return [whole ? strip(whole, course) : "", element("div", { class: "case-way" }, wayUp(), place_in), mark,
       element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, withExact(event())) : ""),
-      app.state.case_walk ? ofStudy(known.walk) : "",
+      ofStudy(app.state.case_walk && known.walk || known.variant),
       course?.part && course.events.length > 1 ? eventList(course, names) : "",
       ...limits?.verdict ? verdictOf(limits).map(said => element("p", { class: `verdict ${limits.verdict}` }, said)) : []];
   }
   /** The variant of the study that has this case, and the seed of its draws. */
-  const ofStudy = walk => { const said = [walk?.variant, walk?.seed != null && text.seed(walk.seed)].filter(Boolean).join(" · "); return said ? element("p", { class: "variant" }, said) : ""; };
+  const ofStudy = run => { const said = saidOf(run); return said ? element("p", { class: "variant" }, said) : ""; };
   /** The events of one part of a run, each with its time in the run and from the first. */
   const eventList = ({ events }, names) => element("ul", { class: "events", "aria-label": text.history.name }, ...events.map(one =>
     element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, withExact(one.at), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));
@@ -739,6 +740,8 @@ export function mount(host, app) {
     }
     const late = Boolean(state.late), walkKey = state.case_walk ? JSON.stringify([key, state.above, state.case_walk]) : null;
     const readWalk = walkKey && known.walkKey !== walkKey;
+    // The cases of one run that one page has opened have one variant.
+    const above = state.above ?? state.run_above, variantKey = above ? JSON.stringify([above, state.question]) : null;
     if (known.key !== key || known.late !== late || !isIn(chosen, known.failure.time)) {
       let failure;
       try { failure = await visit(ask("failure", { ...named, ...chosen ? { at: chosen } : {}, ...group ? { failure_group: group } : {}, ...late ? { late } : {} })); } catch (error) {
@@ -769,6 +772,7 @@ export function mount(host, app) {
     known.inventory = null;
     known.detailError = null;
     if (known.walkKey !== walkKey) known.walk = null;
+    if (known.variantKey !== variantKey) known.variant = null;
     draw(state, now);
     if (!map && !known.mapError) {
       try {
@@ -812,13 +816,18 @@ export function mount(host, app) {
       keepFocus(host, () => drawPanel(state, now));
     }
     // The list comes last: the server may have to read every record of the study for it.
-    if (readWalk) {
+    const readVariant = variantKey && known.variantKey !== variantKey;
+    if (readWalk || readVariant) {
+      const find = name => app.files.find(name, visit);
       try {
-        known.walk = await visit(studyWalk(state, visit, {
-          href: (page, values) => app.href(page, values),
-          find: name => app.files.find(name, visit),
-        }));
-        known.walkKey = walkKey;
+        if (readWalk) {
+          known.walk = await visit(studyWalk(state, visit, { href: (page, values) => app.href(page, values), find }));
+          known.walkKey = walkKey;
+        }
+        if (readVariant && !known.walk) {
+          known.variant = await visit(runAbove({ above, revision: known.revision, question: state.question }, visit, find));
+          known.variantKey = variantKey;
+        }
       } catch (error) {
         if (error.name === "AbortError") throw error;
         app.say(error.message);

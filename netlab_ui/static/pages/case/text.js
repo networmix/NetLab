@@ -28,7 +28,7 @@ export const text = {
   },
   more: "More", moreEvents: n => `${many(n, "more event")}`, quiet: "Before the first event", lastChange: "The FIB update that ended the convergence", simulatedTime: "Simulated time", volumeIn: time => `in ${time}`, same: "Same loss",
   rank: (at, all) => `${at} of ${all}`, place: (at, all, one) => `${at.toLocaleString("en-US")} of ${many(all, one)}`, previous: one => `Previous ${one}`, next: one => `Next ${one}`,
-  studyList: "Study cases", seed: value => `seed ${value}`,
+  studyList: "Study cases",
   when: { title: "Time", before: "Before failure", beforeEvent: "Before the event", mean: "Mean demand", draw: "This draw", during: "During convergence", now: time => `At ${time}`, after: "After convergence" },
   earlier: "Earlier", later: "Later", notSimulated: "Not simulated", notCalculated: "Not calculated", ofTime: (some, all) => `${some} of ${all}`, stopped: (at, all) => `Stopped at ${at} of ${all}`, span: (from, to) => `${from} to ${to}`,
   times: value => `${Number(Number(value).toPrecision(3))}×`, at: (name, when) => `${name}, ${when}`,
