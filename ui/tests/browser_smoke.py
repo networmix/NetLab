@@ -3718,6 +3718,10 @@ LONG_LABELS: tuple[tuple[str, str], ...] = (
         r"Software campaigns|Planned work|Health of groups|Work done in time)(?:, |$))+",
         "Settings lists the metrics that the study computes by their names",
     ),
+    (
+        r"(?:(?:St\. )?[^.;,]+, [A-Z]{2}(?:–[A-Z]{2})*(?:; |$))+",
+        "the names that the Census gives to metro areas",
+    ),
 )
 LINES_ON_PAGE = r"""skipped => {
   const lines = [], skip = `${skipped}, script, style, template, noscript, svg title, svg desc`;
