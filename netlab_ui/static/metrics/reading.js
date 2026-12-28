@@ -4,22 +4,24 @@ import { pointsText, quantityReadingTexts, quantityText, shareDifference, toolti
 import { metricText } from "./text.js";
 
 const many = (n, one) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
-const unreached = "Not reached before the end of the run";
 const words = {
-  stopped: unreached, not_reached: unreached, not_recorded: "Not recorded", not_run: "Not simulated",
-  calculation_failed: "Calculation gave no result",
-  no_traffic: "No traffic offered", no_change: "No route changed", no_delay: "No time elapsed", no_time: "No time before the next event", not_in_interval: "Not in this interval",
-  interrupted: "Interrupted by the next event",
+  stopped: "Not reached", not_reached: "Not reached", not_recorded: "Not recorded", not_run: "Not simulated", calculation_failed: "Not calculated",
+  no_traffic: "No traffic", no_change: "No route changed", no_delay: "No time elapsed", no_time: "No interval", not_in_interval: "Outside interval", interrupted: "Interrupted",
 };
-/** Why a reading has no value, in words. */
+const tips = {
+  stopped: "Not reached before the end of the run.", not_reached: "Not reached before the end of the run.", calculation_failed: "The calculation gave no result.", no_traffic: "No traffic was offered.",
+  no_time: "There is no time before the next event.", not_in_interval: "This is not in the interval that is shown.", interrupted: "Interrupted by the next event.",
+};
+/** Why a reading has no value, as a short state, and what `gapTip` adds to it in a tooltip, or null. */
 export const gapText = kind => words[kind];
+export const gapTip = kind => tips[kind] ?? null;
 const nothing = new Set(["no_traffic", "no_change", "no_delay", "no_time", "not_in_interval", "interrupted"]);  // There is nothing to measure, so nothing is unknown.
 const short = {
   after: { stopped: n => `${n} not reached`, not_reached: n => `${n} not reached` },
   during: { stopped: n => `${many(n, "run")} ended earlier`, not_reached: n => `${many(n, "run")} ended earlier` },
 };
-const absent = { no_traffic: n => `${n} without traffic`, no_change: n => `${n} without a route change`, no_delay: n => `${n} without delay`, no_time: n => `${n} with no time before the next event`, not_in_interval: n => `${n} not in this interval`, interrupted: n => `${n} interrupted by the next event` };
-const counted = { not_recorded: n => `${n} not recorded`, not_run: n => `${n} not simulated`, calculation_failed: n => `${many(n, "calculation")} gave no result` };
+const absent = { no_traffic: n => `${n} without traffic`, no_change: n => `${n} without a route change`, no_delay: n => `${n} without delay`, no_time: n => `${n} without interval`, not_in_interval: n => `${n} outside interval`, interrupted: n => `${n} interrupted` };
+const counted = { not_recorded: n => `${n} not recorded`, not_run: n => `${n} not simulated`, calculation_failed: n => `${n} not calculated` };
 
 /** The reading as a number, or null where there is none. */
 export const numberOf = reading => reading?.value?.approx ?? null;
@@ -46,10 +48,17 @@ const gapsOf = reading => reading.gaps ?? (reading.gap ? [reading.gap] : []);
 /** What a run has to record so that the reading is known, as NetLab says it, or null. */
 export const needed = reading => gapsOf(reading).find(one => one.kind === "not_recorded" && one.reason)?.reason ?? null;
 
+const telling = reading => { const gaps = gapsOf(reading), unknown = gaps.filter(one => !nothing.has(one.kind)); return unknown.length ? unknown : gaps; };
 /** Why a reading has no value. Of several reasons no one stands for all, and `leftOut` tells them. */
 export function lacking(reading) {
-  const gaps = gapsOf(reading), unknown = gaps.filter(one => !nothing.has(one.kind)), said = new Set((unknown.length ? unknown : gaps).map(one => words[one.kind]));
+  const said = new Set(telling(reading).map(one => words[one.kind]));
   return said.size === 1 && !reading.known ? [...said][0] : said.size ? "–" : words.not_run;
+}
+/** What the tooltip of a reading without a value adds to `lacking`: what the run has to record, or what the state means. */
+export function lackingTip(reading) {
+  if (!reading || numberOf(reading) !== null) return null;
+  const kinds = new Set(telling(reading).map(one => words[one.kind]));
+  return needed(reading) ?? (kinds.size === 1 && !reading.known ? gapTip(telling(reading)[0].kind) : null);
 }
 
 /**

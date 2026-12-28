@@ -10,7 +10,7 @@ import { runLabels } from "../../../netlab_ui/static/pages/results/labels.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { metricText } from "../../../netlab_ui/static/metrics/text.js";
-import { exactEnd, exactShares, greatest, readingText } from "../../../netlab_ui/static/metrics/reading.js";
+import { exactEnd, exactShares, greatest, lackingTip, readingText } from "../../../netlab_ui/static/metrics/reading.js";
 import { exactNumber, ticks, time, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { percent, readableQuantities } from "../../../netlab_ui/static/quantity.js";
 import { beside, drawn, limiting, mount as casePage, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
@@ -688,7 +688,7 @@ test("Results shows failed calculations beside a measured zero", async () => {
   assert.equal(cells[2].textContent, "No result");
   assert.equal(cells[2].children[0].dataset.tip, "");
   const summary = classed(resultsHost, "metric").find(one => one.attributes["data-metric"] === "loss_after").textContent;
-  assert.match(summary, /2 calculations gave no result/);
+  assert.match(summary, /2 not calculated/);
   assert.doesNotMatch(summary, /not simulated/i);
   const failedCase = tagged(resultsHost, "a").find(one => one.textContent === "A–B");
   assert.equal(readAddress(failedCase.attributes.href).state.case, "1");
@@ -899,9 +899,13 @@ test("a loss of which a part is unknown is a lower bound, and no loss in a part 
   // Where nothing is known, the word for the reason stands in place of the number, another one for each reason.
   const none = kind => read(null, 0, { total: kind.startsWith("no_") ? 0 : 5, gaps: [{ kind, count: 5 }] });
   const words = await Promise.all(["stopped", "not_recorded", "no_traffic", "no_change"].map(async kind => (await figures({ during: none(kind) })).loss_before));
-  assert.deepEqual(words, [["Not reached before the end of the run"], ["Not recorded"], ["No traffic offered"], ["No route changed"]]);
+  assert.deepEqual(words, [["Not reached"], ["Not recorded"], ["No traffic"], ["No route changed"]]);
+  assert.deepEqual(["stopped", "not_recorded", "no_traffic", "no_change"].map(kind => lackingTip(none(kind))), ["Not reached before the end of the run.", null, "No traffic was offered.", null]);
+  assert.equal(lackingTip({ ...none("not_recorded"), gaps: [{ kind: "not_recorded", reason, count: 5 }] }), reason);
   const both = read(null, 0, { gaps: [{ kind: "no_traffic", count: 4 }, { kind: "no_change", count: 1 }] });
   assert.deepEqual((await figures({ during: both })).loss_before, ["–", "4 without traffic · 1 without a route change"]);
+  // Of several reasons, and beside a number, no one explains the reading.
+  assert.deepEqual([both, part(0.455), null].map(lackingTip), [null, null, null]);
 });
 
 test("the failures that are not shown say what is known of them", async () => {
@@ -1114,7 +1118,7 @@ test("a second run that ended early says so at its number, and the line above sa
   const { host } = await results(two(), { files, state: { versus: "b.run.json", versus_revision: "two" }, compared });
   assert.deepEqual(classed(host, "vs").map(one => one.textContent), ["other run: – · no loss in 1 of 5, 4 not reached"]);
   assert.equal(classed(classed(host, "versus")[0], "note")[0].textContent, "No comparison: incomplete time window in other run");
-  assert.deepEqual(classed(classed(host, "losses")[0], "other").slice(1).map(one => one.textContent), ["Not reached before the end of the run", "–"]);
+  assert.deepEqual(classed(classed(host, "losses")[0], "other").slice(1).map(one => one.textContent), ["Not reached", "–"]);
 });
 
 test("the fullest links of a second run stand in the column, or why there are none", async () => {

@@ -9244,7 +9244,7 @@ questions:
             time = page.locator("section.page.run:not([hidden])").get_by_role(
                 "group", name="Convergence time", exact=True
             )
-            expect(time).to_contain_text("Not reached before the end of the run")
+            expect(time).to_contain_text("Not reached")
             fits(page)
     print("PASS an event shows its time and its map together", flush=True)
 
