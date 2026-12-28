@@ -608,6 +608,7 @@ export function mount(host, app) {
         map.select(state.node ? { kind: "node", address: state.node } : null);
         const nodes = moment.nodes?.slice(0, 50) ?? [];
         const head = label => element("th", { scope: "col", class: "number" }, text.withUnit(label, unitText(network.units.rate)));
+        places.read();
         annotations.append(linkCard, element("h2", {}, text.nodesAtTime), nodes.length ? grid(text.nodesAtTime, [text.node, head(text.delivered), head(text.offered)],
           nodes.map(row => [element("td", {}, element("a", {
             href: app.href("run", { ...pinned, at: data.instant.at.exact, node: state.node === row.node ? null : row.node }),
@@ -617,6 +618,7 @@ export function mount(host, app) {
           element("td", { class: "number", title: tooltipQuantityText(row.offered_rate) }, quantityText(row.offered_rate))])) : element("p", { class: "note" },
           moment.nodes == null ? text.notRecorded : text.noDestination),
           moment.nodes?.length > nodes.length ? element("p", { class: "note" }, text.omitted(moment.nodes.length - nodes.length)) : "");
+        places.scroll();
       } catch (error) {
         if (error.name === "AbortError" || error.code === "record_changed") throw error;
         mapRoom.append(mapNotice(error.message));
