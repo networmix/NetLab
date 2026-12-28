@@ -4,9 +4,9 @@
 .network .canvas > [data-map-overlay] { position: absolute; inset: var(--space-2) auto auto var(--space-2); }
 .network .canvas:has(.crumbs:not([hidden]), .tray:not([hidden])) > [data-map-overlay] { inset: auto var(--space-2) calc(var(--control) + 2 * var(--space-2)) auto; }
 /* A diagram scrolls below the step chip, so no node or line label can pass under it. */
-.network:not(.drawing-blocked) .canvas:not(.map):has(> [data-map-overlay]:not([hidden])) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+.network:not(.drawing-blocked) .canvas:where(:not(.map):has(> [data-map-overlay]:not([hidden]))) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 .network:not(.drawing-blocked) .canvas:not(.map) > [data-map-overlay] { position: static; grid-row: 1; justify-self: start; margin: var(--space-2); }
-.network:not(.drawing-blocked) .canvas:not(.map):has(> [data-map-overlay]:not([hidden])) > .viewport { grid-row: 2; height: auto; }
+.network:not(.drawing-blocked) .canvas:where(:not(.map):has(> [data-map-overlay]:not([hidden]))) > .viewport { grid-row: 2; height: auto; }
 .network .viewport { height: 100%; overflow: auto; }
 .network .map .viewport { overflow: hidden; }
 .network .canvas.pale .drawing { opacity: .4; }
@@ -126,6 +126,26 @@
 .tray button { min-height: var(--control-small); }
 .tray .chosen { border-color: var(--focus); }
 .crumbs:not([hidden]) ~ .tray { top: 56px; }
+@media (max-width: 599px) {
+  /* Keep the place path out of the drawing, including when a step is shown. */
+  .network:not(.drawing-blocked) .canvas:has(> .crumbs:not([hidden])) {
+    display: grid;
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .network .canvas > .crumbs {
+    position: static;
+    grid-row: 1;
+    max-width: none;
+    overflow-x: auto;
+    white-space: nowrap;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+  }
+  .network .canvas > .crumbs button { flex: none; }
+  .network .canvas:has(> .crumbs:not([hidden])) > :is(.viewport, .map-unavailable) { grid-row: 3; height: auto; }
+  .network:not(.drawing-blocked) .canvas:not(.map):has(> .crumbs:not([hidden])) > [data-map-overlay] { grid-row: 2; }
+}
 /* The credit and the buttons lie over the drawing. Under a low one they have a row of their own. */
 .map-foot { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: var(--space-half); align-items: flex-end; pointer-events: none; }
 .map-foot > * { pointer-events: auto; }

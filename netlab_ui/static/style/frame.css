@@ -76,6 +76,7 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .run-status-notice > :last-child { margin-block-end: 0; }
 
 .menu { position: fixed; z-index: 9; display: grid; min-width: 180px; max-width: calc(100vw - 16px); max-height: 70vh; overflow: auto; padding: var(--space-1); background: var(--surface); border: 1px solid var(--line); border-radius: var(--round-panel); box-shadow: var(--shadow); }
+.file-menu-rows:not([hidden]) { display: grid; }
 .menu button { border: 0; text-align: start; }
 .menu button:hover { background: var(--accent-light); }
 .menu button:focus-visible { outline-offset: -2px; }
@@ -114,8 +115,13 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
   .top { grid-template: 1fr auto / auto minmax(0, 1fr) auto; row-gap: 0; padding: 0 var(--space-4); }
   .tabs { grid-area: 2 / 1 / auto / -1; height: auto; }
   .status { padding-inline: var(--space-4); }
-  .model-status, .model-status:not(:has(.model-edit-summary > button)) { grid-template: "edits edits" var(--control-least) "state saved" var(--control-small) / minmax(0, 1fr) auto; }
+  .model-status { grid-template: "state saved" var(--control-small) / minmax(0, 1fr) auto; }
+  .model-status:has(.model-edit-summary > button) { grid-template-areas: "edits edits" "state saved"; grid-template-rows: var(--control-least) var(--control-small); }
+  .model-status:not(:has(.model-edit-summary > button)) { grid-template-columns: minmax(0, 1fr) auto; }
+  .model-status .model-edit-summary:empty { display: none; }
   .model-edit-summary button { min-height: var(--control-least); }
+  .notice:has(~ .model-status) { bottom: calc(var(--control-small) + 2 * var(--space-1) + var(--space-2) + 1px); }
+  .notice:has(~ .model-status .model-edit-summary > button) { bottom: calc(var(--control-small) + var(--control-least) + 2 * var(--space-1) + var(--space-2) + 1px); }
 }
 /* On a phone the name of the file needs the room of the logo, and of the buttons that belong to every page. */
 @media (max-width: 599px) {
@@ -124,6 +130,7 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
   .versions-more, .status:has(> .input-versions:not([hidden])) > :is(.draft-status, .file-status), .status:has(> .waiting) > .input-versions { display: none; }
   .model-status-state:has(> button) .model-status-count { display: none; }
   .model-status-good { order: -1; }
+  .model-status-warnings { order: -2; }
   .top { grid-template-columns: minmax(0, 1fr) auto; }
   .logo { display: none; }
   .file { padding-inline: 0; }
@@ -132,11 +139,13 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
   .right { display: contents; }
   .actions { justify-self: end; gap: var(--space-1); }
   .common { grid-area: 2 / 2; justify-self: end; }
-  :root:has(.top.running .page-actions > *) { --header: 140px; }
+  .model-header .page-actions :is([data-action=undo], [data-action=redo]):disabled,
+  .model-header:not(.has-edits) .page-actions [data-action=save]:disabled { display: none; }
+  :root:has(.top.running:not(.model-header) .page-actions > *, .top.running.model-header .page-actions > :not(:disabled)) { --header: 140px; }
   .top.running { grid-template-rows: 1fr auto auto; }
   .top.running .controls { display: contents; }
   .top.running .run-controls { grid-area: 1 / 2; }
   .top.running .page-actions { grid-area: 3 / 1 / auto / -1; }
-  .top.running .page-actions:empty { display: none; }
+  .top.running .page-actions:empty, .top.running.model-header .page-actions:not(:has(> :not(:disabled))) { display: none; }
   .top .progress { max-width: 43vw; }
 }

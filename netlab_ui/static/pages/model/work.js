@@ -154,7 +154,7 @@ export function createWork(host, app) {
   const listHost = element("nav", { class: "outline", "aria-label": text.outline.title }), textHost = element("section", { class: "text", "aria-label": text.bar.source, hidden: "" });
   const tools = element("div", { class: "left-tools" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
   const cut = element("div", { class: "map-step", "data-map-overlay": "", hidden: "" }), stepName = element("span");
-  const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side", hidden: "" });
+  const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side model-card", hidden: "" });
   const previous = tip(element("span", { class: "previous-drawing", hidden: "" }, text.status.previous), text.status.previousTip);
   const checkClock = element("span", { role: "timer" });
   const hint = element("p", { class: "drawing-hint" }, text.start.drawTip);
@@ -264,7 +264,7 @@ export function createWork(host, app) {
     forms.close(false);
     return lost;
   }
-  const sayLost = lost => { if (lost.length) app.say(text.lost(text.list(lost))); };
+  const sayLost = (lost, ...actions) => { if (lost.length) return app.say(text.lost(text.list(lost)), ...actions); };
   /** A chosen step shows the network right after it: the number of steps that are made then, or null for all. */
   function upto() {
     const at = /^(?:record|after):recipe\/(\d+)$/.exec(state().select ?? "")?.[1];
@@ -277,7 +277,7 @@ export function createWork(host, app) {
   /** Tells whether an issue of NetLab is about the part of the text at a path. */
   const about = (path, { places }) => places?.some(({ key_path: keys }) => keys?.length && path.every((step, i) => String(keys[i]?.position ?? keys[i]?.value ?? keys[i]) === String(step)));
   const desk = {
-    app, source, side, schema: null, partial: false, cities: null, view: modelView(emptyAnswer(), new Draft("")),
+    app, source, side, page, schema: null, partial: false, cities: null, view: modelView(emptyAnswer(), new Draft("")),
     /** The files that a step can read. */
     files: () => files.beside(draft.file).filter(one => one.id !== draft.id && ["model", "input"].includes(one.kind)),
     get editable() { return !readOnly(); },
@@ -370,12 +370,37 @@ export function createWork(host, app) {
       return null;
     },
     say: message => app.say(message),
+    cardContext() {
+      const where = { ...modelState }, from = draft.opening, was = source.text;
+      return async restore => {
+        if (draft.opening !== from || source.text !== was) return false;
+        await app.open("model", where);
+        return onModel() && draft.opening === from && source.text === was && restore();
+      };
+    },
+    lostCard(title, restore) {
+      const hide = sayLost([title], button(text.restore, async () => {
+        if (await restore()) hide();
+        else app.say(text.moved);
+      }));
+    },
+    focusAfterCard() {
+      const heading = !side.hidden && side.querySelector("h3, legend");
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      } else focusOrigin(readObject(state().select));
+    },
     /** Whether a card that was drawn from `view` is about records that have other addresses now. It is drawn again after the check. */
     outdated: view => outdated === view,
     write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
     whole() { whole = true; },
+    fitAfterCableDeletion(cables) {
+      const selected = readObject(state().select);
+      if (!wide.matches && selected?.kind === "physical" && cables.includes(selected.address)) whole = true;
+    },
     /** Makes a change when NetLab accepts it, else says why not. `renamed` is the path in the drawing that the object of the card has then. */
-    async change(change, { renamed = null, apart = false, deleted = null } = {}) {
+    async change(change, { renamed = null, apart = false, deleted = null, current: stillOpen = () => true } = {}) {
       // The change is made for the network on the page, which may be that of an earlier text.
       if (check.waiting) return text.wait;
       const current = source.draft, before = current.origin, mine = draft.opening, from = state().select, turn = given, next = new Draft(before);
@@ -387,7 +412,7 @@ export function createWork(host, app) {
         problem = await checkEdit(() => check.refusal(next.file));
         if (checking?.aborted) return false;
       }
-      if (given !== turn) return false;  // The person has taken it back.
+      if (given !== turn || !stillOpen()) return false;  // The person has taken it back or left the card.
       if (problem) return problem;
       if (source.text !== before || draft.opening !== mine) return text.moved;
       forms.close(null);
@@ -397,10 +422,10 @@ export function createWork(host, app) {
       return null;
     },
     select(object) { const moved = app.move({ select: writeObject(object) }, { replace: true }); if (object) enterCard(side, moved); },
-    /** Keeps the drawing after the previous step with the deleted step's panel closed. */
+    /** Shows the step that took the deleted one's place, or the last step if there is no successor. */
     afterDeletion(at) {
-      if (at === 0) cut.hidden = true;
-      app.move({ select: at > 0 ? `after:recipe/${at - 1}` : null }, { replace: true });
+      const recipe = source.draft.value(["recipe"]), count = Array.isArray(recipe) ? recipe.length : 0;
+      app.move({ select: count ? `after:recipe/${Math.min(at, count - 1)}` : null }, { replace: true });
     },
     /**
      * Goes on with the open panel, whose object has another name or place in the file. What a person has typed there
@@ -413,7 +438,7 @@ export function createWork(host, app) {
     },
     /** Opens the panel of a record, with the focus in one of its fields. */
     open(address, field = null) {
-      forms.close();
+      forms.depart();
       focus = field && [...address.split("/"), field];
       back = left() === "outline" || back;
       enterCard(side, app.move({ select: `record:${address}`, ...wide.matches ? {} : { left: null } }, { replace: true }));
@@ -443,18 +468,20 @@ export function createWork(host, app) {
     overlay: cut,
     // The panel could cover the mark before the second click that opens it.
     onSelect: (object, drawn) => {
-      forms.close();
+      forms.depart();
       clearTimeout(second);
       if (drawn?.inner && side.hidden) second = setTimeout(() => desk.select(object), 300); else desk.select(object);
     },
     onOpen: at => {
       clearTimeout(second);
-      forms.close();
+      forms.depart();
       if (writeDrawingPath(at) !== (state().at ?? null)) desk.go(at);
     },
     onLayer: ({ color, hidden, stacked }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() || null, stacked: stacked ? "1" : null }, { replace: true }),
     edit: {
       onLink: (a, b) => forms.newLink(a, b),
+      onLook: () => desk.forms?.look(),
+      onDraw: () => desk.forms?.position(),
       onEmpty: ({ spot }) => { if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); },
       legendAction: layer => layer === "as" && valid && !readOnly() && map.level.items.some(one => one.nodes.length)
         ? button(`+ ${text.as.add}`, () => forms.newSystem(), { class: "new-as" }) : null,
@@ -594,7 +621,6 @@ export function createWork(host, app) {
           queueMicrotask(() => { if (onModel()) app.move({ row: next ? String(next) : null }, { replace: true }); });
         }
         desk.partial = asked.upto != null;
-        cut.hidden = !desk.partial;
         map.replace(answer, { whole: first, read: desk.view });
         const item = wanted && wanted.from === state().select && map.level.items.find(one => samePath(one.path, wanted.path));
         wanted = null;
@@ -634,9 +660,10 @@ export function createWork(host, app) {
 
   /** The ways to begin, while there is no model yet. */
   const starting = () => [element("h3", {}, text.start.title), element("div", { class: "start" },
-    files.project.files.some(one => ["model", "folder"].includes(one.kind)) ? button(text.start.open, () => app.choose()) : "",
-    button(text.paste.title, () => pasteList(desk)), button(text.start.steps, event => outline.addStep(event.currentTarget), { title: text.outline.tips.recipe }),
-    button(text.start.draw, () => finder.focus(), { title: text.start.drawTip }), button(text.start.help, () => app.help("model"), { class: "quiet" }))];
+    button(text.start.draw, () => finder.focus(), { title: text.start.drawTip }),
+    button(text.paste.title, () => pasteList(desk)),
+    button(text.start.steps, event => outline.addStep(event.currentTarget), { title: text.outline.tips.recipe }),
+    button(text.start.help, () => app.help("model")))];
 
   /** Gives the open panel another address. The panel stays the same, so that nothing in it is lost. */
   function goOn(object) {
@@ -649,6 +676,7 @@ export function createWork(host, app) {
     late = same && (typed() || asking(side) || holds);
     if (late) return;
     const top = side.scrollTop, was = same ? groups() : [], change = moved ?? {};
+    const heading = side.contains(document.activeElement) && document.activeElement.matches("h3, legend");
     drawnFor = key;
     typing = moved = null;
     const draw = () => {
@@ -661,6 +689,7 @@ export function createWork(host, app) {
     let lost = [];
     keepFocus(side, () => { if (same) lost = keepEntries(side, draw, { ...change, moved: "gone" in change }); else draw(); });
     nameCard(side);
+    if (heading && document.activeElement === document.body) desk.focusAfterCard();
     sayLost(lost);
     if (!check.waiting) takeWaiting(side);
     side.scrollTop = top;
@@ -715,13 +744,11 @@ export function createWork(host, app) {
 
   function paintStepExit() {
     const current = upto();
-    if (cut.hidden && current === null) return;
+    cut.hidden = current === null || !desk.checked;
+    if (cut.hidden) return;
     const recipe = source.draft.value(["recipe"]);
-    if (current !== null) {
-      cut.hidden = false;
-      stepName.textContent = text.status.after(stepOf(recipe[current - 1]).label);
-    }
-    const issue = desk.checked ? built.get(row) : current === null ? refusals[0] : null;
+    stepName.textContent = text.status.after(stepOf(recipe[current - 1]).label);
+    const issue = built.get(row);
     const at = issue && Array.isArray(recipe) ? recipe.findIndex((_, i) => about(["recipe", i], issue)) : -1;
     const step = at < 0 ? "" : `${text.record.step(at + 1)}, ${stepOf(recipe[at]).label}`;
     showWhole.disabled = Boolean(issue);
@@ -762,6 +789,7 @@ export function createWork(host, app) {
 
   /** Draws the page for a state of its address. The draft has the file of that state. */
   function show(now, visit) {
+    if (forms.cardOpen && ["at", "select", "left", "view", "row"].some(name => now[name] !== modelState[name])) forms.depart();
     modelPlace = app.place;
     modelVisit = visit;
     modelState = now;
@@ -961,7 +989,7 @@ export function createWork(host, app) {
       finder.refresh();
       previous.hidden = !old;
       syncClock(waiting);
-      if (waiting) return [group(checkClock)];
+      if (waiting && !desk.checked) return [group(checkClock)];
       const { totals } = reading ?? {}, counts = totals?.nodes ? [["nodes", text.status.nodes(totals.nodes)], ["links", text.status.links(totals.links)]] : [];
       const edits = valid && desk.checked ? changes : [];
       const scalar = ([name]) => ["nodes", "links", "traffic"].includes(name);
@@ -982,18 +1010,20 @@ export function createWork(host, app) {
       ] : warnings;
       const lines = valid ? warningLines(notes, desk.view.source) : [];
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
-      return [element("div", { class: "model-edit-summary" },
+      const summary = element("div", { class: "model-edit-summary" },
         ...shown.map(([name, value, short]) => button(shown.length === 3 && short
           ? element("span", { class: "edit-total-pair" }, ...short.map(part => element("span", {}, part)))
           : element("span", {}, value), openTotals,
         { class: "quiet edit-total", title: value, "aria-label": value, "aria-haspopup": "dialog", "data-action": `edit-total:${name}` })),
         more ? button(text.status.moreTotals(more), openTotals,
-          { class: "quiet more-edit-totals", "aria-haspopup": "dialog", "data-action": "more-edit-totals" }) : ""),
+          { class: "quiet more-edit-totals", "aria-haspopup": "dialog", "data-action": "more-edit-totals" }) : "");
+      if (waiting) return [summary, group(checkClock, ...variants())];
+      return [summary,
       group(
         ...said.filter(([, value]) => value).map(([name, value]) => element("span", { class: ["nodes", "links"].includes(name) ? "model-status-count" : name === "error" && !needsMap ? "problem" : null }, value)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
-        lines.length ? button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
+        lines.length ? button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet model-status-warnings", title: text.warnings.tip }) : "",
         draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : "",
         good ? element("span", { class: "model-status-good" }, frameText.run.good) : "")];
     },

@@ -2314,6 +2314,62 @@ def test_saved_result_labels_read_each_unchanged_header_once(tmp_path, monkeypat
         assert read.call_count == 3
 
 
+def test_the_file_menu_groups_a_saved_study_from_inside_its_output_folder(tmp_path):
+    from netlab.run_record import RUN_SCHEMA
+
+    model = tmp_path / "study.yaml"
+    model.write_text("network: {}\n", encoding="utf-8")
+    folder = tmp_path / "results-1234567890abcdef"
+    folder.mkdir()
+    (folder / "plan.json").write_text("{}", encoding="utf-8")
+    header = dumps(
+        {
+            "schema": RUN_SCHEMA,
+            "row": "one",
+            "coordinates": {},
+            "status": "completed",
+            "source": {"name": model.name},
+            "answer": None,
+        }
+    )
+    for name in ("1.run.json", "2.run.json"):
+        (folder / name).write_text(header, encoding="utf-8")
+    (tmp_path / "standalone.run.json").write_text(header, encoding="utf-8")
+
+    with closing(open_workspace(tmp_path)) as workspace:
+        (output,) = [
+            one for one in workspace.project_view()["files"] if one["kind"] == "folder"
+        ]
+        opened = workspace.open_file({"id": output["id"]})["files"]
+        menu = workspace.result_files({"menu": True})
+        assert [one["name"] for one in menu["models"]] == [model.name]
+        assert {(one["name"], one["kind"]) for one in menu["files"]} == {
+            (f"{folder.name}/plan.json", "plan"),
+            ("standalone.run.json", "run"),
+        }
+        assert workspace.project_view()["files"] == opened
+        assert {one["name"] for one in opened} == {
+            "..",
+            "plan.json",
+            "1.run.json",
+            "2.run.json",
+        }
+
+        (folder / "1.run.json").write_text("damaged", encoding="utf-8")
+        workspace.refresh_files({})
+        for query in ({"menu": True}, {"model": model.name}):
+            results = workspace.result_files(query)
+            (study,) = [one for one in results["files"] if one["kind"] == "plan"]
+            assert study["name"] == f"{folder.name}/plan.json"
+            assert study["model"] == model.name
+
+        (folder / "2.run.json").write_text("damaged", encoding="utf-8")
+        results = workspace.result_files({"menu": True})
+        (study,) = [one for one in results["files"] if one["kind"] == "plan"]
+        assert study["name"] == f"{folder.name}/plan.json"
+        assert study["model"] is None
+
+
 def test_a_project_of_one_file_keeps_its_file(tmp_path):
     (tmp_path / "model.yaml").write_text("network: {}\n", encoding="utf-8")
     workspace = open_workspace(tmp_path / "model.yaml")
