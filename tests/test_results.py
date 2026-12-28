@@ -17,6 +17,7 @@ from netlab import ModelJob, StaticSelection, read_run, run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.results import Batch, Leaf, Pair, Quantity
+from netlab.views import ScreenStudy, case_screen_view, table_view
 from tests.record_samples import cases_of, units
 from tests.test_run_model import DIAMOND
 
@@ -568,6 +569,15 @@ def test_recorded_failure_is_distinct_from_a_measured_zero(tmp_path):
             _ = failed.delivered
         with pytest.raises(ValueError, match="case 1.*No stable forwarding"):
             _ = failed.leaves
+        no_loads = "Link loads are not available: this case has no result."
+        with pytest.raises(ValueError, match=f"case 1.*{no_loads}"):
+            result.loads_of(failed)
+        study = ScreenStudy.from_runs([result])
+        rows = table_view(study, selection={"question": "static"})["rows"]
+        ref = next(row["case_ref"] for row in rows if row["case"] == 1)
+        screen = case_screen_view(study, ref=ref, load=lambda _, run=result: run)
+        assert screen["loads"]["message"] == no_loads
+        assert result._why_no_loads(failed) == no_loads
 
 
 def test_drawn_static_trace_keeps_zero_weight_reference(tmp_path):

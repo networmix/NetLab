@@ -389,20 +389,22 @@ def kept_loads(answer: Object, study_index: int, index: int) -> Object | None:
             ],
         }
     kind = answer["result"]["kind"]
-    computed = kind in {"placement", "max_scale"} and "failed" not in case
-    if computed and kind == "max_scale" and case.get("scale") is None:
-        return {
-            "source": "unavailable",
-            "reason": "no-feasible-scale",
-            "message": _NO_FEASIBLE_SCALE,
-        }
-    if not computed:
-        return {
-            "source": "unavailable",
-            "reason": "case-has-no-placement",
-            "message": "Link loads are unavailable because this case has no computed placement.",
-        }
-    return None
+    if "failed" in case:
+        reason = "case-has-no-result"
+        message = "Link loads are not available: this case has no result."
+    elif kind == "replay":
+        reason = "given-forwarding-table"
+        message = "Link loads are not available for a given forwarding table."
+    elif kind == "max_scale" and case.get("scale") is None:
+        reason, message = "no-feasible-scale", _NO_FEASIBLE_SCALE
+    elif kind not in {"placement", "max_scale"}:
+        reason = "case-has-no-placement"
+        message = (
+            "Link loads are unavailable because this case has no computed placement."
+        )
+    else:
+        return None
+    return {"source": "unavailable", "reason": reason, "message": message}
 
 
 def case_loads(

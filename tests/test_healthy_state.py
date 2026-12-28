@@ -287,26 +287,29 @@ def test_replay_loss_is_measured_but_its_split_is_inapplicable(replayed):
     assert row["path"]["status"] == "inapplicable"
 
 
-def test_replay_names_the_missing_placement_in_case(replayed):
+_NO_LOADS = "Link loads are not available for a given forwarding table."
+
+
+def test_replay_names_the_given_table_in_case(replayed):
     study = ScreenStudy.from_runs([replayed])
     (row,) = table_view(study, selection={"question": "plan"})["rows"]
     screen = case_screen_view(study, ref=row["case_ref"], load=lambda _: replayed)
-    assert screen["loads"]["reason"] == "case-has-no-placement"
-    assert (
-        screen["loads"]["message"]
-        == "Link loads are unavailable because this case has no computed placement."
-    )
+    assert screen["loads"] == {
+        "source": "unavailable",
+        "reason": "given-forwarding-table",
+        "message": _NO_LOADS,
+    }
 
 
 def test_a_replay_says_that_its_loads_cannot_be_computed_before_it_is_asked(replayed):
     explorer = RunExplorer(replayed)
     (case,) = replayed["plan"].cases
-    with pytest.raises(ValueError, match="no computed placement") as refused:
+    with pytest.raises(ValueError, match=_NO_LOADS):
         replayed.loads_of(case)
     for loads in (False, True):
         view = explorer.failure_moment("plan", case=0, at="after", loads=loads)
         assert (view["loads"], view["can_compute_loads"]) == (None, False)
-        assert view["no_loads_reason"] in str(refused.value)
+        assert view["no_loads_reason"] == _NO_LOADS
 
 
 @pytest.mark.parametrize("group_by", [[], ["kind"]])

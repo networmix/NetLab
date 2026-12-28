@@ -2738,7 +2738,7 @@ class Run(Mapping[str, Outcome]):
         outcome = self.get(case.question) if isinstance(case, Case) else None
         if outcome is None or case not in outcome.cases:
             raise ValueError("The case belongs to another run")
-        if case._live is not None or case.failure is not None:
+        if case._live is not None:
             return None
         answer = outcome._inner
         assert answer is not None
