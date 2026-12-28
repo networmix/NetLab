@@ -275,6 +275,17 @@ def test_equal_split_that_wastes_a_corridor_proves_nothing():
     assert facts["Needed at scale 4.5"]["value"] == "9 Gb/s"
 
 
+def test_the_scale_across_a_boundary_is_a_step_of_the_search():
+    # The 20 of the boundary hold 6 2/3 times the 3 of the demand, and the steps are 0.5.
+    links = {("A", "B"): 16, ("B", "D"): 16, ("A", "C"): 4, ("C", "D"): 4}
+    demand = {"source": "A", "destination": "D", "rate": 3}
+    view = _bottleneck(_document(links, {"d": demand}))
+    facts = {one["label"]: one for one in bottleneck_facts(view)}
+    across = facts["Scale across the boundary"]
+    assert across["value"] == "up to 6.5"
+    assert across["message"].startswith("The largest step of the scale at which ")
+
+
 def test_a_network_too_large_for_the_exact_search_stays_open(monkeypatch):
     # No link alone has room for the 10 that the equal split cannot deliver at 5.
     links = {("A", "B"): 6, ("B", "D"): 6, ("A", "C"): 4, ("C", "D"): 4}

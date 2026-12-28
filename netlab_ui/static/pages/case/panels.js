@@ -119,8 +119,8 @@ export function limitPanel({ scale, moment, units, link, chosen = () => false, n
 
 const shades = 5;
 /** Why a demand has no recovery time though its route was lost: the loss stays, or this part ended before anybody knows. `lostTip` explains it. */
-const stillLost = ({ lasting, unknown }) => lasting ? text.demands.lasting : unknown?.reason === "no_time" ? text.demands.nextEvent : unknown?.state ?? null;
-const lostTip = ({ lasting, unknown }) => lasting ? null : unknown?.reason === "no_time" ? text.demands.nextEventTip : unknown?.message;
+const stillLost = ({ lasting, unknown }) => lasting ? text.demands.lasting : unknown?.state ?? null;
+const lostTip = ({ lasting, unknown }) => lasting ? null : unknown?.message;
 const shortTime = value => value >= 10 ? String(Math.round(value)) : String(Number(value.toPrecision(2)));
 /** When each demand had its route again: a cell for each pair of nodes, or a row for each demand when some have several nodes. */
 export function demandsPanel({ course, units, link, chosen, find, words, names = addresses }) {

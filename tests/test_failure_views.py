@@ -1510,8 +1510,8 @@ def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp
         dict(
             label="Scale across the boundary",
             value="up to 2",
-            message="The capacity of the boundary divided by the traffic that has to "
-            "cross it, so other links can allow less.",
+            message="The largest step of the scale at which the traffic that has to "
+            "cross the boundary fits its capacity; other links can allow less.",
         ),
         dict(label="Needed at scale 1.25", value="10 Gb/s", message=None),
         dict(label="Load at scale 1.25", value="10 Gb/s", message=None),

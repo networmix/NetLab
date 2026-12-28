@@ -44,10 +44,10 @@ test("nodes without a demand of their own say why the table has no traffic", () 
 
 test("a demand without a recovery time names the reason in the table and on its path", () => {
   const flow = (name, unknown, lasting = false) => ({ leaf: [name, 0], from: ["A"], to: ["B"], label: name, volume: 1, recovery_time: null, recovered: false, lasting, unknown });
-  const rows = [flow("first", { reason: "no_time", state: "No value", message: "Not used here." }), flow("second", reason("Not reached", "The run stopped earlier.")), flow("third", null, true)];
+  const rows = [flow("first", reason("Interrupted", "Interrupted by the next event.")), flow("second", reason("Not reached", "The run stopped earlier.")), flow("third", null, true)];
   const course = { routes: true, flows: { rows, total: 3, losing: 3 } };
   const said = tipsIn(...demandsPanel({ ...parts, course })).filter(([shown]) => shown !== "Recovery time");
-  assert.deepEqual(said, [["Interrupted", "Not recovered before the next event."], ["Not reached", "The run stopped earlier."]]);
+  assert.deepEqual(said, [["Interrupted", "Interrupted by the next event."], ["Not reached", "The run stopped earlier."]]);
   const path = { leaf: ["second", 0], from: ["A"], to: ["B"], ways: [], ways_total: 0 };
   assert.deepEqual(tipsIn(...pathPanel({ ...parts, course: { ...course, history: null }, moment: { path } })).filter(([shown]) => shown !== "Recovery time"), [["Not reached", "The run stopped earlier."]]);
 });

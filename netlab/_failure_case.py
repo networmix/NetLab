@@ -392,7 +392,7 @@ class Course:
                     "lasting": last == self.end and after,
                     "unknown": None
                     if last != self.end or after
-                    else _gap_reason("no_time", None)
+                    else _reading_reason("interrupted")
                     if gap is None
                     else _gap_reason(gap.kind, gap.reason),
                     "volume": _number(volume),

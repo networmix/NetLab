@@ -362,7 +362,14 @@ def test_an_event_right_after_convergence_leaves_no_time_after_it(solve):
     assert readings["convergence"]["value"]["approx"] == first["row"]["settled"] == 50
     assert readings["after"]["gap"]["kind"] == "no_time"
     assert (time["after_at"], time["after"]) == (None, None)
-    assert {one["unknown"]["reason"] for one in time["flows"]["rows"]} == {"no_time"}
+    # A demand without its route is told by what ended the wait for it.
+    assert [one["unknown"] for one in time["flows"]["rows"]] == [
+        dict(
+            reason="interrupted",
+            state="Interrupted",
+            message="Interrupted by the next event.",
+        )
+    ] * len(time["flows"]["rows"])
     with pytest.raises(ValueError, match="next event"):
         explorer.failure_moment("edge", run=0, at="after", event="100")
     # The run says the same of that period, and an interval that cuts it says so.

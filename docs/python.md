@@ -1046,7 +1046,9 @@ in the summary of a list is that share if it is the same for all rows. Both have
 what it receives then.
 
 In `time["flows"]`, `recovery_time` counts from the event that took the route.
-`unknown` is `not_reached` or `no_time` if the part ended before the demand had one.
+If the part ended before the demand had one, `unknown` has the `reason`, its `state` for a
+page and the `message` that explains it. The reason is `interrupted` if the next event came
+first, or for example `stopped` if the run ended.
 
 In `failure()`, `weight` is the number of draws or the chance of the case among all of
 its study, and `same_loss` counts the other failures that lose as much and names the

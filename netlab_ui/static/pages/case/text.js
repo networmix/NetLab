@@ -78,7 +78,7 @@ export const text = {
     title: "Limits", held: "Limits held", violated: "Over the limit", bounds: { max_loss: "lost traffic", max_loss_ratio: "lost traffic", max_excused: "excused traffic", max_utilization: "link utilization", max_delay: "delay" }, limit: "Limit", result: "Result", value: "In this case", broken: "violated", kept: "held", within: (some, all) => `${some} of ${all} in time`,
     late: limit => `Late, ${limit}`, offered: "Offered", missing: "Late", find: "Find late demands",
   },
-  demands: { together: (name, n) => n > 1 ? `${name}, ${many(n, "demand")}` : name, from: "From", to: "To", corner: "Src \\ Dst", none: "No loss", lasting: "Not recovered", nextEvent: "Interrupted", nextEventTip: "Not recovered before the next event.", full: "Congestion only", other: n => `${many(n, "demand")} without loss` },
+  demands: { together: (name, n) => n > 1 ? `${name}, ${many(n, "demand")}` : name, from: "From", to: "To", corner: "Src \\ Dst", none: "No loss", lasting: "Not recovered", full: "Congestion only", other: n => `${many(n, "demand")} without loss` },
   path: { choose: "Choose a demand", none: "No demand chosen", ways: "Paths at this time", changes: "Path over time", step: "Step", node: "Node", share: "Share", ends: { delivered: "", no_route: "no route", blackhole: "blackhole", loop: "loop" }, more: n => `+ ${many(n, "path")}` },
   nodes: { title: "Traffic to each node", node: "Node", received: "Delivered", offered: "Offered", all: "All nodes", updates: "FIB updates", none: "No FIB updates", several: "No demands", severalTip: "No demand ends at a single node.", more: n => many(n, "more node"), of: name => `Links of ${name}`, routes: n => many(n, "destination") },
   fib: {

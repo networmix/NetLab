@@ -1117,8 +1117,8 @@ def bottleneck_facts(view: Mapping) -> list[dict]:
                 fact(
                     "Scale across the boundary",
                     f"up to {boundary['limit']['text']}",
-                    "The capacity of the boundary divided by the traffic that has to "
-                    "cross it, so other links can allow less.",
+                    "The largest step of the scale at which the traffic that has to "
+                    "cross the boundary fits its capacity; other links can allow less.",
                 )
             ]
         ),
