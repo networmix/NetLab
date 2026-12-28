@@ -5504,6 +5504,55 @@ questions:
     print("PASS Run and Case return to the owning failure list", flush=True)
 
 
+def check_run_scroll(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Every table of a run stays where a person has scrolled it, also the one that comes with the map."""
+    import yaml
+
+    project = root / "run-scroll"
+    project.mkdir()
+    fixture = Path(__file__).resolve().parents[2] / "tests/data/models/rollout.yaml"
+    kept = TimeSelection(delivery=True, recovery=True)
+    path = project / "nights.run.json"
+    model = yaml.safe_load(fixture.read_text())
+    job = ModelJob("nights", model, path, workers=1, time_outputs=kept)
+    assert run_jobs([job])[job.row].status == "completed"
+    with workspace(browser, entrypoint, root / "run-scroll-390", project) as page:
+        page.set_viewport_size({"width": 390, "height": 844})
+        # The tables of this small run fit, so they are made wide here.
+        page.evaluate(
+            """() => {
+                const wide = new CSSStyleSheet();
+                wide.replaceSync(".run-scroll table { min-width: 900px; }");
+                document.adoptedStyleSheets = [...document.adoptedStyleSheets, wide];
+            }"""
+        )
+        address = f"run?record={path.name}&question=nights&at=5"
+        screen(page, address)
+
+        def box(name: str) -> Locator:
+            return page.locator(".run-scroll").filter(has=table(page, name))
+
+        nodes, events = box("Traffic to each node"), box("Events over time")
+        page.locator(".run-details summary").click()
+        for one in (nodes, events):
+            expect(one).to_be_visible()
+            one.evaluate("el => { el.scrollLeft = 30; }")
+        for change, shown in (
+            ("&order=time", (nodes, events)),
+            ("&tab=work", (nodes,)),
+            ("", (nodes, events)),
+        ):
+            old = nodes.element_handle()
+            page.evaluate("hash => { location.hash = hash; }", f"#/{address}{change}")
+            page.wait_for_function("el => !el.isConnected", arg=old)
+            for one in shown:
+                expect(one).to_be_visible()
+                assert one.evaluate("el => el.scrollLeft") == 30, change
+    print("PASS the tables of a run stay where they were scrolled", flush=True)
+
+
 def check_run_event_return(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -8865,6 +8914,7 @@ SECTIONS = {
     "tables-opening": check_tables_opening,
     "run-map": check_run_map,
     "run-return": check_run_return,
+    "run-scroll": check_run_scroll,
     "run-event-return": check_run_event_return,
     "record-status": check_record_status,
     "cables": check_record_with_cables,
