@@ -136,15 +136,16 @@
 .curves .band { opacity: .16; }
 .loss-keys .loss-key { display: inline-block; width: 20px; margin-inline-end: var(--space-1); border-bottom: 2px solid currentColor; vertical-align: middle; }
 .loss-keys .loss-key.upper { border-bottom-style: dashed; }
-.timed-loss .after { fill: var(--lost-line); background: var(--lost-line); }
+.timed-loss .after { fill: var(--lost); background: var(--lost); }
 .timed-loss svg .after { opacity: .8; }
-.timed-loss .during { fill: none; stroke: var(--lost); stroke-width: 2; }
+.timed-loss .during { fill: none; stroke: var(--lost-line); stroke-width: 2; }
 .timed-loss .keys i { display: inline-block; width: 12px; height: 8px; margin-inline-end: var(--space-1); }
-.timed-loss .keys .during { border-bottom: 2px solid var(--lost); }
+.timed-loss .keys .during { border-bottom: 2px solid var(--lost-line); }
 .timed-loss svg .other { fill: none; stroke-dasharray: 6 4; stroke-width: 2; }
-.timed-loss .other.after { stroke: var(--lost-line); }
-.timed-loss .keys .other { background: none; border-bottom: 2px dashed var(--lost); }
-.timed-loss .keys .other.after { border-color: var(--lost-line); }
+/* A line of the other study has to be seen over the filled loss of this one. */
+.timed-loss .other.after { stroke: var(--ink); }
+.timed-loss .keys .other { background: none; border-bottom: 2px dashed var(--lost-line); }
+.timed-loss .keys .other.after { border-color: var(--ink); }
 .study :is(.timed-reading small, .compare-support) { display: block; }
 .curves .limit { stroke: var(--danger); stroke-dasharray: 2 3; }
 .study caption { padding: var(--space-4) var(--space-3) var(--space-1); font-weight: 600; text-align: start; }
