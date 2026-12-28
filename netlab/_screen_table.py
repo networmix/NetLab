@@ -613,12 +613,17 @@ def _shown_matcher(
         precision = _FILTER_DECIMAL.fullmatch(text.replace("_", ""))
         if precision is None:
             return exact, None, minimum
+        center = read_fraction(exact["value"]["exact"])
+        percent = fields[key]["display"] == "percent" or text.endswith("%")
+        # Zero and a full share describe exact endpoints, independent of written precision.
+        if center == 0 or (percent and center == 1):
+            return exact, (center, Fraction(0)), minimum
         whole_places, fraction_places, exponent = precision.groups()
         power = int(exponent or "0") - len(whole_places or fraction_places or "")
-        if fields[key]["display"] == "percent" or text.endswith("%"):
+        if percent:
             power -= 2
         step = Fraction(10) ** power
-        return exact, (read_fraction(exact["value"]["exact"]), step), minimum
+        return exact, (center, step), minimum
 
     def dimension_text(key: str, text: str) -> str:
         if key == "case" and not text.startswith(("<", ">", "!", "=")):
@@ -657,6 +662,8 @@ def _shown_matcher(
             if rounded is None:
                 return _predicate(row, clause)
             center, step = rounded
+            if not step:
+                return actual.value == center
             if actual.bound == "at_least":
                 return center <= actual.value < center + step
             half = step / 2
@@ -699,24 +706,27 @@ def _named_failure_filters(
             else ""
         )
 
-    if not any(map(text_name, _filter_leaves(filters))):
+    searches = {
+        text.casefold() for item in _filter_leaves(filters) if (text := text_name(item))
+    }
+    if not searches:
         return filters
-    names: dict[str, set[str]] = defaultdict(set)
-    for observation in observations:
-        for cause in observation.causes:
-            name = cause["failure"]
-            names[name.casefold()].add(name)
+    # A combined caption can also describe alternatives. Only recorded combinations
+    # pick the cause filter. Each rule name is already part of its combination text.
+    names = {
+        " + ".join(kinds).casefold()
+        for observation in observations
+        if observation.causes
+        for _, kinds, _, _ in combinations(observation)
+    }
+    matching = {text for text in searches if any(text in name for name in names)}
 
     def typed(item: Object) -> Object:
         if "any" in item:
             return {**item, "any": [typed(part) for part in item["any"]]}
         text = text_name(item)
-        choices = names.get(text.casefold(), set())
-        if text in choices or len(choices) == 1:
-            return {
-                **item,
-                **_equal_to("kind", text if text in choices else min(choices)),
-            }
+        if text.casefold() in matching:
+            return {**item, "op": "contains", "value": text}
         return item
 
     return [typed(item) for item in filters]
