@@ -61,18 +61,58 @@ export function quantityText(quantity, display = "number", showUnit = false) {
   return showUnit && unit ? `${text} ${unitText(unit)}` : text;
 }
 
+// Some readings carry only a JSON number. Keep its decimal value for formatting.
+function amountFraction(quantity) {
+  const exact = fraction(quantity);
+  if (exact) return exact;
+  const found = /^(-?\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(quantity.approx));
+  if (!found) return null;
+  const [, whole, decimal = "", exponent = "0"] = found;
+  const places = decimal.length - Number(exponent);
+  return [BigInt(whole + decimal) * 10n ** BigInt(Math.max(-places, 0)), 10n ** BigInt(Math.max(places, 0))];
+}
+
+/** A numeric bound to which the caller can add its own single comparison label. */
+export function boundText(quantity, bound, { display = "number", showUnit = false, digits } = {}) {
+  if (typeof quantity === "number") quantity = { approx: quantity };
+  const amount = !absent(quantity) && amountFraction(quantity);
+  if (!amount) return quantityText(quantity, display, showUnit);
+  const [above, below] = amount;
+  if (display === "percent") {
+    if (above === 0n) return "0%";
+    if (above === below) return "100%";
+    const scaled = 100n * above;
+    const base = digits ?? 2;
+    const places = scaled * 1000n % below === 0n && scaled * 10n ** BigInt(base) % below !== 0n ? 3 : base;
+    // Keep a positive lower bound visible even well below one hundredth of a percent.
+    const precision = Math.max(places, -decimalExponent(scaled, below));
+    return `${decimalText(roundAtPlaces(scaled, below, precision, bound), places)}%`;
+  }
+  const exponent = decimalExponent(above, below);
+  const places = digits == null ? Math.max(0, shortDigits - 1 - exponent) : digits - 1 - exponent;
+  const value = decimalText(roundAtPlaces(above, below, places, bound));
+  return showUnit && quantity.unit ? `${value} ${unitText(quantity.unit)}` : value;
+}
+
+/** Distinguish different bounds that meet on the same display digit. */
+export function boundPercentTexts(entries) {
+  return distinct(entries.map(({ value, bound }) => ({ ...value, bound })), (quantity, digits) =>
+    boundText(quantity, quantity.bound, { display: "percent", digits }));
+}
+
 /**
  * Display one or more measured quantities in a shared readable unit. Pass only
  * comparable quantities together. Keep the originals for exactText and export.
  */
 export function readableQuantities(quantities) {
-  return quantities.map(readableQuantityFormatter(quantities));
+  const format = readableQuantityFormatter(quantities);
+  return quantities.map(quantity => format(quantity));
 }
 
 /** Reuse the unit selected for a set of comparable readings on later readings. */
 export function readableQuantityFormatter(quantities) {
   const amounts = quantities.filter(quantity => !absent(quantity));
-  const original = quantity => quantityText(quantity, "number", true);
+  const original = (quantity, bound) => bound ? boundText(quantity, bound, { showUnit: true }) : quantityText(quantity, "number", true);
   if (!amounts.length || amounts.some(({ approx }) => !Number.isFinite(approx))) return original;
 
   const unit = unitText(amounts[0].unit) ?? "";
@@ -96,28 +136,51 @@ export function readableQuantityFormatter(quantities) {
   // The smallest nonzero value should still read as at least 0.1 in the shared unit.
   const readableStep = Math.floor((Math.log10(smallest) + 1) / 3);
   const index = Math.max(0, Math.min(base + Math.min(step, readableStep), family.length - 1));
-  return amount => {
+  return (amount, bound) => {
     if (absent(amount)) return "–";
     const source = family.indexOf(unitText(amount.unit));
-    if (source < 0 || !Number.isFinite(amount.approx)) return original(amount);
+    if (source < 0 || !Number.isFinite(amount.approx)) return original(amount, bound);
+    if (bound) {
+      const [above, below] = amountFraction(amount), power = index - source;
+      const exact = `${above * 1000n ** BigInt(Math.max(0, -power))}/${below * 1000n ** BigInt(Math.max(0, power))}`;
+      const digits = Math.abs(amount.approx * 1000 ** -power) < 1000 ? 3 : undefined;
+      return boundText({ exact, unit: family[index] }, bound, { showUnit: true, digits });
+    }
     const scale = 1000 ** (source - index);
     const scaled = amount.approx * scale;
     return `${(Math.abs(scaled) >= 1000 ? whole : readable)(scaled)} ${family[index]}`;
   };
 }
 
-// An exact amount with some significant digits, never rounded inside its whole part.
-function roundedValue([above, below], digits) {
+function decimalExponent(above, below) {
+  above = above < 0n ? -above : above;
+  if (above === 0n) return 0;
   let exponent = `${above}`.length - `${below}`.length;
   if (exponent < 0 ? above * 10n ** BigInt(-exponent) < below : above < below * 10n ** BigInt(exponent)) exponent -= 1;
-  const places = above ? Math.max(0, digits - 1 - exponent) : 0, scale = 10n ** BigInt(places);
-  const number = (2n * above * scale + below) / (2n * below);
-  return { number, scale, places };
+  return exponent;
 }
 
-function decimalText({ number, scale, places }) {
-  const rest = places ? `${number % scale}`.padStart(places, "0").replace(/0+$/, "") : "";
-  return `${whole(number / scale)}${rest && `.${rest}`}`;
+function roundAtPlaces(above, below, places, bound) {
+  const scale = 10n ** BigInt(Math.max(0, places)), step = 10n ** BigInt(Math.max(0, -places));
+  const numerator = above * scale;
+  below *= step;
+  let number = numerator / below;
+  const remainder = numerator % below;
+  const sign = remainder < 0n ? -1n : 1n;
+  if (bound === "at_least" && remainder < 0n || bound === "at_most" && remainder > 0n ||
+      !bound && 2n * sign * remainder >= below) number += sign;
+  return { number: number * step, scale, places: Math.max(0, places) };
+}
+
+// An exact amount with some significant digits, never rounded inside its whole part.
+function roundedValue([above, below], digits) {
+  return roundAtPlaces(above, below, above ? Math.max(0, digits - 1 - decimalExponent(above, below)) : 0);
+}
+
+function decimalText({ number, scale, places }, minimum = 0) {
+  const positive = number < 0n ? -number : number;
+  const rest = places ? `${positive % scale}`.padStart(places, "0").replace(/0+$/, "").padEnd(minimum, "0") : "";
+  return `${number < 0n ? "−" : ""}${whole(positive / scale)}${rest && `.${rest}`}`;
 }
 
 // Numbers of one unit that a reader compares: where different ones read alike, they get as many digits as it takes to

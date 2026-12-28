@@ -1,6 +1,6 @@
 import { exactText, svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
-import { quantityText } from "../../quantity.js";
+import { boundText, quantityText } from "../../quantity.js";
 import { swatch } from "./marks.js";
 import { over } from "./names.js";
 import { text } from "./text.js";
@@ -80,7 +80,7 @@ function reading(key, row, link) {
   if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
   if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
   if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
-  const value = quantityText(maximum, phase ? "percent" : "number", !phase);
+  const value = boundText(maximum, bound === "at_least" ? bound : "at_most", { display: phase ? "percent" : "number", showUnit: !phase });
   return [element("span", { class: "timed-reading" },
     element("strong", { title: exactText(maximum) }, bound === "at_least" ? words.atLeast(value) : words.upTo(value)),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",

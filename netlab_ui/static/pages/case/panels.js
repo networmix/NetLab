@@ -6,7 +6,7 @@ import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
 import { gapText } from "../../metrics/reading.js";
 import { quantityText } from "../../quantity.js";
-import { amount, percent, time } from "../../metrics/values.js";
+import { amount, percent, time, timeAtMost } from "../../metrics/values.js";
 import { demandAddress, sameDemand } from "./demand.js";
 import { causeLook, causeName, lookOf, swatch } from "./timeline.js";
 import { addresses, tipOf } from "./names.js";
@@ -130,7 +130,7 @@ export function demandsPanel({ course, units, link, chosen, find, words, names =
   const single = rows.every(one => one.from.length === 1 && one.to.length === 1), pairs = Map.groupBy(rows, pairKey);
   const sorted = key => [...new Set(rows.map(one => one[key][0]))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   const head = element("h3", {}, metricName("recovery"), units.time ? `, ${units.time}` : "");
-  const legend = element("p", { class: "key" }, element("span", {}, swatch("cell"), text.demands.none), late ? element("span", {}, swatch(`late-${shades}`), text.demands.upTo(time(late, units.time))) : "", ...[...new Set(rows.map(stillLost).filter(Boolean))].map(words => element("span", {}, swatch("lasting"), words)), rows.some(one => look(one) === "full") ? element("span", {}, swatch("full"), text.demands.full) : "",
+  const legend = element("p", { class: "key" }, element("span", {}, swatch("cell"), text.demands.none), late ? element("span", {}, swatch(`late-${shades}`), text.demands.upTo(timeAtMost(late, units.time))) : "", ...[...new Set(rows.map(stillLost).filter(Boolean))].map(words => element("span", {}, swatch("lasting"), words)), rows.some(one => look(one) === "full") ? element("span", {}, swatch("full"), text.demands.full) : "",
     // Of a great many demands only those that lose traffic are listed.
     total > rows.length ? `${text.demands.other(total - losing)}${losing > rows.length ? `, ${text.loss.more(losing - rows.length)}` : ""}` : "");
   if (!words.length && single && pairs.size === rows.length && total === rows.length && sorted("to").length <= 40 && rows.length > 3) {

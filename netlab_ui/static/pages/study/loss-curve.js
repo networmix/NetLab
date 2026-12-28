@@ -1,5 +1,5 @@
 import { element, exactText, svgElement as svg } from "../../dom.js";
-import { numberFormat, quantityText, unitText } from "../../quantity.js";
+import { boundPercentTexts, numberFormat, quantityText, unitText } from "../../quantity.js";
 import { tickLabels } from "./curve.js";
 import { hue } from "./names.js";
 import { text } from "./text.js";
@@ -22,15 +22,26 @@ function atVolume(points, volume) {
   return points[low - 1];
 }
 
-/** Step bounds on the share of cases at or below a lost volume. */
-export function lossCurve(lines, seeds, width, limit) {
+/** Each variant has its own area on the same pair of axes. */
+export function lossCurves(lines, seeds, width, limit) {
   const amounts = new Map(lines.flatMap(line => line.points.map(({ value }) => [value.exact, value])));
-  const volumes = [...amounts.values()].sort(exactOrder), unit = volumes[0].unit;
+  const volumes = [...amounts.values()].sort(exactOrder);
+  const key = side => element("span", {}, element("i", { class: `loss-key ${side}`, "aria-hidden": "true" }), words[side]);
+  return element("div", {},
+    element("p", { class: "keys loss-keys" }, key("lower"), key("upper"), seeds.length ? element("span", {}, words.seeds) : ""),
+    ...lines.map(line => element("section", { "aria-label": line.name },
+      lines.length > 1 ? element("h3", {}, line.name) : "",
+      lossCurve(line, seeds.filter(seed => seed.at === line.at), volumes, width, limit))));
+}
+
+/** Step bounds on the share of cases at or below a lost volume. */
+function lossCurve(pooled, seeds, volumes, width, limit) {
+  const unit = volumes[0].unit;
   const last = volumes.at(-1).approx || 1, end = last * 1.08;
   const left = 64, right = 18, top = 14, bottom = 216, inner = width - left - right;
   const x = value => left + value / end * inner, y = share => bottom - share * (bottom - top);
   const chart = svg("svg", { class: "curves loss-bounds", viewBox: `0 0 ${width} ${bottom + 44}`,
-    width, height: bottom + 44, role: "img", tabindex: 0, "aria-label": words.chart(unitText(unit)) });
+    width, height: bottom + 44, role: "img", tabindex: 0, "aria-label": `${pooled.name} · ${words.chart(unitText(unit))}` });
   for (const share of [0, .25, .5, .75, 1]) chart.append(
     svg("line", { class: "grid", x1: left, x2: width - right, y1: y(share), y2: y(share) }),
     svg("text", { class: "axis", x: left - 7, y: y(share) + 4 }, `${share * 100}%`));
@@ -45,7 +56,7 @@ export function lossCurve(lines, seeds, width, limit) {
     [x(point.value.approx), y(point[side].approx)],
   ]).concat([[x(end), y(points.at(-1)[side].approx)]]);
   const coordinates = points => points.map(([left, top]) => `${left} ${top}`).join("L");
-  for (const line of [...seeds, ...lines]) {
+  for (const line of [...seeds, pooled]) {
     const stroke = hue(line.at), low = path(line.points, "lower");
     if (line.points.some(point => point.lower.exact !== point.upper.exact)) {
       const high = path(line.points, "upper");
@@ -61,17 +72,17 @@ export function lossCurve(lines, seeds, width, limit) {
   const box = element("div", { class: "reading", hidden: "" });
   chart.append(ruler);
   let selected = 0;
-  const format = point => quantityText(point, "percent");
   function show(index) {
     selected = index;
     const volume = volumes[index], position = x(volume.approx);
     ruler.setAttribute("x1", position);
     ruler.setAttribute("x2", position);
     ruler.setAttribute("visibility", "visible");
-    box.replaceChildren(element("strong", {}, words.at(exactText(volume))), ...lines.map(line => {
-      const { lower, upper } = atVolume(line.points, volume);
-      return element("span", {}, `${line.name} ${lower.exact === upper.exact ? format(lower) : words.range(format(lower), format(upper))}`);
-    }));
+    const { lower, upper } = atVolume(pooled.points, volume);
+    const share = lower.exact === upper.exact ? quantityText(lower, "percent") : words.range(...boundPercentTexts([
+      { value: lower, bound: "at_least" }, { value: upper, bound: "at_most" },
+    ]));
+    box.replaceChildren(element("strong", {}, words.at(exactText(volume))), element("span", {}, `${pooled.name} ${share}`));
     box.hidden = false;
     box.style.left = `${Math.max(0, Math.min(position + 10, width - box.offsetWidth))}px`;
   }

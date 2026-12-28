@@ -5,7 +5,7 @@
 // list, which shows the list also when its only run would open at once, and versus (the record beside it) with its revision.
 import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
 import { exactText, svgElement as svg } from "../../dom.js";
-import { quantityText, readableQuantities } from "../../quantity.js";
+import { boundText, quantityText, readableQuantities, readableQuantityFormatter } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
@@ -96,9 +96,14 @@ export function mount(host, app) {
   const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
   /** A measured value in a unit that is easy to read. The tooltip has it in the unit of the model. */
-  const readable = (value, unit, said = one => one) => element("span", { title: time(value, unit) }, said(readableQuantities([{ approx: value, unit }])[0]));
-  const settled = (time, unit) => numberOf(time) === null ? lacking(time)
-    : readable(numberOf(time), unit, time.bound === "at_least" ? text.atLeast : time.same ? undefined : text.upTo);
+  const readable = (quantity, bound) => {
+    const format = readableQuantityFormatter([quantity]);
+    const value = format(quantity, bound);
+    return element("span", { title: time(quantity.approx, quantity.unit) },
+      bound === "at_least" ? text.atLeast(value) : bound === "at_most" ? text.upTo(value) : value);
+  };
+  const settled = (time, unit) => numberOf(time) === null ? lacking(time) : readable(
+    { exact: time.value?.exact, approx: numberOf(time), unit }, time.bound === "at_least" ? time.bound : time.same ? undefined : "at_most");
   /** The largest loss of several failures. */
   const lossText = reading => readingText(reading, percent, { largest: text.upTo });
   const lostShare = share => share > 0 ? percent(share) : "0";
@@ -111,18 +116,18 @@ export function mount(host, app) {
 
   function timeRuns(view, course, record, cases = false) {
     const data = view.course_runs;
-    const amounts = readableQuantities(data.rows.map(row => row.lost));
+    const amount = readableQuantityFormatter(data.rows.map(row => row.lost));
     const opens = row => app.href("run", { record, question: course.question, study: course.study, run: row.run });
     const reading = one => element("td", { class: "number" }, one ? readingText(one, percent) : text.notRecorded);
     const stopped = row => row.reading.gap?.kind === "stopped" ? row.reading.gap : null;
-    const volume = (row, i) => element("td", { class: "number", title: row.lost && exactText(row.lost) },
-      numberOf(row.reading) === null && !stopped(row) ? lacking(row.reading) : row.reading.bound === "at_least" ? text.atLeast(amounts[i]) : stopped(row) ? "–" : amounts[i],
+    const volume = row => element("td", { class: "number", title: row.lost && exactText(row.lost) },
+      numberOf(row.reading) === null && !stopped(row) ? lacking(row.reading) : row.reading.bound === "at_least" ? text.atLeast(amount(row.lost, row.reading.bound)) : stopped(row) ? "–" : amount(row.lost),
       stopped(row) ? element("small", {}, text.runs.stopped(...readableQuantities([stopped(row).end, stopped(row).horizon]))) : "");
     const early = leftOut(data.lost, "during");
-    const body = data.rows.map((row, i) => element("tr", {},
+    const body = data.rows.map(row => element("tr", {},
       element("th", { scope: "row" }, element("a", { href: opens(row) }, runName({ ...row, case: row.run }))),
       ...cases ? [reading(row.readings.during), reading(row.readings.after)] : [],
-      volume(row, i),
+      volume(row),
       element("td", { class: "bars" }, svg("svg", { class: "bar", viewBox: "0 0 100 16", preserveAspectRatio: "none", "aria-hidden": "true" },
         svg("rect", { class: "after", width: row.bar.approx * 100, height: 16 }),
         ...row.broken ? [svg("path", { d: "M85 0h3l-5 16h-3z M91 0h3l-5 16h-3z", fill: "var(--paper)" })] : []))));
@@ -242,7 +247,7 @@ export function mount(host, app) {
   function largest(question) {
     return question.scales.map(({ study, name, factor, fit }) => element("p", {}, element("a", {
       href: app.href("case", { record: app.state.record, question: question.name, study: study || null, above: app.href("results", app.state) }),
-    }, text.scale(quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""));
+    }, text.scale(fit === "at_least" ? `${boundText(factor, fit, { digits: 12 })}×` : quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""));
   }
 
   function questions(view) {
@@ -277,8 +282,11 @@ export function mount(host, app) {
     if (two) return text.noComparison(text.neither);
     return text.noComparison(`${one.run === "after" ? name : text.thisRun} ${text.lacks[one.lacks]}${one.reason ? `: ${one.reason.replace(/\.$/, "")}` : ""}`);
   }
-  const top = (value, said, least = 0) => value > least ? text.upTo(said) : said, amount = ({ approx, unit }) => readable(approx, unit, approx > 0 ? text.upTo : undefined);
-  const writes = { excused: amount, case_stretch: ({ approx }) => top(approx, text.times(approx), 1), loss_healthy: ({ approx }) => percent(approx), loss_mean_demand: ({ approx }) => percent(approx) };
+  const percentBound = (value, bound) => boundText(value, bound, { display: "percent", digits: 1 });
+  const upperShare = value => value.approx > 0 ? text.upTo(percentBound(value, "at_most")) : percent(value.approx);
+  const stretchText = value => value.approx > 1 ? text.upTo(`${boundText(value, "at_most", { digits: 3 })}×`) : text.times(value.approx);
+  const writes = { excused: value => readable(value, value.approx > 0 ? "at_most" : undefined), case_stretch: stretchText,
+    loss_healthy: ({ approx }) => percent(approx), loss_mean_demand: ({ approx }) => percent(approx) };
 
   /** The record that stands beside this one, and what keeps the two apart. */
   function comparison(list, other) {
@@ -309,7 +317,7 @@ export function mount(host, app) {
     const metric = (id, value, options) => {
       const name = figuresOf[id], node = plainMetric(id, value, options), one = second?.metrics[name], said = second?.theirs[name], apart = second && whyApart(second, other.name);
       if (said) node.append(element("small", { class: "vs" }, `${other.name}: `, tip(theirs(name, said), apart ?? (one?.reason ? text.noDifference(one.reason) : ""))));
-      else if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, writes[name] ?? (({ approx }) => top(approx, percent(approx))), apart)));
+      else if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, writes[name] ?? upperShare, apart)));
       return node;
     };
     const { runs } = list, { during, simulated, convergence, excused, fullest, stretch } = list.summary, one = caseWord(list.kind);
@@ -330,15 +338,15 @@ export function mount(host, app) {
       // Rows with different times can have different losses without their failure, and each row says its own.
       ...list.summary.after.base > 0 && list.failures ? [metric(calmMetric(list), percent(list.summary.after.base))] : [],
       ...fullestFigure(list.summary, metric),
-      ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
-      ...excused > 0 ? [metric("excused", readable(excused, units.rate, text.upTo))] : []);
+      ...stretch ? [metric("case_stretch", stretchText({ approx: stretch.most }), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
+      ...excused > 0 ? [metric("excused", readable({ approx: excused, unit: units.rate }, "at_most"))] : []);
   }
 
   /** The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero. */
   function fullestFigure({ fullest, fullest_recorded: recorded }, metric) {
     if (!fullest) return recorded === false ? [metric("utilization", text.notRecorded)] : [];
-    const { from, to, share } = fullest, said = percent(share);
-    return [metric("utilization", recorded === false ? text.atLeast(said) : share > 0 ? text.upTo(said) : said, { below: share > 0 ? text.between(from, to) : null })];
+    const { from, to, share } = fullest;
+    return [metric("utilization", recorded === false ? text.atLeast(percentBound(share, "at_least")) : upperShare({ approx: share }), { below: share > 0 ? text.between(from, to) : null })];
   }
   /** The fullest link of a failure. Others as full are counted by direction, so the arrow gives the direction of this one. */
   const fullestLink = ({ from, to, share, ties }) => !share ? "–" : ties ? text.tied(text.flow(from, to), ties) : text.between(from, to);

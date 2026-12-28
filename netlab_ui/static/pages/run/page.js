@@ -22,7 +22,7 @@ const reading = (amount, shown, missing = text.notRecorded) => amount
   ? element("span", { title: exactText(amount) }, shown) : missing;
 const combinedText = (combined, format) => {
   const { value, bound, complete, reason } = combined;
-  const said = value ? (bound === "at_least" ? text.atLeast(format(value)) : format(value)) : lacking(combined);
+  const said = value ? (bound === "at_least" ? text.atLeast(format(value, bound)) : format(value)) : lacking(combined);
   // The words for one missing reading are its reason.
   if (complete || !reason || !value && said !== "–") return reading(value, said, said);
   return element("span", {}, reading(value, said, said), " · ", reason);

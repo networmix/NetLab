@@ -87,6 +87,14 @@ def _fixed(value: Fraction, places: int) -> str:
     return f"{text}.{fraction_text(part).zfill(places)}" if places else text
 
 
+def _exact_bound_text(value: Fraction) -> str:
+    """Keep the evidence exact in a text answer without structured quantities."""
+    from netlab_model import fraction_text, number_display
+
+    shown = number_display(value)
+    return shown.text if shown.exact else fraction_text(value)
+
+
 def _ranks(values: Iterable[Fraction]) -> list[int]:
     values = list(values)
     ranks = {value: rank for rank, value in enumerate(sorted(set(values)))}
@@ -862,7 +870,11 @@ def _scale_text(worst: Case | None) -> str:
     least = "at least " if fit == "at_least" else ""
     from ._bottleneck import case_scale_digits
 
-    shown = scale_quantity(worst.scale, case_scale_digits(worst))["text"]
+    shown = (
+        _exact_bound_text(worst.scale)
+        if fit == "at_least"
+        else scale_quantity(worst.scale, case_scale_digits(worst))["text"]
+    )
     return f"scale {least}{shown}{limit}"
 
 
@@ -1538,7 +1550,7 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
     known = []
     if stopped and worst is not None and _more_lost(worst, run):
         assert worst.lost is not None
-        amount = f"{_number(worst.lost.amount)} {_unit_text(worst.lost.unit)}"
+        amount = f"{_exact_bound_text(worst.lost.amount)} {_unit_text(worst.lost.unit)}"
         known = [_AnswerLine(f"the worst run lost at least {amount} ({named(worst)})")]
     tunnels = tunnels_view(run)
     work, health = work_view(run), health_view(run)

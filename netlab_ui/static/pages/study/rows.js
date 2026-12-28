@@ -4,7 +4,7 @@ import { exactText } from "../../dom.js";
 import { button, element, input } from "../../frame/controls.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { percent } from "../../metrics/values.js";
-import { absent, unitText } from "../../quantity.js";
+import { absent, boundText, unitText } from "../../quantity.js";
 import { number, over } from "./names.js";
 import { axisSelection } from "./selection.js";
 import { text } from "./text.js";
@@ -101,7 +101,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       title: words.occurrences(exactText(value), exactText(row.total_occurrences)),
     };
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
-    const amount = key === "lost" && row.loss_bound === "at_least" ? text.timed.atLeast(number(value.approx) + units) : number(value.approx) + units;
+    const amount = key === "lost" && row.loss_bound === "at_least" ? text.timed.atLeast(boundText(value, row.loss_bound) + units) : number(value.approx) + units;
     return {
       text: column.kind === "metric" ? column.display === "percent" ? percent(value.approx) : amount : undefined,
       title: key === "path_share" && !absent(row.path) ? `${exactText(value)} · ${exactText(row.path)}` : value.exact ? exactText(value) : undefined,

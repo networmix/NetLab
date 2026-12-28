@@ -2,9 +2,9 @@
 import { button, element, input, segmented, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
-import { absent, numberFormat, quantityText, unitText } from "../../quantity.js";
+import { absent, boundPercentTexts, boundText, numberFormat, quantityText, unitText } from "../../quantity.js";
 import { curves } from "./curve.js";
-import { lossCurve, saveLossCurve } from "./loss-curve.js";
+import { lossCurves, saveLossCurve } from "./loss-curve.js";
 import { swatch } from "./marks.js";
 import { elementName, over, placeOf } from "./names.js";
 import { axisSelection } from "./selection.js";
@@ -81,7 +81,8 @@ export function distribution(found, variants, { width, move, table, every, point
     const seeds = shown.series.filter(one => one.seed !== null && one.weight_kind === kind);
     const thin = seeds.filter(one => seeds.some(each => each.variant_key === one.variant_key && each.seed !== one.seed));
     const name = one => variants[at(one)].label;
-    const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, words.missing(name(one), quantityText(one.unmeasured_share, "percent"))));
+    const missingText = bounded ? text.lossCurve.inexact : words.missing;
+    const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, missingText(name(one), quantityText(one.unmeasured_share, "percent"))));
     const noTraffic = series.filter(one => one.no_traffic_share?.approx).map(one => element("p", { class: "note" }, words.noTrafficShare(name(one), quantityText(one.no_traffic_share, "percent"))));
     if (series.every(one => one.no_traffic_share?.exact === "1/1")) return element("p", {}, words.noTraffic);
     const undecided = series.filter(one => one.past.unmeasured_weight.approx).map(one => element("p", { class: "note" }, words.undecidedShare(name(one), quantityText(one.past.unmeasured_share, "percent"))));
@@ -108,13 +109,13 @@ export function distribution(found, variants, { width, move, table, every, point
     }
     return [element("div", { class: "study-toolbar" }, element("p", { class: "note" }, text.lossCurve.scope),
       button(text.studyRows.csv, () => saveLossCurve(record, found.selection, [...lines, ...thin]),
-        { disabled: found.progress.running ? "" : null })), ...Array.from(groups, ([key, group]) => lossCurve(group,
+        { disabled: found.progress.running ? "" : null })), ...Array.from(groups, ([key, group]) => lossCurves(group,
       thin.filter(one => unitKey(one) === key), width, JSON.stringify(limit?.unit) === key ? limit.approx : null))];
   }
 
   const shareText = share => share.reason === "threshold-undecided" ? words.undecided
-    : (share.bound === "at_least" ? "≥ " : "") + quantityText(share, "percent");
-  const linked = (share, query) => absent(share) ? shareText(share) : element("a", { href: table(query) }, shareText(share));
+    : share.bound === "at_least" ? `≥ ${boundText(share, share.bound, { display: "percent" })}` : quantityText(share, "percent");
+  const linked = (share, query, label = shareText(share)) => absent(share) ? label : element("a", { href: table(query) }, label);
 
   const decisionCoverage = ({ past: { runs }, runs: measured }) =>
     runs.used === runs.planned && runs.used !== measured.used
@@ -137,17 +138,25 @@ export function distribution(found, variants, { width, move, table, every, point
 
   function beyond(kind, series) {
     const rows = failures.filter(one => one.weight_kind === kind), key = one => JSON.stringify(one.kinds), kinds = new Map(rows.map(one => [key(one), one.label]));
+    const labels = shares => {
+      const bounds = shares.filter(one => one.bound === "at_least");
+      return new Map(boundPercentTexts(bounds.map(value => ({ value, bound: value.bound }))).map((label, i) => [bounds[i], `≥ ${label}`]));
+    };
     const open = id => found.participants?.focus?.weight_kind === kind && key(found.participants.focus) === id;
     // A kind that a variant does not list has none of its cases, unless a value or a cause of some is not recorded.
-    const share = (one, id) => {
+    const share = (one, id, captions) => {
       const own = rows.filter(row => row.variant_key === one.variant_key), cell = own.find(row => key(row) === id);
       if (one.no_traffic_share?.exact === "1/1") return words.noTraffic;
-      if (cell) return linked(cell.share, cell.table_query);
+      if (cell) return linked(cell.share, cell.table_query, captions.get(cell.share));
       return absent(one.past.share) && one.past.share.reason !== "threshold-undecided" || own.some(row => !row.kinds) ? words.unknown : "0%";
     };
     const name = one => [swatch(at(one)), variants[at(one)].label, decisionCoverage(one)];
-    const lines = [...[...kinds].map(([id, label]) => ({ label: button(label, () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), value: one => share(one, id) })), { label: words.all, class: "sum",
-      value: one => one.no_traffic_share?.exact === "1/1" ? words.noTraffic : linked(one.past.share, one.past.table_query) }];
+    const totals = labels(series.map(one => one.past.share));
+    const lines = [...[...kinds].map(([id, label]) => {
+      const captions = labels(rows.filter(row => key(row) === id).map(row => row.share));
+      return { label: button(label, () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), value: one => share(one, id, captions) };
+    }), { label: words.all, class: "sum",
+      value: one => one.no_traffic_share?.exact === "1/1" ? words.noTraffic : linked(one.past.share, one.past.table_query, totals.get(one.past.share)) }];
     const table = element("table", { class: "rows", "aria-label": shown.past.label }, element("caption", {}, shown.past.label));
     if (least(series) <= width) table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, words.failed), ...series.map(one => element("th", { scope: "col", class: "number" }, ...name(one))))),
       element("tbody", {}, ...lines.map(line => element("tr", { class: line.class }, element("th", { scope: "row" }, line.label), ...series.map(one => element("td", { class: "number" }, line.value(one)))))));

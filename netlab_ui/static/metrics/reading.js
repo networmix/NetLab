@@ -1,5 +1,7 @@
 // The words of a reading of which a part can be unknown. NetLab decides what is known: `value`, whether it is a `bound`,
 // and the `gaps`. A page only writes that, with the same words everywhere.
+import { boundText } from "../quantity.js";
+
 const many = (n, one) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 const unreached = "Not reached before the end of the run";
 const words = {
@@ -31,10 +33,15 @@ export function lacking(reading) {
 }
 
 /** A value, `at least` a value if it can be larger, or why there is none. `largest` is written for one of several. */
-export function readingText(reading, write, { largest = value => value } = {}) {
+export function readingText(reading, write, { largest, display = "percent", unit } = {}) {
   const value = numberOf(reading);
   if (value === null) return lacking(reading);
-  return reading.bound === "at_least" ? `at least ${write(value)}` : value > 0 ? largest(write(value)) : write(value);
+  const { bound, value: measured } = reading;
+  if (bound !== "at_least" && !(largest && value > 0)) return write(value);
+  const quantity = typeof measured === "number" ? { approx: measured, unit } : { ...measured, unit: measured.unit ?? unit };
+  const shown = boundText(quantity, bound === "at_least" ? bound : "at_most",
+    { display, showUnit: display !== "percent", digits: display === "percent" ? 1 : 7 });
+  return bound === "at_least" ? `at least ${shown}` : largest(shown);
 }
 
 /** How many of the readings are unknown, for each reason. `phase` is what they measure: `after` or `during` convergence. */
