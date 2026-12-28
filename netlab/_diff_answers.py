@@ -6,9 +6,11 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from fractions import Fraction
+from functools import cached_property
 from hashlib import sha256
 from typing import Any
 
+from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._draws import (
     demand_difference,
     demand_draws,
@@ -44,7 +46,7 @@ from .jobs import _plain
 from .metrics.campaign import campaign_metrics
 from .metrics.model import _placement_availability, _published
 from .metrics.work import finish_metrics, health_metrics, maintenance_metrics
-from .results import Case, Run, TimeRun, TimeStudy, _takes_nothing
+from .results import Case, Quantity, Run, TimeRun, TimeStudy, _takes_nothing
 from .views import _exact, case_view, json_value
 
 Object = dict[str, Any]
@@ -67,6 +69,8 @@ def reading(
         reason = reason or "reading unavailable"
     elif before["unit"] != after["unit"]:
         reason = "different units"
+    elif "bound" in before or "bound" in after:
+        reason = reason or "a lower bound has no difference"
     elif not reason:
         delta = _exact(_amount(after) - _amount(before), after["unit"])
     return dict(before=before, after=after, delta=delta, reason=reason)
@@ -188,16 +192,28 @@ def _failure_inputs(model, question, study, details, time=None):
     return inventory
 
 
-def _outages(run: TimeRun):
-    """Use the resolved target, effect and exact interval, independent of set names."""
-    return [
-        dict(
-            cause=event["cause"]["cause"],
-            interval=json_value(event["cause"]["interval"]),
-        )
-        for event in run.events
-        if event["kind"] == "outage_start"
-    ]
+def _outages(model, time, unit) -> list[Object]:
+    """Read the declared outages: what fails, how, and in which exact interval.
+
+    The events of a run are no evidence of them, because it can stop before they start.
+    """
+    names = {"nodes": "node", "physical": "physical", "domains": "domain"}
+    tables, horizon = model.tables(), Fraction(time.horizon)
+    found = []
+    for fault in time.outages:
+        interval = [Quantity(Fraction(at), unit) for at in (fault.start, fault.end)]
+        if interval[0].amount >= horizon:
+            continue
+        for effect, (failure, kind, row) in fault.causes:
+            if kind != "links":
+                target = {names[kind]: tables[kind].addresses[row]}
+            elif isinstance(row, int):
+                target = model.links.reference(row)
+            else:  # One direction of the link.
+                target = model.links.reference(row.selected.link, row.selected.from_)
+            cause = {"failure": failure, "effect": effect, "element": target}
+            found.append(dict(cause=cause, interval=json_value(interval)))
+    return found
 
 
 def _delivery(case: Case):
@@ -214,14 +230,24 @@ def _delivery_metrics(result: Object, prefix: str, values: Object | None) -> Non
             result[f"{prefix}.{name}"] = values[name]
 
 
-def _largest(metrics: Object, name: str, values, unit: str | None) -> None:
-    found = [value for value in values if value is not None]
-    if found:
-        metrics[f"largest.{name}"] = _exact(max(found), unit)
+def _bounded(found: CombinedReading) -> Object | None:
+    """A reading as JSON, with ``bound`` if its true value can only be larger."""
+    if found.value is None:
+        return None
+    bound = {"bound": found.bound} if found.bound == "at_least" else {}
+    return json_value(found.value) | bound
 
 
-def _shares(losses) -> list[Fraction]:
-    return [loss.share for loss in losses if loss is not None]
+def _largest(metrics: Object, name: str, parts: Iterable[PartReading]) -> None:
+    value = _bounded(combine_readings("largest", parts))
+    if value is not None:
+        metrics[f"largest.{name}"] = value
+
+
+def _share(loss: Loss) -> PartReading:
+    if not loss.offered:
+        return PartReading(None, ReadingGap("no_traffic"))
+    return PartReading(loss.share)
 
 
 def _placed_loss(case: Case) -> Loss | None:
@@ -246,9 +272,24 @@ def _failure_metrics(
         else path_stretch(case._case, costs, loss.offered > loss.lost).value
         for case, loss in zip(cases, losses, strict=True)
     ]
-    _largest(metrics, "lost_share", _shares(losses), None)
-    _largest(metrics, "excused", [one and one.excused for one in losses], unit)
-    _largest(metrics, "path_stretch", stretches, None)
+    # A case without an answer can have more of everything than the others.
+    unknown = [
+        PartReading(None, ReadingGap("not_run", case.failure.message))
+        for case in cases
+        if case.failure is not None
+    ]
+    answered = [loss for loss in losses if loss is not None]
+    _largest(metrics, "lost_share", [*map(_share, answered), *unknown])
+    _largest(
+        metrics,
+        "excused",
+        [*(PartReading(Quantity(one.excused, unit)) for one in answered), *unknown],
+    )
+    _largest(
+        metrics,
+        "path_stretch",
+        [*(PartReading(one) for one in stretches if one is not None), *unknown],
+    )
     shares: dict[int, Fraction] = {}
     # The fullest link says something only where nothing is lost.
     if not any(loss is not None and loss.lost for loss in losses):
@@ -259,7 +300,7 @@ def _failure_metrics(
             and (full := case.fullest) is not None
             and full.share is not None
         }
-    _largest(metrics, "utilization", shares.values(), None)
+    _largest(metrics, "utilization", [*map(PartReading, shares.values()), *unknown])
     for case, loss, stretch in zip(cases, losses, stretches, strict=True):
         values: Object = {}
         if loss is not None:
@@ -273,7 +314,9 @@ def _failure_metrics(
 
 
 _MOMENTS = {"during": "during", "after": "end"}
-"""What a run over time says of its loss, and how a comparison calls it."""
+"""What a run over time says of its loss, and how a comparison calls it.
+
+``Followed.loss_<name>`` has the share with what is unknown of it."""
 
 
 def timed_largest(rows: Iterable[Failure]) -> Object:
@@ -289,12 +332,22 @@ def timed_largest(rows: Iterable[Failure]) -> Object:
     if offered:
         metrics["offered"] = _exact(max(offered), run.rate_unit)
     for name, moment in _MOMENTS.items():
-        shares = _shares(getattr(timed, name) for timed in failed)
-        _largest(metrics, f"{moment}.lost_share", shares, None)
-    settled = [timed.settled for timed in failed]
-    if None not in settled:
-        _largest(metrics, "convergence", settled, run.time_unit)
+        _largest(
+            metrics,
+            f"{moment}.lost_share",
+            [getattr(timed, f"loss_{name}") for timed in failed],
+        )
+    _largest(metrics, "convergence", [timed.convergence for timed in failed])
     return metrics
+
+
+def _convergence(name: str, runs: Iterable[Followed]) -> Object:
+    """The longest time from an event until the routes were at rest.
+
+    It is null if no run knows it, and left out if no route changed in any of them.
+    """
+    found = combine_readings("largest", (one.convergence for one in runs))
+    return {name: _bounded(found)} if found.total else {}
 
 
 def _timed_cases(
@@ -306,11 +359,23 @@ def _timed_cases(
     other run of the study has the same.
     """
 
-    def view(loss: Loss | None, name: str) -> Object:
+    def view(timed: Followed, name: str, moment: str) -> Object:
+        loss: Loss | None = getattr(timed, name)
         if loss is None:
             return {}
         values = delivery_view(loss.offered, loss.offered - loss.lost, unit)
-        return {f"{name}.{key}": value for key, value in values.items()}
+        gap = getattr(timed, f"loss_{name}").gap
+        if gap is not None and loss.offered:
+            # A larger loss may follow, so what arrived here is no lowest value.
+            values["delivered"] = None
+            for key, value in (
+                ("lost", Quantity(loss.lost, unit)),
+                ("lost_share", loss.share),
+            ):
+                values[key] = _bounded(
+                    combine_readings("largest", [PartReading(value, gap)])
+                )
+        return {f"{moment}.{key}": value for key, value in values.items()}
 
     unit = study.runs[0].rate_unit
     weighted = [run.occurrence for run in study.runs if run.weight]
@@ -330,13 +395,14 @@ def _timed_cases(
         item["cases"][key] = {
             "causes": json.loads(_case_key(run)),
             "draw": run.occurrence if drawn else None,
+            "complete": run.complete,
             **({"demand": offers[run.occurrence]} if drawn else {}),
             **{
                 each: value
                 for name, moment in _MOMENTS.items()
-                for each, value in view(getattr(one.timed, name), moment).items()
+                for each, value in view(one.timed, name, moment).items()
             },
-            "convergence": json_value(run.convergence),
+            **_convergence("convergence", [one.timed]),
         }
 
 
@@ -380,6 +446,13 @@ def _placement(
             _, item["losses"] = _delivery(cases[0])
     _delivery_metrics(metrics, "healthy", view["healthy"])
     _delivery_metrics(metrics, "worst", view["worst"])
+    if view["worst"] and not view["complete"]:
+        lost = Quantity(_amount(metrics["worst.lost"]), cases[0].rate_unit)
+        parts = PartReading(lost), PartReading(None, ReadingGap("not_run"))
+        # The rest describes the worst answered case, which need not be the worst one.
+        for name in ("offered", "delivered", "lost_share"):
+            metrics.pop(f"worst.{name}", None)
+        metrics["worst.lost"] = _bounded(combine_readings("largest", parts))
     references = (outcome._observation or {}).get("reference_cost")
     failures = _failure_metrics(item, failed, references, cases[0].rate_unit)
     healthy = metrics.get("healthy.delivered")
@@ -660,8 +733,12 @@ def _question(
     base["goal"] = _settings(questions, name, goal)
     if kind == "loss_over_time":
         # Only a campaign changes a value that a failure can follow.
-        campaigns = questions.value("campaigns", questions.row(name))
-        time = ask(run.model, name).time if campaigns else None
+        row = questions.row(name)
+        campaigns, planned = (
+            questions.value(field, row) for field in ("campaigns", "outages")
+        )
+        asked = ask(run.model, name).time if campaigns or planned else None
+        time = asked if campaigns else None
         unknown, offered = None, None
         try:
             assert outcome.q is not None
@@ -682,7 +759,9 @@ def _question(
                 seed=timed.seed,
                 draws=timed.iterations,
                 horizon=json_value(runs[0].horizon) if runs else None,
-                outages=_outages(runs[0]) if runs else [],
+                outages=_outages(run.model, asked, runs[0].time_unit)
+                if planned and runs
+                else [],
                 complete=bool(runs) and all(r.complete for r in runs),
             )
             entry["weights"] = _distribution(runs, timed.iterations)
@@ -693,21 +772,26 @@ def _question(
             elif timed.iterations:
                 demand = run_demand(outcome, run.model, timed)
                 entry["demand_draws"] = demand, timed.iterations
+            loss = combine_readings(
+                "largest", [PartReading(r.lost, r.gap) for r in runs]
+            )
+            listed = lists.get(index)
+            rows = [] if listed is None else list(listed.failures)
+            followed = [one.timed for one in rows if one.timed and one.timed.run.weight]
             entry["metrics"] = {
-                "worst.loss": json_value(timed.worst_loss),
+                "worst.loss": _bounded(loss),
                 "mean.loss": json_value(timed.weighted_loss),
-                "largest.convergence": json_value(timed.largest_convergence),
+                **_convergence("largest.convergence", followed),
             }
-            if unknown is None and (listed := lists.get(index)) is not None:
-                rows = list(listed.failures)
+            if unknown is None and rows:
                 entry["metrics"] = timed_largest(rows) | entry["metrics"]
                 _timed_cases(entry, rows, timed, demand)
             if entry["details"]["complete"]:
                 entry["metrics"].update(_campaign_readings(timed))
                 entry["metrics"].update(_work_readings(timed))
             else:
-                entry["details"]["reason"] = next(
-                    (r.status for r in runs if not r.complete), "no draws"
+                entry["details"]["reason"] = (
+                    f"{loss.total} runs: {loss.reason}" if runs else "no draws"
                 )
         return
     offsets = {id(case): i for i, case in enumerate(outcome.cases)}
@@ -846,9 +930,11 @@ def _incompatible(a: Object, b: Object) -> str | None:
             a.get("offer"), b.get("offer")
         ):
             return "different demand matrices"
-    if "horizon" in left and not (left["complete"] and right["complete"]):
-        return INCOMPLETE
     return None
+
+
+_CASE_FACTS = {"failure", "count", "losses", "causes", "draw", "demand", "complete"}
+"""What a case says of itself beside its metrics."""
 
 
 def _metrics(
@@ -863,7 +949,7 @@ def _metrics(
 ) -> Object:
     result = {}
     for name in dict.fromkeys((*left, *right)):
-        if name in ("failure", "count", "losses", "causes", "draw", "demand"):
+        if name in _CASE_FACTS:
             continue
         why = reason
         if not name.startswith("healthy."):
@@ -999,11 +1085,12 @@ class AnswerPair:
         self.before, self.after = before, after
         self.unanswered = unanswered
         first, second = before["details"], after["details"]
-        self.reason = (
+        # Why no case has a difference. A run that stopped early hides only its own.
+        self.apart = (
             _unanswered_text(unanswered) if unanswered else _incompatible(before, after)
         )
         if not same_versions:
-            self.reason = self.reason or "different metric versions"
+            self.apart = self.apart or "different metric versions"
         self.unknown = before.get("demand_reason") or after.get("demand_reason")
         self.draws = self.unknown or demand_difference(
             before.get("demand_draws"), after.get("demand_draws")
@@ -1011,6 +1098,9 @@ class AnswerPair:
         self.incomplete = first.get("complete") is False or (
             second.get("complete") is False
         )
+        self.reason = self.apart
+        if self.incomplete and "horizon" in first:
+            self.reason = self.reason or INCOMPLETE
         old, new = before.get("offer"), after.get("offer")
         drawn = before.get("demand_draws"), after.get("demand_draws")
         self.rounding = rounding(old, new) or demand_rounding(*drawn)
@@ -1041,7 +1131,7 @@ class AnswerPair:
 
     def why(self, x: Object, y: Object) -> str | None:
         """Why the readings of two cases with one name have no difference."""
-        why = self.reason
+        why = self.apart
         if (x or y)["draw"] is not None:
             why = why or self.unknown
         if x and y:
@@ -1050,7 +1140,33 @@ class AnswerPair:
                 why = why or "different demand in this draw"
             if x["causes"] != y["causes"]:
                 why = why or "different failures in this draw"
+            if not (x.get("complete", True) and y.get("complete", True)):
+                why = why or INCOMPLETE
         return why
+
+    @cached_property
+    def paired(self) -> dict[str, Object]:
+        """The paired readings of every case, by its name."""
+        a, b = self.before["cases"], self.after["cases"]
+        return {
+            name: self.case(a.get(name, {}), b.get(name, {})) for name in self.cases
+        }
+
+    @property
+    def compared(self) -> tuple[int, int]:
+        """How many of the cases have a difference in a result, and of how many.
+
+        A difference of 0 counts. That of the weight does not, because it is no result.
+        """
+        known = sum(
+            any(
+                one["delta"] is not None
+                for name, one in case.items()
+                if name != "weight"
+            )
+            for case in self.paired.values()
+        )
+        return known, len(self.paired)
 
     def case(self, x: Object, y: Object, why: str | None = None) -> Object:
         """Pair the readings of one case, or give ``why`` they have no difference."""
@@ -1122,7 +1238,7 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                 "Sampling noise is possible. Check equal demand and law with independent repeats."
             )
         cases = []
-        for identity in pair.cases:
+        for identity, metrics in pair.paired.items():
             x, y = a["cases"].get(identity, {}), b["cases"].get(identity, {})
             cases.append(
                 dict(
@@ -1133,7 +1249,7 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                     after_failure=y.get("failure"),
                     before_count=x.get("count"),
                     after_count=y.get("count"),
-                    metrics=pair.case(x, y),
+                    metrics=metrics,
                     lost_by_demand=_losses(x, y, a, b, pair.why(x, y)),
                 )
             )
@@ -1147,6 +1263,9 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                 before=first,
                 after=second,
                 reason=reason,
+                compared_cases=dict(
+                    zip(("known", "total"), pair.compared, strict=True)
+                ),
                 unanswered=pair.unanswered,
                 rounding=pair.rounding and rounding_view(pair.rounding),
                 metrics=pair.metrics(a["metrics"], b["metrics"]),

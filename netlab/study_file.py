@@ -1104,6 +1104,7 @@ def read_study_file(
                 recipe=tuple(entries),
                 max_rows=max_rows,
                 _document=None if plain else doc,
+                _study_text=None if plain else data,
                 _written_step_paths=written_paths,
                 _study=None
                 if study_record is None

@@ -13,6 +13,7 @@ from fractions import Fraction
 from math import inf
 from typing import TYPE_CHECKING, Any
 
+from ._combined import PartReading, combine_readings
 from ._comparison import row_reason
 from ._limits import delay_percentile, limit_label, limit_unit
 from ._time_work import element_name
@@ -1067,14 +1068,31 @@ def _flow(outcome: Outcome) -> dict:
 # Loss over time
 
 
-def _loss_state(run: TimeRun) -> dict[str, bool]:
-    """What one time run established about its loss."""
+def _loss_state(run: TimeRun) -> dict[str, bool | None]:
+    """What one time run established about its loss.
+
+    Whether traffic was offered or excused is None without the recorded delivery.
+    """
+    from netlab_model import read_fraction
+
     covered = run.lost is not None and run.covered[1].amount > 0
+    rows = run._row.get("delivery") if covered else None
+    offers, excuses = (
+        None if rows is None else any(read_fraction(row[name]) for row in rows)
+        for name in ("offered", "excused")
+    )
     return {
         "covers_time": covered,
         "loses_traffic": covered and run.lost is not None and run.lost.amount > 0,
+        "offers_traffic": offers,
+        "excuses_traffic": excuses,
         "stable": run.convergence is not None,
     }
+
+
+_NO_LOSS = "no loss"
+_ALL_EXCUSED = "no loss, all traffic excused"
+_NO_OFFER = "no traffic offered"
 
 
 def loss_text(run: TimeRun) -> str:
@@ -1085,7 +1103,11 @@ def loss_text(run: TimeRun) -> str:
         return f"nothing covered, {run.status}"
     loses = state["loses_traffic"]
     lost = f"lost {_number(run.lost.amount)} {_unit_text((run.rate_unit, time))}"
-    text = lost if loses else "no loss"
+    text = lost
+    if not loses:
+        text = _NO_LOSS
+        if state["offers_traffic"] is False:
+            text = _ALL_EXCUSED if state["excuses_traffic"] else _NO_OFFER
     if not run.complete:
         horizon = _time_text(run.horizon.amount, time)
         reached = _time_text(end, time)
@@ -1107,6 +1129,8 @@ def loss_time(run: TimeRun) -> dict | None:
     if not _loss_state(run)["loses_traffic"]:
         return None
     unit = run.time_unit
+    # What a run lost after it stopped is not known.
+    until = "" if run.complete else " until then"
     if run.delivery is not None:
         steps: dict[Fraction, Fraction] = {}
         for row in run.delivery:
@@ -1125,7 +1149,7 @@ def loss_time(run: TimeRun) -> dict | None:
             "kind": "all",
             "time": _exact(time, unit),
             "most": _exact(most, run.rate_unit),
-            "text": f"lost for {_time_text(time, unit)}, "
+            "text": f"lost for {_time_text(time, unit)}{until}, "
             f"at most {_number(most)} {run.rate_unit}",
         }
     short = {name: value for name, value in run.short_time.items() if value.amount}
@@ -1134,9 +1158,11 @@ def loss_time(run: TimeRun) -> dict | None:
     name, longest = max(short.items(), key=lambda item: item[1].amount)
     time_text = _time_text(longest.amount, unit)
     if len(short) == 1:
-        text = f"lost for {time_text}"
+        text = f"lost for {time_text}{until}"
     else:
-        text = f"{len(short)} demands lost traffic, {name} the longest: {time_text}"
+        text = (
+            f"{len(short)} demands lost traffic{until}, {name} the longest: {time_text}"
+        )
     return {
         "kind": "all" if len(short) == 1 else "longest_demand",
         "time": _exact(longest.amount, unit),
@@ -1301,6 +1327,13 @@ def _listed(part: Mapping) -> Iterator[str]:
         yield part["rest"]["text"]
 
 
+def _more_lost(one: TimeRun, other: TimeRun) -> bool:
+    """Whether a run is known to have lost more than another one."""
+    if one.lost is None:
+        return False
+    return other.lost is None or one.lost.amount > other.lost.amount
+
+
 def _reported_time(
     outcome: Outcome, studies: Container[str | None] | None = None
 ) -> tuple[TimeRun | None, int, int]:
@@ -1447,17 +1480,30 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
     line, state, names = loss_text(run), _loss_state(run), _time_causes(run)
     causes, omitted = names[:3], len(names[3:])
     role = "first_incomplete" if stopped else "worst"
-    if count > 1 and line != "no loss":
+
+    def named(one: TimeRun) -> str:
+        """Name one of several runs by its case and by what failed."""
+        draw = "" if one.occurrence is None else f" draw {one.occurrence}"
+        if len(studies) > 1:
+            draw += _time_run_label(one)
+        failed = _time_causes(one)
+        return f"case {one.index}{draw}, {_causes_text(failed[:3], len(failed[3:]))}"
+
+    weighted = [one for study in studies for one in study.runs if one.weight]
+    largest = combine_readings(
+        "largest", [PartReading(r.lost, r.gap) for r in weighted]
+    )
+    if line in (_NO_LOSS, _ALL_EXCUSED, _NO_OFFER):
+        # No run lost traffic, so the line speaks for all of them.
+        if any(loss_text(one) != line for one in weighted):
+            line = _NO_LOSS
+    elif count > 1:
         label = (
             f"{stopped} of {count} runs incomplete, first"
             if role == "first_incomplete"
             else "worst"
         )
-        draw = "" if run.occurrence is None else f" draw {run.occurrence}"
-        if len(studies) > 1:
-            draw += _time_run_label(run)
-        failed = _causes_text(causes, omitted)
-        line += f" ({label}: case {run.index}{draw}, {failed})"
+        line += f" ({label}: {named(run)})"
     if not run.complete:
         line = f"no answer: {line}"
     if any(seed is not None for seed in outcome.failure_seeds):
@@ -1465,6 +1511,12 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
             "exact" if seed is None else str(seed) for seed in outcome.failure_seeds
         )
         line += f" [draw seeds: {seeds}]"
+    worst = None if largest.position is None else weighted[largest.position]
+    known = []
+    if stopped and worst is not None and _more_lost(worst, run):
+        assert worst.lost is not None
+        amount = f"{_number(worst.lost.amount)} {_unit_text(worst.lost.unit)}"
+        known = [_AnswerLine(f"the worst run lost at least {amount} ({named(worst)})")]
     tunnels = tunnels_view(run)
     work, health = work_view(run), health_view(run)
     campaigns = campaigns_view(run)
@@ -1485,6 +1537,12 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
             "causes_omitted": omitted,
         },
         "loss_time": lost_for,
+        "largest_loss": {
+            **{k: v for k, v in largest.view().items() if k != "position"},
+            "ref": None
+            if worst is None
+            else _time_ref(outcome, worst, *places[id(worst)]),
+        },
         "finish": finishes,
         "tunnels": tunnels,
         "work": work,
@@ -1503,6 +1561,7 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
     answer = [
         _AnswerLine(line),
         *([_AnswerLine(lost_for["text"])] if lost_for else []),
+        *known,
         *(
             _AnswerLine(
                 item["text"],

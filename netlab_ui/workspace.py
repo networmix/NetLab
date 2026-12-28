@@ -1267,6 +1267,64 @@ class Workspace:
             "truncated": truncated or len(results) > MAX_INVENTORY,
         }
 
+    def model_differences(self, body: object) -> dict:
+        """Name the written differences of the selected saved calculations."""
+        request = _body(body, {"ids"})
+        ids = request["ids"]
+        if not isinstance(ids, list) or len(ids) > MAX_INVENTORY:
+            raise WorkspaceError("Choose saved runs from the results list.")
+        with self._changed:
+            project = self._project
+            selected = {self._entry(key, "run", "plan"): _text(key) for key in ids}
+            available, _ = self._results()
+            reads = []
+            allowed = (
+                frozenset(entry.relative for entry in self._entry_ids)
+                if self._single
+                else None
+            )
+            for entry, record in available:
+                if entry not in selected:
+                    continue
+                saved = self._saved_result(entry, record)
+                if saved is None or not saved[1]["model"]:
+                    continue
+                name = tuple(saved[1]["model"].split("/"))
+                if not all(map(simple_name, name)):
+                    continue
+                if self._single is not None and not any(
+                    item.relative == name for item in self._entry_ids
+                ):
+                    continue
+                with suppress(OSError, WorkspaceError):
+                    source = self._artifact(project, name)
+                    result = self._artifact(
+                        project, entry.relative, parent=entry.parent
+                    )
+                    reads.append(
+                        (
+                            selected[entry],
+                            entry.kind,
+                            result,
+                            source,
+                            saved[1]["model_sha256"],
+                        )
+                    )
+        if not reads:
+            return {"differences": {}}
+        found = inspect(
+            "model_differences",
+            tuple(reads),
+            allowed,
+            closing=self._closing,
+            readers=self._screen_readers,
+            seconds=SCREEN_SECONDS,
+        )
+        with self._changed:
+            if project is not self._project:
+                raise _unknown("file")
+        return found
+
     def _saved_result(self, entry: _Entry, record: Relative) -> tuple[int, dict] | None:
         from netlab import RecordError, read_header
 
@@ -1469,6 +1527,8 @@ class Workspace:
         record: Path,
         source: dict | None,
         facts: Iterable[dict],
+        *,
+        restore: bool = False,
     ) -> dict | None:
         """Name the source of the checked record, with inputs authorized for a fresh run."""
         if source is None:
@@ -1477,11 +1537,18 @@ class Workspace:
         found = self._launch_source(project, record, location)
         name, file_id = found.get("name", Path(location).name), found["id"]
         header = {"name": name, "id": file_id}
-        if file_id is None:
+        if file_id is not None:
+            primary = project.path.joinpath(*self._entries[file_id].relative)
+        elif restore:
+            primary = Path(normpath(project.path / location))
+            if primary.is_relative_to(project.path) and primary != project.path:
+                header["folder_source"] = primary.relative_to(project.path).as_posix()
+        else:
             return header
-        primary = project.path.joinpath(*self._entries[file_id].relative)
         try:
-            selected = self._record_auxiliary(project, primary, facts, {})
+            selected = self._record_auxiliary(
+                project, primary, facts, {}, available_only=restore
+            )
         except WorkspaceError:
             return header
         return {
@@ -2672,7 +2739,7 @@ class Workspace:
 
     def screen_inputs(self, body: object) -> dict:
         """Check today's files against the inputs named by a run or study plan."""
-        request = _body(body, {"id"}, {"revision", "compare"})
+        request = _body(body, {"id"}, {"revision", "compare", "restore", "row"})
         expected = (
             _text(request["revision"], limit=128) if "revision" in request else None
         )
@@ -2688,10 +2755,45 @@ class Workspace:
             entry = self._entry(request["id"], "run", "plan")
             artifact = self._artifact(project, entry.relative, parent=entry.parent)
             plan = self._screen_plan
+        if "restore" in request:
+            if (
+                request["restore"] is not True
+                or compare is not None
+                or expected is None
+            ):
+                raise WorkspaceError("Choose the revision whose model text to restore.")
+            row = _text(request["row"]) if "row" in request else None
+            if row is not None and entry.kind != "plan":
+                raise WorkspaceError("Choose a row of the study.")
+            version, original, source, facts, choices = self._archived_model(
+                project, artifact, entry.kind, expected, row
+            )
+            if original is None:
+                if choices:
+                    return {"revision": version, "rows": choices}
+                raise WorkspaceError("The original model text is unavailable.")
+            with self._changed:
+                self._check_artifact(project, artifact)
+                header = self._record_header(
+                    project, artifact.path, source, facts, restore=True
+                )
+            changes = self._input_changes(project, artifact, facts)
+            return {
+                "revision": version,
+                "text": original,
+                "source": header,
+                "changed_inputs": [
+                    change
+                    for change in changes
+                    if header is None or change["name"] != header["name"]
+                ],
+            }
+        if "row" in request:
+            raise WorkspaceError("Choose a row when restoring a study.")
         if entry.kind == "plan":
             if compare is not None:
                 raise WorkspaceError(
-                    "The plan has input revisions without source text."
+                    "Use the archived model text to compare this study."
                 )
             if plan is None or plan["artifact"] != artifact:
                 answer = inspect(
@@ -2742,6 +2844,74 @@ class Workspace:
             **reply,
             "diff": _input_diff(embedded["text"], current.decode("utf-8"), "On disk"),
         }
+
+    def _archived_model(
+        self,
+        project: ProjectFiles,
+        artifact: Artifact,
+        kind: str,
+        expected: str,
+        row: str | None,
+    ) -> tuple[str, str | None, dict | None, list[dict], list[str]]:
+        if kind == "plan":
+            found = self._plan_source_text(artifact, row)
+            revision, facts = found["revision"], found["input_files"]
+            _check_record_revision(expected, revision)
+            return (
+                revision,
+                found["text"],
+                self._plan_source(facts),
+                facts,
+                found["rows"],
+            )
+        with self._run_reader(project, artifact.relative, artifact.parent) as (
+            session,
+            stop,
+        ):
+            summary = session.summary
+            revision = summary["content_sha256"]
+            _check_record_revision(expected, revision)
+            source = summary["source"]
+            facts = ([source] if source else []) + summary["identity"]["inputs"]
+            found = session.reader.case({"view": "archived_model"}, cancel=stop.is_set)
+        original = found["text"]
+        if original is None and source is not None and source["kind"] == "study":
+            # A row reads the text from the plan that has its publication receipt.
+            folder = artifact.relative[:-1]
+            with self._changed:
+                self._check_artifact(project, artifact)
+                listed, _ = project.entries(folder)
+                plans = []
+                for name, kind in listed:
+                    if kind == "plan":
+                        with suppress(WorkspaceError, OSError):
+                            plans.append(
+                                self._artifact(
+                                    project, (*folder, name), parent=artifact.parent
+                                )
+                            )
+            for plan in plans:
+                with suppress(WorkspaceError):
+                    text = self._plan_source_text(plan, found["row"], revision)["text"]
+                    if (
+                        text is not None
+                        and f"sha256:{digest(text.encode('utf-8'))}" == source["sha256"]
+                    ):
+                        original = text
+                        break
+        return revision, original, source, facts, []
+
+    def _plan_source_text(
+        self, artifact: Artifact, row: str | None = None, receipt: str | None = None
+    ) -> dict:
+        return inspect(
+            "plan_source",
+            artifact,
+            row,
+            receipt,
+            closing=self._closing,
+            readers=self._screen_readers,
+        )
 
     def _record_input_source(
         self,
@@ -2846,7 +3016,13 @@ class Workspace:
         return changes
 
     def _record_auxiliary(
-        self, project: ProjectFiles, primary: Path, facts: Iterable[dict], request: dict
+        self,
+        project: ProjectFiles,
+        primary: Path,
+        facts: Iterable[dict],
+        request: dict,
+        *,
+        available_only: bool = False,
     ) -> tuple[
         list[tuple[_Entry, str | None]],
         list[tuple[_Entry, str | None]],
@@ -2893,7 +3069,7 @@ class Workspace:
                 if role == "results" or choice not in selected[role]:
                     selected[role].append(choice)
             supplied = self._auxiliary(request) if _AUXILIARY & request.keys() else None
-        if missing:
+        if missing and not available_only:
             names = ", ".join(dict.fromkeys(missing))
             raise WorkspaceError(
                 f"Connect the recorded inputs to this project before continuing: {names}.",

@@ -16,7 +16,7 @@ import { percent, ticks, time } from "../../metrics/values.js";
 import { isStudy } from "../study/running.js";
 import { text as studyText } from "../study/text.js";
 import { simulate } from "../case/simulate.js";
-import { outcome, runLabels, savedAt } from "./labels.js";
+import { outcome, runLabels, savedAt, nameSavedFiles, watchRunLabels, withDifference } from "./labels.js";
 import { text } from "./text.js";
 
 const first = 40, every = 1000, few = 3, pause = 700;
@@ -79,13 +79,17 @@ export function mount(host, app) {
   }
 
   /** The saved results of the folder, when neither a record nor a model is open. */
-  function saved({ files, truncated }) {
+  function saved({ files, truncated }, visit) {
     const at = savedAt(files);
-    return files.length ? element("table", { class: "rows" },
+    const table = files.length ? element("table", { class: "rows" },
       element("thead", {}, element("tr", {}, ...[text.model, text.saved, text.status].map(name => element("th", {}, name)))),
       element("tbody", {}, ...files.map((one, i) => element("tr", {}, element("td", {}, tip(element("a", { href: app.href("results", { record: one.name }) }, one.model ?? one.name), one.name)),
         element("td", {}, at[i]), element("td", {}, outcome(one)))), ...truncated ? [element("tr", {}, element("td", { colspan: 3 }, text.truncated(files.length)))] : []))
       : element("p", { class: "empty" }, text.none);
+    nameSavedFiles(visit, files, differences => {
+      files.forEach((one, i) => { table.tBodies[0].rows[i].cells[1].textContent = withDifference(at[i], one, differences); });
+    });
+    return table;
   }
 
   const runName = one => one.draw ? text.runs.drawn(one.case, one.draw.number === null ? text.runs.mean : text.runs.draw(one.draw.number)) : text.runs.name(one.case);
@@ -443,13 +447,18 @@ export function mount(host, app) {
   async function listOthers(source, record, state, visit) {
     const { files, truncated } = await visit.request("/results", { model: null });
     const others = files.filter(one => one.kind === "run" && one.name !== record), at = savedAt(others), own = one => Boolean(source.name) && one.model === source.name;
-    const options = wanted => others.flatMap((one, i) => own(one) === wanted ? [[one.name, wanted ? `${at[i]} · ${outcome(one)}` : `${one.model ?? one.name} · ${at[i]}`]] : []);
+    const nameOption = (one, i) => own(one) ? `${at[i]} · ${outcome(one)}` : `${one.model ?? one.name} · ${at[i]}`;
+    const options = wanted => others.flatMap((one, i) => own(one) === wanted ? [[one.name, nameOption(one, i)]] : []);
     const chosen = others.findIndex(one => one.name === state.versus);
     const groups = [[text.thisModel, options(true)], [text.otherModels, options(false)]].filter(([, found]) => found.length);
     if (groups.length) {
       const list = picker = select([["", text.noVersus], ...groups], state.versus ?? "");
       list.setAttribute("aria-label", text.versus);
       list.addEventListener("change", () => app.move({ versus: list.value || null, versus_revision: null }));
+      nameSavedFiles(visit, others, differences => {
+        const byName = new Map(others.map((one, i) => [one.name, withDifference(nameOption(one, i), one, differences)]));
+        for (const option of list.options) if (byName.has(option.value)) option.textContent = byName.get(option.value);
+      });
       keepFocus(versus, () => versus.replaceChildren(element("label", {}, element("span", {}, text.versus), list), truncated ? element("small", {}, text.truncated(files.length)) : ""));
     } else versus.replaceChildren();
     return chosen < 0 ? null : { ...others[chosen], label: nameOther(others[chosen], source.name), about: `${others[chosen].model ?? others[chosen].name} · ${at[chosen]}` };
@@ -496,7 +505,7 @@ export function mount(host, app) {
       app.open("results", { record: list.value, ...versus && versus !== list.value ? { versus, versus_revision } : {} });
     });
     earlier.replaceChildren(element("label", {}, tip(element("span", {}, text.savedResults), text.earlier), list), truncated ? element("small", {}, text.truncated(files.length)) : "");
-    visit.modelRead = now => runLabels(files, now(files)).forEach(([, label], at) => list.children[at].replaceChildren(label));
+    watchRunLabels(visit, files, names => names.forEach(([, label], at) => list.children[at].replaceChildren(label)));
   }
 
   async function show(state, visit) {
@@ -519,8 +528,8 @@ export function mount(host, app) {
     if (!record && !computed) {
       const found = await visit.request("/results", { model }), last = state.stopped ? (await visit.request("/project")).job : null;
       if (last && last.id === state.stopped) {
-        host.replaceChildren(element("p", { class: "stopped", role: "status" }, jobMessage(last, null)), found.files.length ? saved(found) : "");
-      } else if (!model) host.replaceChildren(saved(found));
+        host.replaceChildren(element("p", { class: "stopped", role: "status" }, jobMessage(last, null)), found.files.length ? saved(found, visit) : "");
+      } else if (!model) host.replaceChildren(saved(found, visit));
       else if (found.files.length) app.move({ file: null, stopped: null, record: found.files[0].name }, { replace: true });
       else host.replaceChildren(element("p", { class: "empty" }, text.none));
       return;

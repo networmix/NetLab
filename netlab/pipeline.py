@@ -869,6 +869,7 @@ def _build_request(
                 recipe=row.recipe,
                 _document=row._document,
                 _study=row._study,
+                _study_text=row._study_text,
                 _written_step_paths=row._written_step_paths,
                 coordinates=row.coordinates or job.coordinates,
             )

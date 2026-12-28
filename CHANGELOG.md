@@ -28,6 +28,11 @@ and with `random_failures` over time.
   `netlab-answers/8`. Run the models and studies again. A program that reads the answers
   itself finds the renamed and added fields under **Answers files** in the [changes of
   NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **Original model text**: a saved run or study plan keeps the original text
+  and checks it against the captured input digest. **Use the model of this run**
+  copies that text into the editor as one Undo step. A study with several
+  sources offers a choice of row. Saved runs name changed inputs and show
+  the recorded model values that differ from the file on disk.
 - **Saved models**: **BREAKING** `netlab_model.load_model` does not open a model that
   `save_model` of 0.4.1 wrote. Build it from its source and save it again. YAML that
   `netlab build --save-model` wrote is a source like any other.
@@ -270,10 +275,11 @@ and with `random_failures` over time.
 #### Studies and comparisons
 
 - **`netlab diff`**: compares two result directories or two run records after an edit.
-  It says which inputs changed, matches the rows and gives the change in each answer,
-  or the reason why two answers cannot be subtracted. In Python it is `diff`, and
-  `netlab.views.compared_failures` sets each failure of a run beside the same failure of
-  another. See [Compare two runs after an
+  It says which inputs changed, matches the rows and gives the change in each answer, or
+  the reason why two answers cannot be subtracted. `largest.convergence` is the longest
+  time from an event until routes stop changing, as the Results page has it. In Python
+  it is `diff`, and `netlab.views.compared_failures` sets each failure of a run beside
+  the same failure of another. See [Compare two runs after an
   edit](docs/cli.md#compare-two-runs-after-an-edit).
 - **What extra capacity buys**: `run`, `compare` and the Study screen give the added
   CAPEX of a variant, the scale and mean delivery that it adds, and the price of each
@@ -392,7 +398,8 @@ and with `random_failures` over time.
   a count or a mean of several `PartReading`, and says [whether it is only a lower
   bound](docs/python.md#combine-readings-when-some-are-unknown), how many readings it
   rests on and why the others are missing. `TimeRun.gap` has the reason and the covered time of a
-  run that stopped early.
+  run that stopped early. `netlab run`, `inspect` and `diff` also say which
+  numbers are only lower bounds.
 - **Where the traffic is lost**: `losses` divides the loss of a placement among the failed
   elements, the failure rules, the demands, the reasons, the ends of the traffic or their AS
   numbers. Everything that takes part has the whole loss, with the part that it has alone

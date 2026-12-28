@@ -103,7 +103,7 @@ const ofModel = (file, change) => change.name === file.source?.name;
  * of its inputs found, and `saved` are the results of that model.
  */
 function modelNow(file, changes, saved) {
-  if (!file.source?.read) return null;
+  if (!file.source?.id && !file.source?.read) return null;
   const change = changes.find(one => ofModel(file, one));
   return change ? change.current : saved.find(one => one.name === file.name)?.model_sha256 ?? null;
 }
@@ -114,7 +114,7 @@ function modelNow(file, changes, saved) {
  * Each check also tells the page of the visit, `visit.modelRead(now)`: `now(saved)` is the digest of the model on disk
  * among the results of that model, or null while nobody knows it. So the page and this notice say the same.
  */
-export function createInputVersions(replaced, { open, again }) {
+export function createInputVersions(replaced, { open, again, restore, say }) {
   const status = element("span", { class: "record-notice-text", role: "status" });
   const actions = element("span", { class: "version-actions" });
   const root = element("div", { class: "input-versions record-notice", role: "region", "aria-label": "Recorded input versions", hidden: "" }, status, actions);
@@ -124,7 +124,7 @@ export function createInputVersions(replaced, { open, again }) {
     root.className = `input-versions record-notice${beside ? " notice-beside" : ""}`;
     status.replaceChildren(expand ? button(message, expand, { class: "input-version-detail", title: message }) : message);
     actions.replaceChildren(...controls);
-    root.hidden = !message;
+    root.hidden = !message && controls.length === 0;
   }
 
   function clear() {
@@ -134,6 +134,30 @@ export function createInputVersions(replaced, { open, again }) {
   }
 
   const closeButton = () => button(text.close, event => event.currentTarget.closest("dialog").close());
+
+  function restoreButton(visit, file) {
+    return button(text.record.restore, async event => {
+      const control = event.currentTarget;
+      const use = async row => {
+        control.disabled = true;
+        try {
+          const saved = await askInputs(visit, file, { restore: true, ...(row === undefined ? {} : { row }) });
+          if (visit !== current) return;
+          if (!saved.rows) { await restore(visit, saved); return; }
+          details = dialog("Choose the model of a study row", element("div", {},
+            element("div", { class: "menu-list" }, ...saved.rows.map(name => button(name, () => {
+              details.close();
+              void use(name);
+            }))), closeButton()));
+        } catch (error) {
+          if (visit !== current || error.name === "AbortError") return;
+          if (isRecordChange(error)) replaced(visit);
+          else say(error.message);
+        } finally { control.disabled = false; }
+      };
+      await use();
+    });
+  }
 
   function difference(visit, { file, change }) {
     return button("Compare versions", async event => {
@@ -168,13 +192,14 @@ export function createInputVersions(replaced, { open, again }) {
     try {
       const replies = await Promise.all(files.map(file => askInputs(visit, file)));
       if (reading !== mine) return;
-      visit.modelRead?.(saved => modelNow(files[0], replies[0].changes, saved));
+      visit.modelRead?.(saved => modelNow(files[0], replies[0].changes, saved), replies[0].changes);
       const changes = replies.flatMap(({ changes }, at) => changes.map(change => ({ file: files[at], change, paired })));
       const key = JSON.stringify(changes);
       if (shown === key) return;
       shown = key;
       details?.close();
-      if (!changes.length) { show(""); return; }
+      const [file] = files, use = restore && (file.source || file.kind === "plan") ? [restoreButton(visit, file)] : [];
+      if (!changes.length) { show("", use, null, { beside: true }); return; }
       const differ = (count, more) => `${count} ${more}${count === 1 ? "input" : "inputs"} changed or unavailable`;
       function expand() {
         details = dialog("Recorded input versions", element("div", {},
@@ -182,31 +207,31 @@ export function createInputVersions(replaced, { open, again }) {
             element("span", {}, versions(item)), ...action(visit, item)))),
           closeButton()));
       }
-      const [file] = files, model = changes.find(item => item.file === file && item.change.current !== null && ofModel(file, item.change));
+      const model = changes.find(item => item.file === file && item.change.current !== null && ofModel(file, item.change));
       if (model) {
         // The run beside this one can be of an earlier text of the same model. The list of versions says so.
         const others = changes.filter(item => item !== model && !(ofModel(file, item.change) && item.change.current !== null));
         const message = [text.record.modelChanged, ...others.length ? [differ(others.length, "other ")] : []].join(" · ");
-        const say = ways => show(message, [...ways, button(text.record.again, again), button("Input versions", expand)], null, { beside: true });
-        say([]);
+        const ways = alternatives => show(message, [...alternatives, button(text.record.again, again), ...use, button("Input versions", expand)], null, { beside: true });
+        ways([]);
         const { files: saved } = await visit.request("/results", { model: file.source.name });
         const same = saved.find(one => one.model_sha256 === model.change.current && one.name !== file.name);
-        if (reading === mine && shown === key && same) say([button(text.record.sameModel, () => open(same))]);
+        if (reading === mine && shown === key && same) ways([button(text.record.sameModel, () => open(same))]);
         return;
       }
       if (changes.length === 1 && !paired) {
-        show(versions(changes[0]), action(visit, changes[0]), expand);
+        show(versions(changes[0]), [...use, ...action(visit, changes[0])], expand);
         return;
       }
       const names = [...new Set(changes.map(item => item.file.name))];
       show(`${differ(changes.length, "")}${paired ? ` · ${names.join(", ")}` : ""}`,
-        [button("Input versions", expand)]);
+        [...use, button("Input versions", expand)]);
     } catch (error) {
       if (reading !== mine || error.name === "AbortError") return;
       visit.modelRead?.(() => null);
       if (isRecordChange(error)) throw error;
       shown = null;
-      show("Input versions unavailable");
+      show("Input versions unavailable", restore && (files[0]?.source || files[0]?.kind === "plan") ? [restoreButton(visit, files[0])] : []);
     }
   }
 

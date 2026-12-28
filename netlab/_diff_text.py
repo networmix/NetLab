@@ -31,8 +31,10 @@ def _quantities(*values) -> list[str]:
         if isinstance(unit, list):
             unit = _unit_text(tuple(unit))
         if unit in ("s", "ms") and _is_long(abs(amount), unit):
-            return ("-" if amount < 0 else "") + _time_text(abs(amount), unit)
-        return written + (f" {unit}" if unit else "")
+            shown = ("-" if amount < 0 else "") + _time_text(abs(amount), unit)
+        else:
+            shown = written + (f" {unit}" if unit else "")
+        return f"at least {shown}" if "bound" in value else shown
 
     return [text(value) for value in values]
 
@@ -55,12 +57,8 @@ def _edits(changes):
         yield f"{edit['change']} {path}  {_show(edit['before'])} → {_show(edit['after'])}"
 
 
-_NAMES = {"largest.convergence": "latest start of stable forwarding"}
-
-
 def _readings(metrics):
-    for key, item in metrics.items():
-        name = _NAMES.get(key, key)
+    for name, item in metrics.items():
         first, second = item["before"], item["after"]
         values = " → ".join(_quantities(first, second))
         delta = item["delta"]
@@ -295,7 +293,13 @@ def _lines(report):
                     _context(answer)
                 )
                 if answer["reason"]:
-                    yield f"    No comparison: {answer['reason']}"
+                    known, total = answer["compared_cases"].values()
+                    what = (
+                        f"{known} of {total} cases compared"
+                        if known
+                        else "No comparison"
+                    )
+                    yield f"    {what}: {answer['reason']}"
                 if answer["rounding"]:
                     yield f"    Note: {answer['rounding']['text']}"
                 for warning in answer["warnings"]:

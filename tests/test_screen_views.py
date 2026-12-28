@@ -1559,6 +1559,27 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
 
 
+def test_a_timed_case_without_traffic_has_no_share_of_loss(tmp_path):
+    source = tmp_path / "empty.yaml"
+    text = MODEL.read_text()
+    assert text.count("rate: 10}") == 1
+    source.write_text(text.replace("rate: 10}", "rate: 0}"))
+    job = ModelJob(
+        "empty",
+        source,
+        tmp_path / "empty.run.json",
+        workers=1,
+        time_outputs=TimeSelection(delivery=True),
+    )
+    study = ScreenStudy.from_runs([_publish(job, _run_job(job))])
+    text = table_view(
+        study, selection={"question": "timed"}, table="case_summary", format="csv"
+    )
+    (row,) = csv.DictReader(StringIO(text))
+    for name in ("loss_share", "loss_during", "loss_after", "loss_at_end"):
+        assert (row[name], row[f"{name} reason"]) == ("", "No traffic was offered.")
+
+
 def test_incomplete_timed_case_bounds_the_volume_but_does_not_rank(
     tmp_path, monkeypatch
 ):

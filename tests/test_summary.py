@@ -16,6 +16,7 @@ import yaml
 
 import netlab
 from netlab import ModelJob, read_run, run_jobs, write_plan
+from netlab._diff import compare_projected, project
 from netlab._diff_text import _quantities
 from netlab._view_summary import (
     _claim_text,
@@ -754,8 +755,16 @@ def test_each_statement_of_a_placement_line_has_a_field():
     assert healthy["verdict"] is healthy["complete"] is healthy["worst"] is None
 
 
-def test_a_worst_case_among_answered_cases_only_says_so(monkeypatch):
-    run = netlab.run(nm.read_model(MODELS / "failover.yaml"), names="exact_links")
+def test_a_worst_case_among_answered_cases_only_says_so(tmp_path, monkeypatch):
+    job = ModelJob(
+        "failover",
+        MODELS / "failover.yaml",
+        tmp_path / "failover.run.json",
+        names="exact_links",
+        workers=1,
+    )
+    run_jobs([job])
+    run = read_run(job.output)
     study = run["exact_links"].static_studies[0]
     unanswered = study.judged_cases[-1]
     failure = SimpleNamespace(message="no route")
@@ -767,6 +776,19 @@ def test_a_worst_case_among_answered_cases_only_says_so(monkeypatch):
     (view,) = _question(summary_view(run), "exact_links")["studies"]
     assert view["complete"] is False and view["unanswered_case_count"] == 1
     assert "worst answered 0 (lost 100%)" in answer_text(run, "exact_links")[0]
+    # A comparison does not give the worst answered case as the worst one either.
+    group = compare_projected(project(run), project(run))
+    (answer,) = group["pairs"][0]["answers"]
+    for name in ("worst.lost", "largest.lost_share"):
+        reading = answer["metrics"][name]
+        assert reading["before"]["bound"] == "at_least" and reading["delta"] is None
+    # What else the worst answered case delivered would pass for that of the worst one.
+    assert {name for name in answer["metrics"] if name[:6] == "worst."} == {
+        "worst.lost"
+    }
+    # The case without an answer has only its weight on both sides.
+    total = len(answer["cases"])
+    assert answer["compared_cases"] == {"known": total - 1, "total": total}
 
 
 def test_each_statement_of_a_scale_line_has_a_field():

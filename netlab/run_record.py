@@ -1178,6 +1178,16 @@ def _source_header(provenance: dict) -> dict[str, str] | None:
     return None
 
 
+def _model_text(provenance: dict) -> str | None:
+    if "source_text" in provenance:
+        return provenance["source_text"]
+    source = _source_header(provenance)
+    model = provenance.get("model", {})
+    if source is not None and source["sha256"] == model.get("sha256"):
+        return model["document"]
+    return None
+
+
 def _check_sources(provenance: dict, *, required: bool) -> None:
     count = provenance.get("results_count")
     if (required or "results_count" in provenance) and (
@@ -1189,6 +1199,15 @@ def _check_sources(provenance: dict, *, required: bool) -> None:
         "provenance.input_files",
         {"model", "library", "results", "study"},
     )
+    if "source_text" in provenance:
+        text = provenance["source_text"]
+        source = _source_header(provenance)
+        if (
+            not isinstance(text, str)
+            or source is None
+            or _digest(text.encode("utf-8")) != source["sha256"]
+        ):
+            raise ValueError("provenance.source_text does not match the captured input")
     prior = -1
     for index, item in enumerate(files):
         if item["kind"] == "results":

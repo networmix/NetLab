@@ -353,6 +353,11 @@ that of the healthy network, or the mean over the draws if the demand is drawn. 
 answer lists up to three cases, those with the largest change in loss or flow, and
 `--json` gives all of them.
 
+If a run stopped early, or a case has no answer, the largest loss is known only among the
+others. The report then writes `at least 275 Mb`, and `unavailable` if all that is known
+is 0. `reason` says how many runs stopped, and at what time. Of the worst case only the
+bound is given: what else the worst answered case delivered can differ from it.
+
 ### When there is no difference
 
 If two numbers do not answer the same question, the report shows both and gives the
@@ -370,7 +375,8 @@ reason why it does not subtract them:
   of each demand in the same order. The first groups get what is left over when an amount
   is divided, so at some scales another order offers other traffic.
 - A time question needs the same horizon, `quiet_time`, `finish_by` and
-  `controller_phase`.
+  `controller_phase`. The answer as a whole needs all runs of both records complete, a
+  case only its own two.
 - If the demand is drawn, draws are paired by their number. A single draw needs the same
   demand and the same failures in both runs. A mean needs the same demand in all draws
   and the same number of draws.

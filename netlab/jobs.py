@@ -108,6 +108,9 @@ class ModelJob:
     max_rows: int | None = None
     _read_refusal: tuple = field(default=(), kw_only=True, repr=False)
     _study: dict | None = field(default=None, kw_only=True, repr=False)
+    _study_text: bytes | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
     _written_step_paths: Mapping[tuple[int, str], str] = field(
         default_factory=dict, kw_only=True, repr=False
     )
@@ -571,6 +574,20 @@ def _run_job(
             packages=run_packages(built=False),
             metrics=dict(job.metrics),
         )
+        if job._study is not None and not job._declares_study():
+            if job._study_text is not None:
+                provenance["source_text"] = job._study_text.decode("utf-8")
+        elif job._study is None and isinstance(job.model, Path) and model.sources:
+            authored = model.sources[0].data
+            if (
+                authored is not None
+                and _digest(authored) != document_digest
+                and any(
+                    fact["kind"] == "model" and fact["sha256"] == _digest(authored)
+                    for fact in source_files
+                )
+            ):
+                provenance["source_text"] = authored.decode("utf-8")
         warnings = _model_warnings(model, names)
         if warnings:
             provenance["model"]["warnings"] = warnings
@@ -1153,6 +1170,7 @@ def _normalize_job(
         recipe=job.recipe,
         _inputs=job._inputs,
         _study=deepcopy(job._study),
+        _study_text=None if job._declares_study() else job._study_text,
         _document=job._document,
     )
     prefix = f"Row {job.row!r}"
@@ -2102,6 +2120,7 @@ def _run_jobs(
 ) -> Batch:
     from .plan import _bind_study, _finish_study, _prepare_study, _require_model
     from .results import Batch, _PublishedRow
+    from .run_record import _model_text, _source_header
 
     records: dict[str, Run | _PublishedRow] = {}
     preparation = (
@@ -2130,6 +2149,8 @@ def _run_jobs(
     # A plan that cannot be written is an error of the finished study.
     kept = preparation is not None and not preparation.unrepresentable
     receipts: dict[str, str] = {}
+    published_sources: dict[str, dict] = {}
+    sources: dict[tuple[str, str], dict] = {}
     unsaved = False
 
     def study_so_far() -> StudyPlan:
@@ -2138,6 +2159,7 @@ def _run_jobs(
             preparation,
             tuple(plan.values()),
             receipts,
+            published_sources,
             {name for name, result in records.items() if result.status == "refused"},
         )
 
@@ -2171,6 +2193,21 @@ def _run_jobs(
         records[job.row] = run
         if preparation is not None:
             receipts[job.row] = run.content_sha256
+            if run.status == "completed" and job._study is None:
+                saved = record.record if isinstance(record, _SealedJob) else record
+                provenance = saved["provenance"]
+                source = _source_header(provenance)
+                if source is not None and (text := _model_text(provenance)) is not None:
+                    key = source["name"], source["sha256"]
+                    published_sources[job.row] = sources.setdefault(
+                        key,
+                        {
+                            "kind": "model",
+                            "path": key[0],
+                            "sha256": key[1],
+                            "text": text,
+                        },
+                    )
             unsaved = True
             if len(receipts) < len(jobs) and plan_file and plan_file.due:
                 save_plan()

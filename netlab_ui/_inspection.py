@@ -10,10 +10,11 @@ import tempfile
 from base64 import b64decode, b64encode
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 from functools import partial
 from importlib import import_module
+from math import isfinite
 from multiprocessing import get_context, parent_process
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
@@ -611,14 +612,44 @@ def _render(operation: str, values: tuple) -> dict:
 
         return cable_routes_view(model, **options)
 
-    if operation == "plan":
+    if operation in {"plan", "plan_source"}:
         from netlab import read_plan
         from netlab.views import screen_report
 
-        artifact, staging = values
+        artifact, *options, staging = values
         target = staging / "plan.json"
         revision = _snapshot(artifact, target)
         plan = read_plan(target)
+        if operation == "plan_source":
+            row, receipt = options
+            receipts = plan.receipts
+            if row is not None and (
+                row not in receipts
+                or (receipt is not None and receipts[row] != receipt)
+            ):
+                return {
+                    "revision": revision,
+                    "text": None,
+                    "input_files": [],
+                    "rows": [],
+                }
+            text = plan.model_text(row)
+            choices = (
+                [name for name in receipts if plan.model_text(name) is not None]
+                if text is None and row is None
+                else []
+            )
+            if text is None and not choices and receipt is None:
+                text, choices = _published_plan_source(plan, artifact, row, staging)
+            artifact.check()
+            return {
+                "revision": revision,
+                "text": text,
+                "input_files": plan.input_files
+                if row is None
+                else plan.row_input_files(row),
+                "rows": choices,
+            }
         screen = {
             "input_files": plan.input_files,
             "report": screen_report(
@@ -635,6 +666,8 @@ def _render(operation: str, values: tuple) -> dict:
         return {"revision": revision, "screen": screen}
     if operation in {"screen_summary", "screen_view", "screen_composition"}:
         return _screen(operation, values)
+    if operation == "model_differences":
+        return _model_differences(*values)
     if operation == "screen_network":
         from netlab.views import screen_cache
 
@@ -1043,8 +1076,172 @@ def _artifact_error(
     return error if artifact is None else error.for_file(artifact)
 
 
+def _published_plan_source(
+    plan: Any, artifact: Artifact, row: str | None, staging: Path
+) -> tuple[str | None, list[str]]:
+    """Read the source of an older SDK plan from a sibling record with a receipt."""
+    receipts = plan.receipts
+    candidates = {}
+    for job, published in zip(plan.rows, plan.publications, strict=True):
+        if job.row not in receipts or (row is not None and job.row != row):
+            continue
+        model = next(
+            (fact for fact in plan.row_input_files(job.row) if fact["kind"] == "model"),
+            None,
+        )
+        if model is not None and file_kind(published.name) == "run":
+            candidates.setdefault((model["path"], model["sha256"]), []).append(
+                (job.row, published.name, model)
+            )
+    if len(candidates) > 1:
+        return None, [name for rows in candidates.values() for name, _, _ in rows]
+    if not candidates:
+        return None, []
+    target = staging / "published.run.json"
+    with closing(ProjectFiles(artifact.root)) as project:
+        if project.identity != artifact.identity:
+            return None, []
+        for name, filename, model in next(iter(candidates.values())):
+            try:
+                record = project.artifact((*artifact.relative[:-1], filename))
+                if record.parent != artifact.parent:
+                    continue
+                _snapshot(record, target)
+                run = _read_run(target)
+                if (
+                    run.row == name
+                    and run.content_sha256 == receipts[name]
+                    and model in run.input_files
+                    and (text := run.model_text) is not None
+                ):
+                    record.check()
+                    return text, []
+            except (OSError, ValueError, WorkspaceError):
+                continue
+            finally:
+                target.unlink(missing_ok=True)
+    return None, []
+
+
+def _brief_value(value: object) -> object:
+    def scalar(item: object) -> bool:
+        return isinstance(item, (str, bool, int, type(None))) or (
+            isinstance(item, float) and isfinite(item)
+        )
+
+    if scalar(value) or (
+        isinstance(value, list) and len(value) <= 8 and all(map(scalar, value))
+    ):
+        if len(str(value)) <= 128:
+            return value
+    return None
+
+
+def _model_differences(reads: tuple, allowed: frozenset | None, staging: Path) -> dict:
+    from netlab_model import Refused
+
+    from netlab import model_text_changes, read_plan
+
+    sources = {}
+    versions = {}
+    found = {}
+    with closing(ProjectFiles(reads[0][2].root)) as project:
+        for index, (key, kind, record, model, saved_digest) in enumerate(reads):
+            if record.identity != project.identity:
+                continue
+            if model not in sources:
+                target = staging / f"model-{index}.yaml"
+                try:
+                    sources[model] = _snapshot(model, target), target.read_bytes()
+                except WorkspaceError:
+                    continue
+                finally:
+                    target.unlink(missing_ok=True)
+            current_digest, current = sources[model]
+            target = staging / f"record-{index}.json"
+            try:
+                _snapshot(record, target)
+                if kind == "plan":
+                    plan = read_plan(target)
+                    saved, facts = plan.model_text(), plan.input_files
+                else:
+                    run = _read_run(target)
+                    saved = run.model_text
+                    facts = (
+                        *run.input_files,
+                        *(run.build or {}).get("input_files", ()),
+                    )
+            except (ValueError, Refused, WorkspaceError):
+                continue
+            finally:
+                target.unlink(missing_ok=True)
+            input_changes = _label_input_changes(
+                project, facts, model, allowed, versions
+            )
+            changed_model = saved_digest != f"sha256:{current_digest}"
+            changes = None
+            if changed_model and saved is not None:
+                try:
+                    changes = model_text_changes(saved, current)
+                except (ValueError, Refused):
+                    pass
+            if input_changes or changes is not None:
+                record.check()
+                model.check()
+                found[key] = {
+                    "count": len(changes or ()),
+                    "changes": [
+                        {
+                            "path": item["path"],
+                            "status": item["status"],
+                            "recorded": _brief_value(item["recorded"]),
+                        }
+                        for item in (changes or [])[:3]
+                    ],
+                    "compared_model": changes is not None,
+                    "inputs": input_changes[:3],
+                    "input_count": len(input_changes),
+                }
+    return {"differences": found}
+
+
+def _label_input_changes(
+    project: ProjectFiles,
+    facts: Sequence[dict],
+    model: Artifact,
+    allowed: frozenset | None,
+    versions: dict,
+) -> list[dict]:
+    changed = {}
+    for fact in facts:
+        if fact["sha256"] is None:
+            continue
+        path = Path(os.path.normpath(project.path / fact["path"]))
+        if path == model.path:
+            continue
+        if path not in versions:
+            revision = None
+            if path.is_relative_to(project.path) and path != project.path:
+                relative = path.relative_to(project.path).parts
+                if allowed is None or relative in allowed:
+                    try:
+                        revision = f"sha256:{project.artifact(relative).read()}"
+                    except (OSError, WorkspaceError):
+                        pass
+            versions[path] = revision
+        revision = versions[path]
+        if revision != fact["sha256"]:
+            name = (
+                path.relative_to(project.path).as_posix()
+                if path.is_relative_to(project.path)
+                else path.name
+            )
+            changed[name] = {"name": name, "available": revision is not None}
+    return list(changed.values())
+
+
 def _inspection_limit(operation: str, values: tuple) -> int | None:
-    if operation in {"screen_summary", "screen_composition"}:
+    if operation in {"screen_summary", "screen_composition", "plan_source"}:
         return None
     if operation == "drawing":
         return MAX_STUDY_BYTES
@@ -1073,6 +1270,8 @@ def _answer(
             "plan",
         }:
             values = (values[0], Path(staging), *values[1:])
+        if operation in {"plan_source", "model_differences"}:
+            values = (*values, Path(staging))
         if operation in {"screen_summary", "screen_view", "screen_composition"}:
             values = (Path(staging), *values)
         _send_result(
@@ -1194,6 +1393,9 @@ def _read_record(
             _send_result(
                 send,
                 partial(_case_view, explorer, options),
+                limit=None
+                if options.get("view") == "archived_model"
+                else MAX_VIEW_BYTES,
                 memory=memory,
             )
 
@@ -1363,7 +1565,15 @@ class RunReader:
                     status=413,
                 )
                 raise _artifact_error(error, self._subject)
-            return self._request(monotonic() + seconds, seconds, payload, cancel=cancel)
+            return self._request(
+                monotonic() + seconds,
+                seconds,
+                payload,
+                cancel=cancel,
+                limit=None
+                if options.get("view") == "archived_model"
+                else MAX_VIEW_BYTES,
+            )
 
     def time_run(
         self, options: dict, *, cancel: Callable[[], bool] | None = None
@@ -1377,6 +1587,7 @@ class RunReader:
         payload: bytes | None = None,
         *,
         cancel: Callable[[], bool] | None = None,
+        limit: int | None = MAX_VIEW_BYTES,
     ) -> dict:
         def stopping() -> bool:
             if cancel is not None and cancel():
@@ -1400,6 +1611,7 @@ class RunReader:
                 deadline=deadline,
                 seconds=seconds,
                 command=None if payload is None else (send, payload),
+                limit=limit,
             )
         except BaseException as error:
             self._dispose()
@@ -1609,7 +1821,7 @@ def inspect(
                         process.join(0.1)
                         stop_worker(process)
                         process.close()
-            if operation == "plan":
+            if operation in {"plan", "plan_source"}:
                 assert artifact is not None
                 sources = {Path(staging) / "plan.json": artifact.path}
             return _result(reply, sources)
