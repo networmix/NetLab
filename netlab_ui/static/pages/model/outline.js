@@ -74,7 +74,7 @@ export function createOutline(host, desk) {
     questions: anchor => choose(anchor, words.questions, Object.keys(asks).map(type => [asks[type], () => type === "loss_over_time" ? recovery() : add("questions", draft => addQuestion(draft, desk.view, type), type === "max_flow" ? "source" : "demands")])),
     rules: () => add("rules", addRule),
     compare: anchor => desk.compare.add(anchor),
-    recipe: anchor => choose(anchor, words.recipe, steps.map(spec => [spec.label, () => addRecipeStep(spec), spec.about])),
+    recipe: anchor => choose(anchor, words.recipe, steps.map(spec => [spec.label, () => addRecipeStep(spec), node => tip(node, spec.about)])),
   };
   for (const section of ["components", "vars", "blueprints", "maintenance", "campaigns", "health"]) adding[section] = () => add(section, draft => addOther(draft, desk.view, section));
 

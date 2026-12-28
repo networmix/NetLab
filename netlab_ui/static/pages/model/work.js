@@ -177,8 +177,8 @@ export function createWork(host, app) {
   const state = () => onModel() ? app.state : modelState, json = () => (draft.file ?? "").endsWith(".json");
   const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
   const readOnly = () => json() || recording();
-  const showWhole = button("×", () => app.move({ select: null }, { replace: true }),
-    { title: text.status.whole, "aria-label": text.status.whole });
+  let wholeBlocked = "";  // Why the drawing cannot show the whole network. A press says it, because a touch opens no tooltip of a button.
+  const showWhole = button("×", () => wholeBlocked ? app.say(wholeBlocked) : app.move({ select: null }, { replace: true }), { "aria-label": text.status.whole });
   cut.append(stepName, showWhole);
 
   let checkedMetrics = null, clearDeletion = null;
@@ -216,7 +216,7 @@ export function createWork(host, app) {
     const selected = state().select, mine = draft.opening, here = app.place;
     const message = element("span", {}, text.record.deleted(name));
     if (affected.length) {
-      message.append(" ", text.record.alsoChanged);
+      message.append(" · ", text.record.alsoChanged);
       const most = 3;
       const label = ({ name, rule }) => name ?? text.record.rule(rule);
       affected.slice(0, most).forEach((record, i) => {
@@ -237,7 +237,7 @@ export function createWork(host, app) {
         message.append(link);
       });
       const rest = affected.slice(most);
-      if (rest.length) message.append(" ", element("span", { title: rest.map(label).join(", ") }, text.more(rest.length)));
+      if (rest.length) message.append(" ", tip(element("span", {}, text.more(rest.length)), rest.map(label).join(", ")));
     }
     const hide = app.say(message, button(text.actions.undo, () => {
       if (!onModel() || mine !== draft.opening) { dismiss(); return; }
@@ -830,10 +830,9 @@ export function createWork(host, app) {
     const issue = built.get(row);
     const at = issue && Array.isArray(recipe) ? recipe.findIndex((_, i) => about(["recipe", i], issue)) : -1;
     const step = at < 0 ? "" : `${text.record.step(at + 1)}, ${stepOf(recipe[at]).label}`;
-    showWhole.disabled = Boolean(issue);
-    const reason = issue ? text.status.wholeBlocked(issue.message, step) : "";
-    showWhole.title = reason || text.status.whole;
-    cut.title = reason;
+    wholeBlocked = issue ? text.status.wholeBlocked(issue.message, step) : "";
+    showWhole.ariaDisabled = String(Boolean(issue));
+    tip(showWhole, wholeBlocked || text.status.whole);
   }
 
   function paint() {

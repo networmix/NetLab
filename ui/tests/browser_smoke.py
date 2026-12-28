@@ -1292,7 +1292,7 @@ def check_model_immediate_edit(
                     "menuitem", name=re.compile("^Delete question")
                 ).click()
                 notice = page.locator(".notice")
-                expect(notice).to_contain_text("delivery deleted.")
+                expect(notice).to_contain_text("delivery deleted")
                 first = model_text(page)
                 assert "delivery:" not in first and "placement: delivery" not in first
                 notice.get_by_role("link", name="study: placement").click()
@@ -2573,14 +2573,6 @@ questions: {lost: {type: placement, demands: d}}
         encoding="utf-8",
     )
 
-    def explains(name: Locator, reason: str, touch: bool) -> None:
-        name.scroll_into_view_if_needed()
-        if touch:
-            name.tap()
-        else:
-            name.hover()
-        expect(name.page.get_by_role("tooltip")).to_have_text(reason)
-
     for width in WIDTHS:
         phone = width == 390
         with workspace(
@@ -2602,6 +2594,17 @@ questions: {lost: {type: placement, demands: d}}
             expect(unset).to_have_text("Not set")
             explains(unset, "Default the healthy case only", phone)
             page.goto(page.url.split("#")[0] + "#/model?left=outline")
+            page.locator("[data-section=recipe] .plus").press("Enter")
+            step = page.get_by_role("menuitem", name="Sites", exact=True)
+            step.focus()
+            sites = "Places PoPs in every metro and a data centre in the chosen ones."
+            expect(page.get_by_role("tooltip")).to_have_text(sites)
+            if not phone:
+                step.press("ArrowDown")
+                explains(step, sites, touch=False)
+            page.keyboard.press("Escape")
+            expect(page.get_by_role("menu")).to_have_count(0)
+            expect(page.get_by_role("tooltip")).to_have_count(0)
             page.locator("[data-section=questions] .plus").click()
             page.get_by_role("menuitem", name="Lost traffic during convergence").click()
             card, rows = page.locator(".times-card"), page.locator(".change-row")
@@ -2670,10 +2673,14 @@ def check_show_whole_network(
             expect(step).to_contain_text("After: Other parts of the model")
             whole = button(step, "Show the whole network")
             expect(whole).to_be_disabled()
-            expect(whole).to_have_attribute(
-                "title",
-                re.compile(r"Step 2.*demand 'beta' destination: 'missing'"),
-            )
+            reason = re.compile(r"Step 2.*demand 'beta' destination: 'missing'")
+            if width == 390:
+                # A touch opens no tooltip of a button, so the press says the reason.
+                whole.tap(force=True)
+                expect(page.locator(".notice")).to_contain_text(reason)
+                button(page.locator(".notice"), "Close").click()
+            else:
+                explains(whole, reason, touch=False)
             expect(page).to_have_url(re.compile(r"select=record:recipe/0$"))
             open_yaml(page)
             editor = page.get_by_role("textbox", name="Model", exact=True)
@@ -2777,12 +2784,10 @@ rules:
             expect(page.locator("[data-action=run]")).to_be_enabled()
             button(card, "Delete place, 1 node, 1 link, 1 demand").click()
             expect(notice).to_contain_text(
-                "West deleted. Also changed: many, mix, pair and 1 more"
+                "West deleted · Also changed: many, mix, pair and 1 more"
             )
             expect(notice.get_by_role("link")).to_have_count(3)
-            expect(notice.get_by_text("and 1 more")).to_have_attribute(
-                "title", "Rule 1"
-            )
+            explains(notice.get_by_text("and 1 more"), "Rule 1", width == 390)
             link(notice, "many").click()
             expect(page.locator(".cm-activeLine")).to_contain_text("many: {source: [B]")
             link(notice, "mix").click()
@@ -2860,7 +2865,7 @@ study:
             assert "equipment:" not in sent
             expect(card).to_be_hidden()
             expect(chip).to_contain_text("After: Other parts of the model")
-            expect(notice).to_contain_text("Platforms and optics deleted.")
+            expect(notice).to_contain_text("Platforms and optics deleted")
             button(notice, "Undo deletion").click()
             expect(notice).to_be_hidden()
             expect(chip).to_contain_text("After: Platforms and optics")
@@ -3780,6 +3785,16 @@ def delivery_limit(page: Page, limit: str = "50") -> None:
     box = page.get_by_role("textbox", name="Limit", exact=True)
     box.fill(limit)
     box.press("Tab")
+
+
+def explains(name: Locator, reason: str | re.Pattern[str], touch: bool) -> None:
+    """The tooltip of a name says the reason, by touch or by mouse."""
+    name.scroll_into_view_if_needed()
+    if touch:
+        name.tap()
+    else:
+        name.hover()
+    expect(name.page.get_by_role("tooltip")).to_have_text(reason)
 
 
 def fits(page: Page) -> None:

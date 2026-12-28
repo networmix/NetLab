@@ -254,8 +254,12 @@ export function positionMenu(anchor, menu) {
   menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
 }
 
-/** A menu of [label, what it does, its explanation if it needs one]. Returns what closes it. */
+/** A menu of [label, what it does, what gives the button its tooltip if it needs one]. Returns what closes it. */
 export function choose(anchor, label, choices) {
-  const close = openMenu(anchor, label, choices.map(([name, run, about]) => button(name, () => { close(); run(); }, { role: "menuitem", title: about ?? null })));
+  const close = openMenu(anchor, label, choices.map(([name, run, explain]) => {
+    const node = button(name, () => { close(); run(); }, { role: "menuitem" });
+    explain?.(node);
+    return node;
+  }));
   return close;
 }
