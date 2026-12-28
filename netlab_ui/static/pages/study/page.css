@@ -25,7 +25,7 @@
 .study .study-runs select { inline-size: auto; max-inline-size: 15rem; min-inline-size: 0; }
 .study .study-runs:has(.picker + .picker) select:where(:not(.study-run-name)) { max-inline-size: 12.5rem; }
 .study .study-axes select { max-inline-size: 11rem; }
-.study .study-run-controls select.study-run-name { field-sizing: content; max-inline-size: 100%; }
+.study .study-run-controls select.study-run-name { field-sizing: content; max-inline-size: 100%; text-overflow: ellipsis; }
 .study-versus { align-items: baseline; column-gap: var(--space-3); }
 @media (min-width: 1200px) {
   .study-run-controls:has(> .study-runs:not(.study-versus)):has(.study-versus > .picker:nth-child(3)) > .study-runs > .picker {
