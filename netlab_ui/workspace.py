@@ -32,6 +32,7 @@ from ._inspection import (
     SCREEN_SECONDS,
     ScreenReaders,
     inspect,
+    record_source,
 )
 from ._job_runner import run_batch
 from ._project_files import (
@@ -1044,7 +1045,7 @@ class Workspace:
 
     def _open_plan(
         self, project: ProjectFiles, path: Relative, operation: object
-    ) -> tuple[str, dict | None, int]:
+    ) -> tuple[str, dict | None, dict | None, int]:
         with self._reading(operation) as stop:
             self._close_run_reader()
             with self._changed:
@@ -1059,20 +1060,29 @@ class Workspace:
                 self._screen_plan = plan
                 facts = plan["input_files"]
                 source = self._record_header(
-                    project, artifact.path, self._plan_source(facts), facts
+                    project, artifact.path, record_source(facts), facts
                 )
-                return plan["sha256"], source, artifact.stamp[3] // 1_000_000
+                study = self._record_study(project, artifact, plan["sources"])
+                return plan["sha256"], source, study, artifact.stamp[3] // 1_000_000
 
-    @staticmethod
-    def _plan_source(facts: Iterable[dict]) -> dict | None:
-        studies, models = {}, {}
-        for fact in facts:
-            if fact["kind"] == "study":
-                studies[fact["path"]] = fact
-            elif fact["kind"] in {"model", "recipe"}:
-                models[fact["path"]] = fact
-        sources = studies or models
-        return next(iter(sources.values())) if len(sources) == 1 else None
+    def _record_study(
+        self, project: ProjectFiles, artifact: Artifact, sources: list[dict]
+    ) -> dict | None:
+        """Name a study of several files, and each file with its rows and inputs."""
+        if not sources:
+            return None
+        return {
+            "name": artifact.path.parent.name,
+            "sources": [
+                {**header, "rows": one["rows"]}
+                for one in sources
+                if (
+                    header := self._record_header(
+                        project, artifact.path, one["source"], one["input_files"]
+                    )
+                )
+            ],
+        }
 
     def _check_run_grant(self, project: ProjectFiles, job: _Job | None) -> None:
         if (
@@ -1552,10 +1562,9 @@ class Workspace:
             if entry.kind == "folder":
                 self._list(entry.relative)
         record_revision = None
-        record_source = None
-        changed = None
+        header = study = changed = None
         if entry.kind == "plan":
-            record_revision, record_source, changed = self._open_plan(
+            record_revision, header, study, changed = self._open_plan(
                 project, entry.relative, request.get("operation")
             )
         if entry.kind == "run":
@@ -1579,14 +1588,15 @@ class Workspace:
                 if project is not self._project:
                     raise _unknown("file")
                 facts = summary["identity"]["inputs"]
-                source = summary["source"] or self._plan_source(facts)
-                record_source = self._record_header(
+                source = summary["source"] or record_source(facts)
+                header = self._record_header(
                     project, project.path.joinpath(*entry.relative), source, facts
                 )
         view = self.project_view()
         if record_revision is not None:
             view["record_revision"] = record_revision
-            view["record_source"] = record_source
+            view["record_source"] = header
+            view["record_study"] = study
             view["record_changed"] = changed
         return view
 
@@ -2929,7 +2939,7 @@ class Workspace:
             return (
                 revision,
                 found["text"],
-                self._plan_source(facts),
+                record_source(facts),
                 facts,
                 found["rows"],
             )

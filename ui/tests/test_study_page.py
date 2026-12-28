@@ -8,7 +8,7 @@ from time import monotonic, sleep
 import pytest
 import yaml
 
-from netlab import ModelJob, _screen_cache, read_run, write_plan
+from netlab import ModelJob, _screen_cache, read_run, readings, run_jobs, write_plan
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.views import screen_summary
@@ -20,6 +20,20 @@ from tests.record_samples import answer_of, cases_of
 from tests.test_screen_variants import linked_study
 from tests.test_screen_views import STATIC
 from ui.tests.test_workspace import wait_for_screen_rows
+
+TWO_NODES = """\
+units: {{rate: Gb/s}}
+network:
+  nodes: {{A: {{}}, B: {{}}}}
+  links:
+    ab: {{ends: [A, B], capacity: {capacity}}}
+domains:
+  net: {{nodes: '**', forwarding: {{routing: shortest_paths, admission: none}}}}
+demands:
+  one: {{source: A, destination: B, rate: 15}}
+questions:
+  placed: {{type: placement, demands: '*'}}
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -807,5 +821,59 @@ def test_study_and_tables_keep_a_record_with_missing_case_rows(tmp_path, populat
             assert {row["case"] for row in table["rows"]} == {0, 1}
             failed = next(row for row in table["rows"] if row["case"] == 0)
             assert failed["failed"] == failure
+    finally:
+        workspace.close()
+
+
+def test_a_plan_of_two_files_names_the_study_and_the_file_of_each_row(tmp_path):
+    project = tmp_path / "sizes"
+    project.mkdir()
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "axis": "size",
+        "baseline": "small",
+    }
+    jobs = []
+    for name, capacity in (("small", 10), ("large", 20)):
+        source = project / f"{name}.yaml"
+        source.write_text(TWO_NODES.format(capacity=capacity), encoding="utf-8")
+        output = project / f"{name}.run.json"
+        size = {"size": name}
+        jobs.append(
+            ModelJob(
+                name, source, output, workers=1, coordinates=size, **readings(report)
+            )
+        )
+    write_plan(project / "both.plan.json", run_jobs(jobs, report=report).study)
+    workspace = open_workspace(project)
+    try:
+        ids = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
+        opened = workspace.open_file({"id": ids["both.plan.json"]})
+        assert opened["record_source"] is None
+        assert opened["record_study"] == {
+            "name": "sizes",
+            "sources": [
+                {
+                    "name": f"{name}.yaml",
+                    "id": ids[f"{name}.yaml"],
+                    "read": {"libraries": [], "results": [], "inputs": []},
+                    "rows": [name],
+                }
+                for name in ("small", "large")
+            ],
+        }
+        asked = {
+            "id": ids["both.plan.json"],
+            "revision": opened["record_revision"],
+        }
+        assert workspace.screen_inputs(asked)["changes"] == []
+        with (project / "large.yaml").open("a", encoding="utf-8") as file:
+            file.write("# later\n")
+        (change,) = workspace.screen_inputs(asked)["changes"]
+        assert change["name"] == "large.yaml"
+        run = workspace.open_file({"id": ids["small.run.json"]})
+        assert run["record_source"]["name"] == "small.yaml"
+        assert run["record_study"] is None
     finally:
         workspace.close()
