@@ -34,7 +34,8 @@
 .model .drawing-host.previous { opacity: .6; }
 .model .previous-drawing { color: var(--muted); font-size: var(--text-small); }
 .model .drawing-hint { grid-row: 3; margin: var(--space-2) 0 0; font-size: var(--text-small); }
-.model .work:has(> .side:not([hidden])) .drawing-hint { display: none; }
+.model .middle:not(:has(.new-place)) > .drawing-hint.needs-new-place,
+.model .work:has(> .side:not([hidden])) > .middle:not(:has(.new-place)) > .drawing-hint { display: none; }
 .model .map-step { display: flex; align-items: center; gap: var(--space-2); max-width: calc(100% - 2 * var(--space-2)); padding: var(--space-half) var(--space-2); border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--glass); overflow-wrap: anywhere; }
 .model .map-step > button { flex: none; }
 .model .map-step > button:disabled { pointer-events: none; }

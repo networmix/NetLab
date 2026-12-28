@@ -38,7 +38,7 @@
 .losses td small { display: block; }
 .losses tr > :first-child { min-width: 88px; }
 .losses.two tr > :first-child { min-width: 128px; }
-.losses .bars { width: 58%; padding-right: 0; }
+.losses .bars { width: 45%; padding-right: 0; }
 .losses tbody tr { height: 33px; }
 .losses tbody :is(th, td) { vertical-align: middle; }
 .losses tbody .number:not(.strong) { color: var(--muted); }
@@ -59,6 +59,11 @@
 .run-comparison > p { grid-column: 1 / -1; }
 .run-curve { display: block; width: 100%; height: 8rem; border-bottom: 1px solid var(--line); }
 .run-curve polyline { fill: none; stroke: var(--lost); stroke-width: 2; vector-effect: non-scaling-stroke; }
+
+@media (min-width: 1200px) {
+  .results .beside:has(.earlier:not(:empty) + .earlier:not(:empty)) .earlier select { max-inline-size: min(320px, 17vw); }
+  .losses th.other span { min-inline-size: min(9ch, 100%); }
+}
 
 @media (max-width: 599px) {
   .results { padding: var(--space-4); }

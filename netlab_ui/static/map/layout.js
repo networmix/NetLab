@@ -35,6 +35,8 @@ export function arrange(items, bundles, out, width, height) {
     });
   }
   const side = out.length ? 130 : 30, top = out.length ? 70 : 40;
+  // Keep the two lines of an edge label clear of the boxes, even when the boxes spread apart.
+  const verticalMargin = out.length ? top : 34;
   const bound = axis => [Math.min(...points.map(p => p[axis])), Math.max(...points.map(p => p[axis]))];
   const [x0, x1] = bound(0), [y0, y1] = bound(1);
   const fit = (value, low, high, from, to, most_) => {
@@ -44,7 +46,8 @@ export function arrange(items, bundles, out, width, height) {
   };
   const drawn = (high, spots) => ({ grid: false, height: high, spots: new Map(items.map((item, i) => [item.key, spots[i]])) });
   // The pane can briefly have zero height while the surrounding controls are being laid out.
-  for (let high = height, list = 2 * top + (n - 1) * pitch; high <= Math.max(height, list); high = Math.max(high + 1, Math.round(high * 1.25))) {
+  const firstHeight = out.length ? Math.max(height, 2 * top) : height;
+  for (let high = firstHeight, list = 2 * top + (n - 1) * pitch; high <= Math.max(firstHeight, list); high = Math.max(high + 1, Math.round(high * 1.25))) {
     const spots = spread(high);
     if (!crowded(spots)) return drawn(high, spots);
   }
@@ -86,7 +89,7 @@ export function arrange(items, bundles, out, width, height) {
       }
       for (const spot of spots) {
         spot.x = Math.min(width - spot.width / 2 - 12, Math.max(spot.width / 2 + 12, spot.x));
-        spot.y = Math.min(height - 34, Math.max(34, spot.y));
+        spot.y = Math.min(height - verticalMargin, Math.max(verticalMargin, spot.y));
       }
       if (!moved) break;
     }
