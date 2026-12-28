@@ -53,7 +53,6 @@ from ._screen_study import (
     _loss_reading,
     page_start,
     screen_title,
-    told_apart,
     variant_label,
     variant_names,
 )
@@ -1994,7 +1993,7 @@ def _csv(
                 else row.get(column.key)
             )
             if column.key in coordinates:
-                value = told_apart(value, coordinates[column.key])
+                value = coordinates[column.key].get(_key(value), value)
             if isinstance(value, Reading):
                 reading = value
                 value = (

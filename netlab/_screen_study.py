@@ -221,20 +221,21 @@ def only_variant(selection: Mapping[str, Any], variant: Any) -> Object:
 
 
 def variant_names(variants: Iterable[Any]) -> dict[str, str]:
-    """Name every variant by its key. Only names that coincide show their types."""
+    """Name every variant by its key. Names that coincide show their types.
+
+    A name with its type can coincide with another variant as well, so the names are
+    compared again until each is the name of one variant.
+    """
     found = {_key(variant): variant for variant in variants}
-    labels = {key: variant_label(variant) for key, variant in found.items()}
-    counts = Counter(labels.values())
-    return {
-        key: label if counts[label] == 1 else _spelled(found[key])
-        for key, label in labels.items()
-    }
-
-
-def told_apart(value: Any, names: Mapping[str, str]) -> Any:
-    """A value for a table, or its name with the type if another value looks the same."""
-    name = names.get(_key(value))
-    return value if name is None or name == variant_label(value) else name
+    names = {key: variant_label(variant) for key, variant in found.items()}
+    while True:
+        counts = Counter(names.values())
+        typed = {
+            key: _spelled(found[key]) for key, name in names.items() if counts[name] > 1
+        }
+        if typed.items() <= names.items():
+            return names
+        names |= typed
 
 
 def differing_coordinates(points: Iterable[Mapping[str, Any]]) -> list[str]:

@@ -7,7 +7,7 @@ from io import StringIO
 import pytest
 
 from netlab import ModelJob, read_run, readings, run_jobs
-from netlab._screen_study import point_labels, points_word
+from netlab._screen_study import point_labels, points_word, variant_names
 from netlab.cli import main
 from netlab.views import ScreenStudy, study_view, table_view, variants_view
 
@@ -309,6 +309,27 @@ def test_a_case_says_how_many_runs_of_its_variant_answered(seeded):
         part, selection={**CHOSEN, "seed_keys": ["1"]}, table="case_summary"
     )
     assert {(row["runs"], row["runs_planned"]) for row in seed["rows"]} == {(2, 2)}
+
+
+@pytest.mark.parametrize(
+    ("values", "names"),
+    [
+        ([1, 2, "a"], ["1", "2", "a"]),
+        ([1, "1"], ["1 (number)", "1 (text)"]),
+        # The type is added to one value, and the result is the text of another one.
+        ([1, "1", "1 (number)"], ["1 (number)", "1 (text)", "1 (number) (text)"]),
+        (
+            [1, "1", "1 (number)", "1 (number) (text)"],
+            ["1 (number)", "1 (text)", "1 (number) (text)", "1 (number) (text) (text)"],
+        ),
+        ([True, "True", 1], ["True (true or false)", "True (text)", "1"]),
+    ],
+)
+def test_different_values_of_a_plan_have_different_names(values, names):
+    for order in (1, -1):
+        found = variant_names(values[::order])
+        assert list(found.values()) == names[::order]
+        assert len(set(found.values())) == len(values)
 
 
 @pytest.fixture(scope="module")
