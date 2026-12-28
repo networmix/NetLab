@@ -6812,9 +6812,9 @@ questions:
             case = page.locator("section.page.case:not([hidden])")
             screen(page, "case?record=square.run.json&question=timed&run=0&event=10")
             title = case.get_by_role("heading", level=1)
-            expect(title).to_have_text("a – b fails")
+            expect(title).to_have_text("a – b down")
             events = case.get_by_role("navigation", name="The whole run")
-            expect(events).to_contain_text("1 of 2 events")
+            expect(events).to_contain_text("1 of 2")
             parts = case.get_by_role("navigation", name="Parts of the case")
             expect(parts.get_by_role("link")).to_have_text(
                 ["Nodes", "Demands", "Path", "FIB", "Loss", "Links"]
@@ -6849,24 +6849,24 @@ questions:
             link(changes, "a").first.click()
             expect(table(page, "Forwarding table")).to_contain_text("was b")
             page.locator("body").press("ArrowRight")
-            expect(title).to_have_text("a – b recovers")
-            expect(events).to_contain_text("2 of 2 events")
+            expect(title).to_have_text("a – b up")
+            expect(events).to_contain_text("2 of 2")
             expect(link(events, "Next event")).to_have_count(0)
             fits(page)
             # What fails while routing still converges has a bar of its own.
             screen(page, "case?record=square.run.json&question=both&run=0&event=10")
-            expect(title).to_contain_text("a – b fails")
+            expect(title).to_contain_text("a – b down")
             expect(chart.locator(".outage")).to_have_count(2)
-            expect(events).to_contain_text("1 of 2 convergence periods")
+            expect(events).to_contain_text("1 of 2")
             fits(page)
             # Each event of the period opens the network as it is at its own time.
             ab, cd = "a – b", "c – d"
             for place, marked, since, failed in (
-                ("event=10", "a – b fails", "0 s", [ab]),
-                ("event=12", "c – d fails", "2 s", [ab, cd]),
-                ("event=12/1", "c – d fails", "2 s", [ab, cd]),
-                ("at=12/1", "c – d fails", "2 s", [ab, cd]),
-                ("event=13", "c – d recovers", "3 s", [ab]),
+                ("event=10", "a – b down", "0 s", [ab]),
+                ("event=12", "c – d down", "2 s", [ab, cd]),
+                ("event=12/1", "c – d down", "2 s", [ab, cd]),
+                ("at=12/1", "c – d down", "2 s", [ab, cd]),
+                ("event=13", "c – d up", "3 s", [ab]),
                 ("event=10&at=before", None, None, []),
             ):
                 screen(
@@ -6885,7 +6885,7 @@ questions:
                     expect(heading).to_have_text(f"Failed links ({len(failed)})")
                     rows = heading.locator("xpath=following-sibling::table[1]")
                     expect(rows.get_by_role("link")).to_have_text(failed)
-            expect(button(case, "Before this period")).to_have_attribute(
+            expect(button(case, "Before the event")).to_have_attribute(
                 "aria-pressed", "true"
             )
             fits(page)

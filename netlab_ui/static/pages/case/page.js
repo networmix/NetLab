@@ -202,7 +202,7 @@ export function mount(host, app) {
     if (healthy) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = now === known.seen ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? crowded() ? text.when.beforePeriod : text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
+    const phase = now === known.seen ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.after_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now) - origin(), units.time)), walk(1, "›", text.later)) : "");
@@ -235,8 +235,8 @@ export function mount(host, app) {
     const shown = listed ? text.title(known.walk.name, row.cause_sets ? 1 : row.causes.length) : said(names);
     const title = element("h1", { title: tipOf(said(addresses), shown) }, shown);
     const mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
-    const one = kindOf(failure), whole = course?.whole_run, part = crowded() ? text.period : text.event;
-    const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(part)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, part), [whole.next && toEvent(whole.next), "›", text.next(part)])
+    const one = kindOf(failure), whole = course?.whole_run;
+    const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(text.event)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, crowded() ? text.period : text.event), [whole.next && toEvent(whole.next), "›", text.next(text.event)])
       : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
     return [wayUp(), mark,
       element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, inRun(event())) : "", place_in),
@@ -306,8 +306,9 @@ export function mount(host, app) {
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
       readingText(course.volume, one => volume(one, units.rate, units.time), { display: "number", unit: [units.rate, units.time] }))) : "";
-    return element("div", { class: "figures" }, course?.whole_run ? lost : "", metric("loss_after", readingText(readings.after, percent)),
-      stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : readingText(readings.during, percent)),
+    const settled = metric("loss_after", readingText(readings.after, percent)), during = stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : readingText(readings.during, percent));
+    // An event of a run is told in the order of time, and a failure by what it leaves.
+    return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", readingText(readings.simulated, percent)) : "",
       course ? metric("convergence", readingText(readings.convergence, one => time(one, units.time), { display: "number", unit: units.time }), { below: needed(readings.convergence) }) : "", placed, base > 0 ? metric(least, percent(base)) : "",
       course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", app.state.case_walk ? frequency(known.walk?.often) : "");
