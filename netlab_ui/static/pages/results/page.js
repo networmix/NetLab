@@ -243,10 +243,10 @@ export function mount(host, app) {
   /** The question that is simulated now, if it is one of this record's model. */
   const simulated = view => app.simulating && app.simulating.model === view.source?.name ? app.simulating.question : null;
 
-  function head(tabs, shown, tables) {
+  function head(tabs, shown, tables, compares) {
     const kinds = tabs.length > 1 ? segmented(text.failures, tabs, shown.id, id => app.move({ question: null, study: null, answer: null, find: null, all: null, list: null, overview: null, ...tabs.find(one => one.id === id).state })) : "";
     if (kinds) [...kinds.children].forEach((node, i) => tip(node, "", { lines: [[text.question, tabs[i].name]] }));
-    return element("div", { class: "head" }, kinds, element("div", { class: "beside" }, earlier, tables));
+    return element("div", { class: "head" }, kinds, element("div", { class: "beside" }, earlier, compares ? versus : "", tables));
   }
 
   /** A largest scale leads to the network without failures at it. */
@@ -293,7 +293,7 @@ export function mount(host, app) {
   const writes = { excused: value => readable({ value }, { largest: true }), case_stretch: stretchText,
     loss_healthy: ({ approx }) => percent(approx), loss_mean_demand: ({ approx }) => percent(approx) };
 
-  /** The record that stands beside this one, and what keeps the two apart. */
+  /** What the page says of the record that stands beside this one: what keeps the two apart, and how they differ. */
   function comparison(list, other) {
     const found = besideOf(list, other), said = [];
     if (other?.waiting) said.push(text.comparing);
@@ -306,9 +306,11 @@ export function mount(host, app) {
     if (found?.rounding) said.push(roundingText(found.rounding));
     if (found?.added) said.push(text.added(found.added, caseWord(list.kind), other.name));
     const { changes = [], warnings: told = [] } = other?.reply ?? {}, value = one => one === null ? text.unset : typeof one === "string" ? one : JSON.stringify(one);
-    return element("div", { class: "versus" }, versus, said.length ? element("span", { class: "note", role: "status" }, said.join(". ")) : "",
+    const { warnings: about = [] } = found ?? {};
+    if (!said.length && !changes.length && !told.length && !about.length) return "";
+    return element("div", { class: "versus" }, said.length ? element("span", { class: "note", role: "status" }, said.join(". ")) : "",
       changes.length ? more("changes", text.changes(changes.length), element("ul", {}, ...changes.map(one => element("li", {}, text.changed(one.path.join("."), value(one.before), value(one.after)))))) : "",
-      warnings([...told, ...found?.warnings ?? []], "compared"));
+      warnings([...told, ...about], "compared"));
   }
 
   function figures(list, units, view, other) {
@@ -444,15 +446,16 @@ export function mount(host, app) {
     if (list) list.time_only = view.questions.find(one => one.name === list.question).type === "loss_over_time";
     const told = problems(view);
     const course = chosen && isShown(chosen, list) ? view.course : null;
+    const single = course && !app.state.find, compares = Boolean(chosen) && !single && !chosen.several_events;
     const body = () => !shown ? [] : !chosen ? shown.question.scales.length ? largest(shown.question) : shown.question.text.map(one => element("p", {}, answerLine(one)))
-      : course && !app.state.find ? [timeRuns(view, course, app.state.record, course.schedule && course.count > 1 && Boolean(app.state.overview))]
+      : single ? [timeRuns(view, course, app.state.record, course.schedule && course.count > 1 && Boolean(app.state.overview))]
       : chosen.several_events ? histories(list, chosen)
       : [comparison(chosen, other), figures(chosen, chosen.units, view, other), ...chosen.failures ? [search(list, chosen), ...table(list, chosen, other)]
         : [element("p", {}, element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.map))]];
     // What is open stays open while the same record is drawn again.
     const open = new Set([...host.querySelectorAll("details[open]")].map(one => one.className));
     const below = [warnings([...view.warnings, ...view.notice ? [] : view.issues]), view.questions.length && !view.notice?.empty ? more("answers", text.answers, questions(view)) : ""];
-    const drawn = [head(tabs, shown, tables), ...body(), ...below];
+    const drawn = [head(tabs, shown, tables, compares), ...body(), ...below];
     for (const one of drawn) if (one) for (const each of one.matches("details") ? [one] : one.querySelectorAll("details")) if (open.has(each.className)) each.open = true;
     host.replaceChildren(recordNotice(app, view.notice), ...told, ...drawn);
     // On a narrow screen the tabs scroll, and the chosen one may stand outside.

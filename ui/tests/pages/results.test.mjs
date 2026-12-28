@@ -612,7 +612,7 @@ test("Results begin with the kinds of failure, and all that is said in words is 
   assert.deepEqual([moves[1][0].question, moves[1][0].answer], [null, "growth"]);
   // Nothing stands above the tabs, and the name of a question is no heading.
   const shown = host.children.filter(one => one !== "");
-  assert.deepEqual([shown[0].attributes.class, shown[2].attributes.class], ["head", "figures"]);
+  assert.deepEqual([shown[0].attributes.class, shown[1].attributes.class], ["head", "figures"]);
   assert.deepEqual([tagged(host, "h2"), tagged(host, "h3")], [[], []]);
   assert.deepEqual(shown.slice(-2).map(one => [one.tag, one.attributes.open, one.children[0].textContent]),
     [["details", undefined, "1 warning"], ["details", undefined, "All answers"]]);
