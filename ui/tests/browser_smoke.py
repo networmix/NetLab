@@ -5876,6 +5876,29 @@ def check_run_event_return(
                         f"PASS {width} {source} {via}: event {second_page_event[0]} and original view",
                         flush=True,
                     )
+            screen(page, f"study?record={own}&tab=cases")
+            page.locator('main a[href^="#/run?"]:visible').first.click()
+            period = page.locator(".run-events:visible .run-event-time").first
+            expect(period).to_be_visible()
+            destination = period.get_attribute("href")
+            assert destination and "#/run?" in destination and "from=" in destination
+            before = page.url
+            assert not before.endswith(destination)
+            if width == 390:
+                period.tap()
+            else:
+                period.hover()
+            expect(page.get_by_role("tooltip")).to_contain_text(" – ")
+            assert page.url == before
+            if width == 390:
+                period.tap()
+            else:
+                period.click()
+            expect(page).to_have_url(re.compile(re.escape(destination) + "$"))
+            print(
+                f"PASS {width}: the event time explains its interval before opening it",
+                flush=True,
+            )
 
 
 def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
