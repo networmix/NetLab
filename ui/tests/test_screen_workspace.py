@@ -37,8 +37,8 @@ from netlab.plan import _remember_model
 from netlab.study_file import read_study_file
 from netlab_ui import _inspection, _job_runner, server
 from netlab_ui import workspace as workspace_module
-from netlab_ui._project_files import ProjectFiles, digest
-from netlab_ui.workspace import WorkspaceError, open_workspace
+from netlab_ui._project_files import Artifact, ProjectFiles, digest
+from netlab_ui.workspace import Workspace, WorkspaceError, open_workspace
 from tests.test_screen_request import WRONG
 from tests.test_screen_views import MODEL, STATIC, publish_study
 from ui.tests.test_server import HOST, ORIGIN, TOKEN, post
@@ -79,6 +79,57 @@ def publish_plan_with_identical_solves(jobs, report, monkeypatch):
 
 def row_counts(variant):
     return {key: variant["rows"][key] for key in ("ready", "total")}
+
+
+@pytest.mark.parametrize(
+    ("cores", "budget", "sizes", "started"),
+    [
+        (4, 5 * 1024**3, [50] * 20, 3),
+        (28, 12 * 1024**3, [50] * 20, 8),
+        (28, 12 * 1024**3, [50] * 2, 2),
+        (28, 4 * 1024**3, [140, 50, 50, 50], 2),
+        (28, 0, [50] * 2, 1),
+        (28, None, [50] * 20, 3),
+    ],
+)
+def test_study_row_admission(monkeypatch, tmp_path, cores, budget, sizes, started):
+    monkeypatch.setattr(os, "process_cpu_count", lambda: cores, raising=False)
+    monkeypatch.setattr(workspace_module, "study_memory_budget", lambda: budget)
+    release = Event()
+
+    def read_row(_entry, _report):
+        assert release.wait(10)
+        return {"revision": "checked"}
+
+    with closing(ProjectFiles(tmp_path)) as project, closing(Workspace()) as workspace:
+        monkeypatch.setattr(workspace, "_read_screen_row", read_row)
+        entries = [
+            workspace_module._ScreenRecord(
+                f"row-{i}",
+                Artifact(
+                    tmp_path,
+                    project.identity,
+                    (f"row-{i}.run.json",),
+                    project.identity,
+                    (0, i, size * 1024**2, 0, 0),
+                ),
+                "receipt",
+            )
+            for i, size in enumerate(sizes)
+        ]
+        reading = workspace_module._ScreenRead({})
+        try:
+            with workspace._changed:
+                workspace._queue_study_rows(
+                    (project, "study", "report"), reading, entries
+                )
+                assert len(reading.active) == started
+                assert len(reading.pending) == len(entries) - started
+        finally:
+            release.set()
+        wait_for_screen_rows(workspace, timeout=10)
+        assert reading.rows.keys() == set(entries)
+        assert workspace._screen_rows_memory == 0
 
 
 def ready(workspace):
@@ -912,6 +963,8 @@ def test_studies_with_different_reports_finish_in_alternating_tabs(
         plans.append(str(plan.relative_to(tmp_path)))
 
     release = Event()
+    monkeypatch.setattr(workspace_module, "study_reader_limit", lambda: 3)
+    monkeypatch.setattr(workspace_module, "study_memory_budget", lambda: 5 * 1024**3)
     with closing(open_workspace(tmp_path)) as workspace:
         read = workspace._read_screen_row
 
@@ -952,7 +1005,7 @@ def test_eviction_drops_queued_rows_and_ignores_a_finishing_read(
     for copy in copies:
         copyfile(original, copy)
 
-    monkeypatch.setattr(workspace_module, "_SCREEN_READERS", 1)
+    monkeypatch.setattr(workspace, "_screen_row_limit", 1)
     monkeypatch.setattr(workspace_module, "_SCREEN_READ_GRACE", 0)
     monkeypatch.setattr(
         workspace_module,
@@ -1005,6 +1058,7 @@ def test_polling_studies_finish_above_the_budget_then_release_cold_rows(
     three_records, monkeypatch
 ):
     workspace, paths, _ = three_records
+    monkeypatch.setattr(workspace, "_screen_row_limit", 3)
     plan = paths["a"].parent / "study.plan.json"
     copies = [plan.with_name(f"polled-{number}.plan.json") for number in range(2)]
     for copy in copies:
@@ -1126,6 +1180,9 @@ def test_screen_cache_trims_after_grace_without_another_request(
 
 def test_opening_a_plan_can_start_with_all_row_readers_held(three_records, monkeypatch):
     workspace, paths, _ = three_records
+    monkeypatch.setattr(workspace_module, "study_memory_budget", lambda: 5 * 1024**3)
+    workers = min(3, workspace._screen_row_limit)
+    monkeypatch.setattr(workspace, "_screen_row_limit", workers)
     plan = paths["a"].parent / "study.plan.json"
     first = plan.with_name("held.plan.json")
     beside = plan.with_name("beside.plan.json")
@@ -1151,7 +1208,7 @@ def test_opening_a_plan_can_start_with_all_row_readers_held(three_records, monke
     plan_started.clear()
     with ThreadPoolExecutor(max_workers=1) as tasks:
         try:
-            for _ in range(3):
+            for _ in range(workers):
                 assert started.get(timeout=8) == "screen_summary"
             opened = tasks.submit(workspace.open_file, {"id": ids[beside.name]})
             assert plan_started.wait(5)

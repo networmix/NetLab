@@ -150,6 +150,9 @@ and with `random_failures` over time.
 
 #### Workspace
 
+- **Opening a study**. NetLab reads saved rows in parallel within the available
+  processor and memory budget. Open pages, checks and new runs can proceed
+  while the study reads its rows.
 - **Another project**: all tabs of the workspace show one project, and while a run is
   going, no other can be opened. If a different tab opens one, you can discard your
   unsaved changes or keep editing the text as a new model in that project.

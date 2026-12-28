@@ -45,6 +45,7 @@ from ._project_files import (
     file_kind,
     simple_name,
 )
+from ._reader_budget import study_memory_budget, study_reader_limit, study_row_memory
 from ._screen_networks import ScreenNetworks
 from ._step_build import StepBuild
 from ._worker_limits import CENSUS_MEMORY, PROCESS_MEMORY
@@ -617,9 +618,13 @@ class Workspace:
         self._screen_trim_timer: Timer | None = None
         self._screen_row_queue: OrderedDict[_ScreenReadKey, None] = OrderedDict()
         self._screen_rows_active = 0
-        self._screen_row_workers = ThreadPoolExecutor(max_workers=_SCREEN_READERS)
+        self._screen_rows_memory = 0
+        self._screen_row_limit = study_reader_limit()
+        self._screen_row_workers = ThreadPoolExecutor(
+            max_workers=self._screen_row_limit
+        )
         # Keep plan checks and page answers moving while all row readers are busy.
-        self._screen_row_readers = ScreenReaders(_SCREEN_READERS)
+        self._screen_row_readers = ScreenReaders(self._screen_row_limit)
         self._screen_readers = ScreenReaders(_SCREEN_READERS)
         self._screen_models = TemporaryDirectory(prefix="netlab-screen-models-")
         self._screen_networks = ScreenNetworks(
@@ -1723,21 +1728,43 @@ class Workspace:
 
     def _dispatch_screen_rows(self) -> None:
         """Give each study with queued rows a turn as workers become free."""
-        while (
-            self._screen_row_queue
-            and self._screen_rows_active < _SCREEN_READERS
-            and not self._closing.is_set()
+        limit = self._screen_row_limit
+        if (
+            not self._screen_row_queue
+            or self._screen_rows_active >= limit
+            or self._closing.is_set()
         ):
-            key, _ = self._screen_row_queue.popitem(last=False)
+            return
+        budget = study_memory_budget()
+        if budget is None:
+            limit = min(limit, _SCREEN_READERS)
+        while self._screen_row_queue and self._screen_rows_active < limit:
+            key = next(iter(self._screen_row_queue))
             reading = self._screen_reads[key]
             entry = next(iter(reading.pending))
+            memory = study_row_memory(entry.artifact.stamp[2])
+            # One reader can make progress under pressure. No other reader is
+            # admitted until there is room for it and the rows already in flight.
+            if (
+                self._screen_rows_active
+                and budget is not None
+                and self._screen_rows_memory + memory > budget
+            ):
+                break
+            del self._screen_row_queue[key]
             del reading.pending[entry]
             if reading.pending:
                 self._screen_row_queue[key] = None
             reading.active.add(entry)
             self._screen_rows_active += 1
+            self._screen_rows_memory += memory
             self._screen_row_workers.submit(
-                self._prepare_screen_row, key, reading.generation, entry, reading.report
+                self._prepare_screen_row,
+                key,
+                reading.generation,
+                entry,
+                reading.report,
+                memory,
             )
 
     def _prepare_screen_row(
@@ -1746,6 +1773,7 @@ class Workspace:
         generation: object,
         entry: _ScreenRecord,
         report: dict,
+        memory: int,
     ) -> None:
         row = None
         size = 0
@@ -1755,6 +1783,7 @@ class Workspace:
         finally:
             with self._changed:
                 self._screen_rows_active -= 1
+                self._screen_rows_memory -= memory
                 reading = self._screen_reads.get(key)
                 if reading is not None and reading.generation is generation:
                     reading.active.discard(entry)
