@@ -18,6 +18,7 @@ import { ticks, time } from "../../metrics/values.js";
 import { isStudy } from "../study/running.js";
 import { text as studyText } from "../study/text.js";
 import { simulate } from "../case/simulate.js";
+import { answerFacts, answerLine } from "./answers.js";
 import { outcome, runLabels, savedAt, nameSavedFiles, watchRunLabels, withDifference } from "./labels.js";
 import { text } from "./text.js";
 
@@ -59,11 +60,6 @@ function nameOther({ model, name }, own) {
 
 /** Whether a placement has only the network without failures. Its answer in words is the whole answer. */
 const alone = list => !list.failures && !list.several_events && !list.time_questions.length;
-
-function answerLine({ text, name, capitalize }) {
-  if (name !== null) return `${name}: ${text}`;
-  return capitalize && text ? text[0].toUpperCase() + text.slice(1) : text;
-}
 
 export function mount(host, app) {
   /** The run beside this one stays chosen while a failure is open. */
@@ -184,7 +180,7 @@ export function mount(host, app) {
   function answer(question, lists, chosen) {
     if (question.status !== "answered") return [element("strong", {}, text.states[question.status] ?? question.status), ...question.messages.map(one => element("p", { class: "note" }, one))];
     const own = lists.filter(one => one.question === question.name || one.time_questions.includes(question.name));
-    const words = lines => lines.map(one => element("p", {}, answerLine(one)));
+    const words = lines => lines.map(one => element("p", {}, answerFacts(one)));
     const scales = own.length ? [] : largest(question);
     return [...words(question.text), ...scales, ...own.flatMap(list => {
       const { after, during, convergence } = list.summary, joined = list.time_questions.includes(question.name), shown = isShown(list, chosen);
@@ -225,10 +221,10 @@ export function mount(host, app) {
     // The notice about the run tells its own reasons.
     const told = new Set((view.notice?.issues ?? []).map(one => one.message));
     const unanswered = view.questions.filter(one => one.status !== "answered" && !(one.messages.length && one.messages.every(said => told.has(said))));
-    const strip = (title, lines) => lines.length ? element("section", { class: "problems" }, element("strong", {}, title), ...lines.map(line => element("p", {}, line))) : "";
+    const strip = (title, lines) => lines.length ? element("section", { class: "problems" }, element("strong", {}, title), ...lines.map(line => element("p", {}, ...[line].flat()))) : "";
     return [
       strip(text.unanswered, unanswered.flatMap(one => one.messages.length ? one.messages.map(said => `${one.name}: ${said}`) : [`${one.name}: ${text.states[one.status] ?? one.status}`])),
-      strip(text.broken, view.questions.flatMap(one => one.broken.map(line => `${one.name}: ${answerLine(line)}`))),
+      strip(text.broken, view.questions.flatMap(one => one.broken.map(line => [`${one.name}: `, answerFacts(line)]))),
     ];
   }
 
@@ -472,7 +468,7 @@ export function mount(host, app) {
     const told = problems(view);
     const course = chosen && isShown(chosen, list) ? view.course : null;
     const single = course && !app.state.find, compares = Boolean(chosen) && !single && !chosen.several_events;
-    const body = () => !shown ? [] : !chosen ? [...shown.question.text.map(one => element("p", {}, answerLine(one))), ...largest(shown.question)]
+    const body = () => !shown ? [] : !chosen ? [...shown.question.text.map(one => element("p", {}, answerFacts(one))), ...largest(shown.question)]
       : single ? [timeRuns(view, course, app.state.record, course.schedule && course.count > 1 && Boolean(app.state.overview))]
       : chosen.several_events ? histories(list, chosen)
       : [comparison(chosen, other), figures(chosen, chosen.units, view, other), ...chosen.failures ? [search(list, chosen), ...table(list, chosen, other)]

@@ -1002,7 +1002,10 @@ with traffic. If the last change was of another route, `last_change` is `None`.
 `text` of a question, and of a study of a placement, is a list of lines. Each has its
 words in `text` and, if it begins with a name from the model, that name in `name`.
 `capitalize` says whether a page can begin the line with a capital letter, which would
-change the spelling of a name. `broken` has the lines about limits that the answer breaks.
+change the spelling of a name. `facts` has the main values of the line for a page that
+shows no sentences. Each has a `value`, the `metric` that it belongs to or else its `label`,
+and in `bound` whether the value is `exact`, `at_least` or `at_most`, or `None` if the line
+does not say. `broken` has the lines about limits that the answer breaks.
 
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the
 end of the run, which differs if the demand changes with time. `differs` in the summary

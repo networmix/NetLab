@@ -305,7 +305,7 @@ def loss_cause(path: Fraction, capacity: Fraction, unit: str) -> str | None:
     return "no path" if path else "not enough capacity" if capacity else None
 
 
-def _broken_text(outcome: Outcome, study: StaticStudy) -> str:
+def _broken_names(outcome: Outcome, study: StaticStudy) -> list[str]:
     """Name each limit that some case of the study breaks."""
     limits, names = outcome._limits, []
     percentile = delay_percentile(study.judged_cases[0].model, outcome.name)
@@ -315,7 +315,7 @@ def _broken_text(outcome: Outcome, study: StaticStudy) -> str:
         time = study.judged_cases[0].time_unit
         unit = limit_unit(bound, outcome.rate_unit, time)
         names.append(limit_text(limit_view(limits[bound, key], unit, percentile)))
-    return ", ".join(names)
+    return names
 
 
 def _verdict_text(study: StaticStudy) -> str:
@@ -339,10 +339,23 @@ def _verdict_text(study: StaticStudy) -> str:
     return f"{verdict} in {count} of {len(judged)} cases"
 
 
+def _broken_counts(study: StaticStudy) -> list[dict]:
+    """How many of the judged cases or draws break a limit."""
+    judged, broken = study.judged_cases, study.violated_cases
+    if study.iterations is None:
+        count = f"{len(broken)} of {len(judged)}"
+        return [_fact("Violated cases", count)] if len(judged) > 1 else []
+    healthy = [_fact("Violated", "Without failures")] if broken[0].index == 0 else []
+    lost = sum(case.weight for case in broken)
+    return [*healthy, _fact("Violated draws", f"{lost} of {study.iterations}")]
+
+
 def _limits_text(outcome: Outcome, study: StaticStudy) -> str:
     """Whether a study keeps its limits, and which of them it breaks."""
     text = _verdict_text(study)
-    return f"{text}: {_broken_text(outcome, study)}" if study.violated_cases else text
+    if not study.violated_cases:
+        return text
+    return f"{text}: {', '.join(_broken_names(outcome, study))}"
 
 
 def _delay_text(
@@ -367,17 +380,44 @@ def _delay_text(
     return f" (worst: case {view['ref']['offset']}, {causes}; {said})"
 
 
+def _fact(
+    label: str | None,
+    value: Mapping | str | int | None,
+    *,
+    metric: str | None = None,
+    bound: str | None = None,
+) -> dict:
+    """A value of an answer with its name, for a page that writes it in its own way.
+
+    ``metric`` is the metric that the value belongs to, whose name then is the label.
+    """
+    return {"label": label, "metric": metric, "value": value, "bound": bound}
+
+
 @dataclass(frozen=True)
 class _AnswerLine:
+    """A line of an answer in words, and its ``facts`` for a page that shows no lines.
+
+    ``more`` has the lines that follow it and belong to the same facts.
+    """
+
     text: str
     name: str | None = None
     capitalize: bool = True
+    facts: Sequence[dict] = ()
+    more: Sequence[str] = ()
 
-    def plain(self) -> str:
-        return f"{self.name}: {self.text}" if self.name is not None else self.text
+    def plain(self) -> list[str]:
+        first = f"{self.name}: {self.text}" if self.name is not None else self.text
+        return [first, *self.more]
 
     def screen(self) -> dict:
-        return {"text": self.text, "name": self.name, "capitalize": self.capitalize}
+        return {
+            "text": " · ".join([self.text, *self.more]),
+            "name": self.name,
+            "capitalize": self.capitalize,
+            "facts": list(self.facts),
+        }
 
 
 def _draw_losses(
@@ -389,7 +429,9 @@ def _draw_losses(
         losses = study_losses(outcome, study, report.get("significance"))
     except ValueError as error:
         # The line of a study with listed cases gives this reason already.
-        text = [_AnswerLine(f"no shares of draws: {error}")] if study.iterations else []
+        facts = [_fact(None, "Not calculated", metric="loss_probability")]
+        line = _AnswerLine(f"no shares of draws: {error}", facts=facts)
+        text = [line] if study.iterations else []
         return {"unavailable": str(error)}, text
     if losses is None:
         return None, []
@@ -401,10 +443,72 @@ def _draw_losses(
         if not several or not any(rate is not None and rate.share for rate in rates):
             return view, []
     return view, [
-        _AnswerLine(row["text"], capitalize=kind == "classes")
+        _AnswerLine(
+            row["text"],
+            capitalize=kind == "classes",
+            facts=_class_facts(row) if kind == "classes" else _limit_facts(row),
+        )
         for kind in ("classes", "limits")
         for row in view[kind]
     ]
+
+
+def _class_facts(view: Mapping) -> list[dict]:
+    facts = [_fact(None, view["loss_probability"], metric="loss_probability")]
+    draws = view["loss_probability"]["basis"] == "draws"
+    if _amount(view["loss_probability"]):
+        if view["lost_volume_ratio"] is not None:
+            volume = view["lost_volume_ratio"]
+            facts.append(_fact(None, volume, metric="lost_volume_ratio"))
+        at = "in {} of draws" if draws else "with chance {}"
+        facts += [
+            _fact(
+                f"Delivered {at.format(level_text(row['probability']))}",
+                row["share"],
+                bound="at_least",
+            )
+            for row in view["satisfied_demand"]
+            if row["share"] is not None
+        ]
+    if view["priority"] is not None:
+        facts = [_fact("Priority", view["priority"]), *facts, *_bandwidth_facts(view)]
+    return facts
+
+
+def _bandwidth_facts(view: Mapping) -> list[dict]:
+    if view.get("area") is None:
+        return []
+    share = view["bandwidth_shares"][0]["share"]
+    return [_fact(f"BW@{_LEVEL * 100:g}", share), _fact("BAC", view["area"])]
+
+
+def _limit_facts(view: Mapping) -> list[dict]:
+    return [_fact(f"{limit_text(view)} violated", view["violation_rate"])]
+
+
+def _placement_facts(study: StaticStudy, view: Mapping) -> list[dict]:
+    """The limits, the loss without failures, and that of the worst case."""
+
+    def lost(reading: Mapping) -> Mapping | str:
+        return reading["lost_share"] or "No traffic"
+
+    facts = []
+    if view["verdict"] is not None:
+        facts.append(_fact("Limits", _verdict_text(study).capitalize()))
+    if "healthy_reason" in view:
+        facts.append(_fact(None, "Not calculated", metric="loss_healthy"))
+    elif view["healthy"] is not None:
+        facts.append(_fact(None, lost(view["healthy"]), metric="loss_healthy"))
+    if (worst := view["worst"]) is not None:
+        # A case without an answer can lose more.
+        bound = "exact" if view["complete"] else "at_least"
+        if view["loses_traffic"]:
+            facts.append(_fact("Worst case lost", worst["lost_share"], bound=bound))
+        elif view["complete"]:
+            facts.append(_fact("Worst case", "No loss"))
+        else:
+            facts.append(_fact("Worst case lost", "Not calculated"))
+    return [*facts, *_bandwidth_facts(view)]
 
 
 def _placement_cases(
@@ -740,6 +844,10 @@ def drawn_text(scales: Sequence[Mapping]) -> str | None:
     return "; ".join(parts) or None
 
 
+def _drawn_fact(scales: Sequence[Mapping]) -> dict:
+    return _fact("Uncertain demands", len(scales))
+
+
 def _drawn_view(scales: Sequence[Mapping]) -> list[dict]:
     return [{**scale, "sigma": _exact(scale["sigma"])} for scale in scales]
 
@@ -825,9 +933,14 @@ def _placement_studies(
         label = _study_label(study.name, study.state).strip() if several else None
         view["draw_losses"], lines = _draw_losses(outcome, study, report)
         view["short_plans"] = short = _short_plans(study, offsets)
-        answer = [_AnswerLine(line)]
+        answer = [_AnswerLine(line, facts=_placement_facts(study, view))]
         if short["text"]:
-            answer.append(_AnswerLine(short["text"]))
+            fact = (
+                _fact("LSP plans below demand", short["count"])
+                if short["recorded"]
+                else _fact("LSP plans", "Not recorded")
+            )
+            answer.append(_AnswerLine(short["text"], facts=[fact]))
         yield view, label, [*answer, *lines]
 
 
@@ -836,7 +949,9 @@ def _placement(outcome: Outcome, report: Mapping) -> dict:
     for view, label, lines in _placement_studies(outcome, report):
         studies.append(view)
         text.extend(
-            f"{label}: {line.plain()}" if label else line.plain() for line in lines
+            f"{label}: {said}" if label else said
+            for line in lines
+            for said in line.plain()
         )
     drawn = drawn_text(outcome.drawn_scales)
     if drawn is not None:
@@ -1051,21 +1166,54 @@ def _unbounded_notes(
     cases: Mapping[str, tuple[Case, int]],
     offsets: Mapping[int, int],
     label: str = "",
-) -> list[str]:
+) -> list[_AnswerLine]:
+    from ._screen_data import _reading_reason
+
     notes = []
     for _, (case, count) in sorted(cases.items(), reverse=True):
         if count == 1:
             causes, omitted = _cause_preview(case.causes)
             named = _case_causes(case, {"causes": causes, "causes_omitted": omitted})
-            subject = f"case {offsets[id(case)]}{label}, {named}"
+            short = f"case {offsets[id(case)]}{label}"
+            subject = f"{short}, {named}"
         else:
-            subject = f"{count} cases{label}"
+            short = subject = f"{count} cases{label}"
         reason = scale_stop_text(case, local=False)
-        notes.append(f"{subject}: {reason[0].lower()}{reason[1:]}")
+        state = _reading_reason(scale_stop(case))["state"]
+        notes.append(
+            _AnswerLine(
+                f"{subject}: {reason[0].lower()}{reason[1:]}",
+                facts=[_fact(f"{short[0].upper()}{short[1:]}", state)],
+            )
+        )
     return notes
 
 
+def _scale_fact(label: str, case: Case | None) -> dict:
+    from ._bottleneck import case_scale_digits
+    from ._screen_data import _reading_reason
+
+    if case is None or case.scale is None:
+        reason = "scale-unbounded" if case is None else scale_stop(case)
+        return _fact(label, _reading_reason(reason)["state"])
+    if _fit(case) == "at_least":
+        return _fact(label, f"at least {_exact_bound_text(case.scale)}")
+    return _fact(label, scale_quantity(case.scale, case_scale_digits(case))["text"])
+
+
+def _bottleneck_fact(view: Mapping) -> dict:
+    found = view["status"] == "established" and view["boundary"] is not None
+    return _fact(
+        "Bottleneck", boundary_name(view["boundary"]) if found else "Not established"
+    )
+
+
 def _scale(outcome: Outcome) -> dict:
+    view, lines = _scale_parts(outcome)
+    return {**view, "text": [said for line in lines for said in line.plain()]}
+
+
+def _scale_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
     from ._bottleneck import healthy_bottleneck
     from .metrics.model import worst_scale_case
 
@@ -1086,23 +1234,38 @@ def _scale(outcome: Outcome) -> dict:
         if several:
             line += _study_label(worst.study, worst.state)
         line += f", {_case_causes(worst, view['worst'])})"
-    text = [line] if worst is not None or not any(unbounded) else []
+    fact = _scale_fact("Largest scale", worst)
+    text = (
+        [_AnswerLine(line, facts=[fact])]
+        if worst is not None or not any(unbounded)
+        else []
+    )
     held = None
     if (found := healthy_bottleneck(outcome)) is not None:
         healthy, held = found
         held["ref"] = _case_ref(healthy, offsets[id(healthy)])
         first, *others = bottleneck_lines(held)
         if healthy is worst:
-            text = [f"{line} · {first}", *others]
+            facts = [fact, _bottleneck_fact(held)]
+            text = [_AnswerLine(f"{line} · {first}", facts=facts, more=others)]
         else:
-            text.extend([f"healthy {_scale_text(healthy)} · {first}", *others])
+            facts = [
+                _scale_fact("Largest scale without failures", healthy),
+                _bottleneck_fact(held),
+            ]
+            said = f"healthy {_scale_text(healthy)} · {first}"
+            text.append(_AnswerLine(said, facts=facts, more=others))
     for study, cases in zip(studies, unbounded, strict=True):
         label = _study_label(study.name, study.state) if several else ""
         if several and (study.worst_scale_case is not None or not cases):
-            text.append(f"{label.strip()}: {_scale_text(study.worst_scale_case)}")
+            name, found_case = label.strip(), study.worst_scale_case
+            facts = [_scale_fact("Largest scale", found_case)]
+            said = _scale_text(found_case)
+            text.append(_AnswerLine(said, name=name, capitalize=False, facts=facts))
         text.extend(_unbounded_notes(cases, offsets, label))
     if drawn is not None:
-        text.append(f"uncertain demand, taken at its mean: {drawn}")
+        said = f"uncertain demand, taken at its mean: {drawn}"
+        text.append(_AnswerLine(said, facts=[_drawn_fact(outcome.drawn_scales)]))
     return {
         **view,
         "drawn_scales": _drawn_view(outcome.drawn_scales),
@@ -1114,8 +1277,7 @@ def _scale(outcome: Outcome) -> dict:
             }
             for study in studies
         ],
-        "text": text,
-    }
+    }, text
 
 
 def _least_flow(case: Case) -> Any:
@@ -1123,6 +1285,11 @@ def _least_flow(case: Case) -> Any:
 
 
 def _flow(outcome: Outcome) -> dict:
+    view, lines = _flow_parts(outcome)
+    return {**view, "text": [said for line in lines for said in line.plain()]}
+
+
+def _flow_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
     offsets = {id(case): offset for offset, case in enumerate(outcome.cases)}
     several = len(outcome.static_studies) > 1
     studies, text = [], []
@@ -1131,7 +1298,8 @@ def _flow(outcome: Outcome) -> dict:
         count = len(reference.pairs) if reference.failure is None else 0
         view: dict = {**_fields(study, "name", "state"), "pair_count": count}
         view.update(healthy=None, worst=None)
-        parts = []
+        parts, facts = [], []
+        flow = "Least flow" if count > 1 else "Flow"
         answered = [
             case
             for case in judged
@@ -1146,9 +1314,11 @@ def _flow(outcome: Outcome) -> dict:
         if count:
             view["healthy"] = json_value(flows[0])
             parts.append(f"healthy {shown[0]} {flows[0].unit}")
+            facts.append(_fact(f"{flow} without failures", view["healthy"]))
         elif reference.failure is not None:
             view["healthy_reason"] = reason = reference.failure.message
             parts.append(f"no healthy flow: {reason}")
+            facts.append(_fact(f"{flow} without failures", "Not calculated"))
         view["complete"] = complete = not any(
             case.failure for case in judged if case.weight > 0
         )
@@ -1157,14 +1327,18 @@ def _flow(outcome: Outcome) -> dict:
             view["worst"] = {"ref": ref, "flow": json_value(flows[-1])}
             known = "worst" if complete else "worst answered"
             parts.append(f"{known} {shown[-1]}, case {ref['offset']}")
+            # A case without an answer can carry less.
+            bound = "exact" if complete else "at_most"
+            worst = _fact(f"{flow} in the worst case", view["worst"]["flow"])
+            facts.append({**worst, "bound": bound})
         line = " · ".join(parts) or "no pairs"
+        facts = facts or [_fact(flow, "No pairs")]
         if count > 1:
             line = f"least of {count} pairs: {line}"
-        if several:
-            line = f"{_study_label(study.name, study.state).strip()}: {line}"
+        name = _study_label(study.name, study.state).strip() if several else None
         studies.append(view)
-        text.append(line)
-    return {"studies": studies, "text": text}
+        text.append(_AnswerLine(line, name=name, facts=facts))
+    return {"studies": studies}, text
 
 
 # Loss over time
@@ -1220,6 +1394,42 @@ def loss_text(run: TimeRun) -> str:
         return f"{text} by {_time_text(end, time)}, no stable interval"
     stable = f", stable from {_time_text(run.stable_from.amount, time)}"
     return text + (stable if loses else "")
+
+
+def _loss_facts(run: TimeRun) -> list[dict]:
+    """The lost volume of a run, and since when it was stable or where it stopped."""
+    state, end = _loss_state(run), run.covered[1]
+    if run.lost is None or not state["covers_time"]:
+        return [_fact(None, "Not calculated", metric="lost_volume")]
+    facts = []
+    if state["loses_traffic"]:
+        bound = "exact" if run.complete else "at_least"
+        lost = json_value(run.lost)
+        facts.append(_fact(None, lost, metric="lost_volume", bound=bound))
+    elif not run.complete:
+        # What the run would have lost later is not known.
+        facts.append(_fact(None, "Not reached", metric="lost_volume"))
+    else:
+        nothing = state["offers_traffic"] is False and not state["excuses_traffic"]
+        said = "No traffic" if nothing else "No loss"
+        facts.append(_fact(None, said, metric="lost_volume"))
+    if not run.complete:
+        facts.append(_fact("Stopped at", json_value(end)))
+    elif run.stable_from is None:
+        facts.append(_fact("Stable from", "Not reached"))
+    elif state["loses_traffic"]:
+        facts.append(_fact("Stable from", json_value(run.stable_from)))
+    return facts
+
+
+def _loss_time_facts(view: Mapping, complete: bool) -> list[dict]:
+    bound = "exact" if complete else "at_least"
+    if view["kind"] != "all":
+        return [_fact("Longest loss of a demand", view["time"], bound=bound)]
+    facts = [_fact(None, view["time"], metric="loss_time", bound=bound)]
+    if view["most"] is not None:
+        facts.append(_fact("Highest loss", view["most"], bound=bound))
+    return facts
 
 
 def bounded(found: CombinedReading) -> dict | None:
@@ -1538,7 +1748,7 @@ def answer_readings(
             case = study.worst_scale_case
             unbounded = _unbounded_cases(study)
             notes = [_scale_text(case)] if case is not None or not unbounded else []
-            notes.extend(_unbounded_notes(unbounded, offsets))
+            notes.extend(line.text for line in _unbounded_notes(unbounded, offsets))
             fit = _fit(case or next(iter(unbounded.values()), (None, 0))[0])
             answers.append(
                 {
@@ -1593,7 +1803,10 @@ def answer_readings(
 
 def _time(outcome: Outcome) -> dict:
     view, answer, details = _time_parts(outcome)
-    return {**view, "text": [*(line.plain() for line in answer), *details]}
+    return {
+        **view,
+        "text": [*(said for line in answer for said in line.plain()), *details],
+    }
 
 
 def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
@@ -1609,7 +1822,11 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
     }
     run, stopped, count = _reported_time(outcome)
     if run is None:
-        return {"shown": None, "run_count": 0}, [_AnswerLine("no answer: 0 draws")], []
+        none = _AnswerLine(
+            "no answer: 0 draws",
+            facts=[_fact(None, "Not calculated", metric="lost_volume")],
+        )
+        return {"shown": None, "run_count": 0}, [none], []
     line, state, names = loss_text(run), _loss_state(run), _time_causes(run)
     causes, omitted = names[:3], len(names[3:])
     role = "first_incomplete" if stopped else "worst"
@@ -1649,7 +1866,9 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
     if stopped and worst is not None and _more_lost(worst, run):
         assert worst.lost is not None
         amount = f"{_exact_bound_text(worst.lost.amount)} {_unit_text(worst.lost.unit)}"
-        known = [_AnswerLine(f"the worst run lost at least {amount} ({named(worst)})")]
+        fact = _fact("Worst run lost", json_value(worst.lost), bound="at_least")
+        said = f"the worst run lost at least {amount} ({named(worst)})"
+        known = [_AnswerLine(said, facts=[fact])]
     tunnels = tunnels_view(run)
     work, health = work_view(run), health_view(run)
     campaigns = campaigns_view(run)
@@ -1693,14 +1912,23 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
         "incomplete_run_count": stopped,
     }
     answer = [
-        _AnswerLine(line),
-        *([_AnswerLine(lost_for["text"])] if lost_for else []),
+        _AnswerLine(line, facts=_loss_facts(run)),
+        *(
+            [
+                _AnswerLine(
+                    lost_for["text"], facts=_loss_time_facts(lost_for, run.complete)
+                )
+            ]
+            if lost_for
+            else []
+        ),
         *known,
         *(
             _AnswerLine(
                 item["text"],
                 name=(item["study"] or None) if len(finishes) > 1 else None,
                 capitalize=False,
+                facts=[item["fact"]],
             )
             for item in finishes
         ),
@@ -1737,24 +1965,30 @@ def _question(outcome: Outcome, report: Mapping) -> dict:
 
 def broken_limits(outcome: Outcome) -> list[dict]:
     """The lines about limits that the answer breaks, each with its study if several."""
-    several, lines = len(outcome.static_studies or outcome.time_studies) > 1, []
+    lines: list[tuple[str | None, str, list[dict]]] = []
+    several = len(outcome.static_studies or outcome.time_studies) > 1
     if outcome.type == "placement" and outcome.verdict is not None:
         for study in outcome.static_studies:
             if study.violated_cases:
                 label = _study_label(study.name, study.state).strip()
-                lines.append((label, _limits_text(outcome, study)))
+                names = _broken_names(outcome, study)
+                facts = [*_broken_counts(study), *(_fact(None, name) for name in names)]
+                lines.append((label, _limits_text(outcome, study), facts))
     for study in outcome.time_studies if outcome.type == "loss_over_time" else ():
         view = finish_view(study)
         # Whether a run that stopped early would have met it is not known.
         if view is not None and any(
             view["runs"][name] for name in ("late", "unfinished", "closed")
         ):
-            lines.append((study.name, view["text"]))
+            lines.append((study.name, view["text"], [view["fact"]]))
     return [
         _AnswerLine(
-            text, name=(name or None) if several else None, capitalize=False
+            text,
+            name=(name or None) if several else None,
+            capitalize=False,
+            facts=facts,
         ).screen()
-        for name, text in lines
+        for name, text, facts in lines
     ]
 
 
@@ -1766,7 +2000,12 @@ def answer_text(outcome: Outcome, report: Mapping) -> dict:
     if outcome.type == "placement":
         drawn = drawn_text(outcome.drawn_scales)
         return {
-            "text": [_AnswerLine(f"uncertain demand: {drawn}").screen()]
+            "text": [
+                _AnswerLine(
+                    f"uncertain demand: {drawn}",
+                    facts=[_drawn_fact(outcome.drawn_scales)],
+                ).screen()
+            ]
             if drawn
             else [],
             "studies": [
@@ -1780,8 +2019,8 @@ def answer_text(outcome: Outcome, report: Mapping) -> dict:
     if outcome.type == "loss_over_time":
         _, text, _ = _time_parts(outcome)
     else:
-        view = (_scale if outcome.type == "max_scale" else _flow)(outcome)
-        text = [_AnswerLine(line) for line in view["text"]]
+        parts = _scale_parts if outcome.type == "max_scale" else _flow_parts
+        _, text = parts(outcome)
     return {"text": [line.screen() for line in text], "studies": []}
 
 
