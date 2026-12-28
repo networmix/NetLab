@@ -3699,43 +3699,43 @@ def delivery_limit(page: Page, limit: str = "50") -> None:
 
 # The page shows names, values, units and short labels. Explanations are in tooltips and Help.
 LONGEST_LABEL = 6
-# Text that is not a label of the page: explanations, errors and the YAML of a model.
+# What is not a label: explanations, what the page marks as an error, and the YAML of a model.
 NOT_LABELS = (
-    "[role=tooltip]",
-    ".help",
-    "[role=alert]",
-    ".problem",
-    ".problems",
-    ".cm-editor",
-    ".yaml-changes",
-    "textarea",
+    "[role=tooltip], .help, [role=alert], .problem, .cm-editor, .yaml-changes, textarea"
 )
-# Every text that stays although it is longer, with the reason.
-LONG_LABELS: tuple[tuple[str, str], ...] = (
+# Every longer text that stays: the element that holds it, the text and the reason.
+LONG_LABELS: tuple[tuple[str, str, str], ...] = (
     (
+        "div.settings dd",
         r"(?:(?:Available bandwidth|Loss probability and lost traffic|Loss over time|"
         r"Traffic growth limit|Cost and power|Path stretch|Delivered traffic|"
         r"Software campaigns|Planned work|Health of groups|Work done in time)(?:, |$))+",
         "Settings lists the metrics that the study computes by their names",
     ),
     (
+        "div.settings dd, svg text.name",
         r"(?:(?:St\. )?[^.;,]+, [A-Z]{2}(?:–[A-Z]{2})*(?:; |$))+",
         "the names that the Census gives to metro areas",
     ),
     (
+        "div.slips",
         r".+: length \S+ km, but its ends are \S+ km apart(?:, .+)?",
         "a card of To check: a likely slip in the person's own model, with its numbers",
     ),
 )
-LINES_ON_PAGE = r"""skipped => {
+LINES_ON_PAGE = r"""([skipped, places]) => {
   const lines = [], skip = `${skipped}, script, style, template, noscript, svg title, svg desc`;
-  const inline = node => /^(inline|contents|ruby)$/.test(getComputedStyle(node).display) && !node.matches("svg *, svg");
+  // A gap in a line up to this part of the size of its letters is a space between words, and a wider one parts two values.
+  const space = 0.75, near = "span, b, strong, em, i, small, mark, code, time, abbr, sub, sup, bdi";
+  const styleOf = node => getComputedStyle(node), pieces = "text tspan, text textPath";
+  const inline = node => node.matches("svg, svg *") ? node.matches(pieces) : /^(inline|contents|ruby)$/.test(styleOf(node).display);
   const drawn = node => {
+    while (styleOf(node).display === "contents" && node.parentElement) node = node.parentElement;
     if (!node.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
     // Words for a screen reader alone stand in a box of one pixel.
     for (let at = node; at && at !== document.body; at = at.parentElement) {
       const { width, height } = at.getBoundingClientRect();
-      if (width <= 1 && height <= 1 && getComputedStyle(at).display !== "contents") return false;
+      if (width <= 1 && height <= 1 && styleOf(at).display !== "contents") return false;
     }
     return true;
   };
@@ -3745,9 +3745,11 @@ LINES_ON_PAGE = r"""skipped => {
     return [page, holder === page ? null : holder, holder === node ? null : node].filter(Boolean).map(named).join(" ");
   };
   const add = (text, node, kind) => {
+    const held = places.flatMap((one, i) => node.closest(one) ? [i] : []);
+    // Between two values that share a line the pages write " · ".
     for (const line of text.split(/\n| · /)) {
       const said = line.replace(/\s+/g, " ").trim();
-      if (said) lines.push({ text: said, where: place(node), kind });
+      if (said) lines.push({ text: said, where: place(node), kind, held });
     }
   };
   const blocks = new Map(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -3755,20 +3757,28 @@ LINES_ON_PAGE = r"""skipped => {
     const parent = node.parentElement;
     if (!node.data.trim() || parent.closest(`${skip}, select`) || !drawn(parent)) continue;
     let block = parent;
-    while (block !== document.body && inline(block)) block = block.parentElement;
+    // A flex row makes blocks of its spans, but a person reads them as one line.
+    while (block !== document.body && (inline(block) || block.matches(near) && /flex|grid/.test(styleOf(block.parentElement).display))) block = block.parentElement;
     if (!blocks.has(block)) blocks.set(block, []);
     blocks.get(block).push(node);
   }
+  const boxes = node => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()].filter(one => one.width); };
+  const between = (last, node) => {
+    const range = document.createRange();
+    range.setStartAfter(last);
+    range.setEndBefore(node);
+    if (range.cloneContents().querySelector("br, div, p, ul, ol, table, svg, button, select, input")) return "\n";
+    const from = boxes(last).at(-1), to = boxes(node)[0];
+    if (!from || !to || last.parentElement === node.parentElement) return "";
+    const size = parseFloat(styleOf(node.parentElement).fontSize), gap = to.left - from.right;
+    // The next piece can stand below, where the line is full. In a flex column or grid it is a value of its own.
+    if (to.top >= from.bottom - 1) return inline(node.parentElement) ? " " : "\n";
+    return gap > space * size ? "\n" : gap > 1 ? " " : "";
+  };
   for (const [block, nodes] of blocks) {
-    // A nested block between two pieces of text ends the line.
     let text = "", last = null;
     for (const node of nodes) {
-      const between = document.createRange();
-      if (last) { between.setStartAfter(last); between.setEndBefore(node); }
-      // So do two pieces of text that only the style keeps apart.
-      const apart = last && last.parentElement !== node.parentElement && /[\p{L}\p{N})%]$/u.test(last.data) && /^[\p{L}\p{N}(]/u.test(node.data);
-      const parted = apart || last && [...between.cloneContents().querySelectorAll("br, div, p, ul, ol, table, svg, button, select, input")].length;
-      text += (parted ? "\n" : "") + node.data.replace(/\s+/g, " ");
+      text += (last ? between(last, node) : "") + node.data.replace(/\s+/g, " ");
       last = node;
     }
     add(text, block, "text");
@@ -3787,13 +3797,40 @@ UNITS_ON_PAGE = frozenset(
 )
 
 
+def names_in(project: Path) -> tuple[str, ...]:
+    """The files of a project, and what the authors of its models named and wrote.
+
+    A name in lower-case letters without a space is one word at most and stays a word.
+    """
+    import yaml
+
+    names = {one.name for one in project.rglob("*") if one.is_file()}
+
+    def take(value: object) -> None:
+        if isinstance(value, dict):
+            names.update(str(key) for key in value)
+            for below in value.values():
+                take(below)
+        elif isinstance(value, list):
+            for one in value:
+                take(one)
+        elif isinstance(value, str):
+            names.add(value)
+
+    for file in project.rglob("*.yaml"):
+        with suppress(yaml.YAMLError, UnicodeDecodeError):
+            take(yaml.safe_load(file.read_text(encoding="utf-8")))
+    return tuple(
+        name for name in names if len(name) > 1 and re.search(r"[A-Z\s]", name)
+    )
+
+
 def label_words(line: str, names: tuple[str, ...] = ()) -> list[str]:
     """The words of a line without its numbers, units and names from the model."""
     # A bound belongs to its number.
     line = re.sub(r"\b(?:up to|at least|about) (?=[\d.]*\d)", " ", line)
     for name in sorted(names, key=len, reverse=True):
-        if len(name) > 1:  # "A" can be a node and the article.
-            line = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", " ", line)
+        line = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", " ", line)
     words = (part.strip(".,:;!?()[]{}«»\"'“”‹›×~±→–—-") for part in line.split())
     return [
         word
@@ -3804,19 +3841,24 @@ def label_words(line: str, names: tuple[str, ...] = ()) -> list[str]:
     ]
 
 
-def is_long(text: str, names: tuple[str, ...] = ()) -> bool:
-    """Whether a line is a sentence and not a label, and is not one that stays."""
+def is_long(line: dict, names: tuple[str, ...] = ()) -> bool:
+    """Whether a line is a sentence and not a label, and is not one that stays in its place."""
+    text = line["text"]
     words = label_words(text, names)
     sentence = words and re.search(r"[^\W\d_]{2,}[)\"'”]?[.!](?:\s|$)", text)
     return bool(sentence or len(words) > LONGEST_LABEL) and not any(
-        re.fullmatch(said, text) for said, _ in LONG_LABELS
+        re.fullmatch(LONG_LABELS[one][1], text) for one in line["held"]
     )
 
 
-def long_labels(page: Page, names: tuple[str, ...] = ()) -> list[dict[str, str]]:
+def lines_on(page: Page) -> list[dict]:
+    """Every line that a person can read now, with its place."""
+    return page.evaluate(LINES_ON_PAGE, [NOT_LABELS, [one for one, *_ in LONG_LABELS]])
+
+
+def long_labels(page: Page, names: tuple[str, ...] = ()) -> list[dict]:
     """The lines on the page that are sentences and not labels."""
-    lines = page.evaluate(LINES_ON_PAGE, ", ".join(NOT_LABELS))
-    return [line for line in lines if is_long(line["text"], names)]
+    return [line for line in lines_on(page) if is_long(line, names)]
 
 
 def fits(page: Page) -> None:
@@ -4619,11 +4661,25 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 def check_short_labels(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
-    """The main screens show labels. Their sentences are in tooltips, Help and errors."""
-    project = publish_study(entrypoint, root / "short-labels", GROUPED_STUDY).parent
-    sources = {"answers": RESULTS_MODEL, "events": TWO_EVENTS_MODEL}
+    """The main screens show labels. Their sentences are in tooltips, Help and errors.
+
+    It opens All answers in Results and the comparison of two studies, and shows a refusal.
+    It does not see: a sentence of six words or fewer without a full stop, and a question;
+    a sentence that " · " or a wide gap parts into short pieces; the text of an image or a
+    canvas; what other presses, forms and records show. Texts in CSS and in the attribute
+    title are in ui/tests/pages/texts.test.mjs.
+    """
+    project = root / "short-labels"
+    project.mkdir()
+    publish_study(entrypoint, project / "study", GROUPED_STUDY)
+    # The same study with one more link and fewer failures, to stand beside the first.
+    spare = GROUPED_STUDY.replace(
+        "    to: {", "    spare: {ends: [d, t], capacity: 4}\n    to: {"
+    ).replace("any: 2}", "any: 1}")
+    assert spare.count("spare") == 1 and "any: 1}" in spare
+    publish_study(entrypoint, project / "spare", spare)
     jobs = []
-    for name, text in sources.items():
+    for name, text in {"answers": RESULTS_MODEL, "events": TWO_EVENTS_MODEL}.items():
         (project / f"{name}.yaml").write_text(text, encoding="utf-8")
         jobs.append(
             ModelJob(
@@ -4635,42 +4691,51 @@ def check_short_labels(
         )
     for name, done in run_jobs(tuple(jobs)).items():
         assert done.status == "completed", (name, done.reason)
-    study, case = "study?record=study.plan.json", "case?record=events.run.json"
-    # The address and a text that is there when the screen is drawn.
+    study = "study?record=study/study.plan.json"
+    case = "case?record=events.run.json&question=timed&run=1"
+    tables = "xpath=self::*[@data-record='{}' and @data-table='{}']//table"
+    answers = "results?record=answers.run.json&question=by-link"
+    # The address, and what this screen alone has when it is drawn.
     screens = (
-        ("results?record=answers.run.json&question=by-link", "Failed link"),
-        ("results?record=events.run.json", "Failed link"),
-        (f"{case}&question=timed&run=1&tab=nodes", "Traffic to each node"),
-        (f"{case}&question=timed&run=1&tab=demands", "Recovery time"),
-        (f"{case}&question=timed&run=1&tab=path", "Path"),
-        (f"{case}&question=timed&run=1&tab=fib", "FIB updates"),
-        (f"{case}&question=timed&run=1&tab=loss", "Loss"),
-        (f"{case}&question=timed&run=1&tab=links", "Link"),
-        ("run?record=events.run.json&question=timed&run=1", "Lost volume"),
-        (f"{study}&metrics=all", "Baseline"),
-        (f"{study}&tab=cases", "Cases"),
-        (f"{study}&tab=demands", "Demands"),
-        (f"{study}&tab=equipment", "Equipment"),
-        (f"{study}&tab=growth", "Growth"),
-        (f"{study}&tab=distribution", "Limit"),
-        (f"{study}&tab=loss", "Loss"),
-        ("tables?record=study.plan.json&table=cases", "Cases"),
-        ("tables?record=study.plan.json&table=demands", "Demands"),
-        ("tables?record=answers.run.json", "Runs"),
-        ("results?record=answers.run.json&versus=events.run.json", "Broken limits"),
-        ("run", "timed run"),
-        ("tables", "Open a run record"),
+        (answers, "table.losses[aria-label^='Any one link']"),
+        ("results?record=events.run.json", "table.losses[aria-label^='Runs']"),
+        (f"{case}&tab=nodes", "table[aria-label=Nodes]"),
+        (f"{case}&tab=demands", "table[aria-label=Demands]"),
+        (f"{case}&tab=path", "table[aria-label='Path over time']"),
+        (f"{case}&tab=fib", "table[aria-label='FIB updates']"),
+        (f"{case}&tab=loss", "table[aria-label='Lost traffic by demand']"),
+        (f"{case}&tab=links", "table[aria-label^='Network links']"),
+        (case.replace("case", "run", 1), "table[aria-label='Events over time']"),
+        (f"{study}&metrics=all", "table.compare"),
+        (f"{study}&tab=cases", "table.study-rows th:has-text('No path')"),
+        (f"{study}&tab=demands", "table.study-rows th:has-text('Offered')"),
+        (f"{study}&tab=growth", "dl.facts dt:has-text('Added CAPEX')"),
+        (f"{study}&tab=distribution", "table[aria-label='Failed elements']"),
+        (f"{study}&tab=loss", "table.rows th:has-text('Share of lost traffic')"),
+        (
+            "tables?record=study/study.plan.json&table=cases",
+            tables.format("study/study.plan.json", "cases"),
+        ),
+        (
+            "tables?record=study/study.plan.json&table=demands",
+            tables.format("study/study.plan.json", "demands"),
+        ),
+        ("tables?record=answers.run.json", tables.format("answers.run.json", "cases")),
+        ("run", ".empty"),
+        ("tables", "p.note"),
     )
-    names = ("study.yaml", "answers.yaml", "events.yaml", "Denver", "Omaha", "Topeka")
+    names = names_in(project)
     sentences: dict[str, set[str]] = {}
 
     def left_behind(path: str, status: int, body: str) -> bool:
         # The next screen cancels what the last one still reads.
         return (path, status, error_code(body)) == ("/api/v1/open", 409, "cancelled")
 
-    def look(page: Page, name: str) -> None:
-        # The names of the tabs come first, so the screen is ready when it says
-        # nothing about reading and its text no longer changes.
+    def look(page: Page, name: str, drawn: str) -> None:
+        # On a phone a table keeps its heads without showing them.
+        shown = page.locator("section.page:not([hidden])").locator(drawn)
+        expect(shown.first).to_be_attached()
+        # A second reading can still fill the drawn screen.
         page.wait_for_function(
             """() => {
               const text = document.body.innerText, now = performance.now();
@@ -4697,22 +4762,36 @@ def check_short_labels(
             page.set_viewport_size({"width": width, "height": 844})
             for address, drawn in screens:
                 screen(page, address)
-                expect(page.locator("section.page:not([hidden])")).to_contain_text(
-                    drawn
-                )
-                look(page, address)
-            for file in ("study.yaml", "answers.yaml"):
-                model_file(page, file)
-                look(page, file)
-                for view in ("Diagram", "Settings"):
-                    button(page, view).click()
-                    look(page, f"{file}, {view}")
-            # The check sees a sentence on the page and leaves one in a tooltip.
+                look(page, address, drawn)
+            screen(page, answers)
+            # A question that NetLab refuses says what to write. The other limits are answers.
+            strips = page.locator(".page.results .problems")
+            expect(strips.first).to_contain_text("must state resolution, the step of")
+            expect(strips.last).to_contain_text("by-link: violated in")
+            page.locator("details.answers > summary").click()
+            look(page, "All answers", "details.answers[open] table.questions")
+            screen(page, f"{study}&versus=spare/study.plan.json")
+            differences = page.locator(".study-network-differences details")
+            look(page, "Compare with", ".study-network-differences summary")
+            differences.locator("summary").click()
+            look(page, "Compare with, opened", ".study-network-differences li")
+            for file in ("study/study.yaml", "answers.yaml"):
+                screen(page, f"model?file={file}")
+                expect(page.locator("footer")).to_contain_text("No errors")
+                look(page, file, "svg.drawing")
+                button(page, "Settings").click()
+                look(page, f"{file}, Settings", "div.settings dd")
+            # The check sees a sentence on the page, also in pieces, and leaves a tooltip.
             page.evaluate("""() => {
               for (const role of ["note", "tooltip"]) {
                 const said = document.createElement("p");
                 said.setAttribute("role", role);
-                said.textContent = `This ${role} explains a value.`;
+                for (const word of ["This", role, "explains", "a value."]) {
+                  const piece = document.createElement("span");
+                  piece.style.marginRight = ".3em";
+                  piece.textContent = word;
+                  said.append(piece);
+                }
                 document.body.append(said);
               }
             }""")

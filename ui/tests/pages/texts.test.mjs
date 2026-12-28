@@ -35,6 +35,25 @@ test("every text is used beside its module or in the pages that share it", () =>
   assert.deepEqual(unused, []);
 });
 
+/** A sentence, or more words than a label has. The page itself is read by short-labels in ui/tests/browser_smoke.py. */
+const long = said => /\p{L}{2,}[.!](\s|$)/u.test(said) || said.split(/\s+/).filter(word => /\p{L}/u.test(word)).length > 6;
+
+test("CSS and the attribute title hold no explanation, because it belongs in a tooltip", () => {
+  // Titles that the code puts together from values are not read here.
+  const css = under("").filter(name => name.endsWith(".css")).flatMap(name => [...read(name).matchAll(/content:\s*(["'])(.*?)\1/g)].filter(one => /\p{L}{2}/u.test(one[2])).map(one => `${name}: ${one[2]}`));
+  assert.deepEqual(css, []);
+  const titles = modules.flatMap(([name, text]) => code.filter(one => one !== name && one.startsWith(name.replace("text.js", ""))).flatMap(file => {
+    const source = read(file), roots = new Map([["text", text]]);
+    for (const [, short, path] of source.matchAll(/(\w+) = text\.([\w.]+)[,;]/g)) roots.set(short, path.split(".").reduce((group, key) => group?.[key], text));
+    return [...source.matchAll(/\btitle: (?:"([^"]*)"|(\w+)\.([\w.]+))/g)].flatMap(([, plain, root, path]) => {
+      const found = plain ?? path.split(".").reduce((group, key) => group?.[key], roots.get(root)), one = typeof found === "function" ? found("x") : found;
+      return typeof one === "string" && long(one) ? [`${file}: ${one}`] : [];
+    });
+  }));
+  assert.deepEqual(titles, []);
+  assert.ok(long("The path starts here.") && long("one two three four five six seven") && !long("St. 5 of 9 · 3 km"));
+});
+
 test("a text about a share takes the share that the report has chosen", () => {
   const { name, shows } = metricText("bw_at", 0.999);
   assert.equal(name, "Bandwidth at 99.9% (BW@99.9%)");
