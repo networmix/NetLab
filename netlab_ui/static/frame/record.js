@@ -233,14 +233,13 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
           closeButton()));
       }
       const list = [words.versions, expand];
-      const missing = changes.find(item => item.file === file && item.change.current === null);
-      if (missing) {
+      const model = changes.find(item => item.file === file && ofModel(file, item.change));
+      if (model?.change.current === null) {
         const others = changes.length - 1;
-        show({ name: last(missing.change.name), said: words.isUnavailable, reason: words.unavailableHelp, about,
+        show({ name: last(model.change.name), said: words.isUnavailable, reason: words.unavailableHelp, about,
           more: others ? words.inputsChanged(others, "other ") : "" }, [...restoring(), list]);
         return;
       }
-      const model = changes.find(item => item.file === file && item.change.current !== null && ofModel(file, item.change));
       if (model) {
         const others = changes.length - 1;
         const said = { said: words.modelChanged, more: others ? words.inputsChanged(others, "other ") : "", about, reason: words.modelChangedHelp };

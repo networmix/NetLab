@@ -295,7 +295,7 @@ export async function openFrame(root, { transport, files, pages }) {
         try {
           if (state.record && next.section === "results") {
             const record = await visit(readRecord(files, state, visit, again));
-            if (!record) { problem(element("p", {}, text.missing.file(state.record)),
+            if (!record) { problem(element("p", {}, text.missing.record(state.record)),
               button(text.file.menu, () => fileMenu())); return; }
             target.record = record;
             if (!state.revision) visit.pin({ revision: record.revision });
@@ -311,6 +311,7 @@ export async function openFrame(root, { transport, files, pages }) {
           if (refused && shown && !back) throw new Error(refused);
           if (numbers.length) settle(made.node);
           if (showsVersions.has(next.id)) await visit(inputVersions.read(visit));
+          else if (visit.record) inputVersions.offer(visit);
         } catch (error) {
           if (!isRecordChange(error)) throw error;
           const current = currentRecord(next.id, state, error.code === "comparison_changed");
@@ -386,7 +387,8 @@ export async function openFrame(root, { transport, files, pages }) {
     const status = result && usable && !(result.sourceUnavailable && !inputVersions.root.hidden)
       ? result.status.map(one => {
         const label = element("span", { class: "draft-status" }, one);
-        return result.sourceUnavailable ? tip(label, text.record.unavailableHelp) : label;
+        if (!result.sourceUnavailable) return label;
+        return tip(label, inputVersions.restoring().length ? text.record.restoreFromFiles : text.record.sourceUnavailable);
       }) : [];
     const [held] = waits, fileStatus = loading || switching ? held ? "" : text.loading : kept;
     footer.classList.toggle("model-status", page === "model");

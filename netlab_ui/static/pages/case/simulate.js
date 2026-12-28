@@ -8,7 +8,9 @@ import { metric } from "../../metrics/metric.js";
 import { greatest } from "../../metrics/reading.js";
 import { time } from "../../metrics/values.js";
 import { launchInputVersions } from "../../frame/record.js";
+import { tip } from "../../frame/tips.js";
 import { createSeen } from "../../frame/seen.js";
+import { note } from "./panels.js";
 import { createProposal, readings } from "./proposal.js";
 import { text } from "./text.js";
 
@@ -27,19 +29,19 @@ function timeRow({ field, label, value, unit, stated, targets, count }, question
 function preview({ answer, next, step }, needs, disk, unsaved) {
   const lines = changedLines(disk, next.file), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
   const times = (answer.times ?? []).filter(one => !asked.includes(one.field));
+  const [heading, ...list] = changePreview(words.adds, lines);
   return [
     times.length ? element("div", { role: "group", "aria-label": words.times }, ...times.map(one => timeRow(one, answer.question))) : "",
     (step === "checking" || step === "ready") && typeof answer.convergence === "number" ? element("div", { class: "figures" }, metric("convergence", greatest(time(answer.convergence, answer.times?.[0]?.unit), answer.convergence))) : "",
-    ...changePreview(words.adds, lines),
-    answer.exists ? element("p", {}, words.exists(answer.question)) : "",
-    unsaved ? element("p", { class: "note" }, words.unsaved) : "",
+    ...heading ? [tip(heading, unsaved ? words.unsaved : null), ...list] : [],
+    answer.exists ? note(words.exists(answer.question), words.existsTip) : "",
   ];
 }
 
 /** Opens the model of the record. Resolves to false when the person keeps another draft or there is no such file. */
 async function openModel(app, source, visit) {
   const { draft, files } = app, file = files.project.inventory.find(one => one.id === source.id) ?? (source.id && source.name ? source : null);
-  if (!file) { app.say(source.problem ?? (source.name ? words.connect(source.name) : words.noFile)); return false; }
+  if (!file) { app.say(source.problem ?? words.noModel(source.name)); return false; }
   if (draft.changed && draft.file === file.name) return true;
   if (draft.changed) { app.say(words.other(draft.file ?? words.untitled), button(words.model, () => app.open("model", draft.file ? { file: draft.file } : {}))); return false; }
   // The page has said that this model has no errors, and that holds while the file is the same.
@@ -73,12 +75,13 @@ async function agree(app, mine, { row, all, done }) {
 
 /**
  * Shows what the question over time adds to the model, and runs it when the person agrees. Without `causes`, `ask` is about
- * all failures of its question, and the results of that question open in the end. `title` names the failure, and
- * `still()` tells whether the page shows it. A model without the times of a simulation gets the form of times from the
- * page of the model in the same panel, and `times` asks for it also when only the simulator misses one. `typed` is what the
- * person has entered in a form that this one replaces, and `instead` closes that one when this one can open, or tells that it is gone.
+ * all failures of its question, and the results of that question open in the end. `title` names the failure, `equal` counts
+ * the failures that leave the same network when it is one of several, and `still()` tells whether the page shows it. A model
+ * without the times of a simulation gets the form of times from the page of the model in the same panel, and `times` asks
+ * for it also when only the simulator misses one. `typed` is what the person has entered in a form that this one replaces,
+ * and `instead` closes that one when this one can open, or tells that it is gone.
  */
-export async function simulate(app, { ask, source, still, started = () => {} }, title, visit, { times = false, typed = null, instead = () => true } = {}) {
+export async function simulate(app, { ask, source, still, started = () => {}, equal = 0 }, title, visit, { times = false, typed = null, instead = () => true } = {}) {
   if (!still() || !await visit(openModel(app, source, visit))) return;
   const { draft, files } = app, { signal } = files, { id, file, text: before, saved: disk } = draft, unsaved = before !== disk;
   let body, first, needs = null;
@@ -116,14 +119,14 @@ export async function simulate(app, { ask, source, still, started = () => {} }, 
     const kept = needs?.typed ?? typed;
     status.textContent = words.steps.asking();
     try {
-      await simulate(app, { ask, source, still, started }, title, visit, { times: Boolean(kept?.changed.length), ...options, typed: kept, instead: () => !over.signal.aborted && (leave(), true) });
+      await simulate(app, { ask, source, still, started, equal }, title, visit, { times: Boolean(kept?.changed.length), ...options, typed: kept, instead: () => !over.signal.aborted && (leave(), true) });
     } catch (error) { if (error.name !== "AbortError") app.say(error.message); }
     renewing = false;
     if (over.signal.aborted) return;
     if (!still()) leave(); else if (moved()) outdated(); else refuse(refusal);
   }
   if (!instead()) return;
-  const sheet = sidePanel(title, form("simulate", [launchInputVersions(first.input_changes), lost, ...needs ? needs.nodes : [], shown, status],
+  const sheet = sidePanel(title, form("simulate", [equal ? note(words.one(equal), words.oneTip) : "", launchInputVersions(first.input_changes), lost, ...needs ? needs.nodes : [], shown, status],
     words.run, [button(words.cancel, leave)], async () => {
       sending = true;
       const refused = await proposal.act(mine => agree(app, mine, { row: source.row, all: ask.causes ? null : ask.question, done: () => { sheet.close(); if (app.running) started(); } }))();
@@ -173,7 +176,7 @@ export async function simulate(app, { ask, source, still, started = () => {} }, 
     // A question that the file has keeps its own simulated time.
     const names = [...needs?.dropped ?? [], ...needs && state.answer.exists ? needs.typed.changed.filter(one => one.name === "follow").map(one => `${one.label}: ${one.value} ${needs.typed.unit}`) : []];
     lost.hidden = !names.length;
-    lost.textContent = names.length ? words.dropped(names.join(", ")) : "";
+    lost.replaceChildren(names.length ? tip(element("span", {}, words.dropped(names.join(", "))), words.droppedTip) : "");
     [since, counted] = [performance.now(), null];
     if (step === "refused") refuse(state); else { tell(); status.classList.remove("problem"); }
     if (step === "checking") clock = setInterval(count, 1000);

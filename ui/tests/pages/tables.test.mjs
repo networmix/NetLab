@@ -153,7 +153,10 @@ test("an order that does not fit the table leaves the address, and another refus
   });
   const state = { record, revision: "record-revision", sort: '[{"key":"case","order":"asc"}]' }, file = { id: "record-id", revision: "record-revision", kind: "run" };
   await show(state, file);
-  assert.deepEqual(moves, [[{ sort: null, cursor: null, snapshot: null }, { replace: true }]]);
+  const [clean, reset] = moves;
+  assert.deepEqual(clean, [{ sort: null, cursor: null, snapshot: null }, { replace: true }]);
+  assert.equal(reset.textContent, "Sort reset");
+  assert.ok(Object.hasOwn(reset.dataset, "tip"));
   assert.equal(host.textContent.includes("Unknown order"), false);
   moves.length = 0;
   filtersFit = false;

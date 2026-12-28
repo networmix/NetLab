@@ -1002,7 +1002,10 @@ with traffic. If the last change was of another route, `last_change` is `None`.
 `text` of a question, and of a study of a placement, is a list of lines. Each has its
 words in `text` and, if it begins with a name from the model, that name in `name`.
 `capitalize` says whether a page can begin the line with a capital letter, which would
-change the spelling of a name. `broken` has the lines about limits that the answer breaks.
+change the spelling of a name. `facts` has the main values of the line for a page that
+shows no sentences. Each has a `value`, the `metric` that it belongs to or else its `label`,
+and in `bound` whether the value is `exact`, `at_least` or `at_most`, or `None` if the line
+does not say. `broken` has the lines about limits that the answer breaks.
 
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the
 end of the run, which differs if the demand changes with time. `differs` in the summary
@@ -1043,7 +1046,9 @@ in the summary of a list is that share if it is the same for all rows. Both have
 what it receives then.
 
 In `time["flows"]`, `recovery_time` counts from the event that took the route.
-`unknown` is `not_reached` or `no_time` if the part ended before the demand had one.
+If the part ended before the demand had one, `unknown` has the `reason`, its `state` for a
+page and the `message` that explains it. The reason is `interrupted` if the next event came
+first, or for example `stopped` if the run ended.
 
 In `failure()`, `weight` is the number of draws or the chance of the case among all of
 its study, and `same_loss` counts the other failures that lose as much and names the
@@ -1097,7 +1102,9 @@ the largest scale that fits: `is_healthy` is true, and `scale` has the `factor`,
 traffic goes `from` and `to`. For a drawing its `boundary` also has the `nodes` of all
 places on the named side and all `wires` across. Pass `study` and `case` to open a
 particular failure case. If the search has no finite result, `scale.factor` is
-`None` and `scale.text` explains the recorded stop. For a selected failure,
+`None` and `scale.stop` has the `reason`, the short `state` and the `message` of the
+recorded stop. The `facts` of the `bottleneck` are its names and values to show, each
+with a `label`, a `value` and a `message` that explains the value or is `None`. For a selected failure,
 `failure_moment()` gives its own loads and demands at `at="after"` or
 `at="before"`. To see the network without failures at its own largest scale,
 omit `case` and `run` and use `at="before"`. The record of a scale that does not

@@ -8,6 +8,7 @@ import { failureKey } from "../../../netlab_ui/static/pages/case/page.js";
 import { emptyAnswer } from "../../../netlab_ui/static/editing/view.js";
 import { simulate, undo } from "../../../netlab_ui/static/pages/case/simulate.js";
 import "./dialog.mjs";
+import { tipsIn } from "./tips.mjs";
 
 const question = "  timed: {type: loss_over_time, demands: all, failures: cut, horizon: 6}\n";
 const plain = `demands: {all: {file: table.csv}}\ndomains:\n  net: {nodes: "**"}\nfailures: {}\nquestions:\n  static: {type: placement}\n`;
@@ -58,7 +59,7 @@ async function page(text, held) {
   const failure = { ask: { question: "static", causes: [] }, source: { id: "a", row: "a" }, still: () => key === failureKey(app.state) };
   await draft.open({ id: "a" }, "a.yaml", app);
   return {
-    app, disk, sent, tried, checked, drawings, said, visit, sheet, held, project,
+    app, failure, disk, sent, tried, checked, drawings, said, visit, sheet, held, project,
     follow: () => simulate(app, failure, "A – B", visit).catch(error => { if (error.name !== "AbortError") throw error; }),
     type(value) { const box = sheet().querySelector("input"); box.value = value; box.send("input"); },
     release() { held.path = null; for (const go of waiting.splice(0)) go(); },
@@ -232,7 +233,7 @@ for (const [name, action] of Object.entries(actions)) {
       await turn();
       // A write that was sent is finished, and the page says that no run has followed it.
       assert.deepEqual([one.sent.map(([path]) => path), one.disk.a.text === action.text], [held === action.path ? [] : [held], !wrote]);
-      if (wrote) assert.equal(one.said.at(-1)[0], "a.yaml is saved with the question. The run has not started, because its page or window was closed.");
+      if (wrote) assert.equal(one.said.at(-1)[0], "a.yaml saved. The run has not started, because its page or window was closed.");
       assert.equal(document.body.children.length, 0);
     }
   });
@@ -359,7 +360,7 @@ test("what was typed goes over into the form about the text that the file has no
   await again(one);
   assert.equal(document.body.children.length, 1);
   assert.deepEqual(boxes(one).slice(0, 4), ["4", proposed[1], proposed[2], "90"]);
-  assert.doesNotMatch(one.sheet().textContent, /Typed before/);
+  assert.doesNotMatch(one.sheet().textContent, /Not used/);
   await one.press();
   assert.deepEqual(one.sent.map(([path]) => path), ["/save", "/jobs"]);
   for (const line of [/# later/, /detection_time: 4/, /horizon: 90/]) assert.match(one.disk.a.text, line);
@@ -374,7 +375,20 @@ test("a typed time that the file has no place for any more is named with its val
   await one.app.draft.open({ id: "a" }, "a.yaml", { opened() {}, request: async () => { Object.assign(one.disk.a, { text: filled, turn: 2 }); return { text: filled, revision: "a2" }; } });
   await again(one);
   assert.equal(boxes(one)[0], "4", "the file has its times now, and the form still opens for what was typed");
-  assert.match(one.sheet().textContent, /Typed before, with no place in the model as it is now: Simulated time: 90 s/);
+  assert.match(one.sheet().textContent, /Not used: Simulated time: 90 s/);
+  const tips = new Map(tipsIn(one.sheet()));
+  assert.match(tips.get("Not used: Simulated time: 90 s"), /no place in the model as it is now/);
+  assert.match(tips.get("Existing question: timed"), /asks this already/);
+});
+
+test("the list of changes says that it has those of the draft too, and one of several equal failures says what is followed", async () => {
+  const one = await page(filled.replace(question, ""), { path: null });
+  one.app.draft.edit(`${one.app.draft.text}# mine\n`);
+  await simulate(one.app, { ...one.failure, equal: 3 }, "A – B", one.visit);
+  await turn();
+  const tips = new Map(tipsIn(one.sheet()));
+  assert.match(tips.get("1 of 3 equal failures"), /leaves the same network/);
+  assert.match(tips.get("Changes to the model"), /your unsaved changes too/);
 });
 
 test("a form that cannot open leaves the one before with all that was typed", async () => {
@@ -419,7 +433,7 @@ test("Undo waits for the end of the run, and stays when the server is still at i
   Object.assign(one.app, { running: true, ended: () => new Promise(done => { end = done; }) });
   const work = undo(one.app, back, filled, { disk: plain, draft: plain });
   await turn();
-  assert.deepEqual([one.tried, one.said.at(-1)], [[], ["a.yaml will be as it was before when the run has ended"]]);
+  assert.deepEqual([one.tried, one.said.at(-1)], [[], ["Undo after the run: a.yaml"]]);
   one.app.running = false;
   one.held.refuse = "running";
   end();

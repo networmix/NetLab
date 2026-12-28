@@ -750,8 +750,8 @@ def check_tables_opening(
             expect(reset).to_be_visible()
             reset.click()
             expect(page.get_by_role("tooltip")).to_have_text(
-                "The order in the address uses an unavailable column. "
-                "Choose a column in this table to sort by."
+                "The sort column in this address is unavailable, "
+                "so choose a column in this table to sort by."
             )
             for view, state, guidance in (
                 (
@@ -3751,7 +3751,7 @@ def run_model(page: Page, name: str) -> None:
 
 
 def answers(page: Page) -> Locator:
-    """Open all answers in words, which are closed below the results."""
+    """Open the values of all answers, which are closed below the results."""
     page.get_by_text("All answers", exact=True).click(timeout=JOB_WAIT)
     return table(page, "Questions")
 
@@ -3944,7 +3944,8 @@ def check_results_words(
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             timed = answers(page).get_by_role("row").filter(has_text="nights")
-            expect(timed.get_by_text(re.compile("^Lost 14400 Gb"))).to_be_visible()
+            lost = timed.get_by_text(re.compile("^Lost volume 14\\.4 Tb"))
+            expect(lost).to_be_visible()
             for name in ("cuts", "dark"):
                 (line,) = [
                     item for item in questions["nights"]["text"] if item["name"] == name
@@ -3952,11 +3953,23 @@ def check_results_words(
                 assert line["text"].startswith("finish_by ")
                 deadline = f"{name}: {line['text']}"
                 assert deadline in cli["nights"]
-                expect(timed.get_by_text(deadline, exact=True)).to_be_visible()
+                (met,) = line["facts"]
+                if not isinstance(value := met["value"], str):
+                    value = f"{100 * value['approx']:.1f}%"
+                shown = timed.get_by_text(f"{name}: {met['label']} {value}", exact=True)
+                expect(shown).to_be_visible()
+                # The words of the terminal are the tooltip.
+                if width == 390:
+                    shown.tap()
+                else:
+                    shown.hover()
+                expect(page.locator("#tip")).to_have_text(deadline)
             expect(
                 page.get_by_role("heading", name="Under cuts", exact=True)
             ).to_be_visible()
-            expect(page.get_by_text(re.compile("^Healthy 18 Gb/s"))).to_have_count(2)
+            expect(page.get_by_text(re.compile("^Lost traffic without"))).to_have_count(
+                2
+            )
             fits(page)
     print("PASS Results capitals and exact deadline names at both widths", flush=True)
 
@@ -4093,7 +4106,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             page.mouse.move(0, 400)
         top = page.get_by_text("Broken limits", exact=True)
         expect(top).to_be_in_viewport()
-        expect(page.get_by_text(re.compile("^by-link: violated in"))).to_be_visible()
+        expect(page.get_by_text(re.compile("^by-link: Violated cases"))).to_be_visible()
         expect(page.get_by_text(re.compile("^late: "))).to_be_visible()
         expect(table(page, "Questions")).to_have_count(0)
         rows = table(page, "Any one link (3)").locator("tbody tr")
@@ -4105,7 +4118,9 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         button(tabs(page), kinds[1]).click()
         expect(table(page, "Any one node (3)").locator("tbody tr")).to_have_count(3)
         button(tabs(page), kinds[2]).click()
-        expect(page.get_by_text(re.compile("^Healthy 20 Gb/s")).first).to_be_visible()
+        expect(
+            page.get_by_text(re.compile("^Flow without failures 20 Gb/s")).first
+        ).to_be_visible()
         back_to_first(page)
         expect(rows).to_have_count(3)
         expect(rows.first).to_be_visible()
@@ -4212,7 +4227,9 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(runs).to_have_value(first)
             assert opened_record(page) == first
             words = answers(page)
-            expect(words.get_by_text(re.compile("^Violated in"))).to_be_visible()
+            expect(
+                words.get_by_text(re.compile("^Limits Violated in 2 of 4 cases"))
+            ).to_be_visible()
             fits(page)
     case_tip(first)
     print("PASS Results open with failures, and after a restart the newest", flush=True)
@@ -4544,9 +4561,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         assert "by-link-over-time" in (timed / "arpanet.yaml").read_text(
             encoding="utf-8"
         )
-        saved = page.locator(".notice").filter(
-            has_text="arpanet.yaml is saved with the question"
-        )
+        saved = page.locator(".notice").filter(has_text="arpanet.yaml saved")
         undo = button(saved, "Undo")
         expect(undo).to_be_visible()
         assert undo.evaluate(
@@ -4755,8 +4770,14 @@ def check_changed_and_missing(
         record.unlink()
         open_study_view(page, "Tables")
         page.get_by_text("Missing results (1)", exact=True).click()
-        expect(page.locator(".tables-missing li")).to_have_count(1)
-        expect(page.locator(".tables-missing li")).to_contain_text(record.name)
+        missing = page.locator(".tables-missing li")
+        expect(missing).to_have_text(
+            f"{record.name.removesuffix('.run.json')} · Not recorded"
+        )
+        missing.get_by_text("Not recorded", exact=True).click()
+        expect(page.get_by_role("tooltip")).to_have_text(
+            f"Record not found at {record}."
+        )
         expect(table(page, "Cases").locator("tbody a").first).to_be_visible()
     print(
         "PASS changed and missing records are reported beside usable rows", flush=True
@@ -4966,10 +4987,13 @@ questions:
                     missing = page.locator(".tables-missing")
                     missing.locator("summary").click()
                     reason = missing.locator("li").filter(
-                        has_text="Row exceeded its 1e-05 s limit"
+                        has_text="slow-east, slow-west"
                     )
                     expect(reason).to_have_count(1)
-                    expect(reason).to_contain_text("slow-east, slow-west")
+                    reason.locator("[data-tip]").click()
+                    expect(page.get_by_role("tooltip")).to_have_text(
+                        "Row exceeded its 1e-05 s limit"
+                    )
             page.goto(f"{address}#/model?file=solve.yaml")
             start = page.get_by_role("button", name="Run", exact=True)
             expect(start).to_be_enabled()
@@ -6181,7 +6205,11 @@ def check_run_event_words(
                 "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
             )
             screen(page, "run?record=gated.run.json&question=timed&run=0&tab=events")
-            page.locator(".run-details > details > summary").click()
+            detail = page.locator(".run-details > details").filter(
+                has=page.locator(".run-events")
+            )
+            if not detail.evaluate("node => node.open"):
+                detail.locator(":scope > summary").click()
             waits = (
                 page.locator(".run-events .run-event-link")
                 .filter(has_text="Gate operating/one-more")
@@ -6622,8 +6650,8 @@ def check_record_header(
                 expect(unavailable).to_have_count(1)
                 unavailable.click()
                 expect(page.get_by_role("tooltip")).to_contain_text(
-                    "The source or its inputs are unavailable. "
-                    "Use “Use the model of this run” to open the saved model."
+                    "The source or its inputs are unavailable, "
+                    "so choose “Use the model of this run” to open the saved model."
                 )
                 page.keyboard.press("Escape")
                 if width == 390:
@@ -9039,11 +9067,7 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
     }"""
     for width in WIDTHS:
         with workspace(
-            browser,
-            entrypoint,
-            root / f"near-links-{width}",
-            project,
-            touch=width == 390,
+            browser, entrypoint, root / f"near-links-{width}", project
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             address = page.url.split("#", 1)[0]
@@ -9094,19 +9118,6 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 expect(case.locator("svg.drawing .chosen")).to_have_count(0)
             credit = case.get_by_role("link", name="Cities: GeoNames, CC BY 4.0")
             expect(credit).to_be_visible()
-            if width == 390:
-                address_before_tap = page.url
-                credit.tap()
-                assert page.url == address_before_tap and len(page.context.pages) == 1
-            else:
-                credit.press("Shift+Tab")
-                page.keyboard.press("Tab")
-                expect(credit).to_be_focused()
-            expect(page.get_by_role("tooltip")).to_contain_text(
-                "GeoNames, CC BY 4.0, shortened; "
-                "airport codes: OurAirports; outlines: Natural Earth"
-            )
-            page.keyboard.press("Escape")
             expect(case.get_by_text("Source: ")).to_have_count(0)
             fits(page)
             page.goto(
@@ -9703,9 +9714,10 @@ questions:
             group = summary.locator("xpath=../..")
             first = group.locator(".run-event-link").first
             if width == 390:
+                expect(page).to_have_url(re.compile(r"[?&]revision=[0-9a-f]{64}"))
                 before_tap = page.url
                 first.tap()
-                assert page.url == before_tap
+                assert page.url == before_tap, (before_tap, page.url)
             else:
                 first.press("Shift+Tab")
                 page.keyboard.press("Tab")
@@ -9722,6 +9734,20 @@ questions:
             summary.click()
             expect(group.locator("ul .run-event-link:visible")).to_have_text(
                 ["c – d down", "c – d up"] * 3
+            )
+            credit = page.get_by_role("link", name="Cities: GeoNames, CC BY 4.0")
+            expect(credit).to_be_visible()
+            if width == 390:
+                before_tap = page.url
+                credit.tap()
+                assert page.url == before_tap and len(page.context.pages) == 1
+            else:
+                credit.press("Shift+Tab")
+                page.keyboard.press("Tab")
+                expect(credit).to_be_focused()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "GeoNames, CC BY 4.0, shortened; "
+                "airport codes: OurAirports; outlines: Natural Earth"
             )
             fits(page)
     print("PASS an event shows its time and its map together", flush=True)

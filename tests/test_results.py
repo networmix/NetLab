@@ -577,7 +577,11 @@ def test_recorded_failure_is_distinct_from_a_measured_zero(tmp_path):
         ref = next(row["case_ref"] for row in rows if row["case"] == 1)
         screen = case_screen_view(study, ref=ref, load=lambda _, run=result: run)
         assert screen["loads"]["message"] == no_loads
-        assert result._why_no_loads(failed) == no_loads
+        assert result._why_no_loads(failed) == {
+            "reason": "case-has-no-result",
+            "state": "Not calculated",
+            "message": no_loads,
+        }
 
 
 def test_failed_solver_case_keeps_its_reason_and_network(tmp_path):
