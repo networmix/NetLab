@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createVisit } from "../../../netlab_ui/static/frame/visit.js";
 import { pairedReadings, quantityName, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
+import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { mount, parts } from "../../../netlab_ui/static/pages/study/page.js";
 
 const script = fileURLToPath(new URL("study_view.py", import.meta.url));
@@ -106,4 +107,23 @@ test("each quantity that NetLab answers with has a name, and convergence says wh
   assert.doesNotMatch(pair, /undefined|Convergence time/);
   assert.ok(JSON.stringify(missing.other.notes ?? missing.other).includes(needs));
   assert.match(words(readingTable(answer(answers.quantities))), /Maximum flow/);
+});
+
+test("draw losses show why volume is unavailable and still show zero losing draws", () => {
+  const answer = answers.no_offered;
+  const { losing, volume } = answer.draw_losses.rows[0].classes[0].cells;
+  assert.deepEqual(volume, { value: null, text: "none", note: "nothing offered" });
+  assert.equal(losing.value.count, 0);
+  const shown = often(answer).find(tag("tbody"))[0].find(tag("td"));
+  assert.deepEqual(shown.map(one => one.textContent), ["0%", "none", "0%"]);
+  assert.equal(shown[1].find(tag("span"))[0].dataset.tip, "");
+});
+
+
+test("the comparison explains the chosen readings in a heading tooltip", async () => {
+  const host = await drawn({ variants: answers.timed.same }, "overview", 1280);
+  assert.doesNotMatch(host.textContent, /NetLab chose these readings/);
+  const variants = host.find(one => one.list.includes("other-study"))[0].find(one => one.list.includes("answer-variant"));
+  assert.ok(variants.length);
+  for (const variant of variants) assert.equal(variant.find(tag("h3"))[0].find(tag("span"))[0].dataset.tip, "");
 });

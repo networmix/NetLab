@@ -1,5 +1,5 @@
-import { element, exactText, svgElement } from "../../dom.js";
-import { runClock } from "../../quantity.js";
+import { element, svgElement } from "../../dom.js";
+import { runClock, tooltipQuantityText } from "../../quantity.js";
 import { ticks } from "../../metrics/values.js";
 import { causeName } from "../case/timeline.js";
 import { text } from "./text.js";
@@ -141,7 +141,7 @@ export function lossLegend(chart, showVolume, downtime = false) {
   const { causes } = chart;
   if (!causes.length && !downtime) return "";
   return element("p", { class: "key run-loss-key" },
-    ...causes.map(({ cause, volume }) => element("span", { title: exactText(volume) },
+    ...causes.map(({ cause, volume }) => element("span", { title: tooltipQuantityText(volume) },
       element("i", { "data-cause": cause, "aria-hidden": "true" }), `${causeName(cause)} ${showVolume(volume)}`)),
     downtime ? element("span", {}, element("i", { "data-kind": "downtime", "aria-hidden": "true" }), text.down) : "");
 }

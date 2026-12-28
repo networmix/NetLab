@@ -579,8 +579,7 @@ export function mount(host, app) {
         metricsButton(),
         ...overTime(every),
       ] : !own ? [
-        element("p", { class: "note" }, text.netlabQuestionReadings),
-        ...readingTable(current?.descriptions ?? []),
+        ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings),
       ] : [], comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
       const plot = curve(answer.availability, variants, answer.bw_levels, split ? room - table - 32 : room,
         { chosen, choose: selectDesign, overlaid: other?.availability, other: other?.question ? text.studyQuestion(named(state.versus), other) : named(state.versus) });
@@ -605,8 +604,7 @@ export function mount(host, app) {
         !other.question ? "" : other.declared
           ? comparison({ ...other, other: null, metrics: otherMetrics, variants: selected },
             { wide: least(selected) <= room, every, chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }) })
-          : element("div", {}, element("p", { class: "note" }, other.declared_metrics.length ? text.netlabQuestionReadings : text.netlabReadings),
-            ...readingTable(other.descriptions)),
+          : element("div", {}, ...readingTable(other.descriptions, other.declared_metrics.length ? text.netlabQuestionReadings : text.netlabReadings)),
         curve(other.separate_availability, selected, other.bw_levels, room, { chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }), dashedOnly: true }),
       );
     }

@@ -5,7 +5,7 @@ the second run of each variant is still being computed. In both, another run sta
 beside the study. ``cases`` has the distribution over the cases, with the failed
 elements of one kind of failure. ``timed`` has two studies of one time question without
 metrics side by side, the second one without its route changes, and ``quantities`` the
-readings of each type of question.
+readings of each type of question. ``no_offered`` has a draw loss with no traffic offered.
 """
 
 import json
@@ -127,6 +127,14 @@ def over_time(folder):
     return {"timed": pairs, "quantities": quantities}
 
 
+def no_offered(folder):
+    model_path = Path(__file__).resolve().parents[3] / "tests/data/models/failover.yaml"
+    path = folder / "failover.run.json"
+    run_jobs([ModelJob("failover", model_path, path, names=("reference_lost",), workers=1)])
+    study = ScreenStudy.from_runs([read_run(path)])
+    return variants_view(study, question="reference_lost", failures="always", use_study_question=True)
+
+
 def main(folder):
     jobs = [
         ModelJob(
@@ -169,7 +177,7 @@ def main(folder):
                 for table in ("case_summary", "demand_summary")
             },
         }
-    print(json.dumps(answers | over_time(folder)))
+    print(json.dumps(answers | over_time(folder) | {"no_offered": no_offered(folder)}))
 
 
 if __name__ == "__main__":

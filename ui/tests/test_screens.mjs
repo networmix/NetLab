@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isLong, nameText, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, runClock, scaleReading, timeText, timeTexts } from "../../netlab_ui/static/quantity.js";
+import { exactInputText, exactText, isLong, nameText, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, runClock, scaleReading, timeText, timeTexts, tooltipQuantityText, volumeInUnit } from "../../netlab_ui/static/quantity.js";
 
 const quantity = (exact, approx, unit = null) => ({ exact, approx, unit });
 
@@ -55,6 +55,38 @@ test("a rounded display amount promotes the whole group to the next unit", () =>
 test("a compared volume keeps its smaller readings legible", () => {
   assert.deepEqual(readableQuantities([quantity("2318772/1", 2318772, "Mb"), quantity("76200/1", 76200, "Mb"),
     quantity("0/1", 0, "Mb")]), ["2,319 Gb", "76.2 Gb", "0 Gb"]);
+});
+
+test("compared quantities get enough digits to tell different readings apart", () => {
+  const volume = (value, unit) => quantity(`${value}/1`, value, unit);
+  assert.deepEqual(readableQuantities([volume(2318772, "Mb"), volume(2315400, "Mb"), volume(906549, "Mb")]),
+    ["2.319 Tb", "2.315 Tb", "0.907 Tb"]);
+  assert.deepEqual(readableQuantities([volume(4836, "kb"), volume(4841, "kb"), quantity("9672/2", 4836, "kb")]),
+    ["4.836 Mb", "4.841 Mb", "4.836 Mb"]);
+  const values = [volume(4836, "kb"), volume(4841, "kb")];
+  const format = readableReadingFormatter(values);
+  assert.deepEqual(format([{ value: values[1], bound: "at_least" }, { value: values[0] }]),
+    ["4.841 Mb", "4.836 Mb"]);
+  assert.deepEqual(format([{ value: values[0] }, { value: values[0], bound: "at_most" }, { value: values[1] }]),
+    ["4.836 Mb", "4.836 Mb", "4.841 Mb"]);
+});
+
+test("tooltips round decimal readings while fields keep their exact values", () => {
+  const moment = quantity("5387166884078595/2097152", 2568801347.77002, "ms");
+  assert.equal(tooltipQuantityText(moment), "≈ 2,568,801,347.770021 ms");
+  assert.equal(exactText(moment), "5387166884078595/2097152 ms");
+  assert.equal(tooltipQuantityText(quantity("4836/1", 4836, "kb")), "4,836 kb");
+  assert.equal(tooltipQuantityText(quantity("1/8", 0.125)), "0.125");
+  assert.equal(tooltipQuantityText(quantity("1/3", 1 / 3)), "≈ 0.333333");
+  assert.equal(tooltipQuantityText(quantity("1/10000000", 1e-7)), "<0.000001");
+  assert.equal(tooltipQuantityText(quantity("0/1", 0)), "0");
+
+  const limit = volumeInUnit({ exact: "36/10", unit: "Mb" }, ["Mb/s", "ms"]);
+  assert.deepEqual(limit.unit, ["Mb/s", "ms"]);
+  assert.equal(exactInputText(limit), "3600");
+  assert.equal(exactInputText(volumeInUnit(limit, "Mb")), "3.6");
+  assert.equal(exactInputText(volumeInUnit({ exact: "1/3", unit: "Mb" }, "kb")), "1000/3");
+  assert.equal(exactInputText(volumeInUnit({ exact: "1000/3", unit: "kb" }, "Mb")), "1/3");
 });
 
 test("units of volume and long times agree with the text of an answer", () => {

@@ -1782,6 +1782,9 @@ def test_incomplete_timed_case_bounds_the_volume_but_does_not_rank(
         )
         (series,) = answer["distribution"]["series"]
         assert answer["distribution"]["curve"] == "loss_bounds"
+        assert answer["distribution"]["past"]["label_template"] == (
+            "Cases with loss > {amount}"
+        )
         bounds = {
             point["value"]["exact"]: (point["lower"]["exact"], point["upper"]["exact"])
             for point in series["points"]

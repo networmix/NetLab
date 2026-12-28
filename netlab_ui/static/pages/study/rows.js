@@ -1,10 +1,11 @@
 // Cases and Demands use the checked table order for the screen, links and CSV.
 import { dataTable } from "../../data-table.js";
-import { exactText } from "../../dom.js";
 import { button, element, input } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { percent } from "../../metrics/values.js";
-import { absent, quantityReadingTexts, unitText } from "../../quantity.js";
+import { absent, readableReadingFormatter, unitText, tooltipQuantityText } from "../../quantity.js";
+import { amountTip, studyClock } from "./amounts.js";
 import { number, over } from "./names.js";
 import { axisSelection } from "./selection.js";
 import { text } from "./text.js";
@@ -80,9 +81,12 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
   const line = found.rows.length ? words.page(found.offset + 1, found.offset + found.rows.length, found.total) : words.noRows;
 
   const labels = cases ? words.caseColumns : direct ? {} : words.demandColumns;
-  const bounded = found.rows.filter(row => row.loss_bound === "at_least" && !absent(row.lost));
-  const losses = new Map(quantityReadingTexts(bounded.map(row => ({ value: row.lost, bound: row.loss_bound })))
-    .map((label, index) => [bounded[index], label]));
+  const losses = new Map();
+  if (timed && cases) {
+    const format = readableReadingFormatter(found.rows.map(row => row.lost));
+    const labels = format(found.rows.map(row => ({ value: row.lost, bound: row.loss_bound })));
+    found.rows.forEach((row, i) => losses.set(row, labels[i]));
+  }
   function cell(row, column) {
     const key = column.key, value = row[key];
     if (cases && key === "name") return { href: open(row.case_ref, row), note: narrow && row.kind !== row.name ? row.kind : null, title: row.affected?.join(", ") };
@@ -101,13 +105,22 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     if (absent(value)) return {};
     if (key === "occurrences" && !absent(row.total_occurrences)) return {
       text: number(value.approx, 12),
-      title: words.occurrences(exactText(value), exactText(row.total_occurrences)),
+      title: words.occurrences(tooltipQuantityText(value), tooltipQuantityText(row.total_occurrences)),
     };
+    if (key === "lost" && losses.has(row)) return {
+      control: amountTip(value, row.loss_bound === "at_least" ? text.timed.atLeast(losses.get(row)) : losses.get(row)),
+    };
+    if (key === "time_coverage" && row.time_stop?.start) {
+      const { start, end, horizon } = row.time_stop;
+      const values = [start, end, horizon];
+      const clock = studyClock([horizon], values);
+      return { control: tip(element("span", {}, values.map(clock).join(" / ")), values.map(one => tooltipQuantityText(one)).join(" / ")) };
+    }
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
-    const amount = key === "lost" && losses.has(row) ? text.timed.atLeast(losses.get(row) + units) : number(value.approx) + units;
+    const amount = number(value.approx) + units;
     return {
       text: column.kind === "metric" ? column.display === "percent" ? percent(value.approx) : amount : undefined,
-      title: key === "path_share" && !absent(row.path) ? `${exactText(value)} · ${exactText(row.path)}` : value.exact ? exactText(value) : undefined,
+      title: key === "path_share" && !absent(row.path) ? `${tooltipQuantityText(value)} · ${tooltipQuantityText(row.path)}` : value.exact ? tooltipQuantityText(value) : undefined,
       bar: (cases ? key === "loss_share" : key === "loss") ? row.loss_bar : undefined,
       href: key === "most" && row.most_case_ref && value.approx > 0 ? open(row.most_case_ref, row) : null,
     };
@@ -120,7 +133,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     waiting ? reading() : "",
     found.rows.length ? dataTable({
       label: text.tabs[state.tab], columns: columns.map(col => ({ ...col, label: labels[col.key] ?? col.label,
-        numeric: col.kind === "metric" || col.numeric })),
+        unit: timed && cases && col.key === "lost" ? null : col.unit, numeric: col.kind === "metric" || col.numeric })),
       rows: found.rows, sort: found.sort[0], cell, className: "study-rows",
       onSort: ({ key, order }) => move({ sort: key, order, cursor: null, snapshot: null }),
     }) : found.message ? element("p", { class: "note", role: "status" }, found.message) : "",

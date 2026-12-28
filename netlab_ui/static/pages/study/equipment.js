@@ -1,7 +1,6 @@
 // A column for each design and a row for each component: of the platforms, and of the optics of each kind of link.
 import { button, element, segmented } from "../../frame/controls.js";
-import { exactText } from "../../dom.js";
-import { absent } from "../../quantity.js";
+import { absent, tooltipQuantityText } from "../../quantity.js";
 import { number, over } from "./names.js";
 import { text } from "./text.js";
 
@@ -11,7 +10,7 @@ const order = ["platforms", "optics", "physical"];
 const rank = item => order.includes(item.kind) ? order.indexOf(item.kind) : order.length;
 const label = item => item.kind === "optics" ? words.optics(item.name, item.link_kind) : item.name;
 const keyOf = item => JSON.stringify([item.kind, item.link_kind, item.name]);
-const count = item => item?.count?.exact ? `${words.quantity} ${exactText(item.count)}` : "";
+const count = item => item?.count?.exact ? `${words.quantity} ${tooltipQuantityText(item.count)}` : "";
 const head = name => element("th", { scope: "col" }, name);
 
 export function equipment({ cost, progress, variants }, { shows, choose, download }) {
@@ -45,15 +44,15 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
     if (absent(reading)) return element("td", { class: "number", title: count(item) || null }, "–");
     const bar = element("span", { class: "study-equipment-bar", "aria-hidden": "true" });
     bar.style.inlineSize = `${largest ? 100 * reading.approx / largest : 0}%`;
-    return element("td", { class: "number", title: [exactText(reading), count(item)].filter(Boolean).join(" · ") },
+    return element("td", { class: "number", title: [tooltipQuantityText(reading), count(item)].filter(Boolean).join(" · ") },
       element("span", { class: "equipment-reading" }, number(reading.approx, 12), element("span", { class: "equipment-scale" }, bar)));
   };
   const total = column => {
     const run = variants.find(one => one.variant_key === column.variant_key)?.rows.find(one => one.row === column.run?.row);
     const own = column.run?.total;
-    const source = own?.exact ? exactText(own) : "";
+    const source = own?.exact ? tooltipQuantityText(own) : "";
     const rate = column.run?.per_rate;
-    const perRate = rate?.exact ? [exactText(rate), rate.question, rate.study].filter(Boolean).join(" · ") : "";
+    const perRate = rate?.exact ? [tooltipQuantityText(rate), rate.question, rate.study].filter(Boolean).join(" · ") : "";
     const basis = column.bounds.length > 1 || perRate && column.runs.used > 1 ? words.at(column.run?.point) : "";
     return element("td", { class: "number", title: [source, perRate, basis, run?.record ?? run?.row].filter(Boolean).join(" · ") },
       own?.approx == null ? "–" : number(own.approx, 12),

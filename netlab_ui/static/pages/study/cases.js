@@ -2,7 +2,7 @@
 import { button, element, input, segmented, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
-import { absent, numberFormat, quantityReadingTexts, quantityText, unitText } from "../../quantity.js";
+import { absent, exactInputText, numberFormat, quantityReadingTexts, quantityText, readableReadingFormatter, unitText, volumeInUnit } from "../../quantity.js";
 import { curves } from "./curve.js";
 import { lossCurves, saveLossCurve } from "./loss-curve.js";
 import { swatch } from "./marks.js";
@@ -59,18 +59,38 @@ export function distribution(found, variants, { width, move, table, every, point
   const bounded = shown.curve === "loss_bounds";
   const number = value => quantityText({ approx: value }, display);
   const tick = (value, digits) => `${numberFormat({ maximumSignificantDigits: digits })(display === "percent" ? 100 * value : value)}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
-  const name = unitText(unit) || (display === "percent" ? "%" : display === "ratio" ? "×" : "");
+  const unitKey = one => JSON.stringify(one.points[0]?.value.unit);
+  const valuesByUnit = new Map();
+  if (bounded) {
+    for (const one of shown.series) {
+      if (!one.points.length) continue;
+      const key = unitKey(one);
+      if (!valuesByUnit.has(key)) valuesByUnit.set(key, []);
+      for (const point of one.points) valuesByUnit.get(key).push(point.value);
+    }
+  }
+  const axes = new Map([...valuesByUnit].map(([key, values]) => [key, readableReadingFormatter(values)]));
+  const axis = axes.get(JSON.stringify(unit));
+  const fieldUnit = axis?.convert({ value: { approx: 0, unit } }).value.unit ?? unit;
+  const name = unitText(fieldUnit) || (display === "percent" ? "%" : display === "ratio" ? "×" : "");
   const pooled = shown.series.filter(one => one.seed === null), weights = [...new Set(pooled.map(one => one.weight_kind))];
 
   const known = new Map(metrics.filter(one => one.distribution).map(one => [one.distribution, one.label]));
   const metric = select([...known], shown.metric);
   metric.addEventListener("change", () => move({ metric: metric.value, limit: null, kind: null }));
-  const box = input({ inputmode: "decimal", size: 8, placeholder: words.noLimit, "aria-label": words.limit, value: limit?.input ?? "" });
+  const entered = axis && limit ? exactInputText(volumeInUnit(limit, fieldUnit)) : limit?.input ?? "";
+  const pastLabel = limit && shown.past.label_template
+    ? shown.past.label_template.replace("{amount}", [entered, name].filter(Boolean).join(" "))
+    : shown.past.label;
+  const box = input({ inputmode: "decimal", size: 8, placeholder: words.noLimit, "aria-label": words.limit, value: entered });
   const problem = element("span", { class: "problem", role: "alert" });
   box.addEventListener("change", () => {
     const exact = readLimit(box.value, display), empty = !box.value.trim();
     problem.textContent = exact || empty ? "" : words.number;
-    if (exact || empty) move({ metric: shown.metric, kind: null, limit: empty ? "none" : JSON.stringify([shown.curve === "at_or_above" ? "ge" : "le", exact, unit]) });
+    if (exact || empty) {
+      const source = axis && exact ? volumeInUnit({ exact, unit: fieldUnit }, unit).exact : exact;
+      move({ metric: shown.metric, kind: null, limit: empty ? "none" : JSON.stringify([shown.curve === "at_or_above" ? "ge" : "le", source, unit]) });
+    }
   });
   const picker = (label, control, after = "") => element("label", { class: "picker" }, element("span", {}, label), control, after);
 
@@ -87,7 +107,7 @@ export function distribution(found, variants, { width, move, table, every, point
     if (series.every(one => one.no_traffic_share?.exact === "1/1")) return element("p", {}, words.noTraffic);
     const undecided = series.filter(one => one.past.unmeasured_weight.approx).map(one => element("p", { class: "note" }, words.undecidedShare(name(one), quantityText(one.past.unmeasured_share, "percent"))));
     return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "keys" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs, words.measuredRuns)))), points ? element("p", { class: "note" }, text.taken.together(points)) : "",
-      ...plot(series, thin), ...missing, ...noTraffic, ...undecided, shown.past.label ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
+      ...plot(series, thin), ...missing, ...noTraffic, ...undecided, pastLabel ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
   };
 
   function plot(series, seeds) {
@@ -102,7 +122,7 @@ export function distribution(found, variants, { width, move, table, every, point
     const lines = series.filter(one => one.points.length).map(bounds);
     if (!lines.length) return [];
     const thin = seeds.filter(one => one.points.length).map(bounds);
-    const groups = new Map(), unitKey = one => JSON.stringify(one.points[0].value.unit);
+    const groups = new Map();
     for (const one of lines) {
       const key = unitKey(one);
       groups.set(key, [...groups.get(key) ?? [], one]);
@@ -110,7 +130,7 @@ export function distribution(found, variants, { width, move, table, every, point
     return [element("div", { class: "study-toolbar" }, element("p", { class: "note" }, text.lossCurve.scope),
       button(text.studyRows.csv, () => saveLossCurve(record, found.selection, [...lines, ...thin]),
         { disabled: found.progress.running ? "" : null })), ...Array.from(groups, ([key, group]) => lossCurves(group,
-      thin.filter(one => unitKey(one) === key), width, JSON.stringify(limit?.unit) === key ? limit.approx : null))];
+      thin.filter(one => unitKey(one) === key), width, JSON.stringify(limit?.unit) === key ? limit.approx : null, axes.get(key)))];
   }
 
   const shareTexts = shares => quantityReadingTexts(shares.map(value => ({ value, bound: value.bound })), { display: "percent" })
@@ -132,7 +152,7 @@ export function distribution(found, variants, { width, move, table, every, point
     const visible = rows.slice(0, every ? rows.length : few);
     const past = shareTexts(visible.map(row => row.shares.past)), alone = shareTexts(visible.map(row => row.shares.alone));
     const ownShare = shareTexts(visible.map(row => row.past_share));
-    const shares = [[words.failed, null], [shown.past.label, (row, i) => linked(row.shares.past, row.table_query, past[i])],
+    const shares = [[words.failed, null], [pastLabel, (row, i) => linked(row.shares.past, row.table_query, past[i])],
       [metricName("sole"), (row, i) => alone[i]], [tip(element("span", { class: "metric-label" }, words.own), words.ownTip), (row, i) => ownShare[i]]];
     return element("section", { class: "inside" }, element("h2", {}, label ?? words.unknown), decisionCoverage(own), choice, rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.inside },
       element("thead", {}, element("tr", {}, ...shares.map(([one, value]) => element("th", { scope: "col", class: value ? "number" : null }, one)))),
@@ -157,7 +177,7 @@ export function distribution(found, variants, { width, move, table, every, point
       label: button(label, () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), value: one => share(one, id),
     })), { label: words.all, class: "sum",
       value: one => one.no_traffic_share?.exact === "1/1" ? words.noTraffic : linked(one.past.share, one.past.table_query, captions.get(one.past.share)) }];
-    const table = element("table", { class: "rows", "aria-label": shown.past.label }, element("caption", {}, shown.past.label));
+    const table = element("table", { class: "rows", "aria-label": pastLabel }, element("caption", {}, pastLabel));
     if (least(series) <= width) table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, words.failed), ...series.map(one => element("th", { scope: "col", class: "number" }, ...name(one))))),
       element("tbody", {}, ...lines.map(line => element("tr", { class: line.class }, element("th", { scope: "row" }, line.label), ...series.map(one => element("td", { class: "number" }, line.value(one)))))));
     else table.append(...lines.map(line => element("tbody", { class: line.class }, element("tr", {}, element("th", { scope: "rowgroup", colspan: 2 }, line.label)),

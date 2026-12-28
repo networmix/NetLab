@@ -2,9 +2,9 @@
 import { button, element } from "../../frame/controls.js";
 import { recordReason } from "../../frame/record.js";
 import { tip, tipRow } from "../../frame/tips.js";
-import { exactText } from "../../dom.js";
 import { roundingText } from "../../metrics/rounding.js";
-import { quantityText } from "../../quantity.js";
+import { quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
+import { amountTip, studyClock } from "./amounts.js";
 import { noteOf } from "./growth.js";
 import { dots, swatch } from "./marks.js";
 import { described, effectText, medianOf, nameOf, number, over, same, written } from "./names.js";
@@ -32,9 +32,15 @@ const placeOf = point => point.coordinates.map(one => `${one.name} ${one.value}`
 const factor = value => `×${value !== 0 && Math.abs(value) < 0.01 ? Number(value.toPrecision(3)) : value.toFixed(2)}`;
 const limitsText = limits => (limits ?? []).map(one => one.text).join(" · ");
 
-function effectOf(effect, metric, baseline, compact, cell, showSupport) {
+function changeText(effect, metric, format, unit) {
+  const { normalization, estimate } = effect;
+  if (!format || normalization !== "difference" || estimate?.approx == null) return effectText(effect, metric.share);
+  return `${estimate.approx > 0 ? "+" : ""}${format({ ...estimate, unit })}`;
+}
+
+function effectOf(effect, metric, baseline, compact, cell, showSupport, format) {
   if (!effect) return "";
-  const words = text.effect, { better, share } = metric;
+  const words = text.effect, { better } = metric;
   const { baseline_ratio: ratio, baseline_ratio_pairs: ratioPairs, baseline_ratio_zeros: ratioZeros } = cell;
   const { pairs, direction } = effect;
   const good = direction && better ? (direction > 0) === (better === "higher") : null;
@@ -47,9 +53,9 @@ function effectOf(effect, metric, baseline, compact, cell, showSupport) {
   const display = effect.normalization === "difference" ? ratio : effect.estimate;
   const support = compact && ratioPairs ? ratioPairs : pairs;
   if (compact && ratioPairs) lines.unshift([words.ratio(baseline), words.of(support.usable, support.planned)]);
-  if (display?.exact) lines.unshift([words.ratio(baseline), exactText(display)]);
+  if (display?.exact) lines.unshift([words.ratio(baseline), tooltipQuantityText(display)]);
   const value = tip(element("span", { class: `effect ${compact || good == null ? "unclear" : good ? "better" : "worse"}` },
-    compact ? display?.approx == null ? "–" : factor(display.approx) : effectText(effect, share),
+    compact ? display?.approx == null ? "–" : factor(display.approx) : changeText(effect, metric, format, cell.median?.unit ?? effect.estimate?.unit),
     showSupport && compact ? "" : support.usable ? over({ used: support.usable, planned: support.planned }, words.few) : ""), null, { lines });
   const zeros = compact && ratioPairs ? ratioZeros : effect.zero_pairs;
   const notes = [];
@@ -60,15 +66,15 @@ function effectOf(effect, metric, baseline, compact, cell, showSupport) {
     ...notes.map(note => element("small", { class: "compare-support" }, note))) : value;
 }
 
-function besideOf(metric, other) {
+function besideOf(metric, other, format, medians) {
   if (!other || other.shown === false) return "";
   const offers = (other.offered ?? []).map(one => element("div", { class: "note" }, text.offers(one.row, quantityText(one.own, "number", true), one.other_row, quantityText(one.other, "number", true))));
   const change = other.difference?.text;
-  const lines = [[text.otherRun, other.text], change ? [text.difference, change] : null].filter(Boolean);
-  const units = String(other.units) === String(metric.units) ? "" : ` ${other.units?.join(", ")}`;
+  const lines = [[text.otherRun, format && other.median?.exact ? tooltipQuantityText(other.median) : other.text], change ? [text.difference, change] : null].filter(Boolean);
+  const units = format || String(other.units) === String(metric.units) ? "" : ` ${other.units?.join(", ")}`;
   // Without a counterpart the cell keeps its own number, and `apart` says why above the table.
   const value = !other.comparable || !other.median ? ""
-    : tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
+    : tip(element("span", { class: "beside" }, text.vs(format ? medians.get(other.median) : `${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${changeText(other.difference, metric, format, other.median.unit)})`)] : [], over(other.runs)), other.reason, { lines });
   // Several pairs of rows are often rounded alike.
   const rounded = [...new Set((other.roundings ?? []).map(roundingText))].map(one => element("div", { class: "note" }, one));
   if (offers.length) return element("div", {}, value, element("div", { class: "note" }, other.reason), ...offers, ...rounded);
@@ -76,21 +82,21 @@ function besideOf(metric, other) {
 }
 
 /** The parts of one cell: the median, the effect, the other run and the single runs. */
-function cellOf(metric, cell, { baseline, other, range, overview }) {
-  const lines = cell.median?.exact ? [[text.median, exactText(cell.median)]] : [];
-  lines.push(...cell.points.map(point => [placeOf(point), [point.text ?? "–", limitsText(point.limits), !point.included && point.reason].filter(Boolean).join(" · ")]));
-  const value = tip(element("strong", { class: "value" }, medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
+function cellOf(metric, cell, { baseline, other, range, overview, format, medians }) {
+  const lines = cell.median?.exact ? [[text.median, tooltipQuantityText(cell.median)]] : [];
+  lines.push(...cell.points.map(point => [placeOf(point), [format && point.value?.exact ? tooltipQuantityText(point.value) : point.text ?? "–", limitsText(point.limits), !point.included && point.reason].filter(Boolean).join(" · ")]));
+  const value = tip(element("strong", { class: "value" }, format && cell.median?.approx != null ? medians.get(cell.median) : medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
   const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
   const limit = !metric.limits?.length && limitsText(cell.limits);
   const incompleteMedian = metric.variants.length > 1 && cell.runs.used < cell.runs.planned;
   const pairs = cell.baseline_ratio_pairs ?? cell.effect?.pairs;
   const effect = cell.comparison_reason ? tip(element("span", { class: "effect unclear" }, "–"), cell.comparison_reason)
     : effectOf(cell.effect, metric, baseline, overview, cell,
-      incompleteMedian || pairs?.usable < pairs?.planned);
+      incompleteMedian || pairs?.usable < pairs?.planned, format);
   const median = incompleteMedian ? element("span", {}, value,
     element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned))) : value;
   return { value: median, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect,
-    beside: besideOf(metric, beside), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
+    beside: besideOf(metric, beside, format, medians), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
     dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
 
@@ -117,11 +123,15 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   const mark = (one, more = "") => [more, one === chosen ? "chosen" : ""].filter(Boolean).join(" ") || null;
   const units = metric => metric.units.length ? element("small", {}, ` ${metric.units.join(", ")}`) : "";
   const metrics = equipmentOnly ? [] : answer.metrics.filter(has);
-  const cellsOf = metric => {
-    const range = rangeOf(metric);
-    return metric.variants.map(cell => ({ of: variants[at(cell.variant)], i: at(cell.variant), ...cellOf(metric, cell, { baseline, range, overview, other: others.get(metric.metric) }) }));
-  };
   const metricRow = metric => {
+    const range = rangeOf(metric), other = others.get(metric.metric);
+    const timed = metric.question_type === "loss_over_time" && !metric.share && metric.units.length;
+    const amounts = timed ? [...metric.variants, ...(other?.variants ?? []).filter(cell => cell.comparable && cell.shown !== false)]
+      .map(cell => cell.median) : [];
+    const quantityFormat = timed ? readableReadingFormatter(amounts) : null;
+    const labels = quantityFormat?.(amounts.map(value => ({ value }))) ?? [];
+    const medians = new Map(amounts.map((one, i) => [one, labels[i]]));
+    const format = quantityFormat && (value => quantityFormat([{ value }])[0]);
     const name = () => {
       let label = nameOf(metric, answer);
       if (metric.metric === "draw_losses.violation_rate") {
@@ -129,20 +139,21 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
         label = element("span", { class: "metric-label" }, overview ? text.overLimit : label,
           limits ? element("small", {}, limits) : "");
       } else if (overview && metric.metric === "cost_power.cost_per_healthy_delivery") label = element("span", {}, text.pricePerRate);
-      return element("span", {}, label, units(metric));
+      return element("span", {}, label, format ? "" : units(metric));
     };
     return { key: metric.metric, question: metric.question,
-      name, cells: cellsOf(metric) };
+      name, cells: metric.variants.map(cell => ({ of: variants[at(cell.variant)], i: at(cell.variant),
+        ...cellOf(metric, cell, { baseline, range, overview, other, format, medians }) })) };
   };
   const totalRow = (key, label, totals) => ({
     key, name: () => label,
     cells: variants.map((one, i) => {
       const found = totals.find(each => each.variant_key === one.variant_key);
-      return { of: one, i, value: element("strong", { class: "value", title: found?.total?.exact ? exactText(found.total) : null },
+      return { of: one, i, value: element("strong", { class: "value", title: found?.total?.exact ? tooltipQuantityText(found.total) : null },
         found?.total?.approx == null ? "–" : [number(found.total.approx, 12), found.total.unit ? ` ${found.total.unit}` : ""].join("")),
         partial: found ? over(found.runs) : "", effect: found?.baseline_ratio?.exact
           ? tip(element("span", { class: "effect unclear" }, factor(found.baseline_ratio.approx)),
-            text.effect.ratio(baseline) + " " + exactText(found.baseline_ratio))
+            text.effect.ratio(baseline) + " " + tooltipQuantityText(found.baseline_ratio))
           : "", beside: "", dots: "" };
     }),
   });
@@ -190,7 +201,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
         const field = fields[i].get(key), reading = field?.value;
         const unit = key === "capex_per_added_limit" && !rate ? fields[i].get("added_limit")?.value?.unit : null;
         const value = field?.text ?? quantityText(reading, "number", !rate);
-        const exact = reading ? exactText(reading) : null;
+        const exact = reading ? tooltipQuantityText(reading) : null;
         const notes = field?.notes.map(noteOf) ?? [];
         return { of, i, value: tip(element("strong", { title: notes.length ? null : exact }, value,
           unit && reading ? ` per ${unit}` : ""), notes.length ? [exact, ...notes].filter(Boolean).join(" · ") : ""),
@@ -289,7 +300,20 @@ export function quantityName(key) {
 }
 const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };
 const sentence = said => said ? said[0].toUpperCase() + said.slice(1) : text.cases.unknown;
-const measured = value => value == null ? text.cases.unknown : quantityText(value, "number", true);
+function readingLabels(key, readings) {
+  const values = readings.map(reading => reading.values[key]);
+  const clock = key === "stable_from" && values.some(value => value != null)
+    ? studyClock(readings.map(reading => reading.horizon), values) : null;
+  const labels = clock ? values.map(clock) : readableQuantities(values);
+  return values.map((value, i) => value == null ? text.cases.unknown : labels[i]);
+}
+
+function coverageOf({ covered, horizon }) {
+  const [start, end] = covered, values = [start, end, horizon];
+  const clock = studyClock([horizon], values);
+  return tip(element("span", {}, ` · ${text.timed.covered(...values.map(clock))}`),
+    text.timed.covered(...values.map(value => tooltipQuantityText(value))));
+}
 const seedName = seed => seed && text.seedName(seed.value);
 function subject(item, row) {
   const name = [item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`),
@@ -298,19 +322,31 @@ function subject(item, row) {
   return tip(element("span", {}, name || text.run), exact);
 }
 
-export function readingTable(variants) {
+export function readingTable(variants, explanation) {
+  const byQuantity = new Map(), shown = new Map();
+  for (const reading of variants.flatMap(variant => variant.rows.flatMap(row => row.readings))) {
+    shown.set(reading, {});
+    for (const key of Object.keys(reading.values)) {
+      if (!byQuantity.has(key)) byQuantity.set(key, []);
+      byQuantity.get(key).push(reading);
+    }
+  }
+  for (const [key, readings] of byQuantity) {
+    const labels = readingLabels(key, readings);
+    readings.forEach((reading, i) => { shown.get(reading)[key] = labels[i]; });
+  }
   return variants.map(variant =>
-    element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
+    element("section", { class: "answer-variant" }, element("h3", {}, tip(element("span", {}, variant.label), explanation)),
       ...variant.rows.map(row => element("div", {},
         row.seed ? element("h4", {}, seedName(row.seed)) : "",
         ...row.readings.length ? row.readings.map(reading =>
           element("div", {},
             element("p", { class: "note" }, subject(reading, row.row),
               reading.note ? ` · ${reading.note}` : reading.complete ? "" : reading.covered
-                ? ` · Covered ${measured(reading.covered[0])} to ${measured(reading.covered[1])} of ${measured(reading.horizon)}`
+                ? coverageOf(reading)
                 : " · Answered cases only"),
             element("dl", { class: "facts" }, ...Object.entries(reading.values).flatMap(([key, value]) => [
-              element("dt", {}, quantityName(key)), element("dd", {}, key === "convergence" && value == null ? sentence(reading.convergence_reason) : measured(value)),
+              element("dt", {}, quantityName(key)), element("dd", {}, key === "convergence" && value == null ? sentence(reading.convergence_reason) : amountTip(value, shown.get(reading)[key])),
             ])),
           )) : [element("p", { class: "note" }, tip(element("span", {}, row.reason ?? text.cases.unknown), row.row))],
       )),
@@ -321,18 +357,20 @@ export function pairedReadings(paired, title, other) {
   if (!paired?.length) return "";
   return element("section", { class: "paired-answers" },
     element("h2", {}, text.questionComparison),
-    ...paired.map(pair => element("table", { "aria-label": pair.variant },
-      element("caption", {}, pair.variant, pair.rounding ? element("div", { class: "note" }, roundingText(pair.rounding)) : ""),
-      element("thead", {}, element("tr", {}, element("td", {}),
-        element("th", { scope: "col" }, title, pair.seed ? element("small", {}, seedName(pair.seed)) : "",
-          element("small", {}, subject(pair.own, pair.row))),
-        element("th", { scope: "col" }, other, pair.other_seed ? element("small", {}, seedName(pair.other_seed)) : "",
-          element("small", {}, subject(pair.other, pair.other_row))))),
-      element("tbody", {}, ...pair.keys.map(key => element("tr", {},
-        element("th", { scope: "row" }, quantityName(key)),
-        element("td", {}, measured(pair.own.values[key])), element("td", {}, measured(pair.other.values[key])),
-      ))),
-    )),
+    ...paired.map(pair => {
+      const readings = [pair.own, pair.other];
+      return element("table", { "aria-label": pair.variant },
+        element("caption", {}, pair.variant, pair.rounding ? element("div", { class: "note" }, roundingText(pair.rounding)) : ""),
+        element("thead", {}, element("tr", {}, element("td", {}),
+          element("th", { scope: "col" }, title, pair.seed ? element("small", {}, seedName(pair.seed)) : "",
+            element("small", {}, subject(pair.own, pair.row))),
+          element("th", { scope: "col" }, other, pair.other_seed ? element("small", {}, seedName(pair.other_seed)) : "",
+            element("small", {}, subject(pair.other, pair.other_row))))),
+        element("tbody", {}, ...pair.keys.map(key => element("tr", {},
+          element("th", { scope: "row" }, quantityName(key)),
+          ...readingLabels(key, readings).map((label, i) => element("td", {}, amountTip(readings[i].values[key], label))),
+        ))));
+    }),
   );
 }
 

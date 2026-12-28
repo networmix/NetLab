@@ -1,7 +1,9 @@
-import { exactText, svgElement as svg } from "../../dom.js";
+import { svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { greatest } from "../../metrics/reading.js";
-import { quantityReadingTexts, quantityText } from "../../quantity.js";
+import { quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
+import { amountTip, studyClock } from "./amounts.js";
 import { swatch } from "./marks.js";
 import { over } from "./names.js";
 import { text } from "./text.js";
@@ -57,30 +59,37 @@ function caseLink({ case_ref: ref, several_events }, link, variant, label = null
   const index = (several_events ? words.runRecord : words.caseRecord)(ref.run_index);
   const title = [exact, variant?.label, seed, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
   const target = element(href ? "a" : "span", { href, title }, caption);
+  if (exact) tip(target, title);
   return exact && seed ? element("span", {}, target, element("small", {}, seed)) : target;
 }
 
 function stoppedRuns(rows, variants, link) {
   const words = text.timed;
-  const show = value => quantityText(value, "number", true);
   return rows.flatMap(row => {
     if (!row.stopped.length) return [];
     const variant = variants.find(one => one.variant_key === row.variant_key);
     const total = row.stopped.reduce((count, group) => count + group.count, 0);
     return [element("section", { class: "timed-stops", "aria-label": words.stopped(variant.label, total) },
       element("h3", {}, words.stopped(variant.label, total)),
-      element("ul", {}, ...row.stopped.map(group =>
-        element("li", {}, words.stopReason(group.count, group.reason),
-          group.start ? ` · ${words.covered(show(group.start), show(group.end), show(group.horizon))}` : "",
-          " · ", caseLink(group, link, variant)))))];
+      element("ul", {}, ...row.stopped.map(group => {
+        const { start, end, horizon } = group;
+        let coverage = "";
+        if (start) {
+          const clock = studyClock([horizon], [start, end, horizon]);
+          coverage = tip(element("span", {}, ` · ${words.covered(clock(start), clock(end), clock(horizon))}`),
+            words.covered(tooltipQuantityText(start), tooltipQuantityText(end), tooltipQuantityText(horizon)));
+        }
+        return element("li", {}, words.stopReason(group.count, group.reason), coverage, " · ", caseLink(group, link, variant));
+      })))];
   });
 }
 
 const isPhase = key => key.startsWith("loss_");
 
 function maximumTexts(key, rows) {
-  const phase = isPhase(key);
-  return quantityReadingTexts(rows.map(row => row?.metrics[key]), { display: phase ? "percent" : "number", showUnit: !phase });
+  const readings = rows.map(row => row?.metrics[key]);
+  if (isPhase(key)) return quantityReadingTexts(readings, { display: "percent" });
+  return readableReadingFormatter(readings.map(reading => reading?.value))(readings);
 }
 
 function reading(key, row, link, value, variant) {
@@ -99,7 +108,7 @@ function reading(key, row, link, value, variant) {
   if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
   const shown = bound === "at_least" ? words.atLeast(value) : greatest(value, maximum.approx);
   return [element("span", { class: "timed-reading" },
-    element("strong", {}, caseLink(measured, link, variant, shown, exactText(maximum))),
+    element("strong", {}, caseLink(measured, link, variant, shown, tooltipQuantityText(maximum))),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
     phase ? element("small", {}, words.failures(positive, known)) : "",
     ...notes)];
@@ -118,7 +127,8 @@ function worstCases(rows, variants, link) {
     return [element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
       element("p", {}, row.metrics.loss.complete ? words.worst : words.worstRecorded, " · ", caseLink(row.worst, link, variant)),
       element("dl", { class: "facts" }, ...keys.flatMap(key => [
-        element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ?? quantityText(row.worst.readings[key], "number", true)),
+        element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ??
+          amountTip(row.worst.readings[key], readableQuantities([row.worst.readings[key]])[0])),
       ]), ...different.flatMap(key => [
         element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link, maximumTexts(key, [row])[0], variant)),
       ])))];

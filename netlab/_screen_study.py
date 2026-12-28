@@ -725,21 +725,22 @@ class Limit:
             input=entered.text if entered.exact else _rational_text(value),
         )
 
-    def label(self, counted: str) -> str:
+    def label(self, counted: str, *, formatted: str | None = None) -> str:
         """The limit as a text. ``counted`` is what the shares are of: draws or cases."""
         from netlab_model import fraction_text
 
         from ._view_summary import _in_order
 
         operators = {"eq": "=", "ne": "≠", "lt": "<", "le": "≤", "gt": ">", "ge": "≥"}
-        value = self.value * 100 if self.metric == "delivery" else self.value
-        approx = _quantity(value)["approx"]
-        if approx is None:
-            formatted = fraction_text(value)
-        elif self.metric == "delivery":
-            formatted = _in_order([value, 0, 100], 6)[0]
-        else:
-            formatted = f"{approx:.6g}"
+        if formatted is None:
+            value = self.value * 100 if self.metric == "delivery" else self.value
+            approx = _quantity(value)["approx"]
+            if approx is None:
+                formatted = fraction_text(value)
+            elif self.metric == "delivery":
+                formatted = _in_order([value, 0, 100], 6)[0]
+            else:
+                formatted = f"{approx:.6g}"
         comparison = f"{operators[self.operator]} {formatted}"
         if self.metric == "delivery":
             return f"{counted} delivering {comparison}%"
@@ -1948,11 +1949,13 @@ def study_view(
     chosen = next((item for item in metrics if item["distribution"] == metric), None)
     threshold = None if limit is None else requested[limit]
     if threshold is None:
-        past_label = f"{counted} losing traffic"
+        past_labels = {"label": f"{counted} losing traffic"}
     else:
         op = OPPOSITE[threshold.operator]
         past = Limit(threshold.metric, op, threshold.value, threshold.unit)
-        past_label = past.label(counted)
+        past_labels = {"label": past.label(counted)}
+        if timed_loss:
+            past_labels["label_template"] = past.label(counted, formatted="{amount}")
     draw_losses = losses_block(study, selection, axis, points)
     # Beside a choice of the priority, the curve and the failures stay those of all.
     split = draw_losses is not None and len(draw_losses["priorities"]) > 1
@@ -2063,7 +2066,7 @@ def study_view(
             else "above",
             unit=chosen["unit"] if chosen else None,
             limit=limit,
-            past={"label": past_label + traffic},
+            past={key: label + traffic for key, label in past_labels.items()},
             series=distribution,
             basis="run" if timed else "case",
         )
