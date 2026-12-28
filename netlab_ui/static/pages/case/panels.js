@@ -195,22 +195,22 @@ export function nodesPanel({ clock, when, fib: tables = false, moment, units, li
   const hop = one => element("a", { href: link({ node: one.to }) }, called.show(one.to));
   const plain = hops => hopsOf(hops, called);
   const ways = row => row.tunnels.length ? row.tunnels.map(one => element("div", {}, `${text.fib.tunnel} `, element("small", {}, list(one.links)))) : row.hops.length ? join(row.hops.map(hop)) : row.local ? [text.fib.local] : [element("strong", {}, text.fib.noRoute)];
-  const path = moment.path;
   const toDemand = (leaf, label) => element("a", { href: link({ ...demandAddress(leaf), tab: "path" }), title: leaf[0] }, label);
-  function destination(to) {
-    if (path?.from === node && path.to === to) return [toDemand(path.leaf, called.show(to)), path.label ? ` (${path.label})` : ""];
+  /** A route is of a destination and not of a demand, so nothing here comes from the path that is chosen. */
+  function destination({ to, mesh }) {
+    const own = mesh ? element("small", {}, ` ${mesh}`) : "";
     const choices = Object.hasOwn(fib.demands, to) ? fib.demands[to] : null;
-    if (!choices) return [called.show(to)];
+    if (!choices) return [called.show(to), own];
     const { leaves, total } = choices;
-    if (total === 1) return [toDemand(leaves[0], called.show(to))];
+    if (total === 1) return [toDemand(leaves[0], called.show(to)), own];
     const names = Map.groupBy(leaves, ([name]) => name);
-    return [called.show(to), element("details", {}, element("summary", {}, text.path.choose),
+    return [called.show(to), own, element("details", {}, element("summary", {}, text.path.choose),
       ...leaves.map(leaf => element("div", {}, toDemand(leaf, demandLabel(leaf, names.get(leaf[0]).length > 1)))),
       total > leaves.length ? note(text.fib.more(total - leaves.length)) : "")];
   }
   return [back, element("h3", {}, called.show(node)), note([fib.asn === null ? null : text.fib.as(fib.asn), when, fib.changed ? text.fib.changed(fib.changed, fib.total) : text.fib.routes(fib.total)].filter(Boolean).join(", ")),
     table(text.fib.title, heads(text.fib.destination, text.fib.next, text.fib.protocol, number("th", text.fib.update)), fib.rows.map(row => {
-      return element("tr", { class: row.was ? "changed" : null }, element("td", {}, ...destination(row.to), row.mesh ? element("small", {}, ` ${row.mesh}`) : ""),
+      return element("tr", { class: row.was ? "changed" : null }, element("td", {}, ...destination(row)),
         element("td", {}, ...ways(row), row.was ? element("small", { class: "was" }, text.fib.was(plain(row.was))) : ""), element("td", {}, row.local ? "" : text.fib.protocols[row.protocol] ?? row.protocol ?? ""),
         number("td", row.next ? element("a", { href: link({ at: row.next }) }, clock(row.next)) : ""));
     })),

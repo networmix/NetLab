@@ -342,6 +342,14 @@ test("a case calls nodes and places as the answer does and keeps the addresses i
   const table = shown(nodesPanel({ ...all, when: "25 ms", fib: true, node: "metro-1/pop[3]", course, moment: { fib: own, updates: { rows: [], total: 0 }, loads: [], path: null } }));
   assert.match(table, /\|AS 65020, 25 ms, 2 routes\|.*Atlanta, GA: pop\[3\]Local/);
   assert.doesNotMatch(table, /No route|First|Locallocal/);
+  // Two routes lead to one node, and neither takes the name of the demand whose path is chosen.
+  const twice = { ...fib, total: 2, demands: { den: { leaves: [["gold", 0], ["rest", 7]], total: 2 } }, rows: [{ to: "den", mesh: null, protocol: "igp" }, { to: "den", mesh: "net/gold", protocol: null }].map(one => ({ ...one, hops: [{ to: "x" }], tunnels: [], was: null, next: null })) };
+  const routes = chosen => {
+    const rows = nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib: twice, updates: { rows: [], total: 0 }, loads: [], path: chosen && { leaf: [chosen, 0], from: "metro-1/pop[3]", to: "den", label: chosen } } }).flatMap(one => tagged(one, "tbody")).flatMap(one => tagged(one, "tr"));
+    return rows.map(one => tagged(one, "td")[0].textContent);
+  };
+  assert.deepEqual(routes(null), ["denChoose a demandgoldrest (expansion 7)", "den net/goldChoose a demandgoldrest (expansion 7)"]);
+  for (const chosen of ["gold", "rest"]) assert.deepEqual(routes(chosen), routes(null));
   const updates = { total: 1, rows: [{ at: "3", node: "metro-1/pop[1]", routes: 2, changes: [{ was: { hops: [{ to: "metro-2/pop[1]", link: "x" }], tunnels: [] }, now: { hops: [], tunnels: [] }, routes: 2, to: ["metro-1/pop[2]", "metro-2/pop[1]"] }] }] };
   const updated = nodesPanel({ ...all, fib: true, course, moment: { fib: null, updates, nodes: [], node_list: { names: [], total: 0 } } });
   assert.match(shown(updated), /3 sAtlanta, GA: pop\[1\]Atlanta, GA: metro-2\/pop\[1\] → No routeAtlanta, GA: pop\[2\], Atlanta, GA: metro-2\/pop\[1\]\|\|/);
