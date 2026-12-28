@@ -5821,6 +5821,27 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     page.set_viewport_size(window)
 
 
+def redrawn_in_place(page: Page) -> None:
+    """A page that is drawn again for another width stays where a person has scrolled it."""
+    window = page.viewport_size
+    assert window is not None
+    for size in ({"width": 900, "height": 487}, {"width": 890, "height": 487}):
+        page.locator("table.compare").evaluate("node => { node.dataset.wide = ''; }")
+        page.set_viewport_size(size)
+        expect(page.locator("[data-wide]")).to_have_count(0)
+        places = page.locator("main > section:not([hidden])").evaluate(
+            """node => {
+              const before = node.scrollTop;
+              node.scrollTop = 60;
+              return [before, node.scrollTop];
+            }"""
+        )
+    assert places == [60, 60], places
+    page.locator("table.compare").evaluate("node => { node.dataset.wide = ''; }")
+    page.set_viewport_size(window)
+    expect(page.locator("[data-wide]")).to_have_count(0)
+
+
 def walk_study(page: Page) -> None:
     room = page.locator(".study-map-room")
     expect(room.locator("[data-key]").first).to_be_visible()
@@ -5837,6 +5858,9 @@ def walk_study(page: Page) -> None:
     page.keyboard.press("ArrowRight")
     expect(stops.nth(1)).to_be_focused()
     expect(page.get_by_role("tooltip")).to_be_visible()
+    # The names of the runs and the map come late, and each of them draws the table again.
+    expect(page.locator("footer.status")).not_to_contain_text("Loading")
+    redrawn_in_place(page)
     scroll_number(page, stops.nth(1), stops.first)
 
     press(button(page, "More metrics"))
