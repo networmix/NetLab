@@ -4594,8 +4594,13 @@ def check_old_numbers(
             "case?record=old.run.json&question=by-link&study=0&case=1",
             record,
             next_failure,
-            (".case-top h1", ".figures"),
-            (".go:focus",),
+            (
+                ".case-top h1",
+                ".figures",
+                ".map-room .wire.failed",
+                ".map-room .legend strong",
+            ),
+            (".go:focus", ".map-room .wire"),
             (".side-tabs a", "case=2"),
         ),
     )

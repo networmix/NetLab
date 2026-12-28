@@ -556,7 +556,10 @@ export function mount(host, app) {
     const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state);
     // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
     waits(Boolean(known.key) && known.key !== key);
-    if (scene && known.key !== key) keepFocus(host, () => scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts })));
+    if (scene && known.key !== key) {
+      keepFocus(host, () => scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts })));
+      map?.clear();
+    }
     clearTimeout(waiting);
     const empty = notice => {
       clear();

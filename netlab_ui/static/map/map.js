@@ -46,6 +46,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   let seeking = false;  // Whether the next drawing has to do that.
   let returning = false;  // Whether a drawing gives the focus back to the mark that had it.
   let measurements = null;
+  let rooms = null;  // The heights of the legend and of the line below, while the map waits for another state.
   let color = layers.color, hidden = new Set(layers.hidden), stacked = Boolean(layers.stacked);
   let land = null, width = 0, height = 0, page = 0, frame = 0, drag = null, last = { time: -1e9 };
   let camera = { x: 500, y: 390, scale: 1.2 }, moved = false;  // The view follows the size of the page until a person moves it.
@@ -360,7 +361,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const rows = [...layer ? [element("strong", {}, text.layers[layer.id]), ...parts.map(row), action ?? ""] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...gridHint ? [element("span", { class: "note" }, text.gridHint)] : [],
       ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note" }, text.omitted(network.omitted))] : []];
-    legend.hidden = !rows.length;
+    legend.hidden = !rows.length && !rooms?.[0];
+    [legend, foot].forEach((node, i) => { node.style.minHeight = rooms?.[i] ? `${rooms[i]}px` : ""; });
     keepFocus(legend, () => legend.replaceChildren(...rows));
   }
 
@@ -418,7 +420,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       }
     }
     if (blocked) { drawTools(false); drawCrumbs(); return; }
-    const focused = node.contains(document.activeElement) ? document.activeElement.dataset?.key : null, map = !flat(), layer = coloring(network, state, color), paint = layer?.paint(network, part, look.loads);
+    const focused = node.contains(document.activeElement) ? document.activeElement.dataset?.key : null, map = !flat(),
+      // A state that has gone leaves only the colors of the network itself, and only where they were chosen.
+      layer = coloring(network, state, rooms && !colorsOf(network, state).some(one => one.id === color) ? null : color), paint = layer?.paint(network, part, look.loads);
     canvas.classList.toggle("map", map);
     canvas.classList.toggle("stacked", isStacked());
     canvas.classList.toggle("pale", locked);
@@ -570,7 +574,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   return {
     node,
     /** Shows a state on top of the network, or the network alone for null. `state.js` describes it. */
-    show(next) { state = next; look = readState(state, network, shortFailureCounts); paintState(); },
+    show(next) { rooms = null; state = next; look = readState(state, network, shortFailureCounts); paintState(); },
+    /** Takes away all that belongs to the state, until the next one is there. The drawing and the view do not move. */
+    clear() { rooms ??= [legend.offsetHeight, foot.offsetHeight]; state = null; look = readState(null, network, shortFailureCounts); marked = new Set(); paintState(); },
     /** Marks an object, or nothing for null, and brings it into sight unless `find` is false. */
     select(object, { find = true } = {}) { if (!same(object, chosen)) { chosen = object; sought = seeking = find && Boolean(object); paintState(); } },
     /** Marks links and cables that belong to what is selected, by the keys of `network.js`. */
