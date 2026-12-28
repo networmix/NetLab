@@ -1,6 +1,6 @@
 // The checked run at the project-relative address shared with Case.
 import { chooser, exactText } from "../../dom.js";
-import { atLeastMinute, isLong, nameText, numberFormat, quantityText, readableQuantities, readableQuantityFormatter, timeText, timeTexts, unitText } from "../../quantity.js";
+import { atLeastMinute, isLong, nameText, numberFormat, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, timeTexts, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
 import { gapText, lacking, needed } from "../../metrics/reading.js";
 import { percent } from "../../metrics/values.js";
@@ -20,9 +20,9 @@ const volume = quantity => readableQuantities([quantity])[0];
 const recordedVolume = quantity => quantity == null ? text.notRecorded : volume(quantity);
 const reading = (amount, shown, missing = text.notRecorded) => amount
   ? element("span", { title: exactText(amount) }, shown) : missing;
-const combinedText = (combined, format) => {
+const combinedText = (combined, shown) => {
   const { value, bound, complete, reason } = combined;
-  const said = value ? (bound === "at_least" ? text.atLeast(format(value)) : format(value)) : lacking(combined);
+  const said = !value ? lacking(combined) : bound === "at_least" ? text.atLeast(shown) : bound === "at_most" ? text.upTo(shown) : shown;
   // The words for one missing reading are its reason.
   if (complete || !reason || !value && said !== "–") return reading(value, said, said);
   return element("span", {}, reading(value, said, said), " · ", reason);
@@ -79,9 +79,15 @@ function pages(app, state, window, field) {
     label(text.previous, window.previous), label(text.next, window.next));
 }
 
-function eventTable(app, state, events, instant, saved, clock, showVolume) {
+function eventTable(app, state, events, instant, saved, clock, showVolumeReadings) {
   const current = events.rows.findIndex(row => row.index === instant?.period);
-  const milliseconds = item => item && quantityText({ ...item, approx: item.approx * (item.unit === "s" ? 1000 : 1) });
+  const peaks = events.convergence && saved ? quantityReadingTexts(events.rows.flatMap(row =>
+    [row.peak_during_reading, row.peak_after_reading]), { display: "percent" }) : [];
+  const durations = events.convergence ? quantityReadingTexts(events.rows.map(row => {
+    const reading = row.duration_reading;
+    return reading.value?.unit === "s" ? scaleReading(reading, 3, "ms") : reading;
+  })) : [];
+  const volumes = saved ? showVolumeReadings(events.rows.map(row => row.lost_reading)) : [];
   const cell = (item, shown, className = "number", missing = text.notRecorded) => element("td", {
     class: className, title: item && exactText(item),
   }, item == null ? missing : shown);
@@ -100,11 +106,11 @@ function eventTable(app, state, events, instant, saved, clock, showVolume) {
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
       index === current ? element("div", { class: "run-at", title: exactText(instant.at) }, text.at(timeText(instant.at))) : ""),
     ...events.convergence && saved ? [
-      element("td", { class: "number" }, combinedText(row.peak_during_reading, amount => quantityText(amount, "percent"))),
-      element("td", { class: "number run-after" }, combinedText(row.peak_after_reading, amount => quantityText(amount, "percent"))),
+      element("td", { class: "number" }, combinedText(row.peak_during_reading, peaks[2 * index])),
+      element("td", { class: "number run-after" }, combinedText(row.peak_after_reading, peaks[2 * index + 1])),
     ] : [],
-    ...events.convergence ? [element("td", { class: "number" }, combinedText(row.duration_reading, milliseconds))] : [],
-    ...saved ? [element("td", { class: "number" }, combinedText(row.lost_reading, showVolume))] : [],
+    ...events.convergence ? [element("td", { class: "number" }, combinedText(row.duration_reading, durations[index]))] : [],
+    ...saved ? [element("td", { class: "number" }, combinedText(row.lost_reading, volumes[index]))] : [],
   ]);
   const head = (order, label) => {
     if (!events.convergence) return label;
@@ -415,11 +421,12 @@ export function mount(host, app) {
         control.disabled = false;
       }
     };
-    const showVolume = readableQuantityFormatter([data.lost, ...data.chart.causes.map(row => row.volume),
+    const showVolumeReadings = readableReadingFormatter([data.lost, ...data.chart.causes.map(row => row.volume),
       ...data.events.rows.map(row => row.lost), data.breakdown?.unknown, data.breakdown?.no_failure,
       ...(data.breakdown?.rows.flatMap(row => [row.lost, row.alone]) ?? []),
       ...data.work.tasks.flatMap(task => [task.lost, task.alone])]);
-    const table = () => eventTable(app, pinned, data.events, data.instant, data.traffic_saved, axis.clock, showVolume);
+    const showVolume = value => showVolumeReadings([{ value }])[0];
+    const table = () => eventTable(app, pinned, data.events, data.instant, data.traffic_saved, axis.clock, showVolumeReadings);
     const detail = element("div", { class: "run-details", tabindex: "-1" },
       data.scheduled ? element("details", { open: detailsOpen ? "" : null }, element("summary", {}, text.parts),
         work ? tabs(app, "run", sections, { label: text.parts }) : "",
@@ -434,14 +441,18 @@ export function mount(host, app) {
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
     const lossChoices = () => breakdownChoice(app, data.breakdown, data.traffic_saved ? exportLoss : null);
     const compare = file.kind === "run" && data.runs.length === 1 ? element("div", { class: "run-compare" }) : null;
-    const convergence = () => metric("convergence", combinedText(data.convergence_reading,
-      amount => data.convergence_reading.complete ? text.upTo(readableQuantities([amount])[0]) : readableQuantities([amount])[0]), { below: needed(data.convergence_reading) });
+    const convergence = () => {
+      const source = data.convergence_reading;
+      const reading = source.bound === "exact" && source.complete ? { ...source, bound: "at_most" } : source;
+      const [shown] = readableReadingFormatter([reading.value])([reading]);
+      return metric("convergence", combinedText(reading, shown), { below: needed(source) });
+    };
     host.replaceChildren(lead, questions ? element("div", { class: "head" }, questions) : "", compare ?? "",
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
       zoomed ? element("p", { class: "note" }, `${text.interval} · ${span([data.start, data.end])}`) : "",
       element("div", { class: "figures" },
-        metric("lost_volume", combinedText(data.lost_reading, showVolume)),
+        metric("lost_volume", combinedText(data.lost_reading, showVolumeReadings([data.lost_reading])[0])),
         ...isSchedule ? [data.work.finish ? metric("work_finish", data.work.finish.late?.approx > 0
           ? text.lateBy(timeText(data.work.finish.late))
           : data.work.finish.slack?.approx > 0 ? text.earlyBy(timeText(data.work.finish.slack))

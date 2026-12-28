@@ -1,5 +1,7 @@
 // The words of a reading of which a part can be unknown. NetLab decides what is known: `value`, whether it is a `bound`,
 // and the `gaps`. A page only writes that, with the same words everywhere.
+import { quantityReadingTexts, quantityText } from "../quantity.js";
+
 const many = (n, one) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 const unreached = "Not reached before the end of the run";
 const words = {
@@ -31,10 +33,20 @@ export function lacking(reading) {
 }
 
 /** A value, `at least` a value if it can be larger, or why there is none. `largest` is written for one of several. */
-export function readingText(reading, write, { largest = value => value } = {}) {
-  const value = numberOf(reading);
-  if (value === null) return lacking(reading);
-  return reading.bound === "at_least" ? `at least ${write(value)}` : value > 0 ? largest(write(value)) : write(value);
+export const readingText = (reading, write, options) => readingTexts([reading], write, options)[0];
+
+export function readingTexts(readings, write, { largest, display = "percent", unit } = {}) {
+  const converted = readings.map(reading => {
+    if (numberOf(reading) === null) return reading;
+    const { bound, value } = reading;
+    return { ...reading,
+      bound: bound === "at_least" || bound === "at_most" ? bound : largest && numberOf(reading) > 0 ? "at_most" : bound,
+      value: typeof value === "number" ? { approx: value, unit } : { ...value, unit: value.unit ?? unit } };
+  });
+  const shown = quantityReadingTexts(converted, { display, showUnit: display !== "percent", digits: display === "percent" ? 1 : 7,
+    writeExact: value => value?.approx == null ? quantityText(value, display, display !== "percent") : write(value.approx) });
+  return converted.map((reading, i) => !reading ? "–" : numberOf(reading) === null ? lacking(reading)
+    : reading.bound === "at_least" ? `at least ${shown[i]}` : reading.bound === "at_most" ? (largest ?? (one => `up to ${one}`))(shown[i]) : shown[i]);
 }
 
 /** How many of the readings are unknown, for each reason. `phase` is what they measure: `after` or `during` convergence. */

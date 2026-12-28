@@ -2,8 +2,9 @@
 import { button, element, input, segmented, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
-import { absent, numberFormat, quantityText, unitText } from "../../quantity.js";
+import { absent, numberFormat, quantityReadingTexts, quantityText, unitText } from "../../quantity.js";
 import { curves } from "./curve.js";
+import { lossCurves, saveLossCurve } from "./loss-curve.js";
 import { swatch } from "./marks.js";
 import { elementName, over, placeOf } from "./names.js";
 import { axisSelection } from "./selection.js";
@@ -51,10 +52,11 @@ export function stepsOf({ points }, curve) {
 }
 
 /** `points` names what a variant takes together, if it has several. */
-export function distribution(found, variants, { width, move, table, every, points }) {
+export function distribution(found, variants, { width, move, table, every, points, record }) {
   const { distribution: shown, limits, metrics, failure_kinds: failures } = found;
   if (!shown?.series.length) return element("p", {}, found.message ?? words.none);
   const { display, unit } = shown, limit = limits[shown.limit], at = one => placeOf(variants, one.variant_key);
+  const bounded = shown.curve === "loss_bounds";
   const number = value => quantityText({ approx: value }, display);
   const tick = (value, digits) => `${numberFormat({ maximumSignificantDigits: digits })(display === "percent" ? 100 * value : value)}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
   const name = unitText(unit) || (display === "percent" ? "%" : display === "ratio" ? "×" : "");
@@ -68,27 +70,52 @@ export function distribution(found, variants, { width, move, table, every, point
   box.addEventListener("change", () => {
     const exact = readLimit(box.value, display), empty = !box.value.trim();
     problem.textContent = exact || empty ? "" : words.number;
-    if (exact || empty) move({ metric: shown.metric, kind: null, limit: empty ? "none" : JSON.stringify([shown.curve === "above" ? "le" : "ge", exact, unit]) });
+    if (exact || empty) move({ metric: shown.metric, kind: null, limit: empty ? "none" : JSON.stringify([shown.curve === "at_or_above" ? "ge" : "le", exact, unit]) });
   });
   const picker = (label, control, after = "") => element("label", { class: "picker" }, element("span", {}, label), control, after);
 
   // Counts of draws and chances do not add up, so each has its own curves and its own table.
   const part = kind => {
-    const series = pooled.filter(one => one.weight_kind === kind), lines = series.map(one => ({ at: at(one), name: variants[at(one)].label, steps: stepsOf(one, shown.curve) }));
+    const series = pooled.filter(one => one.weight_kind === kind);
     // One seed is the whole curve already.
-    const seeds = shown.series.filter(one => one.seed !== null && one.weight_kind === kind), thin = seeds.filter(one => seeds.some(each => each.variant_key === one.variant_key && each.seed !== one.seed)).map(one => ({ at: at(one), steps: stepsOf(one, shown.curve) }));
+    const seeds = shown.series.filter(one => one.seed !== null && one.weight_kind === kind);
+    const thin = seeds.filter(one => seeds.some(each => each.variant_key === one.variant_key && each.seed !== one.seed));
     const name = one => variants[at(one)].label;
-    const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, words.missing(name(one), quantityText(one.unmeasured_share, "percent"))));
+    const missingText = bounded ? text.lossCurve.inexact : words.missing;
+    const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, missingText(name(one), quantityText(one.unmeasured_share, "percent"))));
     const noTraffic = series.filter(one => one.no_traffic_share?.approx).map(one => element("p", { class: "note" }, words.noTrafficShare(name(one), quantityText(one.no_traffic_share, "percent"))));
     if (series.every(one => one.no_traffic_share?.exact === "1/1")) return element("p", {}, words.noTraffic);
     const undecided = series.filter(one => one.past.unmeasured_weight.approx).map(one => element("p", { class: "note" }, words.undecidedShare(name(one), quantityText(one.past.unmeasured_share, "percent"))));
     return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "keys" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs, words.measuredRuns)))), points ? element("p", { class: "note" }, text.taken.together(points)) : "",
-      lines.some(one => one.steps.length) ? curves(lines, [], width, { title: shown.label, number, tick, limit: limit?.approx, thin }) : "", ...missing, ...noTraffic, ...undecided, shown.past.label ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
+      ...plot(series, thin), ...missing, ...noTraffic, ...undecided, shown.past.label ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
   };
 
-  const shareText = share => share.reason === "threshold-undecided" ? words.undecided
-    : (share.bound === "at_least" ? "≥ " : "") + quantityText(share, "percent");
-  const linked = (share, query) => absent(share) ? shareText(share) : element("a", { href: table(query) }, shareText(share));
+  function plot(series, seeds) {
+    const line = one => ({ at: at(one), name: variants[at(one)].label });
+    if (!bounded) {
+      const step = one => ({ ...line(one), steps: stepsOf(one, shown.curve) });
+      const lines = series.map(step);
+      return lines.some(one => one.steps.length) ? [curves(lines, [], width,
+        { title: shown.label, number, tick, limit: limit?.approx, thin: seeds.map(step) })] : [];
+    }
+    const bounds = one => ({ ...line(one), points: one.points, series: one, seed: one.seed, thin: one.seed !== null });
+    const lines = series.filter(one => one.points.length).map(bounds);
+    if (!lines.length) return [];
+    const thin = seeds.filter(one => one.points.length).map(bounds);
+    const groups = new Map(), unitKey = one => JSON.stringify(one.points[0].value.unit);
+    for (const one of lines) {
+      const key = unitKey(one);
+      groups.set(key, [...groups.get(key) ?? [], one]);
+    }
+    return [element("div", { class: "study-toolbar" }, element("p", { class: "note" }, text.lossCurve.scope),
+      button(text.studyRows.csv, () => saveLossCurve(record, found.selection, [...lines, ...thin]),
+        { disabled: found.progress.running ? "" : null })), ...Array.from(groups, ([key, group]) => lossCurves(group,
+      thin.filter(one => unitKey(one) === key), width, JSON.stringify(limit?.unit) === key ? limit.approx : null))];
+  }
+
+  const shareTexts = shares => quantityReadingTexts(shares.map(value => ({ value, bound: value.bound })), { display: "percent" })
+    .map((label, i) => shares[i].reason === "threshold-undecided" ? words.undecided : shares[i].bound === "at_least" ? `≥ ${label}` : label);
+  const linked = (share, query, label = shareTexts([share])[0]) => absent(share) ? label : element("a", { href: table(query) }, label);
 
   const decisionCoverage = ({ past: { runs }, runs: measured }) =>
     runs.used === runs.planned && runs.used !== measured.used
@@ -102,26 +129,34 @@ export function distribution(found, variants, { width, move, table, every, point
     const same = failures.filter(one => one.weight_kind === focus.weight_kind && JSON.stringify(one.kinds) === JSON.stringify(focus.kinds)), id = one => one.variant_key;
     const own = pooled.find(one => one.weight_kind === focus.weight_kind && id(one) === id(focus));
     const choice = same.length > 1 ? element("div", { class: "bar-line" }, segmented(text.variant, same.map(one => ({ id: id(one), label: variants[at(one)].label })), id(focus), next => choose(same.find(one => id(one) === next)))) : "";
-    const shares = [[words.failed, null], [shown.past.label, row => linked(row.shares.past, row.table_query)], [metricName("sole"), row => shareText(row.shares.alone)], [tip(element("span", { class: "metric-label" }, words.own), words.ownTip), row => shareText(row.past_share)]];
+    const visible = rows.slice(0, every ? rows.length : few);
+    const past = shareTexts(visible.map(row => row.shares.past)), alone = shareTexts(visible.map(row => row.shares.alone));
+    const ownShare = shareTexts(visible.map(row => row.past_share));
+    const shares = [[words.failed, null], [shown.past.label, (row, i) => linked(row.shares.past, row.table_query, past[i])],
+      [metricName("sole"), (row, i) => alone[i]], [tip(element("span", { class: "metric-label" }, words.own), words.ownTip), (row, i) => ownShare[i]]];
     return element("section", { class: "inside" }, element("h2", {}, label ?? words.unknown), decisionCoverage(own), choice, rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.inside },
       element("thead", {}, element("tr", {}, ...shares.map(([one, value]) => element("th", { scope: "col", class: value ? "number" : null }, one)))),
-      element("tbody", {}, ...rows.slice(0, every ? rows.length : few).map(row => element("tr", {}, element("th", { scope: "row" }, ...elementName(row, rows)), ...shares.slice(1).map(([, value]) => element("td", { class: "number" }, value(row)))))))) : element("p", {}, message ?? (focus.kinds?.length === 0 ? words.intact : words.nobody)),
+      element("tbody", {}, ...visible.map((row, i) => element("tr", {}, element("th", { scope: "row" }, ...elementName(row, rows)), ...shares.slice(1).map(([, value]) => element("td", { class: "number" }, value(row, i)))))))) : element("p", {}, message ?? (focus.kinds?.length === 0 ? words.intact : words.nobody)),
       !every && rows.length > few ? element("p", { class: "note" }, `${text.loss.first(few, rows.length)} `, button(text.loss.every, () => move({ objects: "all" }), { class: "quiet", "data-action": "objects" })) : "");
   }
 
   function beyond(kind, series) {
     const rows = failures.filter(one => one.weight_kind === kind), key = one => JSON.stringify(one.kinds), kinds = new Map(rows.map(one => [key(one), one.label]));
+    const shares = [...rows.map(row => row.share), ...series.map(one => one.past.share)];
+    const captions = new Map(shareTexts(shares).map((label, i) => [shares[i], label]));
     const open = id => found.participants?.focus?.weight_kind === kind && key(found.participants.focus) === id;
     // A kind that a variant does not list has none of its cases, unless a value or a cause of some is not recorded.
     const share = (one, id) => {
       const own = rows.filter(row => row.variant_key === one.variant_key), cell = own.find(row => key(row) === id);
       if (one.no_traffic_share?.exact === "1/1") return words.noTraffic;
-      if (cell) return linked(cell.share, cell.table_query);
+      if (cell) return linked(cell.share, cell.table_query, captions.get(cell.share));
       return absent(one.past.share) && one.past.share.reason !== "threshold-undecided" || own.some(row => !row.kinds) ? words.unknown : "0%";
     };
     const name = one => [swatch(at(one)), variants[at(one)].label, decisionCoverage(one)];
-    const lines = [...[...kinds].map(([id, label]) => ({ label: button(label, () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), value: one => share(one, id) })), { label: words.all, class: "sum",
-      value: one => one.no_traffic_share?.exact === "1/1" ? words.noTraffic : linked(one.past.share, one.past.table_query) }];
+    const lines = [...[...kinds].map(([id, label]) => ({
+      label: button(label, () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), value: one => share(one, id),
+    })), { label: words.all, class: "sum",
+      value: one => one.no_traffic_share?.exact === "1/1" ? words.noTraffic : linked(one.past.share, one.past.table_query, captions.get(one.past.share)) }];
     const table = element("table", { class: "rows", "aria-label": shown.past.label }, element("caption", {}, shown.past.label));
     if (least(series) <= width) table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, words.failed), ...series.map(one => element("th", { scope: "col", class: "number" }, ...name(one))))),
       element("tbody", {}, ...lines.map(line => element("tr", { class: line.class }, element("th", { scope: "row" }, line.label), ...series.map(one => element("td", { class: "number" }, line.value(one)))))));

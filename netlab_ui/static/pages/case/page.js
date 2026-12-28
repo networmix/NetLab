@@ -300,11 +300,12 @@ export function mount(host, app) {
     const placed = full(fullest, course), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
     if (whole) return element("div", { class: "figures" }, metric(least, readingText(readings.after, percent)), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
-    const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) }, readingText(course.volume, one => volume(one, units.rate, units.time)))) : "";
+    const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
+      readingText(course.volume, one => volume(one, units.rate, units.time), { display: "number", unit: [units.rate, units.time] }))) : "";
     return element("div", { class: "figures" }, course?.whole_run ? lost : "", metric("loss_after", readingText(readings.after, percent)),
       stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : readingText(readings.during, percent)),
       differs(row) ? metric("loss_simulated", readingText(readings.simulated, percent)) : "",
-      course ? metric("convergence", several() && !course.part ? text.notRecorded : readingText(readings.convergence, one => time(one, units.time))) : "", placed, base > 0 ? metric(least, percent(base)) : "",
+      course ? metric("convergence", several() && !course.part ? text.notRecorded : readingText(readings.convergence, one => time(one, units.time), { display: "number", unit: units.time })) : "", placed, base > 0 ? metric(least, percent(base)) : "",
       course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", app.state.case_walk ? frequency(known.walk?.often) : "");
   }
   /** Up to where a run that was stopped has the numbers above. */

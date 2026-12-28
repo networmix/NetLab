@@ -5,12 +5,12 @@
 // list, which shows the list also when its only run would open at once, and versus (the record beside it) with its revision.
 import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
 import { exactText, svgElement as svg } from "../../dom.js";
-import { quantityText, readableQuantities } from "../../quantity.js";
+import { quantityReadingText, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
-import { leftOut, lacking, numberOf, readingText } from "../../metrics/reading.js";
+import { leftOut, lacking, numberOf, readingText, readingTexts } from "../../metrics/reading.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { percent, ticks, time } from "../../metrics/values.js";
 import { isStudy } from "../study/running.js";
@@ -96,9 +96,16 @@ export function mount(host, app) {
   const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
   /** A measured value in a unit that is easy to read. The tooltip has it in the unit of the model. */
-  const readable = (value, unit, said = one => one) => element("span", { title: time(value, unit) }, said(readableQuantities([{ approx: value, unit }])[0]));
-  const settled = (time, unit) => numberOf(time) === null ? lacking(time)
-    : readable(numberOf(time), unit, time.bound === "at_least" ? text.atLeast : time.same ? undefined : text.upTo);
+  const readable = reading => {
+    const { value: quantity, bound } = reading;
+    const [value] = readableReadingFormatter([quantity])([reading]);
+    return element("span", { title: time(quantity.approx, quantity.unit) },
+      bound === "at_least" ? text.atLeast(value) : bound === "at_most" ? text.upTo(value) : value);
+  };
+  const settled = (time, unit) => numberOf(time) === null ? lacking(time) : readable({
+    ...time, value: { exact: time.value?.exact, approx: numberOf(time), unit },
+    bound: time.bound === "at_least" || time.same ? time.bound : "at_most",
+  });
   /** The largest loss of several failures. */
   const lossText = reading => readingText(reading, percent, { largest: text.upTo });
   const lostShare = share => share > 0 ? percent(share) : "0";
@@ -111,18 +118,21 @@ export function mount(host, app) {
 
   function timeRuns(view, course, record, cases = false) {
     const data = view.course_runs;
-    const amounts = readableQuantities(data.rows.map(row => row.lost));
+    const volumes = data.rows.map(row => ({ ...row.reading, value: row.lost }));
+    const amounts = readableReadingFormatter(volumes.map(one => one.value))(volumes);
+    const shares = cases ? readingTexts(data.rows.flatMap(row => [row.readings.during, row.readings.after]), percent) : [];
     const opens = row => app.href("run", { record, question: course.question, study: course.study, run: row.run });
-    const reading = one => element("td", { class: "number" }, one ? readingText(one, percent) : text.notRecorded);
+    const share = (one, label) => element("td", { class: "number" }, one ? label : text.notRecorded);
     const stopped = row => row.reading.gap?.kind === "stopped" ? row.reading.gap : null;
-    const volume = (row, i) => element("td", { class: "number", title: row.lost && exactText(row.lost) },
-      numberOf(row.reading) === null && !stopped(row) ? lacking(row.reading) : row.reading.bound === "at_least" ? text.atLeast(amounts[i]) : stopped(row) ? "–" : amounts[i],
+    const volume = (row, amount) => element("td", { class: "number", title: row.lost && exactText(row.lost) },
+      numberOf(row.reading) === null && !stopped(row) ? lacking(row.reading) : row.reading.bound === "at_least" ? text.atLeast(amount)
+        : row.reading.bound === "at_most" ? text.upTo(amount) : stopped(row) ? "–" : amount,
       stopped(row) ? element("small", {}, text.runs.stopped(...readableQuantities([stopped(row).end, stopped(row).horizon]))) : "");
     const early = leftOut(data.lost, "during");
     const body = data.rows.map((row, i) => element("tr", {},
       element("th", { scope: "row" }, element("a", { href: opens(row) }, runName({ ...row, case: row.run }))),
-      ...cases ? [reading(row.readings.during), reading(row.readings.after)] : [],
-      volume(row, i),
+      ...cases ? [share(row.readings.during, shares[2 * i]), share(row.readings.after, shares[2 * i + 1])] : [],
+      volume(row, amounts[i]),
       element("td", { class: "bars" }, svg("svg", { class: "bar", viewBox: "0 0 100 16", preserveAspectRatio: "none", "aria-hidden": "true" },
         svg("rect", { class: "after", width: row.bar.approx * 100, height: 16 }),
         ...row.broken ? [svg("path", { d: "M85 0h3l-5 16h-3z M91 0h3l-5 16h-3z", fill: "var(--paper)" })] : []))));
@@ -151,13 +161,14 @@ export function mount(host, app) {
         const y = peak > 0 ? 98 - 96 * point.share.approx / peak : 98;
         return `${x},${y}`;
       });
+      const visible = points.slice(0, limit), labels = readingTexts(visible.map(point => point.reading), percent);
       return element("section", {}, element("h2", {}, label),
         element("p", {}, element("strong", {}, readingText(curve, percent)), " · ", [text.runs.measured(points.length, course.count), ...unknown(curve, "during")].join(" · ")),
         svg("svg", { class: "run-curve", viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img", "aria-label": label },
           svg("polyline", { points: pointsText.length === 1 ? [pointsText[0].replace(/^50/, "0"), pointsText[0].replace(/^50/, "100")].join(" ") : pointsText.join(" ") })),
         element("details", {}, element("summary", {}, text.runs.readings),
-          element("ol", {}, ...points.slice(0, limit).map(point => element("li", {}, element("a", { href: opens(point) },
-            text.runs.name(point.run)), " ", element("span", { title: exactText(point.share) }, readingText(point.reading, percent)))))));
+          element("ol", {}, ...visible.map((point, i) => element("li", {}, element("a", { href: opens(point) },
+            text.runs.name(point.run)), " ", element("span", { title: exactText(point.share) }, labels[i]))))));
     });
     const cases = app.href("results", { record: app.state.record, question: course.question, study: course.study, overview: 1 });
     return element("div", { class: "run-comparison" }, ...lines, element("p", {}, element("a", { href: cases }, text.runs.cases)));
@@ -190,9 +201,10 @@ export function mount(host, app) {
     const highest = one => numberOf(one.readings.peak) ?? 0, bars = list.rows.some(one => numberOf(one.readings.peak) !== null);
     const at = one => app.href("run", { record: app.state.record, question: list.question, study: list.study || null, run: one.case });
     const marks = ticks(Math.max(0.001, ...list.rows.map(highest)), 5), end = marks.at(-1);
+    const labels = readingTexts(list.rows.map(one => one.readings.peak), lostShare);
     return [element("table", { class: "rows losses", "aria-label": text.kinds.run(chosen.failures) },
       element("thead", {}, element("tr", {}, element("th", {}, text.failed.run), element("th", { class: "number" }, text.runs.highest), bars ? element("th", { class: "bars" }) : "")),
-      element("tbody", {}, ...list.rows.map(one => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, runName(one))), element("td", { class: "number strong" }, readingText(one.readings.peak, lostShare)),
+      element("tbody", {}, ...list.rows.map((one, i) => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, runName(one))), element("td", { class: "number strong" }, labels[i]),
         bars ? element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "after", width: `${highest(one) / end * 100}%`, height: 16 }))) : "")))), rest(list, text.run.toLowerCase())];
   }
   function rest(list, one) {
@@ -242,7 +254,7 @@ export function mount(host, app) {
   function largest(question) {
     return question.scales.map(({ study, name, factor, fit }) => element("p", {}, element("a", {
       href: app.href("case", { record: app.state.record, question: question.name, study: study || null, above: app.href("results", app.state) }),
-    }, text.scale(quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""));
+    }, text.scale(fit === "at_least" ? `${quantityReadingText({ value: factor, bound: fit }, { digits: 12 })}×` : quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""));
   }
 
   function questions(view) {
@@ -277,8 +289,11 @@ export function mount(host, app) {
     if (two) return text.noComparison(text.neither);
     return text.noComparison(`${one.run === "after" ? name : text.thisRun} ${text.lacks[one.lacks]}${one.reason ? `: ${one.reason.replace(/\.$/, "")}` : ""}`);
   }
-  const top = (value, said, least = 0) => value > least ? text.upTo(said) : said, amount = ({ approx, unit }) => readable(approx, unit, approx > 0 ? text.upTo : undefined);
-  const writes = { excused: amount, case_stretch: ({ approx }) => top(approx, text.times(approx), 1), loss_healthy: ({ approx }) => percent(approx), loss_mean_demand: ({ approx }) => percent(approx) };
+  const percentBound = reading => quantityReadingText(reading, { display: "percent", digits: 1 });
+  const upperShare = value => value.approx > 0 ? text.upTo(percentBound({ value, bound: "at_most" })) : percent(value.approx);
+  const stretchText = value => value.approx > 1 ? text.upTo(`${quantityReadingText({ value, bound: "at_most" }, { digits: 3 })}×`) : text.times(value.approx);
+  const writes = { excused: value => readable({ value, bound: value.approx > 0 ? "at_most" : undefined }), case_stretch: stretchText,
+    loss_healthy: ({ approx }) => percent(approx), loss_mean_demand: ({ approx }) => percent(approx) };
 
   /** The record that stands beside this one, and what keeps the two apart. */
   function comparison(list, other) {
@@ -309,7 +324,7 @@ export function mount(host, app) {
     const metric = (id, value, options) => {
       const name = figuresOf[id], node = plainMetric(id, value, options), one = second?.metrics[name], said = second?.theirs[name], apart = second && whyApart(second, other.name);
       if (said) node.append(element("small", { class: "vs" }, `${other.name}: `, tip(theirs(name, said), apart ?? (one?.reason ? text.noDifference(one.reason) : ""))));
-      else if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, writes[name] ?? (({ approx }) => top(approx, percent(approx))), apart)));
+      else if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, writes[name] ?? upperShare, apart)));
       return node;
     };
     const { runs } = list, { during, simulated, convergence, excused, fullest, stretch } = list.summary, one = caseWord(list.kind);
@@ -330,15 +345,15 @@ export function mount(host, app) {
       // Rows with different times can have different losses without their failure, and each row says its own.
       ...list.summary.after.base > 0 && list.failures ? [metric(calmMetric(list), percent(list.summary.after.base))] : [],
       ...fullestFigure(list.summary, metric),
-      ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
-      ...excused > 0 ? [metric("excused", readable(excused, units.rate, text.upTo))] : []);
+      ...stretch ? [metric("case_stretch", stretchText({ approx: stretch.most }), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
+      ...excused > 0 ? [metric("excused", readable({ value: { approx: excused, unit: units.rate }, bound: "at_most" }))] : []);
   }
 
   /** The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero. */
   function fullestFigure({ fullest, fullest_recorded: recorded }, metric) {
     if (!fullest) return recorded === false ? [metric("utilization", text.notRecorded)] : [];
-    const { from, to, share } = fullest, said = percent(share);
-    return [metric("utilization", recorded === false ? text.atLeast(said) : share > 0 ? text.upTo(said) : said, { below: share > 0 ? text.between(from, to) : null })];
+    const { from, to, share } = fullest;
+    return [metric("utilization", recorded === false ? text.atLeast(percentBound({ value: share, bound: "at_least" })) : upperShare({ approx: share }), { below: share > 0 ? text.between(from, to) : null })];
   }
   /** The fullest link of a failure. Others as full are counted by direction, so the arrow gives the direction of this one. */
   const fullestLink = ({ from, to, share, ties }) => !share ? "–" : ties ? text.tied(text.flow(from, to), ties) : text.between(from, to);
@@ -360,20 +375,23 @@ export function mount(host, app) {
 
   const span = (loss, unit) => loss?.interval ? text.span(time(loss.interval.start, unit), time(loss.interval.end, unit)) : null;
   /** The cell of a loss, and below it the loss at the `end` of the run where that is another. The time at which a loss of a simulation held is in its tooltip, and a placement has no time. */
-  const cell = (row, name, unit, { strong = false, sets = null, end = null, calm = null } = {}) => {
+  const cell = (row, name, unit, labels, { strong = false, sets = null, end = null, calm = null } = {}) => {
     const reading = row.readings[name], part = sets && sets.timed > 0 && sets.timed < sets.total;
     // Some sets of causes of this case have no run, and one of them may lose more.
-    return element("td", { class: `number ${strong ? "strong" : ""}${numberOf(reading) === null ? " why" : ""}`, title: numberOf(reading) === null ? null : span(row[name], unit) }, part && numberOf(reading) === null && reading.gap.kind === "not_run" ? "–" : readingText(reading, lostShare),
+    return element("td", { class: `number ${strong ? "strong" : ""}${numberOf(reading) === null ? " why" : ""}`, title: numberOf(reading) === null ? null : span(row[name], unit) }, part && numberOf(reading) === null && reading.gap.kind === "not_run" ? "–" : labels.get(reading),
       part ? element("small", {}, text.part(sets.timed, sets.total)) : "",
       calm && numberOf(reading) !== null ? element("small", {}, `${percent(row.base)} ${calm}`) : "",
-      end && differs(row.readings.simulated, reading) ? element("small", { title: span(end, unit) }, text.atEnd(readingText(row.readings.simulated, lostShare))) : "");
+      end && differs(row.readings.simulated, reading) ? element("small", { title: span(end, unit) }, text.atEnd(labels.get(row.readings.simulated))) : "");
   };
 
   function table(list, view, other) {
     const { rows } = list, base = Math.max(0, ...rows.map(row => row.base)), apiece = view.summary.after.base === null && base > 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
     const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), apart = whyApart(second, other?.name);
     const said = second && new Map(second.rows.map(row => [row.case, row.their_after]));
-    const theirs = row => second ? [element("td", { class: `number other${!full && said.get(row.case) && numberOf(said.get(row.case)) === null ? " why" : ""}` }, !full && said.get(row.case) ? tip(element("span", {}, readingText(said.get(row.case), lostShare)), apart ?? "") : matched.get(row.case) ? reading(matched.get(row.case), ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")] : [];
+    const readings = full ? [] : rows.flatMap(row => [row.readings.after, ...timed ? [row.readings.during] : [],
+      ...row.simulated && differs(row.readings.simulated, row.readings.after) ? [row.readings.simulated] : [], said?.get(row.case)]).filter(Boolean);
+    const labels = new Map(readingTexts(readings, lostShare).map((label, i) => [readings[i], label]));
+    const theirs = row => second ? [element("td", { class: `number other${!full && said.get(row.case) && numberOf(said.get(row.case)) === null ? " why" : ""}` }, !full && said.get(row.case) ? tip(element("span", {}, labels.get(said.get(row.case))), apart ?? "") : matched.get(row.case) ? reading(matched.get(row.case), ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")] : [];
     const theirName = second ? [element("th", { class: "number other" }, tip(element("span", {}, other.name), other.about))] : [];
     // No scale stands where nothing was recorded, because it would look like no loss.
     const bars = full || rows.some(row => [row.readings.after, row.readings.during].some(one => numberOf(one) !== null));
@@ -383,7 +401,7 @@ export function mount(host, app) {
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
         ...full ? [element("td", {}, row.fullest ? fullestLink(row.fullest) : ""), element("td", { class: "number strong" }, row.fullest ? percent(row.fullest.share) : "–"), ...theirs(row),
           element("td", { class: "bars" }, svg("svg", { class: "bar room", "aria-hidden": "true" }, svg("rect", { class: row.fullest?.over_limit ? "full over" : "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
-          : [...timed ? [cell(row, "during", view.units.time, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, { strong: row.after?.share > row.base, end: row.simulated, calm: apiece ? calmName(view) : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base, end))] : []]);
+          : [...timed ? [cell(row, "during", view.units.time, labels, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, labels, { strong: row.after?.share > row.base, end: row.simulated, calm: apiece ? calmName(view) : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base, end))] : []]);
       node.addEventListener("click", event => { if (event.target !== link) link.click(); });
       return node;
     };

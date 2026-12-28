@@ -1,6 +1,6 @@
 import { exactText, svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
-import { quantityText } from "../../quantity.js";
+import { quantityReadingTexts, quantityText } from "../../quantity.js";
 import { swatch } from "./marks.js";
 import { over } from "./names.js";
 import { text } from "./text.js";
@@ -67,11 +67,21 @@ function stoppedRuns(rows, variants, link) {
   });
 }
 
-function reading(key, row, link) {
+const isPhase = key => phases.includes(key) || key === "loss_at_end";
+
+function maximumTexts(key, rows) {
+  const phase = isPhase(key);
+  return quantityReadingTexts(rows.map(row => {
+    const measured = row?.metrics[key];
+    return measured?.bound === "exact" ? { ...measured, bound: "at_most" } : measured;
+  }), { display: phase ? "percent" : "number", showUnit: !phase });
+}
+
+function reading(key, row, link, value) {
   const words = text.timed, measured = row?.metrics[key];
   if (!row) return ["–"];
   const { value: maximum, bound, known, failure_total: total, positive, reasons } = measured;
-  const phase = phases.includes(key) || key === "loss_at_end";
+  const phase = isPhase(key);
   const said = reason => reason === "routes-not-recorded" ? measured.needs : words.reasons[reason];
   const notes = Object.entries(reasons).map(([reason, count]) => element("small", {},
     known || Object.keys(reasons).length > 1 ? `${said(reason)} (${count})` : said(reason)));
@@ -80,7 +90,6 @@ function reading(key, row, link) {
   if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
   if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
   if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
-  const value = quantityText(maximum, phase ? "percent" : "number", !phase);
   return [element("span", { class: "timed-reading" },
     element("strong", { title: exactText(maximum) }, bound === "at_least" ? words.atLeast(value) : words.upTo(value)),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
@@ -104,7 +113,7 @@ function worstCases(rows, variants, link) {
       element("dl", { class: "facts" }, ...keys.flatMap(key => [
         element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ?? quantityText(row.worst.readings[key], "number", true)),
       ]), ...different.flatMap(key => [
-        element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link)),
+        element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link, maximumTexts(key, [row])[0])),
       ])))];
   });
 }
@@ -128,8 +137,9 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
   table.append(element("thead", {}, element("tr", {},
     element("th", { scope: "col" }, axis ?? text.variant), ...headings)));
   const body = keys.map(key => {
-    const cells = variants.map(variant =>
-      element("td", { class: column(variant) }, ...reading(key, byVariant.get(variant.variant_key), link)));
+    const compared = variants.map(variant => byVariant.get(variant.variant_key)), values = maximumTexts(key, compared);
+    const cells = variants.map((variant, i) =>
+      element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i])));
     return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);
   });
   table.append(element("tbody", {}, ...body));

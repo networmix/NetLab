@@ -61,18 +61,87 @@ export function quantityText(quantity, display = "number", showUnit = false) {
   return showUnit && unit ? `${text} ${unitText(unit)}` : text;
 }
 
+// Some readings carry only a JSON number. Keep its decimal value for formatting.
+function amountFraction(quantity) {
+  const exact = fraction(quantity);
+  if (exact) return exact;
+  const found = /^(-?\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(quantity.approx));
+  if (!found) return null;
+  const [, whole, decimal = "", exponent = "0"] = found;
+  const places = decimal.length - Number(exponent);
+  return [BigInt(whole + decimal) * 10n ** BigInt(Math.max(-places, 0)), 10n ** BigInt(Math.max(places, 0))];
+}
+
+const directed = bound => bound === "at_least" || bound === "at_most";
+const asQuantity = value => typeof value === "number" ? { approx: value } : value;
+const compareBounds = ({ top: a, bottom: b }, { top: c, bottom: d }) => {
+  const difference = a * d - c * b;
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+};
+
+/** Display the number of a reading, with outward rounding when it carries a bound. */
+export const quantityReadingText = (reading, options) => quantityReadingTexts([reading], options)[0];
+
+/** Comparable bounds share the fewest extra decimal places that keep their exact order. */
+export function quantityReadingTexts(readings, { display = "number", showUnit = false, digits, minPlaces = -Infinity, writeExact } = {}) {
+  const texts = [], groups = new Map(), percentDisplay = display === "percent";
+  for (const [index, reading] of readings.entries()) {
+    const { value, bound } = reading ?? {};
+    const quantity = asQuantity(value);
+    const amount = directed(bound) && !absent(quantity) && amountFraction(quantity);
+    if (!amount) {
+      texts[index] = writeExact ? writeExact(quantity) : quantityText(quantity, display, showUnit);
+      continue;
+    }
+    const [above, bottom] = amount, top = percentDisplay ? above * 100n : above;
+    const exponent = decimalExponent(top, bottom);
+    const unit = percentDisplay ? "" : unitText(quantity.unit);
+    const base = digits ?? 2;
+    const minimum = percentDisplay && base < 3 && top * 1000n % bottom === 0n && top * 10n ** BigInt(base) % bottom !== 0n ? 3 : base;
+    // Keep the first nonzero digit of a small positive percentage bound visible.
+    const places = percentDisplay ? Math.max(minimum, -exponent)
+      : digits == null ? Math.max(0, shortDigits - 1 - exponent) : Math.max(minPlaces, digits - 1 - exponent);
+    if (!groups.has(unit)) groups.set(unit, []);
+    groups.get(unit).push({ index, bound, top, bottom, places, minimum: percentDisplay ? minimum : 0 });
+  }
+  for (const [unit, group] of groups) {
+    // At an equal value, the upper bound sorts after the lower bound. Compare
+    // the closest displayed pair at every change of exact value.
+    group.sort((a, b) => compareBounds(a, b) || Number(a.bound === "at_most") - Number(b.bound === "at_most"));
+    let places = Math.max(...group.map(one => one.places));
+    let rounded;
+    for (;;) {
+      rounded = group.map(({ top, bottom, bound }) => roundAtPlaces(top, bottom, places, bound));
+      if (group.every((one, i) => !i || compareBounds(group[i - 1], one) === 0 || rounded[i - 1].number < rounded[i].number)) break;
+      places += 1;
+    }
+    for (const [i, { index, top, bottom, minimum }] of group.entries()) {
+      const number = percentDisplay && (top === 0n || top === 100n * bottom) ? String(top / bottom) : decimalText(rounded[i], minimum);
+      texts[index] = percentDisplay ? `${number}%` : showUnit && unit ? `${number} ${unit}` : number;
+    }
+  }
+  return texts;
+}
+
 /**
  * Display one or more measured quantities in a shared readable unit. Pass only
  * comparable quantities together. Keep the originals for exactText and export.
  */
 export function readableQuantities(quantities) {
-  return quantities.map(readableQuantityFormatter(quantities));
+  const format = readableQuantityFormatter(quantities);
+  return quantities.map(quantity => format(quantity));
 }
 
 /** Reuse the unit selected for a set of comparable readings on later readings. */
 export function readableQuantityFormatter(quantities) {
+  const format = readableReadingFormatter(quantities);
+  return value => format([{ value }])[0];
+}
+
+/** Format groups of readings in the unit chosen from comparable quantities. */
+export function readableReadingFormatter(quantities) {
   const amounts = quantities.filter(quantity => !absent(quantity));
-  const original = quantity => quantityText(quantity, "number", true);
+  const original = readings => quantityReadingTexts(readings, { showUnit: true });
   if (!amounts.length || amounts.some(({ approx }) => !Number.isFinite(approx))) return original;
 
   const unit = unitText(amounts[0].unit) ?? "";
@@ -96,28 +165,59 @@ export function readableQuantityFormatter(quantities) {
   // The smallest nonzero value should still read as at least 0.1 in the shared unit.
   const readableStep = Math.floor((Math.log10(smallest) + 1) / 3);
   const index = Math.max(0, Math.min(base + Math.min(step, readableStep), family.length - 1));
-  return amount => {
+  const writeExact = amount => {
     if (absent(amount)) return "–";
-    const source = family.indexOf(unitText(amount.unit));
-    if (source < 0 || !Number.isFinite(amount.approx)) return original(amount);
-    const scale = 1000 ** (source - index);
-    const scaled = amount.approx * scale;
-    return `${(Math.abs(scaled) >= 1000 ? whole : readable)(scaled)} ${family[index]}`;
+    if (amount.unit !== family[index] || !Number.isFinite(amount.approx)) return quantityText(amount, "number", true);
+    return `${(Math.abs(amount.approx) >= 1000 ? whole : readable)(amount.approx)} ${amount.unit}`;
   };
+  return readings => {
+    const converted = readings.map(reading => {
+      const amount = reading?.value;
+      if (absent(amount) || !Number.isFinite(amount.approx)) return reading;
+      const source = family.indexOf(unitText(amount.unit));
+      return source < 0 ? reading : scaleReading(reading, 3 * (source - index), family[index]);
+    });
+    return quantityReadingTexts(converted, { showUnit: true, digits: 3, minPlaces: 0, writeExact });
+  };
+}
+
+/** A decimal unit conversion applies to the estimate and the exact reading alike. */
+export function scaleReading(reading, power, unit) {
+  if (absent(reading?.value)) return reading;
+  const { value } = reading, [top, bottom] = (directed(reading.bound) ? amountFraction(value) : fraction(value)) ?? [];
+  const exact = top == null ? value.exact : `${top * 10n ** BigInt(Math.max(0, power))}/${bottom * 10n ** BigInt(Math.max(0, -power))}`;
+  return { ...reading, value: { ...value, approx: value.approx == null ? value.approx : value.approx * 10 ** power, exact, unit } };
+}
+
+function decimalExponent(above, below) {
+  above = above < 0n ? -above : above;
+  if (above === 0n) return 0;
+  let exponent = `${above}`.length - `${below}`.length;
+  if (exponent < 0 ? above * 10n ** BigInt(-exponent) < below : above < below * 10n ** BigInt(exponent)) exponent -= 1;
+  return exponent;
+}
+
+function roundAtPlaces(above, below, places, bound) {
+  const scale = 10n ** BigInt(Math.max(0, places)), step = 10n ** BigInt(Math.max(0, -places));
+  const numerator = above * scale;
+  below *= step;
+  let number = numerator / below;
+  const remainder = numerator % below;
+  const sign = remainder < 0n ? -1n : 1n;
+  if (bound === "at_least" && remainder < 0n || bound === "at_most" && remainder > 0n ||
+      !bound && 2n * sign * remainder >= below) number += sign;
+  return { number: number * step, scale, places: Math.max(0, places) };
 }
 
 // An exact amount with some significant digits, never rounded inside its whole part.
 function roundedValue([above, below], digits) {
-  let exponent = `${above}`.length - `${below}`.length;
-  if (exponent < 0 ? above * 10n ** BigInt(-exponent) < below : above < below * 10n ** BigInt(exponent)) exponent -= 1;
-  const places = above ? Math.max(0, digits - 1 - exponent) : 0, scale = 10n ** BigInt(places);
-  const number = (2n * above * scale + below) / (2n * below);
-  return { number, scale, places };
+  return roundAtPlaces(above, below, above ? Math.max(0, digits - 1 - decimalExponent(above, below)) : 0);
 }
 
-function decimalText({ number, scale, places }) {
-  const rest = places ? `${number % scale}`.padStart(places, "0").replace(/0+$/, "") : "";
-  return `${whole(number / scale)}${rest && `.${rest}`}`;
+function decimalText({ number, scale, places }, minimum = 0) {
+  const positive = number < 0n ? -number : number;
+  const rest = places ? `${positive % scale}`.padStart(places, "0").replace(/0+$/, "").padEnd(minimum, "0") : "";
+  return `${number < 0n ? "−" : ""}${whole(positive / scale)}${rest && `.${rest}`}`;
 }
 
 // Numbers of one unit that a reader compares: where different ones read alike, they get as many digits as it takes to

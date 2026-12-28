@@ -129,6 +129,8 @@
 .curves .thin { opacity: .4; }
 .curves .other { stroke-width: 2; stroke-dasharray: 5 4; }
 .curves .band { opacity: .16; }
+.loss-keys .loss-key { display: inline-block; width: 20px; margin-inline-end: var(--space-1); border-bottom: 2px solid currentColor; vertical-align: middle; }
+.loss-keys .loss-key.upper { border-bottom-style: dashed; }
 .timed-loss .after { fill: var(--lost-line); background: var(--lost-line); }
 .timed-loss svg .after { opacity: .8; }
 .timed-loss .during { fill: none; stroke: var(--lost); stroke-width: 2; }
