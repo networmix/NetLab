@@ -6188,7 +6188,15 @@ def check_tables_filter_cells(
             and (request.post_data_json.get("format") == "csv") == export
         )
 
-    with workspace(browser, entrypoint, root / "table-filter-ui", plan.parent) as page:
+    with workspace(
+        browser,
+        entrypoint,
+        root / "table-filter-ui",
+        plan.parent,
+        allow_refusal=lambda path, status, body: path.endswith("/screens/table")
+        and error_code(body) == "invalid"
+        and "enter a numeric filter value" in body,
+    ) as page:
         page.evaluate("""() => {
           const original = URL.createObjectURL;
           URL.createObjectURL = (blob) => {
@@ -6298,6 +6306,20 @@ def check_tables_filter_cells(
             headings = table(page, "Demands").locator("thead")
             expect(headings.get_by_text("Draws with loss", exact=True)).to_be_visible()
             expect(headings.get_by_text("Draws", exact=True)).to_be_visible()
+        expect(headings.get_by_text("Failure", exact=True)).to_have_count(0)
+        menu = page.get_by_role("combobox", name="Filter column")
+        expect(
+            menu.get_by_role("option", name="Draws with loss", exact=True)
+        ).to_have_count(1)
+        expect(menu.get_by_role("option", name="Failure", exact=True)).to_have_count(1)
+        menu.select_option("kind")
+        page.get_by_role("textbox", name="Filter value").fill("cut")
+        with page.expect_response(is_table) as filtered:
+            button(page, "Apply filter").click()
+        answer = filtered.value.json()
+        assert answer["rows"] and answer["group_by"] == ["demand"]
+        expect(page.locator(".tables-chips")).to_contain_text("Failure")
+        print("PASS grouped Demands can filter by hidden Failure", flush=True)
         exact = quote(json.dumps({"question": "exact"}))
         screen(page, f"tables?record={plan.name}&selection={exact}&table=demands")
         headings = table(page, "Demands").locator("thead")
@@ -6305,6 +6327,15 @@ def check_tables_filter_cells(
             headings.get_by_text("Probability weight with loss", exact=True)
         ).to_be_visible()
         expect(headings.get_by_text("Probability weight", exact=True)).to_be_visible()
+        screen(page, f"{path}&table=cases")
+        expect(table(page, "Cases")).to_be_visible()
+        menu.select_option("delivery")
+        page.get_by_role("textbox", name="Filter value").fill("abc")
+        button(page, "Apply filter").click()
+        expect(page.get_by_role("alert")).to_contain_text(
+            "enter a numeric filter value"
+        )
+        print("PASS invalid Delivered filter shows its error", flush=True)
     print(
         "PASS draw counts and probability weights have their own Demands headings",
         flush=True,

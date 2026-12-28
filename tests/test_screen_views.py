@@ -1102,6 +1102,54 @@ def test_tables_filter_by_displayed_case_and_failed_elements(checked, key, text)
     ] == ["1"]
 
 
+def test_tables_failure_name_uses_the_same_weight_as_the_typed_link(checked):
+    _, _, study, selection = checked
+    (original,) = study.rows
+    failed = original.observations[-1]
+    cable = {**failed.causes[0], "failure": "one-cable"}
+    link = {**cable, "failure": "one-link"}
+    mixed = replace(
+        failed,
+        causes=(cable, link),
+        group_keys=(),
+        weight_kind="occurrences",
+        weight=Fraction(26),
+        cause_weights=(((0,), Fraction(17)), ((1,), Fraction(9))),
+    )
+    study = ScreenStudy.from_rows([replace(original, observations=(mixed,))])
+    request = dict(
+        table="demands", include_axes=True, selection=selection, group_by=["demand"]
+    )
+    for condition in ({"text": "one-cable"}, {"op": "eq", "value": "one-cable"}):
+        query = {**request, "filters": [{"key": "kind", **condition}]}
+        (row,) = table_view(study, **query)["rows"]
+        assert row["weight"]["exact"] == "17/1"
+        (exported,) = csv.DictReader(StringIO(table_view(study, **query, format="csv")))
+        assert exported["weight"] == "17"
+
+
+@pytest.mark.parametrize(
+    ("key", "text", "message"),
+    [
+        ("delivery", "abc", "enter a numeric filter value"),
+        ("case", "> x", "enter an integer"),
+        ("loss", "10 Mb/s", "different units"),
+    ],
+)
+def test_tables_report_invalid_filter_input(checked, key, text, message):
+    _, _, study, selection = checked
+    for format in ("json", "csv"):
+        with pytest.raises(ValueError, match=message):
+            table_view(
+                study,
+                table="cases",
+                include_axes=True,
+                selection=selection,
+                filters=[{"key": key, "text": text}],
+                format=format,
+            )
+
+
 def test_tables_number_filters_use_the_typed_precision_and_exact_operators(checked):
     _, _, study, selection = checked
     (original,) = study.rows

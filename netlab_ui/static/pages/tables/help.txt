@@ -8,6 +8,7 @@ Tables has the rows behind the numbers of a run or a study. Open the plan of a s
 ## Filters
 - In Cases, Demands and Runs, search with the text shown in a cell. A number alone finds values that round to its written precision. For an exact comparison or range, enter an operator with a value, such as `= 7` or `< 15%`.
 - `=7` finds the number 7, and `="7"` the text.
+- Failed elements compares the whole list in the cell.
 - A filter on a number needs one unit in the whole column. Where units differ, the CSV writes the unit beside each value.
 - If a table of link loads is too large to show, filter it by case, variant or link.
 ## Missing values

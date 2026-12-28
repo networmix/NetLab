@@ -19,10 +19,12 @@ from typing import Any, cast
 from ._combined import PartReading, ReadingGap, combine_readings
 from ._link_label import link_label
 from ._screen_data import (
+    _READING_REASONS,
     DISPLAY,
     METRICS,
     Coverage,
     Object,
+    Observation,
     Reading,
     Unit,
     _reading_reason,
@@ -64,6 +66,11 @@ _FILTER_CHOICES = 20
 _FILTER_DECIMAL = re.compile(
     r"[+-]?(?:\d+(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?[%×]?"
 )
+_FILTER_STATES = {
+    "–",
+    *(reason.casefold() for reason in _READING_REASONS),
+    *(state.casefold() for state, _ in _READING_REASONS.values()),
+}
 _EARLY_COLUMNS = ("case", "row", "delivery", "area", "loss", "p99", "scale")
 
 
@@ -565,6 +572,7 @@ def _shown_matcher(
     study: ScreenStudy,
     columns: Sequence[Object],
     names: Mapping[str, Mapping[str, str]],
+    filters: Sequence[Object],
 ) -> Callable[[Object, Mapping[str, Any]], bool]:
     from netlab_model import read_fraction
 
@@ -573,17 +581,14 @@ def _shown_matcher(
     fields = {column["key"]: column for column in columns}
 
     @lru_cache(maxsize=256)
-    def parse(key: str, text: str) -> Object | None:
-        try:
-            (clause,) = _parse_filters(study, [{"key": key, "text": text}], columns)
-        except ValueError:
-            return None
+    def parse(key: str, text: str) -> Object:
+        (clause,) = _parse_filters(study, [{"key": key, "text": text}], columns)
         return clause
 
     @lru_cache(maxsize=256)
     def reading_filter(
         key: str, original: str, unit: Unit
-    ) -> tuple[Object | None, tuple[Fraction, Fraction] | None, bool]:
+    ) -> tuple[Object, tuple[Fraction, Fraction] | None, bool]:
         text = original.replace("−", "-").replace(",", "").replace(" ", "")
         if unit is not None:
             text = text.removesuffix(f" {_unit_text(unit)}")
@@ -591,9 +596,19 @@ def _shown_matcher(
         minimum = text.casefold().startswith("at least ")
         if minimum:
             text = text[len("at least ") :].strip()
-        clause = parse(key, text)
-        if clause is None:
-            return None, None, minimum
+        try:
+            clause = parse(key, text)
+        except ValueError as error:
+            parts = text.lstrip("<>!= ").split(maxsplit=1)
+            if (
+                len(parts) == 2
+                and _FILTER_DECIMAL.fullmatch(parts[0])
+                and not parts[1].startswith(("/", "%", "×"))
+            ):
+                raise ValueError(
+                    f"{fields[key]['label']}: the filter and reading use different units"
+                ) from error
+            raise
         exact = {**clause, "value": {**clause["value"], "unit": unit}}
         precision = _FILTER_DECIMAL.fullmatch(text.replace("_", ""))
         if precision is None:
@@ -604,6 +619,22 @@ def _shown_matcher(
             power -= 2
         step = Fraction(10) ** power
         return exact, (read_fraction(exact["value"]["exact"]), step), minimum
+
+    def dimension_text(key: str, text: str) -> str:
+        if key == "case" and not text.startswith(("<", ">", "!", "=")):
+            return f"={text}"
+        return text
+
+    for expression in _filter_leaves(filters):
+        if "op" in expression:
+            continue
+        key, text = expression["key"], expression["text"].strip()
+        column = fields.get(key, {})
+        if column.get("kind") == "metric":
+            if text.casefold() not in _FILTER_STATES:
+                reading_filter(key, text, column["unit"])
+        elif key in {"seed", "case"} and text.removeprefix("=").strip() != "–":
+            parse(key, dimension_text(key, text))
 
     def matches(row: Object, expression: Mapping[str, Any]) -> bool:
         key, text = expression["key"], expression["text"].strip()
@@ -618,11 +649,13 @@ def _shown_matcher(
                     reason,
                     _reading_reason(reason)["state"].casefold(),
                 }
+            if text.casefold() in _FILTER_STATES:
+                return False
             clause, rounded, minimum = reading_filter(key, text, actual.unit)
             if minimum and actual.bound != "at_least":
                 return False
             if rounded is None:
-                return clause is not None and _predicate(row, clause)
+                return _predicate(row, clause)
             center, step = rounded
             if actual.bound == "at_least":
                 return center <= actual.value < center + step
@@ -640,10 +673,53 @@ def _shown_matcher(
         if not text.startswith(("<", ">", "!", "=")):
             if isinstance(actual, (str, dict)) and text.casefold() in display:
                 return True
-        clause = parse(key, text)
-        return clause is not None and _predicate(row, clause)
+        if key in {"seed", "case"} and text.removeprefix("=").strip() == "–":
+            return False
+        return _predicate(row, parse(key, dimension_text(key, text)))
 
     return matches
+
+
+def _filter_leaves(filters: Sequence[Object]) -> Iterable[Object]:
+    for item in filters:
+        if "any" in item:
+            yield from _filter_leaves(item["any"])
+        else:
+            yield item
+
+
+def _named_failure_filters(
+    filters: Sequence[Object], observations: Iterable[Observation]
+) -> Sequence[Object]:
+    def text_name(item: Object) -> str:
+        text = item.get("text")
+        return (
+            text.strip()
+            if item.get("key") == "kind" and "op" not in item and isinstance(text, str)
+            else ""
+        )
+
+    if not any(map(text_name, _filter_leaves(filters))):
+        return filters
+    names: dict[str, set[str]] = defaultdict(set)
+    for observation in observations:
+        for cause in observation.causes:
+            name = cause["failure"]
+            names[name.casefold()].add(name)
+
+    def typed(item: Object) -> Object:
+        if "any" in item:
+            return {**item, "any": [typed(part) for part in item["any"]]}
+        text = text_name(item)
+        choices = names.get(text.casefold(), set())
+        if text in choices or len(choices) == 1:
+            return {
+                **item,
+                **_equal_to("kind", text if text in choices else min(choices)),
+            }
+        return item
+
+    return [typed(item) for item in filters]
 
 
 def _special_filters(filters: Sequence[Object], *, cell_text: bool = False) -> bool:
@@ -2121,16 +2197,18 @@ def table_view(
         raise ValueError("Use JSON or CSV table format")
     columns = _COLUMNS[table]
     cell_text = include_axes and table in {"cases", "demands", "runs"}
+    if cell_text:
+        filters = _named_failure_filters(
+            filters,
+            (observation for _, _, _, observation in study.select(selection, axis)),
+        )
     failure_dimensions = {*group_by, pivot}
 
     def filter_keys(items: Sequence[Object]) -> set[str]:
         return {
             key
-            for item in items
-            for key in (
-                filter_keys(item["any"]) if "any" in item else {item.get("key")}
-            )
-            if isinstance(key, str)
+            for item in _filter_leaves(items)
+            if isinstance(key := item.get("key"), str)
         }
 
     group_filters = filter_keys(filters) & {"failure_group", "failure_group_alone"}
@@ -2320,7 +2398,9 @@ def table_view(
     filters = _parse_filters(study, filters, available_columns, cell_text=cell_text)
     predicate = partial(
         _predicate,
-        shown=_shown_matcher(study, available_columns, called) if cell_text else None,
+        shown=_shown_matcher(study, available_columns, called, filters)
+        if cell_text
+        else None,
     )
     if not grouped_failures:
         columns = tuple(column for column in columns if column.key != "failure_group")

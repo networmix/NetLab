@@ -268,7 +268,7 @@ export function mount(host, app) {
     const followsCells = ["cases", "demands", "runs"].includes(answer.table);
     const filterFields = followsCells ? available.flatMap(one => {
       const shown = shownColumns.get(one.key);
-      return shown && !one.mixed_units ? [{ ...one, label: shown.label }] : [];
+      return (shown || grouped) && !one.mixed_units ? [{ ...one, label: shown?.label ?? one.label }] : [];
     }) : available;
     const field = element("select", { "aria-label": text.filterColumn, "data-focus": "filter-column" },
       ...filterFields.map(one => element("option", { value: one.key }, one.label)),
