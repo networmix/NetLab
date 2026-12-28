@@ -11,7 +11,7 @@ import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { metricText } from "../../../netlab_ui/static/metrics/text.js";
 import { exactNumber, percent, ticks, time, timeAtMost, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
-import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
+import { beside, drawn, limiting, partsOf, runTime, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { text as caseText } from "../../../netlab_ui/static/pages/case/text.js";
 import { text as studyText } from "../../../netlab_ui/static/pages/study/text.js";
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
@@ -205,6 +205,15 @@ test("the map shows the ends of a demand whose path is not recorded", () => {
   assert.deepEqual(drawn({ down, demands, path }, ["bulk", 0]).path, { steps: path.steps, ends: ["nyc", "den"] });
   // Without a choice it is the path of the demand that waited longest.
   assert.deepEqual(drawn({ down, demands, path }, undefined).path, { steps: path.steps, ends: ["nyc", "den"] });
+});
+
+test("the time of an event has the unit of the axis of its run", () => {
+  assert.equal(runTime("37647", "ms", 48000), "37.647 s");
+  assert.equal(runTime("112941/3", "ms", 48000), "37.647 s");
+  assert.equal(runTime("150", "ms", 5000), "150 ms");
+  assert.equal(runTime("37647", "ms", 86400000), "37.647 s");
+  assert.equal(runTime("5400000", "ms", 86400000), "1 h 30 min");
+  assert.equal(runTime("12", "s", 60), "12 s");
 });
 
 test("the links of a case start with all that failed", () => {

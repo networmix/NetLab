@@ -24,7 +24,7 @@ import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { needed, numberOf, readingText } from "../../metrics/reading.js";
 import { amount, exactNumber, percent, ticks, time, volume, volumeExactly } from "../../metrics/values.js";
-import { isLong, quantityText, readableQuantityFormatter, timeText } from "../../quantity.js";
+import { isLong, numberFormat, quantityText, readableQuantityFormatter, timeText } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
@@ -85,8 +85,12 @@ function eventsOf({ events }, names) {
   if (events.length > named) said.push(text.moreEvents(events.length - named));
   return said.join(", ") || text.quiet;
 }
-/** A time of a run, in days, hours and minutes when it is long. */
-const longTime = (at, unit) => timeText({ exact: at.includes("/") ? at : `${at}/1`, approx: exactNumber(at), unit: unit ?? "" });
+const seconds = numberFormat({ maximumFractionDigits: 3 }), inSeconds = 10000;  // A run of so many milliseconds is told in seconds.
+/** A time of a run that lasts `whole`: in days, hours and minutes when it is long, and in seconds when the axis of the run has them. */
+export function runTime(at, unit, whole) {
+  const read = { exact: at.includes("/") ? at : `${at}/1`, approx: exactNumber(at), unit: unit ?? "" };
+  return unit === "ms" && whole >= inSeconds && !isLong(read) ? `${seconds(read.approx / 1000)} s` : timeText(read);
+}
 /** What the address says about the failure, as numbers. */
 const asks = state => ({ question: state.question, study: Number(state.study ?? 0), ...state.run !== undefined ? { run: Number(state.run) } : state.case !== undefined ? { case: Number(state.case) } : {} });
 /** Which failure an address means. What the page shows and what it does belong to one of them. */
@@ -147,6 +151,8 @@ export function mount(host, app) {
   const several = () => Boolean(known.failure?.time?.several_events);
   /** The time from which the page counts: the start of an event in a run with several. */
   const origin = () => known.failure.time?.part ? known.failure.time.start : 0;
+  /** A time from the start of the run, in the unit of its axis. */
+  const inRun = at => { const { time: course, units } = known.failure, { start, end } = course.whole_run ?? course; return runTime(at, units.time, end - start); };
   /** An exact time of the run as the page writes it. */
   const clock = at => time(exactNumber(at) - origin(), known.failure.units.time);
   /** The event of a run with several, for the times that are words. */
@@ -233,18 +239,18 @@ export function mount(host, app) {
     const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(part)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, part), [whole.next && toEvent(whole.next), "›", text.next(part)])
       : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
     return [wayUp(), mark,
-      element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, longTime(event(), units.time)) : "", place_in),
+      element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, inRun(event())) : "", place_in),
       app.state.case_walk ? ofStudy(known.walk) : "",
-      ...course?.part ? [...course.events.length > 1 ? [eventList(course, units, names)] : [], ...whole ? [strip(whole, course)] : []] : [],
+      ...course?.part ? [...course.events.length > 1 ? [eventList(course, names)] : [], ...whole ? [strip(whole, course)] : []] : [],
       limits?.verdict ? element("p", { class: `verdict ${limits.verdict}` }, verdictOf(limits)) : ""];
   }
   /** The variant of the study that has this case, and the seed of its draws. */
   const ofStudy = walk => { const said = [walk?.variant, walk?.seed != null && text.seed(walk.seed)].filter(Boolean).join(", "); return said ? element("p", { class: "variant" }, said) : ""; };
   /** The events of one part of a run, each with its time in the run and from the first. */
-  const eventList = ({ events }, units, names) => element("ul", { class: "events", "aria-label": text.history.name }, ...events.map(one =>
-    element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, longTime(one.at, units.time), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));
+  const eventList = ({ events }, names) => element("ul", { class: "events", "aria-label": text.history.name }, ...events.map(one =>
+    element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, inRun(one.at), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));
 
-  function workReadings(works, unknown, unit) {
+  function workReadings(works, unknown) {
     if (!works.length && !(unknown?.approx > 0)) return "";
     const show = readableQuantityFormatter([...works.flatMap(row => [row.lost, row.alone]), unknown]);
     const amount = item => element("td", { class: "number", title: item && exactText(item) },
@@ -257,7 +263,7 @@ export function mount(host, app) {
         element("tbody", {}, ...works.map(row => element("tr", {},
           element("td", {}, row.label, row.events.length ? element("div", {},
             element("small", {}, row.events.map(({ at, kind }) =>
-              [longTime(at, unit), text.changes[kind]].filter(Boolean).join(" ")).join(", "))) : ""),
+              [inRun(at), text.changes[kind]].filter(Boolean).join(" ")).join(", "))) : ""),
           amount(row.lost), amount(row.alone))))) : "",
       unknown?.approx > 0 ? element("p", { class: "note" }, `${runText.unknown} `,
         element("span", { title: exactText(unknown) }, show(unknown))) : "");
@@ -274,9 +280,9 @@ export function mount(host, app) {
       const box = node.getBoundingClientRect();
       app.move({ at: null, event: String(Math.max(start, Math.min(end, Math.floor(start + (clientX - box.left) / box.width * (end - start))))) });
     });
-    // The times of the whole run, in the largest unit that has at least two of them.
+    // The times of the whole run, in the largest unit that has at least two of them. Its events are written the same way.
     const second = { s: 1, ms: 1000 }[known.failure.units.time], sizes = second ? [["d", 86400], ["h", 3600], ["min", 60], ["s", 1]].map(([name, size]) => [name, size * second]) : [];
-    const [unit, size] = sizes.find(one => end - start >= 2 * one[1]) ?? [known.failure.units.time, 1];
+    const [unit, size] = sizes.find(([name, size]) => end - start >= (name === "s" ? inSeconds : 2 * size)) ?? [known.failure.units.time, 1];
     const marks = ticks(end / size, host.clientWidth < 600 ? 3 : 6).filter(one => one * size >= start && one * size < end).map(one => {
       const mark = element("span", {}, one.toLocaleString("en-US"));
       mark.style.setProperty("left", `${(one * size - start) / (end - start) * 100}%`);
@@ -336,7 +342,7 @@ export function mount(host, app) {
       ...factors?.total === 1 ? [[text.factors.demand, text.factors.of(factors.rows[0].address, quantityText(factors.rows[0].factor, "ratio"))]] : row.draw?.traffic ? [[text.factors.demand, text.factors.traffic(quantityText(row.draw.traffic, "ratio"))]] : [],
       ...same?.next && !app.state.case_walk ? [[text.same, element("a", { href: to(same.next) }, text.sameLoss(same.failures, one))]] : [],
     ];
-    const parts = [...facts.length ? [element("dl", { class: "object" }, ...facts.flatMap(([name, value]) => [element("dt", {}, name), element("dd", {}, value)]))] : [], ...factors?.total > 1 ? [drawnDemands(factors)] : [], ...course?.history.total ? [history(course, units)] : []];
+    const parts = [...facts.length ? [element("dl", { class: "object" }, ...facts.flatMap(([name, value]) => [element("dt", {}, name), element("dd", {}, value)]))] : [], ...factors?.total > 1 ? [drawnDemands(factors)] : [], ...course?.history.total ? [history(course)] : []];
     if (!parts.length) return "";
     const node = element("details", { class: "more", open: known.opened ? "" : null }, element("summary", {}, text.more), ...parts);
     node.addEventListener("toggle", () => { known.opened = node.open; });
@@ -378,8 +384,8 @@ export function mount(host, app) {
   }
 
   /** All events of a run with several. */
-  const history = ({ history: { rows, total } }, units) => element("section", {}, element("h3", {}, text.history.title(total)), element("table", { class: "facts", "aria-label": text.history.name },
-    element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, longTime(one.at, units.time))), element("td", {}, one.text))))),
+  const history = ({ history: { rows, total } }) => element("section", {}, element("h3", {}, text.history.title(total)), element("table", { class: "facts", "aria-label": text.history.name },
+    element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, inRun(one.at))), element("td", {}, one.text))))),
   total > rows.length ? element("p", { class: "note" }, text.history.first(rows.length)) : "");
 
   function link(change) {
@@ -410,7 +416,7 @@ export function mount(host, app) {
       loss: () => [
         ...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }),
         ...lossPanel({ ...all, chosen: demandChoice(state), without: withoutName(moment.reference) }),
-        workReadings(failure.time?.works ?? [], failure.time?.work_unknown, failure.units.time),
+        workReadings(failure.time?.works ?? [], failure.time?.work_unknown),
       ],
       demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel({ ...all, update: known.update }),
       nodes: () => [
