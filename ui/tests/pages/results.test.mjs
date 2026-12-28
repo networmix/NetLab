@@ -706,6 +706,32 @@ test("Case opens a failed calculation without figures and keeps the next address
   assert.match(host.textContent, /Loss details are unavailable because the calculation gave no result/);
 });
 
+test("a simulated case from the list of a study begins with its lost volume", async () => {
+  const above = "#/study?record=plan.json&revision=p&snapshot=s&tab=cases", loss = share => ({ share, lost: share, offered: 1, excused: 0, interval: null }), number = approx => ({ exact: `${approx}/1`, approx });
+  const shown = async (time, own) => {
+    const host = new Node("section"), app = { state: { record: "a.run.json", revision: "one", question: "lost", case: "1", ...own }, href: writeAddress, files: { find: async () => ({ kind: "plan", id: "p" }) }, say() {} }, visit = async work => work;
+    const row = { ...lost("a-b", 0.225), after: loss(0.225), during: loss(0.324), simulated: loss(0.248), readings: { after: exact(0.225), during: exact(0.324), simulated: exact(0.248), peak: exact(1), convergence: { value: { approx: 12, unit: "s" }, bound: "exact", gap: null } }, traffic_changes: false };
+    const course = !time ? null : { start: 0, end: 60, duration: 60, horizon: 60, complete: true, whole_run: null, volume: { value: number(4836), bound: "exact", gap: null }, works: [], last_updates: [], course: [], history: { total: 0, rows: [] }, events: [], instants: [] };
+    Object.assign(visit, { record: { kind: "run", id: "a", revision: "one" }, request: async (path, body) => {
+      if (path === "/screens/table") return { offset: 0, total: 1, next: null, previous: null, case_records: {}, rows: [{ case_ref: { record_revision: "one", question: "lost", study_index: 0, case_index: 1 }, variant_label: "50", occurrences: number(1), total_occurrences: number(22) }] };
+      if (body.view === "record_status") return { notice: null };
+      if (body.view === "failure") return { ...list("lost", "link", 1), units: { rate: "kb/s", time: "s" }, row, rank: 0, list: { question: "lost", study: 0 }, time: course, reference: { kind: "healthy", loss: loss(0.003), reading: exact(0.003), course: [], until: null } };
+      if (body.view === "failure_moment") return { phase: "after", nodes: null, node_list: { names: ["A", "B"], total: 2 } };
+      throw new Error("No drawing in this test");
+    } });
+    await casePage(host, app).show(app.state, visit);
+    const more = classed(host, "more")[0];
+    return [classed(host, "metric").map(one => one.attributes["data-metric"] ?? one.attributes["aria-label"]), more ? tagged(more, "dt").map(one => one.textContent) : []];
+  };
+  const walk = { above, case_walk: JSON.stringify(["lost", null, null, 0]) };
+  const [first, below] = await shown(true, walk);
+  assert.deepEqual(first, ["lost_volume", "loss_before", "loss_after", "loss_simulated", "convergence"]);
+  assert.deepEqual(below.slice(0, 2), ["Lost traffic without failures", "Frequency"]);
+  // From Results the loss comes first, and a case without a simulation keeps how often it comes up.
+  assert.equal((await shown(true, {}))[0][0], "loss_after");
+  assert.ok((await shown(false, walk))[0].includes("Frequency"));
+});
+
 test("the losses of a case that stand beside each other read alike only if they are equal", async () => {
   const shown = async (after, during, without, end = null) => {
     const host = new Node("section"), app = { state: { record: "a.run.json", question: "lost", case: "1" }, href: writeAddress, say() {} }, visit = async work => work;

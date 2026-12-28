@@ -347,23 +347,28 @@ export function mount(host, app) {
   function figures(now) {
     const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, readings } = row, last = simulated ?? after;
     if (row.failure && !course) return element("p", { class: "note", role: "status" }, row.failure);
-    const placed = highest(now), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
+    const placed = highest(now), least = calmName(whole ? healthy?.held : reference?.kind);
     // Different losses that stand beside each other never read alike.
     const calm = base > 0 ? [reference.reading] : [], shares = sharesOf([readings.after, readings.during, ...differs(row) ? [readings.simulated] : [], ...calm]);
     const share = reading => figure(reading, shares.get(reading));
     const placedLoss = row.failure ? element("small", { class: "placement-reason" }, row.failure) : share(readings.after);
     if (whole && !row.failure) return element("div", { class: "figures" }, metric(least, placedLoss), placed);
-    // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
-    const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
+    // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it,
+    // and so does a simulated case of a study, which had this volume in its list.
+    const amiss = numberOf(course?.volume), first = course?.whole_run || ofStudyOverTime(), lost = (ofStudyOverTime() ? amiss !== null : amiss > 0 && !(last?.lost > 0)) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
       readingText(course.volume, { format: volumes(), unit: [units.rate, units.time] }))) : "";
     const settled = metric("loss_after", row.failure || row.traffic_changes === false ? placedLoss : tip(element("span", {}, placedLoss), placedTraffic(row.traffic_changes)));
     const during = stands() && !course ? "" : metric("loss_before", known.failure.ask && (!row.failure || !course) ? known.follow = followButton() : share(readings.during));
     // An event of a run is told in the order of time, and a failure by what it leaves.
-    return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
+    return element("div", { class: "figures" }, ...first ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", share(readings.simulated)) : "",
-      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) }) : "", ...calm.map(one => metric(least, share(one))),
-      course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk ? frequency(known.walk?.often) : "");
+      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) }) : "", ...course && !course.whole_run ? [] : calm.map(one => metric(least, share(one))),
+      first ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk && !ofStudyOverTime() ? frequency(known.walk?.often) : "");
   }
+  /** Whether this is a simulated case out of the list of a study, not an event of a run. */
+  const ofStudyOverTime = () => Boolean(app.state.case_walk && known.failure.time && !known.failure.time.whole_run);
+  /** What the loss is called that this case is compared with. */
+  const calmName = kind => references[kind] ?? (known.failure.row.draw ? "loss_mean_demand" : "loss_healthy");
   /** Up to where a run that was stopped has the numbers above. */
   function stopped() {
     const { time: course } = known.failure;
@@ -374,17 +379,21 @@ export function mount(host, app) {
   /** How often the variant has this case, over all its runs, as the list of the study counts it. */
   const frequency = often => often ? element("div", { class: "metric", role: "group", "aria-label": text.often.title },
     element("div", { class: "metric-name" }, tip(element("span", { class: "metric-label" }, text.often.title), text.often.tip)),
-    element("output", { class: "metric-value" }, often.total ? text.often.of(often.times, often.total) : percent(often.share))) : "";
+    element("output", { class: "metric-value" }, oftenText(often))) : "";
+  const oftenText = often => often.total ? text.often.of(often.times, often.total) : percent(often.share);
   /** Whether the simulation ended with another loss than the placement has. */
   const differs = ({ simulated, after, readings }) => Boolean(simulated) && (!after || unlike(readings.simulated, readings.after));
 
   /** What else is known of this case. It opens on demand and stays open. */
   function more() {
-    const { row, time: course, units, weight, same_loss: same, demand_factors: factors, kind, stretch_share: share } = known.failure, one = caseWord(kind);
+    const { row, reference, time: course, units, weight, same_loss: same, demand_factors: factors, kind, stretch_share: share } = known.failure, one = caseWord(kind);
     if (row.failure && !course) return "";
     const to = found => app.href("case", { record: app.state.record, ...place(found), ...pick(app.state, kept) });
     const span = ({ start, end }) => text.span(known.axis.text(start), known.axis.text(end));
+    const often = ofStudyOverTime() ? known.walk?.often : null;
     const facts = [
+      ...course && !course.whole_run && reference?.loss?.share > 0 ? [[metricName(calmName(reference.kind)), readingText(reference.reading)]] : [],
+      ...often ? [[tip(element("span", {}, text.often.title), text.often.tip), oftenText(often)]] : [],
       ...weight ? [[tip(element("span", {}, text.weight.title), text.weight.tip), [weight.kind === "occurrences" ? text.weight.draws(weight.amount, weight.total) : percent(weight.share), weight.study].filter(Boolean).join(" ")]] : [],
       ...row.stretch ? [[metricName("case_stretch", { share }), text.times(row.stretch)]] : [],
       ...row.during?.interval ? [[metricName("loss_before"), span(row.during.interval)]] : [],
