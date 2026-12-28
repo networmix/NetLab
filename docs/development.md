@@ -79,6 +79,9 @@ bash dev/check_installed.sh build/installed browser-environment
 bash dev/check_installed.sh build/installed browser --part 2/10
 ```
 
+If one part takes much longer than the others, update `LONG_SECTION_SECONDS` in
+`ui/tests/browser_smoke.py` from the `DONE` lines of the logs.
+
 The stages test the wheel that is already built, so repeat the whole target after a
 change to the code. If Chromium does not start on Linux because system libraries are
 missing, install them with

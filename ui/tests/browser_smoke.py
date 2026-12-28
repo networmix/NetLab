@@ -9420,6 +9420,8 @@ def smoke_part(value: str) -> tuple[int, int]:
 
 
 def section_parts(total: int) -> list[list[str]]:
+    if unknown := LONG_SECTION_SECONDS.keys() - SECTIONS.keys():
+        raise ValueError(f"no such browser sections: {sorted(unknown)}")
     positions = {name: index for index, name in enumerate(SECTIONS)}
     seconds = {name: LONG_SECTION_SECONDS.get(name, 20) for name in SECTIONS}
     parts: list[list[str]] = [[] for _ in range(total)]
