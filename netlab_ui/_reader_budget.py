@@ -11,6 +11,8 @@ from ._worker_limits import PROCESS_MEMORY
 
 MAX_STUDY_READERS = 8
 _FOREGROUND_MEMORY = 2 * 1024**3
+# Keep 1 GiB for foreground work when admitting the original three readers.
+STUDY_BASELINE_MEMORY_ALLOWANCE = 1024**3
 _MIN_ROW_MEMORY = 512 * 1024**2
 # A 49 MiB Interconnect row peaked at 754 MiB while it was checked and summarized.
 _RECORD_EXPANSION = 20
@@ -38,14 +40,36 @@ def _mac_memory_available() -> int:
     result = subprocess.run(
         ["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=0.5, check=True
     )
-    pages = 0
+    counters = {}
     for line in result.stdout.splitlines():
         name, _, count = line.partition(":")
-        if name in {"Pages free", "Pages purgeable"}:
-            pages += int(count.strip().rstrip("."))
-    if not pages and "Pages free:" not in result.stdout:
-        raise ValueError("vm_stat did not report free pages")
+        if name in {
+            "Pages free",
+            "Pages purgeable",
+            "File-backed pages",
+            "Pages speculative",
+        }:
+            counters[name] = int(count.strip().rstrip("."))
+    # vm_stat reports speculative pages in both Free and the file cache.
+    cache = max(
+        0, counters.get("File-backed pages", 0) - counters.get("Pages speculative", 0)
+    )
+    pages = counters["Pages free"] + counters.get("Pages purgeable", 0) + cache
     return pages * os.sysconf("SC_PAGE_SIZE")
+
+
+def _inactive_file(group: Path) -> int:
+    try:
+        return next(
+            (
+                int(line.split()[1])
+                for line in (group / "memory.stat").read_text().splitlines()
+                if line.startswith("inactive_file ")
+            ),
+            0,
+        )
+    except FileNotFoundError:
+        return 0
 
 
 def _linux_memory_available() -> int:
@@ -64,6 +88,7 @@ def _linux_memory_available() -> int:
                     ceiling = (group / "memory.max").read_text().strip()
                     if ceiling != "max":
                         current = int((group / "memory.current").read_text())
+                        current = max(0, current - _inactive_file(group))
                         available = min(available, int(ceiling) - current)
                 except FileNotFoundError:
                     pass
@@ -73,7 +98,7 @@ def _linux_memory_available() -> int:
 
 
 def study_memory_budget() -> int | None:
-    """Memory available to admit background readers after the foreground reserve."""
+    """Available memory minus the foreground reserve, or None without a counter."""
     try:
         if sys.platform == "darwin":
             available = _mac_memory_available()
@@ -81,6 +106,12 @@ def study_memory_budget() -> int | None:
             available = _linux_memory_available()
         else:
             return None
-    except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError):
+    except (
+        OSError,
+        ValueError,
+        LookupError,
+        StopIteration,
+        subprocess.SubprocessError,
+    ):
         return None
-    return max(0, available - _FOREGROUND_MEMORY)
+    return available - _FOREGROUND_MEMORY

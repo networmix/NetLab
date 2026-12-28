@@ -45,7 +45,12 @@ from ._project_files import (
     file_kind,
     simple_name,
 )
-from ._reader_budget import study_memory_budget, study_reader_limit, study_row_memory
+from ._reader_budget import (
+    STUDY_BASELINE_MEMORY_ALLOWANCE,
+    study_memory_budget,
+    study_reader_limit,
+    study_row_memory,
+)
 from ._screen_networks import ScreenNetworks
 from ._step_build import StepBuild
 from ._worker_limits import CENSUS_MEMORY, PROCESS_MEMORY
@@ -624,7 +629,9 @@ class Workspace:
             max_workers=self._screen_row_limit
         )
         # Keep plan checks and page answers moving while all row readers are busy.
-        self._screen_row_readers = ScreenReaders(self._screen_row_limit)
+        self._screen_row_readers = ScreenReaders(
+            self._screen_row_limit, idle_limit=_SCREEN_READERS
+        )
         self._screen_readers = ScreenReaders(_SCREEN_READERS)
         self._screen_models = TemporaryDirectory(prefix="netlab-screen-models-")
         self._screen_networks = ScreenNetworks(
@@ -1736,19 +1743,27 @@ class Workspace:
         ):
             return
         budget = study_memory_budget()
+        baseline_budget = budget
         if budget is None:
             limit = min(limit, _SCREEN_READERS)
+        else:
+            baseline_budget = budget + STUDY_BASELINE_MEMORY_ALLOWANCE
         while self._screen_row_queue and self._screen_rows_active < limit:
             key = next(iter(self._screen_row_queue))
             reading = self._screen_reads[key]
             entry = next(iter(reading.pending))
             memory = study_row_memory(entry.artifact.stamp[2])
+            available = (
+                baseline_budget
+                if self._screen_rows_active < _SCREEN_READERS
+                else budget
+            )
             # One reader can make progress under pressure. No other reader is
             # admitted until there is room for it and the rows already in flight.
             if (
                 self._screen_rows_active
-                and budget is not None
-                and self._screen_rows_memory + memory > budget
+                and available is not None
+                and self._screen_rows_memory + memory > available
             ):
                 break
             del self._screen_row_queue[key]

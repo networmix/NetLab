@@ -1719,8 +1719,9 @@ class _WarmReader:
 class ScreenReaders:
     """Bounded, workspace-owned workers for independent study requests."""
 
-    def __init__(self, workers: int) -> None:
+    def __init__(self, workers: int, *, idle_limit: int | None = None) -> None:
         self._workers = workers
+        self._idle_limit = workers if idle_limit is None else idle_limit
         self._changed = Condition()
         self._idle: list[_WarmReader] = []
         self._active = 0
@@ -1728,6 +1729,11 @@ class ScreenReaders:
         # worker as soon as the last one is read, and the page waits for all rows.
         self._waiting: deque[object] = deque()
         self._closed = False
+
+    def _trim_idle(self) -> None:
+        if not self._active and not self._waiting:
+            while len(self._idle) > self._idle_limit:
+                self._idle.pop(0).close()
 
     def exchange(
         self,
@@ -1754,12 +1760,13 @@ class ScreenReaders:
                     if remaining <= 0:
                         raise _view_timeout(seconds)
                     if self._active < self._workers and self._waiting[0] is place:
+                        self._active += 1
                         break
                     self._changed.wait(min(remaining, 0.1))
             finally:
                 self._waiting.remove(place)
+                self._trim_idle()
                 self._changed.notify_all()
-            self._active += 1
             index = next(
                 (i for i, reader in enumerate(self._idle) if reader.memory == memory),
                 None,
@@ -1805,6 +1812,7 @@ class ScreenReaders:
                     else:
                         reader.close()
                 self._active -= 1
+                self._trim_idle()
                 self._changed.notify_all()
 
     def close(self) -> None:
