@@ -287,7 +287,7 @@ export function mount(host, app) {
     return element("div", { class: "figures" }, course?.whole_run ? lost : "", metric("loss_after", readingText(readings.after, percent)),
       stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : readingText(readings.during, percent)),
       differs(row) ? metric("loss_simulated", readingText(readings.simulated, percent)) : "",
-      course ? metric("convergence", several() && !course.part ? text.notRecorded : readingText(readings.convergence, one => time(one, units.time))) : "", placed, base > 0 ? metric(least, percent(base)) : "",
+      course ? metric("convergence", readingText(readings.convergence, one => time(one, units.time))) : "", placed, base > 0 ? metric(least, percent(base)) : "",
       course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", app.state.case_walk ? frequency(known.walk?.often) : "");
   }
   /** Up to where a run that was stopped has the numbers above. */
@@ -538,7 +538,11 @@ export function mount(host, app) {
   }
 
   // The answers -------------------------------------------------------------------------------------------------------
-  const isIn = (at, course) => !course?.part || at === null || exactNumber(at) >= course.start && exactNumber(at) < course.end;
+  const isIn = (at, course) => {
+    // Without its changes of routes a run is one part, and only its convergence time is that of one event.
+    const part = course?.part ? course : course?.convergence_in;
+    return !part || at === null || exactNumber(at) >= part.start && exactNumber(at) < part.end;
+  };
 
   function refuse(said) {
     clear();

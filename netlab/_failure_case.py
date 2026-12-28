@@ -1801,7 +1801,15 @@ class Failures:
                         "during": reading_view(part.loss_during),
                     },
                 }
-            view["row"]["readings"]["convergence"] = reading_view(part.convergence)
+            span = part.span(_exact(at) if at not in (None, "before", "after") else None)
+            view["time"]["convergence_in"] = (
+                None
+                if span is None
+                else {"start": _number(span.start), "end": _number(span.end)}
+            )
+            view["row"]["readings"]["convergence"] = reading_view(
+                part.convergence if span is None else span.reading
+            )
         return view
 
     @property

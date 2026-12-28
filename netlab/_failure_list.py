@@ -15,11 +15,12 @@ from netlab_model import fraction_text
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
 from ._run_course import (
+    ConvergenceSpan,
     convergence_gap,
     convergence_reading,
     last_change,
-    lasted_without_recovery,
     routing_periods,
+    spans_without_recovery,
 )
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
@@ -115,10 +116,17 @@ class Followed:
         ]
         settled = run.convergence if period is None else period.settled
         self.settled = None if settled is None else settled.amount
+        self.spans: tuple[ConvergenceSpan, ...] = ()
+        """The parts between the causes, if the run did not record its route changes."""
+        self._longest: PartReading | None = None
+        if run.recovery is None and self.start < self.end:
+            self.spans, self._longest = spans_without_recovery(run)
         if period is None and settled is not None and last_change(run) is None:
             # The run was quiet from its last event, and its routes maybe before that.
             if windows := routing_periods(run, run.recovery):
                 self.settled = windows[-1][1]
+            elif self.spans and (rest := self.spans[-1].settled) is not None:
+                self.settled = rest
 
     @property
     def has_after(self) -> bool:
@@ -250,9 +258,21 @@ class Followed:
                 default=Fraction(0),
             )
             return convergence_reading(Quantity(longest, unit), self.unsettled)
-        if (lasted := lasted_without_recovery(self.run)) is not None:
-            return convergence_reading(Quantity(lasted, unit), None)
+        if self._longest is not None:
+            return self._longest
         return PartReading(None, self.unsettled or ReadingGap("not_recorded"))
+
+    def span(self, at: Fraction | None) -> ConvergenceSpan | None:
+        """The part of a run without recovery around a time, or after its first cause."""
+        if not self.spans:
+            return None
+        if at is None:
+            found = next((one for one in self.spans if one.caused), self.spans[0])
+        else:
+            found = next(
+                (one for one in reversed(self.spans) if one.start <= at), self.spans[0]
+            )
+        return found
 
 
 @dataclass(eq=False)

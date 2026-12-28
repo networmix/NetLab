@@ -540,6 +540,29 @@ def _convergence_part(period: Object) -> PartReading:
     return period["_convergence"]
 
 
+def _convergence_without_recovery(
+    run: TimeRun, left: Fraction, right: Fraction, selected: bool
+) -> PartReading:
+    """The convergence time of a run, or of an interval that has all of one."""
+    unknown = PartReading(None, ReadingGap("not_recorded"))
+    begin, finish = (bound.amount for bound in run.covered)
+    if selected or left == right:
+        return unknown
+    spans, longest = spans_without_recovery(run)
+    if (left, right) == (begin, finish):
+        return longest
+    found = [one for one in spans if one.start < right and left < one.end]
+    if len(found) != 1:
+        return unknown
+    (span,) = found
+    if span.settled is None or not span.start <= left < right:
+        return unknown
+    if span.start < span.settled <= left:
+        return PartReading(None, ReadingGap("not_in_interval"))
+    whole = span.start == left and span.settled <= right
+    return span.reading if whole or span.settled == span.start else unknown
+
+
 def _event_in_selection(
     event: Mapping[str, object],
     where: Mapping[str, object],
@@ -1305,7 +1328,7 @@ def time_run_view(
         if requested_gap and not any(part.gap == requested_gap for part in parts):
             parts.append(PartReading(None, requested_gap))
     else:
-        parts = [PartReading(None, ReadingGap("not_recorded"))]
+        parts = [_convergence_without_recovery(chosen, left, right, bool(where))]
     convergence = combine_readings(
         "largest", parts or [PartReading(None, ReadingGap("no_time"))]
     )
