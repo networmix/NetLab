@@ -5376,12 +5376,25 @@ def check_study_metric_limits(
 def check_study_price_scope(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
+    def check_total_tip(page: Page, total: Locator, width: int, expected: str) -> None:
+        target = total.locator("[data-tip]")
+        if width == 390:
+            target.tap()
+        else:
+            target.hover()
+        expect(page.get_by_role("tooltip")).to_contain_text(expected)
+        page.keyboard.press("Escape")
+
     plan = publish_study(
         entrypoint, root / "study-price-scope", different_limits_study()
     )
     for width in WIDTHS:
         with workspace(
-            browser, entrypoint, root / f"study-price-scope-{width}", plan.parent
+            browser,
+            entrypoint,
+            root / f"study-price-scope-{width}",
+            plan.parent,
+            touch=width == 390,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, f"study?record={plan.name}&question=west&failures=mix&seed=12")
@@ -5390,13 +5403,13 @@ def check_study_price_scope(
             expect(rates.filter(has_text="33").first).to_be_visible()
             link(page, "Equipment").click()
             total = page.locator(".equipment-totals tfoot td").nth(1)
-            expect(total).to_have_attribute("title", re.compile(r"33 cost per Gb/s"))
+            check_total_tip(page, total, width, "33 cost per Gb/s")
             link(page, "east").click()
             expect(link(page, "east")).to_have_attribute("aria-current", "true")
             expect(total).to_have_text("330")
-            expect(total).to_have_attribute("title", "330 · study-5.run.json")
+            check_total_tip(page, total, width, "330 · study-5.run.json")
             page.get_by_role("button", name="Power", exact=True).click()
-            expect(total).to_have_attribute("title", "39 W · study-5.run.json")
+            check_total_tip(page, total, width, "39 W · study-5.run.json")
             link(page, "Overview").click()
             expect(page.get_by_text("Total cost", exact=True)).to_be_visible()
             expect(page.get_by_text("Total power", exact=True)).to_be_visible()
