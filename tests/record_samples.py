@@ -28,6 +28,24 @@ def cases_of(record: dict, name: str, study: int = 0) -> list[dict]:
     return answer_of(record, name)["result"]["studies"][study]["cases"]
 
 
+def viewed_cases_of(record: dict, name: str, study: int = 0) -> list[dict]:
+    """The readings of every case, unfolded from the published answer."""
+    from netlab_model import unfold_case
+
+    answer = answer_of(record, name)
+    cases = answer["result"]["studies"][study]["cases"]
+    return [unfold_case(answer, study, index) for index in range(len(cases))]
+
+
+def measured_column(answer: dict, name: str, index: int, study: int = 0) -> list:
+    """Edit one measured column of a placement case, taking a copy if shared."""
+    cases = answer["result"]["studies"][study]["cases"]
+    readings = cases[index]["readings"]
+    if readings[name] == "control":
+        readings[name] = deepcopy(cases[0]["readings"][name])
+    return readings[name]["values"]
+
+
 def units(case: dict, kind: str = "delivered") -> list[int]:
     """A placement case's units of one kind per demand: delivered, offered or excused."""
     return [demand[f"{kind}_units"] for demand in case["demands"]]

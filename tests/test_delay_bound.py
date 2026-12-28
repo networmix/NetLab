@@ -46,7 +46,9 @@ from netlab.views import summary_text, summary_view
 from tests.record_samples import (
     answer_of,
     answer_text,
+    measured_column,
     verdicts,
+    viewed_cases_of,
     with_wheel_identities,
 )
 from tests.test_study import _diamond, _record_file, _wire
@@ -255,12 +257,14 @@ def test_the_answer_keeps_the_stated_bounds_and_groups(delay_wire):
         # statement of their bounds, not by their answers.
         assert (answer["verdict"], answer["violations"]) == ("held", [])
         assert "delay_bounds" not in answer["result"]
-        assert all("delay_within" not in case for case in _cases(record, question))
+        assert all(
+            "delay_within" not in case for case in viewed_cases_of(record, question)
+        )
 
 
 def test_each_case_keeps_the_module_counts(delay_wire):
     record = delay_wire
-    cases = _cases(record, "ny-chi-10ms")
+    cases = viewed_cases_of(record, "ny-chi-10ms")
     assert [Fraction(case["chance"]) * 125000 for case in cases] == CHANCES
     assert [case["delay_within"] for case in cases] == [
         [
@@ -423,7 +427,7 @@ def test_typed_delay_quantities_convert_counts_once(tmp_path):
     job = ModelJob("delay", model, tmp_path / "delay.json", workers=1)
     result = run_jobs([job])[job.row]
     reopened = read_run(job.output)
-    counts = _cases(_wire(job.output), "fast")[1]["delay_within"][0]
+    counts = viewed_cases_of(_wire(job.output), "fast")[1]["delay_within"][0]
     assert (counts["within"], counts["delivered"], counts["offered"]) == (6, 6, 10)
     for run in (result, reopened):
         healthy, cut = run["/fast"].cases
@@ -662,23 +666,31 @@ _UNSEALED = "observation.document does not match expected.answer_sha256"
         # sum its demands.
         (
             "ny-chi-10ms",
-            lambda a: _case(a, 5)["delay_within"][0].update(within=81),
+            lambda a: measured_column(a, "case.delay_within", 5)[0][0].update(
+                within=81
+            ),
             "delay counts need 0 <= within <= delivered <= offered",
         ),
         (
             "ny-chi-10ms",
-            lambda a: _case(a, 5)["delay_within"][0].update(delivered=79),
+            lambda a: measured_column(a, "case.delay_within", 5)[0][0].update(
+                delivered=79
+            ),
             "delay delivered units disagree with the demands",
         ),
         (
             "ny-chi-10ms",
-            lambda a: _case(a, 5)["demands"][0].update(delivered_units=79),
+            lambda a: measured_column(a, "demand.delivered_units", 5).__setitem__(
+                0, 79
+            ),
             "delivered units disagree with the leaves",
         ),
         # 41 of 80 within still breaks the bound, but by another share.
         (
             "ny-chi-10ms",
-            lambda a: _case(a, 5)["delay_within"][0].update(within=41),
+            lambda a: measured_column(a, "case.delay_within", 5)[0][0].update(
+                within=41
+            ),
             "delay violations disagree with the measured delay counts",
         ),
         # The verdict or the violation rows disagree with the counts.
@@ -719,7 +731,9 @@ _UNSEALED = "observation.document does not match expected.answer_sha256"
         ),
         (
             "ny-chi-10ms",
-            lambda a: _case(a, 5).pop("delay_within"),
+            lambda a: _case(a, 5)["readings"].update(
+                {"case.delay_within": {"unavailable": "not_recorded"}}
+            ),
             "a delay bound needs a reading for each judged case",
         ),
         (
@@ -754,7 +768,9 @@ def test_a_changed_answer_is_refused_by_every_reading(
     ("change", "message"),
     [
         (
-            lambda a: _case(a, 5)["delay_within"][0].update(within=81),
+            lambda a: measured_column(a, "case.delay_within", 5)[0][0].update(
+                within=81
+            ),
             "delay counts need 0 <= within <= delivered <= offered",
         ),
         (
@@ -790,7 +806,9 @@ def test_group_totals_are_the_sums_over_their_demands(
 ):
     # The parent group sums both demands (80 + 20), each field on its own.
     changed = deepcopy(groups_wire)
-    _case(answer_of(changed, "groups"), 0)["delay_within"][0][field] = amount
+    measured_column(answer_of(changed, "groups"), "case.delay_within", 0)[0][0][
+        field
+    ] = amount
     _refused(
         tmp_path, changed, "groups", f"answers .*/delay_within/0/{field}: {message}"
     )
@@ -843,7 +861,7 @@ def test_each_answer_is_checked_once_at_open(kinds, groups_job):
 
 def test_open_checks_answers_a_reading_does_not_use(delay_wire, kinds, tmp_path):
     changed = deepcopy(delay_wire)
-    _case(answer_of(changed, "loss_only"), 5)["demands"][0]["delivered_units"] = 0
+    measured_column(answer_of(changed, "loss_only"), "demand.delivered_units", 5)[0] = 0
     _refused(tmp_path, changed, "loss_only", "answers ")
     original = _wire(kinds.output)
     changed = deepcopy(original)
@@ -876,9 +894,9 @@ def test_the_bandwidth_reading_checks_the_record(
         124999, 125000
     )
     changed = deepcopy(delay_wire)
-    case = _case(answer_of(changed, question), 5)
-    case["demands"][0]["delivered_units"] = 0
-    case["rows"][0]["result"]["delivered_units"] = 0
+    answer = answer_of(changed, question)
+    measured_column(answer, "demand.delivered_units", 5)[0] = 0
+    measured_column(answer, "delivery.delivered_units", 5)[0] = 0
     _refused(tmp_path, changed, question, "")
 
 
@@ -1113,7 +1131,9 @@ def test_the_record_checks_a_lone_reference_before_its_verdict(
     # The zero-draw study prints no worst case. Its reference still has evidence.
     assert verdicts(record, "no_draws") == ["held in the healthy reference (0 draws)"]
     changed = deepcopy(delay_wire)
-    _cases(changed, "no_draws")[0]["delay_within"][0]["within"] = 79
+    measured_column(answer_of(changed, "no_draws"), "case.delay_within", 0)[0][0][
+        "within"
+    ] = 79
     _refused(tmp_path, changed, "no_draws", re.escape(_UNSEALED))
 
 
@@ -1127,7 +1147,7 @@ def test_a_record_checks_questions_without_a_verdict(kinds, tmp_path):
     jobs = (diamond, flow_job)
     run_jobs(jobs)
     unbounded, flow = (_wire(job.output) for job in jobs)
-    _cases(unbounded, "cut")[0]["demands"][0]["delivered_units"] = 9
+    measured_column(answer_of(unbounded, "cut"), "demand.delivered_units", 0)[0] = 9
     _cases(flow, "flow")[0]["pairs"][0]["result"]["delivered_units"] = None
     for row, name in ((unbounded, "cut"), (flow, "flow")):
         _refused(tmp_path, row, name, "answers /answers/0/result/studies/0")
@@ -1181,7 +1201,7 @@ def test_compare_refuses_a_row_the_record_check_refuses(tmp_path):
     records = run_jobs(rows)
     assert netlab.compare(rows, records, report=report)["pairs"] == (("5", "11"),)
     damaged = _wire(rows[1].output)
-    _cases(damaged, "cut")[0]["demands"][0]["delivered_units"] = 5
+    measured_column(answer_of(damaged, "cut"), "demand.delivered_units", 0)[0] = 5
     with pytest.raises(
         ValueError,
         match="Record '11': Question 'cut': answers /answers/0/result/studies/0/cases/0",
@@ -1209,7 +1229,9 @@ def test_published_limit_must_match_the_position_in_the_model(tmp_path):
     result["delay_bounds"][0]["key"] = None
     for study in result["studies"]:
         for case in study["cases"]:
-            case["delay_within"][0]["key"] = None
+            reading = case["readings"]["case.delay_within"]
+            if reading != "control":
+                reading["values"][0][0]["key"] = None
     for witness in answer["violations"]:
         del witness["key"]
     nm.build_answers(document)

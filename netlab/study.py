@@ -614,9 +614,10 @@ def _measurement(
             raise ValueError("Live preview has no published path cost evidence")
         assert isinstance(index, int)
         question = next(q for q in payload["questions"] if q["name"] == outcome.name)
+        assert outcome._inner is not None
         stretch, reason = _placement_latency(
             question["observation"],
-            record._answers[outcome.name],
+            outcome._inner,
             index,
             record.outputs or (),
         )
