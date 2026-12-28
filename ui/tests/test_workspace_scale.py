@@ -178,7 +178,8 @@ def readers(monkeypatch):
     opened = []
 
     class Reader:
-        def __init__(self, *, closing):
+        def __init__(self, *, closing, memory):
+            self.memory = memory
             self.closed = False
             self.before_reply = None
 
@@ -214,6 +215,7 @@ def test_reuses_reader_and_refuses_inflight_change(saved_run, readers):
         assert workspace.screen_record(cut)["case"] == cut["case"]
         assert workspace.screen_record(healthy)["case"] == healthy["case"]
         (reader,) = readers
+        assert reader.memory == service.PROCESS_MEMORY
 
         original = saved_run.read_bytes()
         reader.before_reply = lambda: saved_run.write_bytes(original + b"\n")
@@ -640,8 +642,8 @@ def test_start_revokes_a_pending_cold_open(saved_run, monkeypatch):
     begun, release = Event(), Event()
 
     class PendingReader:
-        def __init__(self, *, closing):
-            pass
+        def __init__(self, *, closing, memory):
+            assert memory == service.PROCESS_MEMORY
 
         def open(self, artifact, *, source, cancel=None, expected=None):
             run = read_run(artifact.path)
