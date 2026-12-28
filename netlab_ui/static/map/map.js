@@ -3,6 +3,7 @@
 // colors is told to the page, which keeps it in its address.
 import { tupleKey } from "../identity.js";
 import { button, element, keepFocus, openMenu } from "../frame/controls.js";
+import { tip } from "../frame/tips.js";
 import { svgElement as svg } from "../dom.js";
 import { placeLabels, planes, shortName } from "../network-layout.js";
 import { indexModel, level, opened } from "../editing/levels.js";
@@ -38,7 +39,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const root = svg("svg", { class: "drawing", role: "group", "aria-label": text.title }, svg("clipPath", { id: "map-plane" }, edge), ground, marks);
   const legend = element("div", { class: "legend", role: "group", "aria-label": text.layers.color });
   const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
-  const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit), credits = element("div", { class: "credits" });
+  const credit = tip(element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener" }, text.credit),
+    text.sources, { tapFirst: true }), credits = element("div", { class: "credits" });
   const viewport = element("div", { class: "viewport" }, root), fallback = element("div", { class: "map-unavailable", hidden: true });
   const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback, ...(overlay ? [overlay] : []));
   const foot = element("div", { class: "map-foot" }, credits, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
@@ -412,11 +414,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     // The map of a model has its cables in the outline, and a result names them where they are drawn.
     const cables = edit || flat() && diagramUsesGrid(now) ? [] : shownCables(), cut = cables.filter(look.cut);
     const key = (name, label) => element("span", {}, element("i", { class: name }), element("span", {}, label));
-    const gridHint = drawingFallback && flat() && diagramUsesGrid(now) && now.bundles.length;
     const action = layer && !locked ? edit?.legendAction?.(layer.id, part) : null;
     const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), ...action ?? []] : [], ...cables.length > cut.length ? [key("line cables", text.overlays.cables)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [],
       ...cut.some(group => look.cable(group).failed) ? [key("line failed cables", text.failedCable)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
-      ...gridHint ? [element("span", { class: "note" }, text.gridHint)] : [],
       ...look.shows.missing && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note omitted" }, text.omitted(network.omitted))] : []];
     legend.classList.toggle("with-actions", Boolean(action));
     legend.hidden = !rows.length && !rooms?.[0];

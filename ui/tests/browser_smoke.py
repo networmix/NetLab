@@ -687,8 +687,11 @@ def check_tables_address(
             page.goto(page.url.split("#", 1)[0] + "#/tables?record=batch.plan.json")
             page.get_by_text("Missing results (20)", exact=True).click()
             expect(page.locator(".tables-missing li")).to_have_count(20)
-            expect(page.locator(".tables-missing li").first).to_have_text(
-                f"design-00 · Record not found at {project / 'design-00.run.json'}."
+            missing = page.locator(".tables-missing li").first
+            expect(missing).to_have_text("design-00 · Not recorded")
+            missing.get_by_text("Not recorded", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_have_text(
+                f"Record not found at {project / 'design-00.run.json'}."
             )
     print(
         "PASS direct Tables address and missing paths for twenty records at 1280 and 390 px",
@@ -706,6 +709,7 @@ def check_tables_opening(
     late.write_text(TWO_EVENTS_MODEL, encoding="utf-8")
     run_jobs([ModelJob("late", late, project / "late.run.json", workers=1)])
     order = quote('[{"key":"case","order":"asc"}]')
+    wrong_direction = quote('[{"key":"row","order":"down"}]')
     for width in (1280, 390):
         asked: list[Route] = []
         read: list[bool] = []
@@ -721,7 +725,13 @@ def check_tables_opening(
             root / f"tables-late-{width}",
             project,
             address="/#/tables?record=late.run.json",
-            allow_refusal=lambda path, status, body: "visible table column" in body,
+            allow_refusal=lambda path, status, body: (
+                path == "/api/v1/screens/table"
+                and (
+                    "visible table column" in body
+                    or "sort[0].order: expected one of asc, desc" in body
+                )
+            ),
             prepare=lambda page, answer=answer: page.route(
                 "**/api/v1/screens/table", answer
             ),
@@ -740,11 +750,134 @@ def check_tables_opening(
             runs = page.get_by_role("table", name="Runs", exact=True)
             expect(runs.locator("tbody tr")).to_have_count(3, timeout=JOB_WAIT)
             screen(page, f"tables?record=late.run.json&sort={order}")
-            expect(page.locator(".notice")).to_contain_text("does not fit this table")
             expect(page).not_to_have_url(re.compile("sort="))
             expect(runs.locator("tbody tr")).to_have_count(3)
             expect(page.locator(".tables-problem")).to_have_count(0)
+            reset = page.get_by_text("Sort reset", exact=True)
+            expect(reset).to_be_visible()
+            reset.click()
+            expect(page.get_by_role("tooltip")).to_have_text(
+                "Choose a column and sort direction in this table."
+            )
+            header = runs.get_by_role("columnheader").filter(
+                has_text=re.compile(r"^Run")
+            )
+            button(header, re.compile(r"^Run")).click()
+            expect(header).to_have_attribute("aria-sort", "ascending")
+            expect(reset).to_be_hidden()
+            button(header, re.compile(r"^Run")).click()
+            expect(header).to_have_attribute("aria-sort", "descending")
+            expect(reset).to_be_hidden()
+
+            screen(page, f"tables?record=late.run.json&sort={wrong_direction}")
+            expect(page).not_to_have_url(re.compile("sort="))
+            reset.click()
+            expect(page.get_by_role("tooltip")).to_have_text(
+                "Choose a column and sort direction in this table."
+            )
+            link(page.locator(".page.tables:visible"), "‹ Results").click()
+            expect(page).to_have_url(re.compile(r"#/results(?:\?|$)"))
+            expect(reset).to_be_hidden()
+            for view, state, guidance in (
+                (
+                    "tables",
+                    "No table chosen",
+                    "Open a run record or study plan to see its tables.",
+                ),
+                ("run", "No run chosen", "Choose a timed run in Results."),
+            ):
+                screen(page, view)
+                current = page.locator(f".page.{view}:visible")
+                current.get_by_text(state, exact=True).click()
+                expect(page.get_by_role("tooltip")).to_have_text(guidance)
+                back = current.locator("a.up")
+                expect(back).to_be_visible()
+                back.click()
+                expect(page).to_have_url(re.compile(r"#/results(?:\?|$)"))
     print("PASS Tables offer columns once the record is read", flush=True)
+
+
+def check_demands_paging(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    def hold_page(current: Locator, waiting: list):
+        def hold(route: Route) -> None:
+            try:
+                if route.request.post_data_json.get("cursor") and not waiting:
+                    waiting.append(
+                        current.evaluate("""node => new Promise(done => {
+                        requestAnimationFrame(() => requestAnimationFrame(() => done([
+                            node.scrollTop,
+                            !node.querySelector('.study-list tbody tr, .screen-table tbody:not([data-old]) tr'),
+                        ])));
+                    })""")
+                    )
+            finally:
+                route.continue_()
+
+        return hold
+
+    demands = "\n".join(
+        f"  demand{i:03}: {{source: A, destination: B, rate: 3}}" for i in range(211)
+    )
+    model = MODEL.replace("  trial: {source: A, destination: B, rate: 3}", demands)
+    model = model.replace("demands: trial", "demands: '**'").replace(
+        "capacity: 10", "capacity: $capacity"
+    )
+    plan = publish_study(
+        entrypoint,
+        root / "demands-paging",
+        model + "study:\n  vars: {capacity: [1000, 1001]}\n",
+    )
+    for width in WIDTHS:
+        for owner, params, count in (
+            ("study", "tab=demands", 50),
+            ("tables", "table=demands", 100),
+        ):
+            address = f"/#/{owner}?record={plan.name}&{params}"
+            with workspace(
+                browser,
+                entrypoint,
+                root / f"demands-{owner}-{width}",
+                plan.parent,
+                address=address,
+            ) as page:
+                page.set_viewport_size({"width": width, "height": 844})
+                current = page.locator(f".page.{owner}")
+                rows = current.locator(
+                    ".study-list tbody tr"
+                    if owner == "study"
+                    else ".screen-table tbody tr"
+                )
+                next_page = button(current, "Next")
+                previous = button(current, "Previous")
+                expect(rows).to_have_count(count)
+                expect(next_page).to_be_enabled()
+                old = rows.first.inner_text()
+                next_page.evaluate(
+                    "(el, block) => el.scrollIntoView({block})",
+                    "center" if owner == "study" else "start",
+                )
+                top = current.evaluate("el => el.scrollTop")
+                assert top > 0, (owner, width, top)
+                waiting = []
+
+                page.route("**/api/v1/screens/table", hold_page(current, waiting))
+                next_page.click()
+                expect(previous).to_be_enabled()
+                expect(rows.first).not_to_have_text(old)
+                expect(rows.first).to_be_visible()
+                expect(next_page).to_be_focused()
+                expect(next_page).to_be_in_viewport()
+                after, max_top = current.evaluate(
+                    "el => [el.scrollTop, el.scrollHeight - el.clientHeight]"
+                )
+                assert abs(after - min(top, max_top)) <= 1, (owner, width, top, after)
+                assert waiting == [[top, True]], (owner, width, top, waiting, after)
+                print(
+                    f"PASS {owner} Demands Next at {width} px: {top} → {waiting[0][0]} → {after}",
+                    flush=True,
+                )
 
 
 ACTIONS_MODEL = """\
@@ -1292,7 +1425,7 @@ def check_model_immediate_edit(
                     "menuitem", name=re.compile("^Delete question")
                 ).click()
                 notice = page.locator(".notice")
-                expect(notice).to_contain_text("delivery deleted.")
+                expect(notice).to_contain_text("delivery deleted")
                 first = model_text(page)
                 assert "delivery:" not in first and "placement: delivery" not in first
                 notice.get_by_role("link", name="study: placement").click()
@@ -1901,6 +2034,11 @@ def check_model_link_card(
             expect(form.locator(".choice").first).to_have_text(
                 re.compile("^All 3 copies · 6 links.*south")
             )
+            explains(
+                form.get_by_text("Not changed: south"),
+                "These copies have a value of their own.",
+                width == 390,
+            )
             button(form, "Cancel").click()
             change("Delay", 5)
             expect(form.locator("h2, h3")).to_have_text("Change delay")
@@ -2262,8 +2400,11 @@ def picked_nodes(page: Page) -> None:
     def in_as(count: int) -> None:
         expect(button(legend, "AS 64510")).to_have_text(f"AS 64510{count}")
 
+    hint = "Click nodes or places on the map to put them in AS 64510."
     button(legend, "AS 64510").click()
+    explains(button(legend, "Assign nodes"), hint, touch=False)
     button(legend, "Assign nodes").click()
+    explains(button(legend, "Done"), hint, touch=False)
     held: list[Route] = []
     holding = True
 
@@ -2420,7 +2561,10 @@ def model_words(page: Page, width: int) -> None:
     which.select_option(label="By role")
     expect(side.locator(".chip")).to_have_text(["leaf", "core"])
     expect(side.locator(".chip[aria-pressed=true]")).to_have_count(0)
-    expect(side.locator(".note")).to_have_text("Choose a value to add a condition.")
+    expect(side.locator(".note")).to_have_text("Choose a value")
+    explains(
+        side.locator(".note [data-tip]"), "It adds a condition to the names.", False
+    )
     expect(side.locator(".found-count")).to_have_text("2 nodes")
     side.locator(".chip", has_text="core").click()
     expect(side.locator(".note")).to_have_count(0)
@@ -2548,6 +2692,600 @@ def model_names(page: Page, file: Path) -> None:
         old = new
 
 
+TUNNELS_MODEL = """\
+network:
+  nodes: {a: {}, b: {}, c: {}}
+  links:
+    ab: {ends: [a, b], capacity: 10, delay: 0.01}
+    bc: {ends: [b, c], capacity: 10, delay: 0.01}
+rules: [{nodes: a, set: {switchover: true}}]
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: shortest_paths}
+    meshes: {gold: {demands: d, count: 2, routing: centralized_te}}
+demands: {d: {source: a, destination: c, rate: 4}}
+failures: {one: {links: '**', any: 1}}
+questions: {lost: {type: placement, demands: d}}
+"""
+
+
+def check_model_short_texts(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """What a simulation changes besides its times is a row, and its reason a tooltip by mouse, touch and key."""
+    project = root / "model-short-texts"
+    project.mkdir()
+    (project / "tunnels.yaml").write_text(TUNNELS_MODEL, encoding="utf-8")
+
+    for width in WIDTHS:
+        phone = width == 390
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-short-texts-{width}",
+            project,
+            touch=phone,
+            address="/#/model",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, "tunnels.yaml")
+            expect(page.locator("footer")).to_contain_text("No errors")
+            tooltip = page.get_by_role("tooltip")
+
+            page.goto(page.url.split("#")[0] + "#/model?view=settings")
+            failures = page.locator(".settings dt").filter(has_text="Failures")
+            unset = failures.locator("xpath=following-sibling::dd[1]//span")
+            expect(unset).to_have_text("Not set")
+            explains(unset, "Default the healthy case only", phone)
+            page.goto(page.url.split("#")[0] + "#/model?left=outline")
+            page.locator("[data-section=recipe] .plus").press("Enter")
+            step = page.get_by_role("menuitem", name="Sites", exact=True)
+            step.focus()
+            sites = "Places PoPs in every metro and a data centre in the chosen ones."
+            expect(page.get_by_role("tooltip")).to_have_text(sites)
+            if not phone:
+                step.press("ArrowDown")
+                explains(step, sites, touch=False)
+            page.keyboard.press("Escape")
+            expect(page.get_by_role("menu")).to_have_count(0)
+            expect(page.get_by_role("tooltip")).to_have_count(0)
+            page.locator("[data-section=questions] .plus").click()
+            page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+            card, rows = page.locator(".times-card"), page.locator(".change-row")
+            switchover = page.locator("[data-change=switchover]")
+            admission = page.locator("[data-change=admission]")
+            expect(switchover).to_have_text(
+                [re.compile("a.*on → off$"), re.compile("b, c.*not set → off$")]
+            )
+            expect(admission).to_have_text(
+                re.compile("^Admission.*net, net / gold.*not set → none$")
+            )
+            expect(rows.filter(has_text="Rate resolution")).to_contain_text(
+                "not set → 0.0009765625"
+            )
+            expect(page.locator("[data-change=questions]")).to_have_text(
+                re.compile("^Question.*added$")
+            )
+            heads = "Tunnel heads do not switch over by themselves in a simulation."
+            explains(switchover.first.locator("[data-tip]"), heads, phone)
+            explains(
+                admission.locator("[data-tip]"),
+                "Traffic that does not fit is dropped at the full link, "
+                "so answers without time can change too.",
+                phone,
+            )
+            # A name inside a label explains itself to a finger and does not lead to the field.
+            example = card.locator(".time-row small [data-tip]").last
+            entered = (
+                "An example for what the model does not state, so enter your own value."
+            )
+            explains(example, entered, phone)
+            admission.locator("[data-tip]").focus()
+            page.keyboard.press("Shift+Tab")
+            expect(tooltip).to_have_text(heads)
+            fits(page)
+            detection = card.get_by_label("Failure detection")
+            detection.fill("x")
+            expect(rows).to_have_count(0)
+            detection.fill("2")
+            expect(switchover).to_have_count(2)
+            button(card, "Use").click()
+            expect(page.locator("footer")).to_contain_text("No errors")
+            expect(page.locator("[data-section=questions]")).to_contain_text(
+                "Lost traffic during convergence"
+            )
+    print("PASS changes beside the times are rows that explain themselves", flush=True)
+
+
+TOOLTIP_PLACES = """\
+units: {rate: Gb/s, length: km}
+physical:
+  Boston: {attrs.lat: 42.36, attrs.lon: -71.06}
+  Chicago: {attrs.lat: 41.88, attrs.lon: -87.63}
+network:
+  nodes:
+    b1: {location: Boston, asn: 65010}
+    c1: {location: Chicago, asn: 65020}
+  links: {bc: {ends: [b1, c1], capacity: 10}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {d: {source: b1, destination: c1, rate: 4}}
+failures: {few: {nodes: '*', any: 1}}
+questions: {lost: {type: placement, demands: d, failures: few}}
+"""
+
+TOOLTIP_STEPS = """\
+recipe:
+  - add: {file: part.yaml}
+"""
+
+TOOLTIP_PART = """\
+units: {rate: Gb/s, time: s}
+network: {nodes: {a: {}, b: {}}, links: {ab: {ends: [a, b], capacity: 10, delay: 0.01}}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}, spf_delay: 7}}
+demands: {d: {source: a, destination: b, rate: 4}}
+failures: {one: {links: '**', any: 1}}
+"""
+
+TOOLTIP_OPTICS = """\
+units: {rate: Gb/s, length: km}
+physical:
+  A: {attrs: {kind: metro, lat: 40, lon: -100}}
+  B: {attrs: {kind: metro, lat: 41, lon: -95}}
+  ab: {ends: [A, B], length: 430, attrs.kind: segment}
+  corridor-ab: {segments: [ab], attrs.kind: corridor}
+recipe:
+  - sites: {pops: 1, dc_at: []}
+  - site_links: {intra_metro: 800, dc_to_pop: 800, inter_metro_corridor: 800}
+  - wiring: {pop: $pop}
+  - equipment: {}
+study:
+  vars: {pop: [single_router, clos_l16_s4]}
+"""
+
+TOOLTIP_VARIANTS = """\
+network: {nodes: {a: {}, b: {}}, links: {ab: {ends: [a, b], capacity: $rate}}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {d: {source: a, destination: b, rate: 4}}
+questions: {lost: {type: placement, demands: d}}
+study: {vars: {rate: [10, 20]}}
+"""
+
+
+def check_model_tooltips(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """The tooltips hold what the sentences on the page said before."""
+    project = root / "model-tooltips"
+    project.mkdir()
+    for name, text in (
+        ("places", TOOLTIP_PLACES),
+        ("steps", TOOLTIP_STEPS),
+        ("part", TOOLTIP_PART),
+        ("optics", TOOLTIP_OPTICS),
+        ("variants", TOOLTIP_VARIANTS),
+        (
+            "copies",
+            COPIES_MODEL + "failures: {some: {nodes: '**/edge', any: 1}}\n"
+            "demands: {d: {source: south/edge, destination: north/edge, rate: 1}}\n",
+        ),
+    ):
+        (project / f"{name}.yaml").write_text(text, encoding="utf-8")
+    alone = root / "model-tooltips-alone"
+    alone.mkdir()
+    (alone / "places.yaml").write_text(TOOLTIP_PLACES, encoding="utf-8")
+    draw = "Find a city or click the map, and drag between two places to connect them."
+    libraries = "Libraries and results…"
+    for width in WIDTHS:
+        phone = width == 390
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-tooltips-{width}",
+            project,
+            touch=phone,
+            address="/#/model?file=places.yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            status, side = page.locator("footer.status"), page.locator(".model .side")
+            sheet, card = page.locator("dialog"), page.locator(".map-card")
+
+            def show(address: str, page: Page = page) -> None:
+                page.evaluate("to => { location.hash = to; }", f"#/model?{address}")
+
+            expect(status).to_contain_text("No errors")
+            # A touch presses a button at once, so only the mouse and the keyboard open its tooltip.
+            if not phone:
+                explains(button(page, "Map"), draw, touch=False)
+
+            show("file=places.yaml&select=physical:Boston")
+            button(side, "Copy").click()
+            explains(
+                card.get_by_role("heading", name="Copy Boston"),
+                "Links to other places are not copied.",
+                phone,
+            )
+            explains(
+                card.get_by_text("b1 → Boston/b1", exact=True),
+                "Each node gets the name of its copy in front.",
+                phone,
+            )
+            explains(
+                card.get_by_text("Check line 12", exact=True),
+                "A name with * may select other nodes after the copy.",
+                phone,
+            )
+            button(card, "Cancel").click()
+
+            page.locator("[data-action=options]").first.click()
+            explains(
+                sheet.get_by_text("Keep in the results", exact=True),
+                re.compile("^For large networks and long runs, .* the record larger"),
+                phone,
+            )
+            button(sheet, "Cancel").click()
+
+            page.locator("button[data-action=file]").click()
+            page.get_by_role("menuitem", name=libraries).click()
+            for name, said in (
+                (
+                    "Libraries",
+                    "Files with blueprints and equipment that this model uses.",
+                ),
+                ("Results", "Files with forwarding tables that this model uses."),
+            ):
+                explains(sheet.locator("legend").get_by_text(name), said, phone)
+            button(sheet, "Cancel").click()
+
+            # The saved file has two designs, and the draft adds a third.
+            show("file=variants.yaml&left=yaml")
+            expect(status).to_contain_text("No errors")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
+            replace_source(editor, TOOLTIP_VARIANTS.replace("[10, 20]", "[10, 20, 30]"))
+            expect(status).to_contain_text("Not saved")
+            expect(status).to_contain_text("No errors")
+            show("file=variants.yaml&row=2")
+            if not phone:
+                changed = button(status, "Changes")
+                explains(changed, "What differs from the saved file.", touch=False)
+            button(status, "Changes").click()
+            explains(
+                sheet.get_by_text("Not in the saved file"),
+                "The saved file does not have this variant.",
+                phone,
+            )
+            button(sheet, "Close").last.click()
+            show("file=copies.yaml")
+            button(sheet, "Discard them").click()
+            drawn = page.locator(".drawing [data-key]")
+            drawn.filter(has=page.locator("title", has_text="south")).dblclick()
+            drawn.filter(has=page.locator("title", has_text="edge")).last.press("Enter")
+            button(side, re.compile("^Delete ")).click()
+            explains(
+                card.get_by_text("Also changed", exact=True),
+                "These lines name what you are deleting.",
+                phone,
+            )
+            card.get_by_label("Only south").check()
+            explains(
+                card.get_by_text("Made separate", exact=True),
+                "Later changes to the other copies will not reach south.",
+                phone,
+            )
+            button(card, "Cancel").click()
+
+            def cut(route: Route) -> None:
+                reply = route.fetch()
+                answer = reply.json()
+                answer["omitted"] = {**answer["omitted"], "physical": 5, "nodes": 7}
+                route.fulfill(response=reply, json=answer)
+
+            page.route("**/api/v1/preview/drawing", cut, times=1)
+            show("file=places.yaml&select=record:list/places")
+            explains(
+                side.get_by_text("5 cables and places not listed", exact=True),
+                "The model is too large to list all of its objects.",
+                phone,
+            )
+
+            show("file=steps.yaml&left=outline")
+            expect(status).to_contain_text("No errors")
+            page.locator("[data-section=questions] .plus").click()
+            page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+            explains(
+                card.get_by_text("From the recipe (part.yaml)", exact=True),
+                "Change it in the recipe (part.yaml).",
+                phone,
+            )
+            button(card, "Cancel").click()
+
+            held: list[Route] = []
+
+            def hold(route: Route, _request: Request, held=held) -> None:
+                held.append(route)
+
+            page.route("**/api/v1/preview/row", hold, times=1)
+            show("file=optics.yaml&select=record:recipe/3")
+            note = side.locator("small.note")
+            expect(note).to_contain_text("1 of 2 variants")
+            explains(
+                note.get_by_text("1 of 2 variants"),
+                "The optics of the other variants are added when NetLab has checked them.",
+                phone,
+            )
+            explains(
+                note.get_by_text("None in single_router"),
+                "This variant has no optics inside a PoP.",
+                phone,
+            )
+            assert held, "The page did not ask for the other variant"
+            held.pop().continue_()
+            expect(note).to_have_text("None in single_router")
+            show("file=optics.yaml&row=1&select=record:recipe/3")
+            expect(note).to_have_text("Shown for clos_l16_s4")
+            expect(status).not_to_contain_text("Check")
+            explains(
+                note.get_by_text("Shown for clos_l16_s4"),
+                "The links inside the PoPs of this variant have these optics.",
+                phone,
+            )
+
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-tooltips-alone-{width}",
+            alone,
+            touch=phone,
+            address="/#/model?file=places.yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            expect(page.locator("footer.status")).to_contain_text("No errors")
+            page.locator("button[data-action=file]").click()
+            page.get_by_role("menuitem", name=libraries).click()
+            explains(
+                page.locator("dialog").get_by_text("No other models"),
+                "Libraries and results are other models in the folder of this one.",
+                phone,
+            )
+    print("PASS tooltips of Model hold what its sentences said", flush=True)
+
+
+def check_simulate_rows(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Every setting that is saved with the times has a row, also one that the draft had changed before."""
+    lost = "lost: {type: placement, demands: d}"
+    model = TUNNELS_MODEL.replace(lost, lost.replace("d}", "d, failures: one}"))
+    unset = model.replace("rules: [{nodes: a, set: {switchover: true}}]\n", "")
+    assert lost not in model and "rules" not in unset
+    bare = re.sub(r"domains:\n(  .*\n)+", "", unset)
+    bare = re.sub(r"questions: .*\n", "", bare)
+    question = "{type: loss_over_time, demands: d, failures: one, horizon: 60}"
+    shared = unset.replace(
+        "questions: {", f"questions: {{time-a: {question}, time-b: {question}, "
+    )
+    # Another file has the network and the switchover of one node, and in `whole` also the domain.
+    whole_part = "units: {time: s}\n" + re.sub(r"questions: .*\n", "", model)
+    domain = re.search(r"domains:\n(  .*\n)+", model)
+    assert domain is not None
+    part = whole_part.replace(domain[0], "")
+    asked = "questions: {lost: {type: placement, demands: d, failures: one}}\n"
+    whole = f"recipe:\n  - add: {{file: whole-part.yaml}}\n  - add:\n      {asked}"
+    main = f"recipe:\n  - add: {{file: part.yaml}}\n  - add:\n      {asked}"
+    main += (
+        domain[0].replace("domains:", "      domains:").replace("\n  ", "\n        ")
+    )
+    # Five places get the same setting.
+    gold = "gold: {demands: d, count: 2, routing: centralized_te}"
+    names = ("gold", "silver", "bronze", "iron")
+    meshes = unset.replace(gold, ", ".join(gold.replace("gold", one) for one in names))
+    heads, admission = "[data-change=switchover]", "[data-change=admission]"
+
+    def add_times(page: Page) -> None:
+        page.goto(page.url.split("#")[0] + "#/model?left=outline")
+        page.locator("[data-section=questions] .plus").click()
+        page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+
+    for width in WIDTHS:
+        project = root / f"simulate-rows-{width}"
+        project.mkdir()
+        for name, text in (
+            ("draft", model),
+            ("unset", unset),
+            ("bare", bare),
+            ("shared", shared),
+            ("part", part),
+            ("main", main),
+            ("whole-part", whole_part),
+            ("whole", whole),
+            ("meshes", meshes),
+        ):
+            (project / f"{name}.yaml").write_text(text, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"simulate-rows-ui-{width}",
+            project,
+            touch=width == 390,
+            allow_refusal=lambda path, status, body: error_code(body) == "cancelled",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            footer, card = page.locator("footer"), page.locator(".times-card")
+            simulate = button(
+                page.get_by_role(
+                    "group", name="Lost traffic during convergence", exact=True
+                ),
+                "Simulate",
+            )
+            dialog = page.get_by_role("dialog")
+            save = button(dialog, "Save and simulate")
+
+            # A model without a domain gets its first one.
+            model_file(page, "bare.yaml")
+            expect(footer).to_contain_text("No errors")
+            add_times(page)
+            expect(card.locator(admission)).to_contain_text("not set → none")
+            expect(card.locator("[data-change=routing]")).to_contain_text(
+                "not set → shortest_paths"
+            )
+            button(card, "Cancel").click()
+
+            # The field names every question that gets its simulated time.
+            model_file(page, "shared.yaml")
+            expect(footer).to_contain_text("No errors")
+            page.goto(page.url.split("#")[0] + "#/model?select=record:questions/time-b")
+            button(page.locator(".model .side"), "Times…").click()
+            horizon = card.locator(".time-row").filter(has_text="Simulated time")
+            expect(horizon).to_contain_text("From the model · time-a, time-b")
+            explains(
+                horizon.locator("small [data-tip]"),
+                "These questions get this time: time-a, time-b",
+                width == 390,
+            )
+            horizon.locator("input").fill("90")
+            expect(horizon).to_contain_text("60 in the model · time-a, time-b")
+            expect(card.locator(".yaml-changes")).to_contain_text("horizon: 90")
+            expect(card.locator("h3").last).to_have_text("Changes to the draft")
+            button(card, "Cancel").click()
+
+            # More than three changes of a setting open, and each place has its values.
+            model_file(page, "meshes.yaml")
+            expect(footer).to_contain_text("No errors")
+            add_times(page)
+            row = card.locator(admission)
+            expect(row.locator("summary")).to_have_text(
+                re.compile("Admission.*5 changes")
+            )
+            expect(row.locator(".change-row")).to_have_count(0)
+            row.locator("summary").click()
+            places = ["net", *(f"net / {name}" for name in names)]
+            each = [re.compile(f"^{re.escape(one)}not set → none$") for one in places]
+            expect(row.locator(".change-row")).to_have_text(each)
+            fits(page)
+            if width == 1280:
+                explains(
+                    row.locator("summary"),
+                    re.compile("^Traffic that does not fit is dropped"),
+                    touch=False,
+                )
+            explains(
+                row.locator(".change-row [data-tip]").last,
+                re.compile("^Traffic that does not fit is dropped"),
+                width == 390,
+            )
+            # It stays open when another value draws the list again.
+            card.get_by_label("Failure detection").fill("2")
+            expect(row.locator(".change-row")).to_have_text(each)
+            button(card, "Cancel").click()
+
+            # What the file of another node says is not told of these.
+            model_file(page, "main.yaml")
+            expect(footer).to_contain_text("No errors")
+            add_times(page)
+            expect(card.locator(heads)).to_have_text(
+                re.compile("^Tunnel head switchover.*b, c.*not set → off$")
+            )
+            button(card, "Cancel").click()
+
+            # Nothing is written that the other file states, and the routing in the rule is explained.
+            model_file(page, "whole.yaml")
+            expect(footer).to_contain_text("No errors")
+            add_times(page)
+            changed = card.locator(".yaml-changes")
+            expect(changed).to_contain_text("resolution: 0.0009765625")
+            expect(changed).not_to_contain_text("time: s")
+            explains(
+                card.locator(admission).first.locator("[data-tip]").first,
+                re.compile(
+                    "NetLab asks for the routing beside it, which stays as it is"
+                ),
+                width == 390,
+            )
+            button(card, "Cancel").click()
+
+            # No node states the switchover.
+            run_model(page, "unset.yaml")
+            expect(simulate).to_be_enabled(timeout=JOB_WAIT)
+            simulate.click()
+            expect(dialog.locator(heads)).to_contain_text("not set → off")
+            expect(dialog.locator(admission)).to_contain_text("not set → none")
+            expect(dialog.locator("h3").last).to_have_text("Changes to the saved file")
+            fits(page)
+            # The first Escape closes an open tooltip, and the panel stays. Without one it closes the panel.
+            tooltip = page.get_by_role("tooltip")
+            page.mouse.move(0, 0)
+            dialog.locator(heads).locator("[data-tip]").first.focus()
+            page.keyboard.press("Shift+Tab")
+            page.keyboard.press("Tab")
+            expect(tooltip).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(tooltip).to_have_count(0)
+            expect(dialog).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
+            simulate.click()
+            expect(dialog).to_be_visible()
+            expect(dialog.locator("input").first).to_be_focused()
+            page.mouse.move(0, 0)
+            expect(tooltip).to_have_count(0)
+            page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
+            add_times(page)
+            expect(card.locator(heads)).to_contain_text("not set → off")
+            button(card, "Cancel").click()
+
+            # Times changes the draft, and Simulate is what saves it.
+            file = project / "draft.yaml"
+            run_model(page, file.name)
+            expect(simulate).to_be_enabled(timeout=JOB_WAIT)
+            results = page.url.split("#")[1]
+            add_times(page)
+            button(card, "Use").click()
+            expect(footer).to_contain_text("Not saved")
+            expect(footer).to_contain_text("No errors")
+            page.evaluate("to => { location.hash = to; }", results)
+            simulate.click()
+            expect(dialog.locator(heads)).to_have_text(
+                [re.compile("a.*on → off$"), re.compile("b, c.*→ off$")]
+            )
+            # The end of the check draws the rows again, so a tooltip is opened after it.
+            expect(save).to_be_enabled(timeout=JOB_WAIT)
+            expect(dialog.locator(admission)).to_contain_text("→ none")
+            expect(dialog.locator("[data-change=detection_time]")).to_contain_text("1")
+            explains(
+                dialog.locator(heads).first.locator("[data-tip]").first,
+                "Tunnel heads do not switch over by themselves in a simulation.",
+                width == 390,
+            )
+            explains(
+                dialog.locator(heads).last.locator("[data-tip]").first,
+                re.compile("Another rule or file can state the value before"),
+                width == 390,
+            )
+            spf = dialog.locator("[data-change=spf_delay]")
+            explains(
+                spf.locator("[data-tip]").first,
+                "The draft has this change, and it is not saved yet.",
+                width == 390,
+            )
+            times = dialog.get_by_role("group", name="Times of the simulation")
+            expect(times.get_by_text("From the draft")).to_have_count(6)
+            explains(
+                times.get_by_text("From the draft").first,
+                "The draft has changes that are not saved.",
+                width == 390,
+            )
+            expect(times).not_to_contain_text("From the model")
+            assert file.read_text(encoding="utf-8") == model
+            expect(save).to_be_enabled(timeout=JOB_WAIT)
+            expect(dialog.locator("[data-change=questions]")).to_contain_text("added")
+            with page.expect_response("**/api/v1/save") as saved:
+                save.click()
+            assert saved.value.ok
+            assert "switchover: true" not in file.read_text(encoding="utf-8")
+    print("PASS every setting that Simulate saves has a row", flush=True)
+
+
 def check_show_whole_network(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -2583,10 +3321,14 @@ def check_show_whole_network(
             expect(step).to_contain_text("After: Other parts of the model")
             whole = button(step, "Show the whole network")
             expect(whole).to_be_disabled()
-            expect(whole).to_have_attribute(
-                "title",
-                re.compile(r"Step 2.*demand 'beta' destination: 'missing'"),
-            )
+            reason = re.compile(r"Step 2.*demand 'beta' destination: 'missing'")
+            if width == 390:
+                # A touch opens no tooltip of a button, so the press says the reason.
+                whole.tap(force=True)
+                expect(page.locator(".notice")).to_contain_text(reason)
+                button(page.locator(".notice"), "Close").click()
+            else:
+                explains(whole, reason, touch=False)
             expect(page).to_have_url(re.compile(r"select=record:recipe/0$"))
             open_yaml(page)
             editor = page.get_by_role("textbox", name="Model", exact=True)
@@ -2642,7 +3384,7 @@ def model_history(page: Page, file: Path) -> None:
     expect(marked).to_have_count(1)
     page.locator("[data-action=file]").click()
     page.get_by_role("menuitem", name="steps.yaml", exact=True).click()
-    expect(page.get_by_text("What you typed in")).to_be_visible()
+    expect(page.get_by_text("Not taken: ")).to_be_visible()
     expect(marked).to_have_count(0)
 
 
@@ -2690,12 +3432,10 @@ rules:
             expect(page.locator("[data-action=run]")).to_be_enabled()
             button(card, "Delete place, 1 node, 1 link, 1 demand").click()
             expect(notice).to_contain_text(
-                "West deleted. Also changed: many, mix, pair and 1 more"
+                "West deleted · Also changed: many, mix, pair and 1 more"
             )
             expect(notice.get_by_role("link")).to_have_count(3)
-            expect(notice.get_by_text("and 1 more")).to_have_attribute(
-                "title", "Rule 1"
-            )
+            explains(notice.get_by_text("and 1 more"), "Rule 1", width == 390)
             link(notice, "many").click()
             expect(page.locator(".cm-activeLine")).to_contain_text("many: {source: [B]")
             link(notice, "mix").click()
@@ -2773,7 +3513,7 @@ study:
             assert "equipment:" not in sent
             expect(card).to_be_hidden()
             expect(chip).to_contain_text("After: Other parts of the model")
-            expect(notice).to_contain_text("Platforms and optics deleted.")
+            expect(notice).to_contain_text("Platforms and optics deleted")
             button(notice, "Undo deletion").click()
             expect(notice).to_be_hidden()
             expect(chip).to_contain_text("After: Platforms and optics")
@@ -2895,9 +3635,7 @@ demands: {gold: {source: A, destination: C, rate: 6}}
                 page.wait_for_timeout(50)
             assert held, "The draft did not ask for a drawing"
             held.pop(0).continue_()
-            expect(page.locator("footer.status")).to_contain_text(
-                "Drawing from before the error"
-            )
+            expect(page.locator("footer.status")).to_contain_text("Previous drawing")
             expect(links.locator("small")).to_have_count(0)
             expect(side).to_contain_text("Unavailable for this draft")
             expect(side.locator(".menu-list")).to_have_count(0)
@@ -3697,6 +4435,25 @@ def delivery_limit(page: Page, limit: str = "50") -> None:
     box.press("Tab")
 
 
+def explains(name: Locator, reason: str | re.Pattern[str], touch: bool) -> None:
+    """The tooltip of a name says the reason, by touch or by mouse."""
+    tooltip = name.page.get_by_role("tooltip")
+    # The tooltip of the name before may lie over this one.
+    if not touch:
+        name.page.mouse.move(0, 0)
+    elif tooltip.count():
+        name.page.keyboard.press("Escape")
+        expect(tooltip).to_have_count(0)
+    if touch:
+        # The buttons at the end of a panel stay in view and may lie over its last visible row.
+        name.evaluate("node => node.scrollIntoView({ block: 'center' })")
+        # Playwright takes a name in the label of a field that cannot change for disabled.
+        name.tap(force=True)
+    else:
+        name.hover()
+    expect(tooltip).to_have_text(reason)
+
+
 def fits(page: Page) -> None:
     width, content = page.evaluate("[innerWidth, document.documentElement.scrollWidth]")
     assert content <= width, f"Document is {content}px wide at {width}px"
@@ -3725,6 +4482,12 @@ def check_census_choice(
             page.set_viewport_size({"width": width, "height": 844})
             if available:
                 page.route("**/api/v1/project", without_geography)
+            if width == 1280:
+                explains(
+                    button(page, "Draw on the map"),
+                    re.compile("^Find a city or click the map, and drag between two"),
+                    touch=False,
+                )
             button(page, "Generate in steps").click()
             page.get_by_role("menuitem", name="Map from Census data").click()
             notice = page.locator(".notice")
@@ -4239,11 +5002,17 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(column).to_have_count(3)
             chooser.select_option("more.run.json")
             expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
-            expect(
-                page.get_by_text(re.compile("^No difference is given"))
-            ).to_be_visible()
+            difference = page.get_by_text("Not compared", exact=True)
+            expect(difference).to_be_visible()
+            difference.click()
+            tooltip = page.get_by_role("tooltip")
+            expect(tooltip).to_contain_text("No comparison")
+            expect(tooltip).to_contain_text("offered traffic")
+            page.keyboard.press("Escape")
             page.get_by_text("1 change in the model", exact=True).click()
-            expect(page.get_by_text("demands.wide.rate: 8 → 7")).to_be_visible()
+            expect(
+                page.get_by_text("demands.wide.rate · 8 → 7", exact=True)
+            ).to_be_visible()
             fits(page)
             wide = "one => [one.clientWidth, one.scrollWidth]"
             room, taken = page.locator(".results .scroll").evaluate(wide)
@@ -4273,6 +5042,10 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(column).to_have_text(shown)
             publish("more", "more.run.json", 5, 1600)
             page.reload()
+            page.get_by_text("Results changed", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "The results have changed since this link was made."
+            )
             button(page, "Show new results").click()
             expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
             expect(column).not_to_have_text(shown)
@@ -4294,6 +5067,52 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(column).not_to_have_text(shown)
             chooser.select_option("")
             expect(column).to_have_count(0)
+            publish("more", "more.run.json", 7, 1800)
+            model, moved = beside / "more.yaml", beside / "moved.yaml"
+            model.rename(moved)
+            try:
+                screen(page, "results?record=new.run.json&versus=more.run.json")
+                versions = page.get_by_role("region", name="Recorded input versions")
+                unavailable = versions.get_by_text("Unavailable", exact=True)
+                unavailable.click()
+                expect(page.get_by_role("tooltip")).to_contain_text(
+                    "open its results on their own to use the saved model"
+                )
+                page.keyboard.press("Escape")
+                if width == 390:
+                    button(versions, "What to do").click()
+                    actions = page.get_by_role("menuitem")
+                else:
+                    actions = versions.get_by_role("button")
+                expect(actions).to_have_text(
+                    ["Open compared results", "Input versions"]
+                )
+                actions.filter(has_text=re.compile(r"^Open compared results$")).click()
+                expect(page).to_have_url(
+                    re.compile(r"#/results\?record=more\.run\.json")
+                )
+                expect(page).not_to_have_url(re.compile(r"[?&]versus="))
+                if width == 390:
+                    button(versions, "What to do").click()
+                    restore = page.get_by_role(
+                        "menuitem", name="Use the model of this run"
+                    )
+                else:
+                    restore = button(versions, "Use the model of this run")
+                restore.click()
+                editor = page.get_by_role("textbox", name="Model", exact=True)
+                expect(editor).to_contain_text(
+                    "wide: {source: A, destination: B, rate: 7}"
+                )
+                assert "wide: {source: A, destination: B, rate: 8}" not in model_text(
+                    page
+                )
+                print(
+                    f"PASS the compared record restores wide.rate = 7 at {width} px",
+                    flush=True,
+                )
+            finally:
+                moved.rename(model)
     print("PASS Results stand beside those of another run", flush=True)
 
     changed = root / "results-changed"
@@ -4371,7 +5190,9 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             before = opened_record(page)
             expect(header_run).to_be_enabled(timeout=JOB_WAIT)
             header_run.click()
-            expect(notice).to_contain_text("Not run, because arpanet.yaml has changed")
+            expect(notice).to_contain_text(
+                "arpanet.yaml changed, so press Run again to use the current file."
+            )
             expect(form).to_contain_text("The model has changed since this form")
             expect(save).to_be_disabled()
             assert opened_record(page) == before
@@ -4851,8 +5672,14 @@ def check_changed_and_missing(
         record.unlink()
         open_study_view(page, "Tables")
         page.get_by_text("Missing results (1)", exact=True).click()
-        expect(page.locator(".tables-missing li")).to_have_count(1)
-        expect(page.locator(".tables-missing li")).to_contain_text(record.name)
+        missing = page.locator(".tables-missing li")
+        expect(missing).to_have_text(
+            f"{record.name.removesuffix('.run.json')} · Not recorded"
+        )
+        missing.get_by_text("Not recorded", exact=True).click()
+        expect(page.get_by_role("tooltip")).to_have_text(
+            f"Record not found at {record}."
+        )
         expect(table(page, "Cases").locator("tbody a").first).to_be_visible()
     print(
         "PASS changed and missing records are reported beside usable rows", flush=True
@@ -4969,7 +5796,7 @@ questions:
             for name, status, detail in (
                 ("bad", "Run refused", message),
                 ("slow", "Run timed out", "Row exceeded its 1e-05 s limit"),
-                ("empty", "The model has no questions.", "Add a question"),
+                ("empty", "No questions", "Add a question"),
             ):
                 for screen in ("results", "case", "run", "study", "tables"):
                     query = {"record": f"{name}.run.json"}
@@ -5052,9 +5879,9 @@ questions:
                 expect(
                     refused.get_by_role("link", name="bad.yaml, line 4")
                 ).to_be_visible()
-                expect(
-                    notices.filter(has_text="The model has no questions.")
-                ).to_contain_text("Add a question")
+                expect(notices.filter(has_text="No questions")).to_contain_text(
+                    "Add a question"
+                )
                 timed_out = notices.filter(has_text="Run timed out")
                 expect(timed_out).to_have_count(1)
                 expect(timed_out).to_contain_text("slow-east, slow-west")
@@ -5062,10 +5889,13 @@ questions:
                     missing = page.locator(".tables-missing")
                     missing.locator("summary").click()
                     reason = missing.locator("li").filter(
-                        has_text="Row exceeded its 1e-05 s limit"
+                        has_text="slow-east, slow-west"
                     )
                     expect(reason).to_have_count(1)
-                    expect(reason).to_contain_text("slow-east, slow-west")
+                    reason.locator("[data-tip]").click()
+                    expect(page.get_by_role("tooltip")).to_have_text(
+                        "Row exceeded its 1e-05 s limit"
+                    )
             page.goto(f"{address}#/model?file=solve.yaml")
             start = page.get_by_role("button", name="Run", exact=True)
             expect(start).to_be_enabled()
@@ -6376,7 +7206,7 @@ def check_run_scroll(
             return page.locator(".run-scroll").filter(has=table(page, name))
 
         nodes, events = box("Traffic to each node"), box("Events over time")
-        page.locator(".run-details summary").click()
+        page.locator(".run-details").get_by_text("Run details", exact=True).click()
         for one in (nodes, events):
             expect(one).to_be_visible()
             one.evaluate("el => { el.scrollLeft = 30; }")
@@ -6446,6 +7276,77 @@ def check_run_event_return(
             expect(box).to_be_visible()
             assert box.evaluate("el => el.scrollLeft") == 30
     print("PASS another order or page of events keeps the table's scroll", flush=True)
+
+    def check_sort_at_width(
+        page: Page, width: int
+    ) -> tuple[int, int, int, int, int, bool, bool]:
+        page.set_viewport_size({"width": width, "height": 844})
+        screen(page, f"study?record={own}&tab=cases")
+        page.locator('main a[href^="#/run?"]:visible').first.click()
+        run = page.locator(".page.run")
+        order = run.locator('[data-action="run-sort-time"]')
+        limits = button(run, "Time range")
+        expect(order).to_be_visible()
+        limits.click()
+        order.evaluate("el => el.scrollIntoView({block: 'center'})")
+        before = run.evaluate("el => el.scrollTop")
+        assert before > 0, (width, before)
+
+        during: list[int] = []
+        wanted = before
+
+        def hold_sort(route: Route) -> None:
+            nonlocal wanted
+            body = route.request.post_data_json
+            try:
+                if body.get("event_order") == "time" and not body.get(
+                    "map_losses_only"
+                ):
+                    # Let the pending answer's layout paint before sending the request.
+                    during.append(
+                        run.evaluate("""el => new Promise(done => {
+                        requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop)));
+                    })""")
+                    )
+                    expect(
+                        run.locator(".figures, .run-map, .run-details")
+                    ).to_have_count(0)
+                    reading = run.locator(".reading-here")
+                    expect(reading).to_have_text("Reading…")
+                    expect(reading).to_be_in_viewport()
+                    if width == 390:
+                        wanted = run.evaluate(
+                            "el => { el.scrollTop -= 120; return el.scrollTop; }"
+                        )
+                        assert wanted < before
+                        expect(reading).to_be_in_viewport()
+            finally:
+                route.fallback()
+
+        page.route("**/api/v1/screens/run", hold_sort)
+        order.click()
+        expect(order.locator("..")).to_have_attribute("aria-sort", "ascending")
+        (pending,) = during
+        after = run.evaluate("el => el.scrollTop")
+        focused = order.evaluate("el => el === document.activeElement")
+        opened = limits.get_attribute("aria-expanded") == "true"
+        expect(run.locator(".reading-here")).to_have_count(0)
+        print(
+            f"Time at {width} px: scroll {before} → {pending} → {wanted} → {after}, focus {focused}, range open {opened}",
+            flush=True,
+        )
+        return width, before, pending, wanted, after, focused, opened
+
+    positions = []
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"sort-scroll-{width}", project
+        ) as page:
+            positions.append(check_sort_at_width(page, width))
+    assert all(
+        before == pending and wanted == after and focused and opened
+        for _, before, pending, wanted, after, focused, opened in positions
+    ), positions
 
     for width in WIDTHS:
         with workspace(
@@ -6549,6 +7450,134 @@ def check_run_event_return(
             )
 
 
+def check_run_event_words(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "run-event-words"
+    project.mkdir()
+    source = Path(__file__).resolve().parents[2]
+    models = {
+        "tunnels": source / "tests/data/models/backbone_tunnels.yaml",
+        "gated": source / "netlab_ui/examples/gated_upgrade.yaml",
+    }
+    for name, model in models.items():
+        local = project / f"{name}.yaml"
+        shutil.copyfile(model, local)
+        if name == "gated":
+            local.write_text(
+                local.read_text().replace(
+                    "phases: [{drain: hard}]",
+                    "phases: [{drain: hard}, {after: 5, drain: hard}]",
+                )
+            )
+        run_jobs(
+            [
+                ModelJob(
+                    name,
+                    local,
+                    project / f"{name}.run.json",
+                    names="timed",
+                    workers=1,
+                    time_outputs=TimeSelection(delivery=True, recovery=True),
+                )
+            ]
+        )
+
+    def history(page: Page) -> Locator:
+        more = (
+            page.locator("details.more").filter(has=page.locator(".event-fields")).first
+        )
+        if not more.evaluate("node => node.open"):
+            more.locator(":scope > summary").click()
+        return more.locator(".event-fields:visible")
+
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"event-words-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            popup = page.get_by_role("tooltip")
+            screen(page, "run?record=tunnels.run.json&question=timed&run=1&order=time")
+            page.locator(".run-event-group summary").click()
+            installed = page.get_by_role("link", name=re.compile("Controller cycle 1"))
+            fields = ["wan", "Read 30 s", "Tunnels −4 +3"]
+            expect(installed.locator(".event-fields > span")).to_have_text(fields)
+            installed.hover()
+            expect(popup).to_contain_text(
+                "Controller cycle 1 installed in wan. Read at 30000 ms, "
+                "4 tunnels removed and 3 added"
+            )
+
+            screen(page, "case?record=tunnels.run.json&question=timed&run=1&tab=path")
+            facts = history(page)
+            installed = facts.filter(has_text="Controller cycle 1").first
+            expect(installed.locator(":scope > span")).to_have_text(fields)
+            broken = facts.filter(has_text="Tunnel break").first
+            expect(broken.locator(":scope > span")).to_have_text(
+                ["link P1-E1", "wan/bulk", "E1 → R"]
+            )
+            broken.click()
+            expect(popup).to_contain_text(
+                "Tunnel breaks on link P1-E1. wan/bulk E1 to R over P1-E1, R-P1 (LSP 0)"
+            )
+            fits(page)
+
+            screen(page, "run?record=gated.run.json&question=timed&run=0&tab=work")
+            waits = (
+                page.locator(".run-work [data-tip]:visible")
+                .filter(has_text="Gate operating/one-more")
+                .first
+            )
+            expect(waits).to_contain_text(
+                "0 s · loss · gold · 8 Gb/s · Limit 0 Gb/s · one-link"
+            )
+            waits.hover()
+            expect(popup).to_contain_text(
+                "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
+            )
+            screen(page, "run?record=gated.run.json&question=timed&run=0&tab=events")
+            detail = page.locator(".run-details > details").filter(
+                has=page.locator(".run-events")
+            )
+            if not detail.evaluate("node => node.open"):
+                detail.locator(":scope > summary").click()
+            waits = (
+                page.locator(".run-events .run-event-link")
+                .filter(has_text="Gate operating/one-more")
+                .first
+            )
+            fold = waits.locator("xpath=ancestor::details[@data-fold][1]")
+            if fold.count() and not fold.evaluate("node => node.open"):
+                fold.locator(":scope > summary").click()
+            expect(waits).to_contain_text(
+                "0 s · loss · gold · 8 Gb/s · Limit 0 Gb/s · one-link"
+            )
+            waits.hover()
+            expect(popup).to_contain_text(
+                "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
+            )
+            screen(page, "case?record=gated.run.json&question=timed&run=0&tab=path")
+            facts = history(page)
+            phase = facts.filter(has_text="Maintenance phase").first
+            expect(phase.locator(":scope > span")).to_have_text(
+                ["upgrade on B", "drain hard"]
+            )
+            phase.click()
+            expect(popup).to_contain_text(
+                "Maintenance phase for upgrade on B: drain: hard"
+            )
+            waits = facts.filter(has_text="Gate operating/one-more").first
+            expect(waits).to_contain_text(
+                "0 s · loss · gold · 8 Gb/s · Limit 0 Gb/s · one-link"
+            )
+            waits.click()
+            expect(popup).to_contain_text(
+                "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
+            )
+            fits(page)
+    print("PASS event fields and explanations in Run and Case", flush=True)
+
+
 def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     month = OUTAGE_STUDY.replace("horizon: 4", "horizon: 2592000").replace(
         "time_outputs: {delivery: true}",
@@ -6616,7 +7645,7 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert (plot := chart.bounding_box())
         assert (bar := lane.bounding_box())
-        assert plot["width"] > 140
+        assert plot["width"] >= 300, plot
         assert abs(plot["x"] - bar["x"]) < 1 and abs(plot["width"] - bar["width"]) < 1
         window = link(interval, "0:00:01")
         expect(interval.locator("tbody tr").first).to_contain_text("A – B · wire down")
@@ -6690,6 +7719,13 @@ def check_launch(browser: Browser | BrowserType, entrypoint: Path, root: Path) -
                 expect(
                     page.get_by_role("group", name="Network", exact=True)
                 ).to_be_visible()
+                page.locator("button[data-action=file]").click()
+                page.get_by_role("menuitem", name="Libraries and results…").click()
+                explains(
+                    page.locator("dialog").get_by_text("No project folder"),
+                    "Open the folder of the model with netlab ui to choose libraries and results.",
+                    touch=False,
+                )
     print("PASS netlab ui opens a folder, model, record and plan at /", flush=True)
 
 
@@ -6710,7 +7746,7 @@ def check_project_notices(
             page.set_viewport_size({"width": width, "height": 844})
             banner = page.locator("div.notice")
             results = banner.get_by_role("button", name="Open the results")
-            expect(banner).to_contain_text("The run has finished.", timeout=JOB_WAIT)
+            expect(banner).to_contain_text("Run finished", timeout=JOB_WAIT)
             expect(results).to_be_visible()
 
             events = "**/api/v1/jobs/*/events"
@@ -6731,7 +7767,7 @@ def check_project_notices(
             holding = False
             while held:
                 held.pop(0).continue_()
-            expect(banner).to_contain_text("The run has finished.", timeout=JOB_WAIT)
+            expect(banner).to_contain_text("Run finished", timeout=JOB_WAIT)
             results.click()
             expect(page).to_have_url(re.compile(rf"record={re.escape(record)}(?:&|$)"))
             # The example has one question with one run over time, which opens at once.
@@ -6804,7 +7840,12 @@ def check_study_files(
             kept = model.read_bytes()
             model.write_bytes(kept + b"# later\n")
             page.reload()
-            expect(said).to_contain_text("small.yaml has changed since this run")
+            expect(said).to_contain_text("small.yaml · Changed")
+            said.get_by_text("Changed", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "This input has changed since this run."
+            )
+            page.keyboard.press("Escape")
             expect(run).to_be_enabled(timeout=JOB_WAIT)
             phone = width != WIDTHS[0]
             named = run.get_by_text("large.yaml") if phone else status
@@ -6937,6 +7978,45 @@ def check_record_header(
                 re.compile(rf"record={re.escape(expected)}(?:&|$)"), timeout=JOB_WAIT
             )
             expect(run).to_be_enabled(timeout=JOB_WAIT)
+            moved = model.with_name("retired.yaml")
+            model.rename(moved)
+            try:
+                screen(page, f"run?record={record.name}&question=duct-timeline&run=0")
+                versions = page.get_by_role("region", name="Recorded input versions")
+                expect(versions).to_be_visible()
+                unavailable = page.locator("footer.status").get_by_text(
+                    "Unavailable", exact=True
+                )
+                expect(unavailable).to_have_count(1)
+                versions.get_by_text("Unavailable", exact=True).click()
+                expect(page.get_by_role("tooltip")).to_contain_text(
+                    "The source or its inputs are unavailable, "
+                    "so choose “Use the model of this run” to open the saved model."
+                )
+                page.keyboard.press("Escape")
+                if width == 390:
+                    button(page, "What to do").click()
+                    restore = page.get_by_role(
+                        "menuitem", name="Use the model of this run"
+                    )
+                else:
+                    restore = button(page, "Use the model of this run")
+                restore.click()
+                expect(page).to_have_url(re.compile(r"#/model(?:\?|$)"))
+                screen(page, "results?record=gone.run.json")
+                main = page.get_by_role("main")
+                expect(main).to_contain_text(
+                    "The file gone.run.json is missing from this project, "
+                    "so choose another record in Files."
+                )
+                button(main, "Files").click()
+                expect(
+                    page.get_by_role("menu", name="Files").get_by_title(
+                        record.name, exact=True
+                    )
+                ).to_be_visible()
+            finally:
+                moved.rename(model)
     print(
         "PASS the record header names and reruns the recorded model at both widths",
         flush=True,
@@ -7268,7 +8348,13 @@ def check_old_numbers(
         expect(use).to_be_visible()
         page.keyboard.press("Escape")
         screen(page, "results?record=timed.run.json")
-        expect(said).to_contain_text("The model has changed since this run.")
+        changed = said.get_by_text("Model changed", exact=True)
+        expect(changed).to_be_visible()
+        changed.click()
+        expect(page.get_by_role("tooltip")).to_contain_text(
+            "The model has changed since this run."
+        )
+        page.keyboard.press("Escape")
         assert page.locator("main").bounding_box() == place
         assert not page.evaluate("document.body.scrollWidth > innerWidth")
         shown = said.get_by_role("button")
@@ -7494,7 +8580,7 @@ def check_busy_server(
         path = project / f"{name}.run.json"
         run_jobs([ModelJob("net", model, path, workers=1)])
         os.utime(path, (at * 1000, at * 1000))
-    waiting = "Waiting for NetLab to finish an earlier reading"
+    waiting = "Waiting for NetLab"
     readers = re.compile(
         r"/api/v1/(open|related|source|screens/(inputs|run|record)|preview/)"
     )
@@ -7693,7 +8779,7 @@ def check_frame_switch(
         expect(notice).to_contain_text("The run is still going in this project.")
         page.wait_for_function("() => frameTest.following('foreign')")
         page.evaluate("frameTest.complete('foreign')")
-        expect(notice).to_contain_text("The run has finished.")
+        expect(notice).to_contain_text("Run finished")
         expect(editor).to_be_visible()
         notice.get_by_role("button", name="Open the results").click()
         expect(page).to_have_url(re.compile(r"record=foreign\.run\.json"))
@@ -7732,7 +8818,7 @@ def check_frame_switch(
         page.wait_for_function("() => frameTest.opened.includes('second')")
         expect(editor).to_have_value("second: one")
         page.evaluate("frameTest.releaseSource()")
-        expect(notice).to_contain_text("The run has finished.")
+        expect(notice).to_contain_text("Run finished")
         notice.get_by_role("button", name="Open the results").click()
         expect(page).to_have_url(re.compile(r"record=second\.run\.json"))
         assert "former" not in page.url, "The old run's destination changed the URL"
@@ -7741,8 +8827,13 @@ def check_frame_switch(
         editor.fill("unsaved text")
         page.evaluate("frameTest.external('external')")
         choose("Read the folder again")
-        prompt = page.get_by_role("dialog", name="Your last changes are not saved.")
-        expect(prompt).to_contain_text("Another tab opened a different project")
+        prompt = page.get_by_role("dialog", name="Unsaved changes")
+        changed = prompt.get_by_text("Project changed elsewhere")
+        expect(changed).to_be_visible()
+        changed.click()
+        expect(prompt.get_by_role("tooltip")).to_contain_text(
+            "Keep editing opens your draft as a new model in the project opened by another tab."
+        )
         prompt.get_by_role("button", name="Keep editing").click()
         expect(file).to_have_attribute("title", "Untitled model")
         expect(editor).to_have_value("unsaved text")
@@ -7750,7 +8841,7 @@ def check_frame_switch(
         expect(stop).to_be_visible()
         page.wait_for_function("() => frameTest.following('external')")
         page.evaluate("frameTest.complete('external')")
-        expect(notice).to_contain_text("The run has finished.")
+        expect(notice).to_contain_text("Run finished")
         page.get_by_role("button", name="Save", exact=True).click()
         save = page.get_by_role("dialog", name="Save the model")
         save.get_by_role("textbox", name="File name").fill("retained")
@@ -8164,9 +9255,14 @@ def check_workbench(
     ) as page:
         page.locator("button[data-action=file]").click()
         page.get_by_role("menuitem", name="large.yaml", exact=True).click()
-        size = "This file has 2.1 MB, and the editor takes at most 2.1 MB."
+        size = re.compile(r"^2\.09\d\d MB, limit 2\.0972 MB$")
         expect(page.get_by_text(size)).to_be_visible()
-        expect(page.get_by_text("NetLab accepts this model.")).to_be_visible()
+        explains(
+            page.get_by_text(size),
+            "A file over the limit is changed in another program.",
+            touch=False,
+        )
+        expect(page.get_by_text("✓ No errors", exact=True)).to_be_visible()
         expect(button(page, "Save")).to_be_hidden()
         # Another program breaks the file while the person looks at the results.
         page.get_by_role("link", name="Results", exact=True).click()
@@ -8344,17 +9440,13 @@ def walk_model(page: Page) -> None:
     expect(button(page, "Save")).to_be_disabled()
 
     finder = page.get_by_placeholder(re.compile("^Find a city"))
-    hint = page.get_by_text(re.compile("^Find a city or click the map"))
-    expect(hint).to_be_hidden()
     finder.focus()
     page.keyboard.type("Denver")
     expect(page.get_by_role("button", name=re.compile("^Denver.*Add"))).to_be_visible()
     page.keyboard.press("Enter")
     expect(page.locator("form.new-place :focus")).to_have_count(1)
-    expect(hint).to_be_visible()
     page.keyboard.press("Escape")
     expect(finder).to_be_focused()
-    expect(hint).to_be_hidden()
 
     layers = button(page, "Layers")
     press(layers)
@@ -8761,8 +9853,9 @@ def check_draft_recovery(
             )
             expect(page.locator(".model-editor-status")).to_be_hidden()
             expect(page.locator("footer.status")).not_to_contain_text("1 error")
-            stale = page.get_by_text("Drawing from before the error", exact=True)
+            stale = page.locator("footer.status").get_by_text("Previous drawing")
             expect(stale).to_be_visible()
+            explains(stale, "This drawing is from before the error.", touch=False)
             if width == 390:
                 link(page, "Model").click()
             expect(wire).to_have_attribute("aria-label", previous)
@@ -9722,6 +10815,34 @@ questions:
     )
     result = run_jobs((job,))
     assert result["square"].status == "completed", result["square"].reason
+    storm = project / "storm.yaml"
+    storm.write_text(
+        source.read_text(encoding="utf-8")
+        .replace(
+            "detection_time: 1, fib_update_time: 1",
+            "detection_time: 10, fib_update_time: 10",
+        )
+        .replace(
+            "{failures: late, start: 12, end: 13}",
+            "{failures: late, start: 12, end: 13}, "
+            "{failures: late, start: 14, end: 15}, "
+            "{failures: late, start: 16, end: 17}",
+        ),
+        encoding="utf-8",
+    )
+    grouped = run_jobs(
+        [
+            ModelJob(
+                "storm",
+                storm,
+                project / "storm.run.json",
+                names="both",
+                workers=1,
+                time_outputs=readings,
+            ),
+        ]
+    )["storm"]
+    assert grouped.status == "completed", grouped.reason
     # The same event without the route changes, and a run that stopped at its start.
     bare = TimeSelection(delivery=True)
     run_jobs(
@@ -9745,6 +10866,18 @@ questions:
         jobs._publish(job, jobs._run_job(job))
     finally:
         simulator.run = solve
+    no_delivery = run_jobs(
+        [
+            ModelJob(
+                "no-delivery",
+                struck,
+                project / "no-delivery.run.json",
+                workers=1,
+                time_outputs=TimeSelection(delivery=False, recovery=False),
+            )
+        ]
+    )["no-delivery"]
+    assert no_delivery.status == "completed", no_delivery.reason
 
     def box(part: Locator) -> tuple[float, float, float, float]:
         found = part.bounding_box()
@@ -9758,7 +10891,11 @@ questions:
 
     for width in WIDTHS:
         with workspace(
-            browser, entrypoint, root / f"case-arrangement-{width}", project
+            browser,
+            entrypoint,
+            root / f"case-arrangement-{width}",
+            project,
+            touch=width == 390,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             case = page.locator("section.page.case:not([hidden])")
@@ -9891,6 +11028,69 @@ questions:
                 "group", name="Convergence time", exact=True
             )
             expect(time).to_contain_text("Not reached")
+            time.get_by_text("Not reached", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "Not reached before the end of the run"
+            )
+            stopped = page.locator(".run [role=status]").get_by_text(
+                "Stopped at 0 ms of 300 ms", exact=True
+            )
+            stopped.click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "Incomplete window. Covered "
+            )
+            chart_state = page.locator(".run-chart #run-no-traffic")
+            chart_state.get_by_text("Not reached", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                re.compile(
+                    r"Incomplete window\. Covered \[0, 0\).*budget exceeded", re.I
+                )
+            )
+            screen(page, "run?record=no-delivery.run.json&question=timed&run=1")
+            chart_state.get_by_text("Not recorded", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "Traffic over time was not saved."
+            )
+            screen(page, "run?record=storm.run.json&question=both&run=0&order=time")
+            summary = page.locator(".run-event-group summary").filter(has_text="+6")
+            group = summary.locator("xpath=../..")
+            first = group.locator(".run-event-link").first
+            if width == 390:
+                expect(page).to_have_url(re.compile(r"[?&]revision=[0-9a-f]{64}"))
+                before_tap = page.url
+                first.tap()
+                assert page.url == before_tap, (before_tap, page.url)
+            else:
+                first.press("Shift+Tab")
+                page.keyboard.press("Tab")
+                expect(first).to_be_focused()
+            lines = page.get_by_role("tooltip").locator(".tip-line")
+            expect(lines).to_have_count(7)
+            expect(lines).to_have_text(
+                [
+                    re.compile(rf"^{when} s .*link {wire}")
+                    for when, wire in ((10, "ab"), *((t, "cd") for t in range(12, 18)))
+                ]
+            )
+            page.keyboard.press("Escape")
+            summary.click()
+            expect(group.locator("ul .run-event-link:visible")).to_have_text(
+                ["c – d down", "c – d up"] * 3
+            )
+            credit = page.get_by_role("link", name="Cities: GeoNames, CC BY 4.0")
+            expect(credit).to_be_visible()
+            if width == 390:
+                before_tap = page.url
+                credit.tap()
+                assert page.url == before_tap and len(page.context.pages) == 1
+            else:
+                credit.press("Shift+Tab")
+                page.keyboard.press("Tab")
+                expect(credit).to_be_focused()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "GeoNames, CC BY 4.0, shortened; "
+                "airport codes: OurAirports; outlines: Natural Earth"
+            )
             fits(page)
     print("PASS an event shows its time and its map together", flush=True)
 
@@ -9976,6 +11176,9 @@ SECTIONS = {
     "model-slips": check_model_slips,
     "model-early-choice": check_model_early_choice,
     "model-link-card": check_model_link_card,
+    "model-short-texts": check_model_short_texts,
+    "model-tooltips": check_model_tooltips,
+    "simulate-rows": check_simulate_rows,
     "show-whole-network": check_show_whole_network,
     "recipe-card": check_recipe_card,
     "deletion-notice": check_deletion_notice,
@@ -9987,10 +11190,12 @@ SECTIONS = {
     "results-words": check_results_words,
     "tables": check_tables_address,
     "tables-opening": check_tables_opening,
+    "demands-paging": check_demands_paging,
     "run-map": check_run_map,
     "run-return": check_run_return,
     "run-scroll": check_run_scroll,
     "run-event-return": check_run_event_return,
+    "run-event-words": check_run_event_words,
     "record-status": check_record_status,
     "cables": check_record_with_cables,
     "studies": check_studies,

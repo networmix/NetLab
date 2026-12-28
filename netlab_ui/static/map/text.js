@@ -9,7 +9,6 @@ const measured = (value, unit) => unit ? `${number(value)} ${unit}` : number(val
 export const text = {
   title: "Network", all: "All places", backTo: name => `Back to ${name}`, noPlace: "No place", more: n => `+ ${n}`,
   bare: n => many(n, "empty place"), undrawn: n => `${many(n, "link")} not drawn`,
-  gridHint: "Select a node or group to see its links.",
   between: (a, b) => `${a} – ${b}`, along: (a, b) => `${a} → ${b}`,
   nodes: n => many(n, "node"), links: n => many(n, "link"), cables: n => many(n, "cable"),
   unplaced: names => `${text.noPlace}: ${names}`,

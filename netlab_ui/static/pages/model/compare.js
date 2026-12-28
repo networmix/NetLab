@@ -131,7 +131,7 @@ export function createCompare(desk) {
   function variants(axis, base) {
     const refused = option => { const said = desk.refusedIn(axis.name, option); return said ? element("p", { class: "problem" }, said) : ""; };
     return element("div", { class: "variants" }, ...axis.options.map(option => element("div", { class: "variant-row", "data-record": option },
-      button(option === base ? "★" : "☆", () => desk.edit(draft => study.compareWith(draft, axis.name, option)), { class: "star", "aria-label": `${words.baseline}: ${option}`, "aria-pressed": String(option === base), title: words.baselineTip }),
+      tip(button(option === base ? "★" : "☆", () => desk.edit(draft => study.compareWith(draft, axis.name, option)), { class: "star", "aria-label": `${words.baseline}: ${option}`, "aria-pressed": String(option === base) }), words.baselineTip),
       title(option, axis.options, next => desk.edit(draft => study.renameOption(draft, axis, option, next), { after: () => desk.follow({ kind: "record", address: `compare/${axis.name}` }) }), { "aria-label": words.name }),
       button("⋯", event => choose(event.currentTarget, option, [
         [words.show, () => desk.showVariant(axis.name, option)], [text.record.duplicate, () => askOption(axis, option)],
@@ -201,8 +201,6 @@ export function createCompare(desk) {
         repair ? button(words.repair(label), () => chooseMetric(one, label, true, true), { class: "quiet" }) : "");
     });
     return element("div", {},
-      chosen.length ? "" : element("p", { class: "note" }, words.defaults),
-      available && rows.length ? element("p", { class: "note" }, words.visible) : "",
       rows.length ? element("div", { class: "ticks" }, ...rows) : "",
       suggested ? button(words.all, suggested.apply) : "");
   }

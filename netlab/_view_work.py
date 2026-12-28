@@ -470,6 +470,7 @@ def finish_parts(study: TimeStudy) -> tuple[dict, list[dict]] | None:
         "in_time_bounds": [_exact(share) for share in bounds],
         "runs": counts,
         "most_late": json_value(latest),
+        "slack": json_value(found[0].slack) if len(found) == 1 else None,
         "text": f"finish_by {_duration(found[0].finish_by)}: {text}",
     }
     return view, _finish_facts(found, bounds, counts, latest)

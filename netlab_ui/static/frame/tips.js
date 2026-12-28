@@ -15,9 +15,8 @@ export const onHelp = action => { openTopic = action; };
 /**
  * Gives a node an explanation. `lines` are pairs of a name and a value below it, `topic` is the page of Help, and
  * `scroll` allows a long list. With `tapFirst`, a button or link explains itself on the first tap and acts on the second.
- * Number links use this by default.
  */
-export function tip(node, said, { lines = [], topic, scroll = false, number = false, tapFirst = number } = {}) {
+export function tip(node, said, { lines = [], topic, scroll = false, tapFirst = false } = {}) {
   if (!said && !lines.length) return node;
   notes.set(node, { said, lines, topic, scroll, tapFirst });
   node.dataset.tip = "";
@@ -186,9 +185,10 @@ export function watchTips() {
     if (gone(pointed?.node) || gone(focused?.node) || gone(resting)) dropDetachedTips();
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
   // Use pointerdown to identify touch even when the browser reports the ensuing click as a MouseEvent.
-  let pressedTip = null;
+  let pressedTip = null, touched = false;
   document.addEventListener("pointerdown", event => {
     pressedTip = null;
+    touched = event.pointerType === "touch";
     if (event.pointerType !== "touch") return;
     const node = held(event);
     if (node?.matches("a[href], button") && notes.get(node).tapFirst) pressedTip = node;
@@ -213,7 +213,12 @@ export function watchTips() {
   });
   document.addEventListener("click", event => {
     const node = held(event);
-    if (node && !node.matches(own)) { point(node); return; }
+    if (node && !node.matches(own)) {
+      // A label would give the focus to its field, and that closes the explanation. The mouse has another way to it.
+      if (touched && node.parentElement.closest("label")) event.preventDefault();
+      point(node);
+      return;
+    }
     if (inBox(event.target)) return;
     if (focused) focused.closed = true;
     leave();

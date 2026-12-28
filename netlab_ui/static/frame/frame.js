@@ -39,7 +39,7 @@ export async function openFrame(root, { transport, files, pages }) {
   host.append(recordProblem);
   const replacement = element("div", { class: "record-replaced record-notice", hidden: "" });
   const inputVersions = createInputVersions(visit => { if (visit === stage.visit) follow({ again: true }); }, {
-    open: one => app.open(one.kind === "plan" ? "study" : "results", { record: one.name }),
+    open: one => app.open(one.kind === "plan" ? "study" : "results", { record: one.name, revision: one.revision }),
     again() {
       const now = resultAction();
       if (now?.disabled && (now.waits ?? now.about)) say(now.waits ?? now.about); else press("run");
@@ -295,7 +295,8 @@ export async function openFrame(root, { transport, files, pages }) {
         try {
           if (state.record && next.section === "results") {
             const record = await visit(readRecord(files, state, visit, again));
-            if (!record) { problem(element("p", {}, text.missing.file(state.record))); return; }
+            if (!record) { problem(element("p", {}, text.missing.record(state.record)),
+              button(text.file.menu, () => fileMenu())); return; }
             target.record = record;
             if (!state.revision) visit.pin({ revision: record.revision });
             else if (stage.shown === target) remember(target);
@@ -310,13 +311,14 @@ export async function openFrame(root, { transport, files, pages }) {
           if (refused && shown && !back) throw new Error(refused);
           if (numbers.length) settle(made.node);
           if (showsVersions.has(next.id)) await visit(inputVersions.read(visit));
+          else if (visit.record) inputVersions.offer(visit);
         } catch (error) {
           if (!isRecordChange(error)) throw error;
           const current = currentRecord(next.id, state, error.code === "comparison_changed");
           target.blocked = true;
           showOnly(null);
           inputVersions.clear();
-          replacement.replaceChildren(element("span", { class: "record-notice-text", role: "alert", title: text.record.changed }, text.record.changed),
+          replacement.replaceChildren(tip(element("span", { class: "record-notice-text", role: "alert" }, text.record.changed), text.record.changedHelp),
             button(text.record.current, () => go(current.page, current.state, { replace: true, again: true })));
           replacement.hidden = false;
         }
@@ -382,10 +384,16 @@ export async function openFrame(root, { transport, files, pages }) {
     if (stop && focusStop && !stop.disabled) { focusStop = null; focusOn(stop); }
     // Whether the model is saved is not told below the name of a record.
     const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
-    const status = result && usable ? result.status.map(one => element("span", { class: "draft-status" }, one)) : [];
+    const status = result && usable && !(result.sourceUnavailable && !inputVersions.root.hidden)
+      ? result.status.map(one => {
+        const label = element("span", { class: "draft-status" }, one);
+        if (!result.sourceUnavailable) return label;
+        return tip(label, inputVersions.restoring().length ? text.record.restoreFromFiles : text.record.sourceUnavailable);
+      }) : [];
     const [held] = waits, fileStatus = loading || switching ? held ? "" : text.loading : kept;
     footer.classList.toggle("model-status", page === "model");
-    const said = [...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : "", held ? element("span", { class: "waiting", role: "status" }, text.waits[held.reason]) : ""];
+    const said = [...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : "", held ? tip(element("span", { class: "waiting", role: "status" }, text.waits[held.reason]),
+      held.reason === "busy" ? text.busyHelp : "") : ""];
     // The part about the inputs of a run is not drawn again with the rest.
     keepFocus(footer, () => {
       for (const node of [...footer.childNodes]) if (node !== inputVersions.root) node.remove();
@@ -570,7 +578,7 @@ export async function openFrame(root, { transport, files, pages }) {
       results.replaceChildren(element("hr"), heading(text.sections.results),
         ...saved.map(one => fileRow(one, labels.get(one.name) ?? one.name)),
         ...current ? [item(labels.get(record) ?? record, () => { close(); go("results", { record }); }, false, record)] : [],
-        ...truncated ? [heading(text.file.truncated)] : []);
+        ...truncated ? [item(text.file.truncated, () => fileMenu(true))] : []);
     }
 
     const visible = list.filter(one => one.kind !== "input");
@@ -653,7 +661,7 @@ export async function openFrame(root, { transport, files, pages }) {
     closeFiles?.();
     otherProject = project;
     if (!projectPrompt?.open) projectPrompt = leaving(() => openProject(otherProject), {
-      explanation: text.file.changedElsewhere,
+      explanation: tip(element("span", {}, text.file.changedElsewhere), text.file.changedElsewhereHelp),
       keep: () => openProject(otherProject, draft.text),
     });
   });
@@ -693,7 +701,7 @@ export async function openFrame(root, { transport, files, pages }) {
       }
       model.restoreRunText(saved.text);
       if (saved.changed_inputs.length) say(saved.changed_inputs.map(one => one.current === null
-        ? `${one.name}${text.record.isUnavailable}` : `${one.name}${text.record.hasChanged(false)}`).join(" · "));
+        ? `${one.name} · ${text.record.isUnavailable}` : `${one.name} · ${text.record.inputChanged}`).join(" · "));
     }));
   }
 

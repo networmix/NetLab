@@ -6,7 +6,8 @@ import { changedLines, Draft } from "../../../netlab_ui/static/editing/draft.js"
 import { modelView } from "../../../netlab_ui/static/editing/view.js";
 import "./dialog.mjs";
 import { askTimes, timesForm, timesOf } from "../../../netlab_ui/static/pages/model/times.js";
-import { drawing } from "./netlab.mjs";
+import { besides, changeRows } from "../../../netlab_ui/static/pages/model/besides.js";
+import { check, drawing, generated } from "./netlab.mjs";
 
 const model = routing => `network: {nodes: {a: {asn: 1}, b: {asn: 1}}, links: {ab: {ends: [a, b], capacity: 10}, ba: {ends: [b, a], capacity: 10, delay: 3}}}
 domains: {net: {nodes: '**', forwarding: {routing: ${routing}, admission: none}}}
@@ -82,9 +83,9 @@ test("the form says what a change means, and names the field that has no time", 
   const enter = (times, name, value) => { const box = times.lines[name].querySelector("input"); box.value = value; box.send("input"); };
   const note = (times, name) => times.lines[name].querySelector("small").textContent;
   const known = await form(spf(7)), varied = await form(study, [{}, {}]);
-  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["", "From the model", "From the model: $wait"]);
+  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["Example", "From the model", "From the model: $wait"]);
   for (const one of [known, varied]) { enter(one, "compute", "8"); enter(one, "notice", "2"); }
-  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["Entered here", "Entered here, 7 in the model", "Entered here in place of $wait for all 2 runs of the study"]);
+  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["Entered here", "Entered here, 7 in the model", "Replaces $wait in 2 runs"]);
   enter(varied, "compute", "3.0");
   assert.equal(note(varied, "compute"), "From the model: $wait");
   for (const [name, value, problem] of [["compute", "1e309", "SPF delay: enter a number of zero or more."], ["compute", "-1", "SPF delay: enter a number of zero or more."], ["follow", "0", "Simulated time: enter a number above zero."]]) {
@@ -156,14 +157,186 @@ test("a value from another file cannot be changed here", async () => {
   const draft = new Draft(spf(7)), view = modelView(await drawing(spf(7)), draft);
   view.times.spf_delay.stated[0] = { ...view.times.spf_delay.stated[0], paths: [], files: ["part.yaml"] };
   const { lines } = timesForm(draft, view), box = lines.compute.querySelector("input");
-  assert.deepEqual([box.disabled, lines.compute.querySelector("small").textContent], [true, "From part.yaml, to change there"]);
+  assert.deepEqual([box.disabled, lines.compute.querySelector("small").textContent], [true, "From part.yaml"]);
   // After a recipe NetLab does not name the file of a value.
   const text = `${spf(7)}recipe: [{add: {file: part.yaml}}, {geography: {file: metros.yaml}}]\n`.replace(", spf_delay: 7", "");
   assert.deepEqual(timesOf(new Draft(text), modelView(await drawing(spf(7)), new Draft(text))).about("compute"), { known: true, others: 0, expression: null, file: "the recipe (part.yaml)", fixed: true });
 });
 
-test("the form warns before it turns off the switchover of tunnel heads", async () => {
-  const text = spf(7), draft = new Draft(text.replace("spf_delay: 7", "meshes: {gold: {demands: d}}, spf_delay: 7")), view = modelView(await drawing(text), new Draft(text));
-  const warns = value => { view.times.switchover = { stated: [{ value, count: 2, paths: [], files: [] }], without: [] }; return timesForm(draft, view).nodes.some(node => /^Tunnel heads/.test(node.textContent)); };
-  assert.deepEqual([warns(true), warns(false)], [true, false]);
+/** The form of times for a text, with its rows of changes, and what it writes. */
+async function opened(text, change = () => {}) {
+  const draft = new Draft(text), view = await (draft.stepped ? generated : check)(text);
+  assert.equal(view.refused, undefined, `${view.refused}\n${text}`);
+  let form, next;
+  change(view);
+  askTimes({ source: { text, draft }, view, forms: { card(title, body) { form = body; }, changeCard(write) { next = new Draft(text); write(next); return null; } } }, ["one"]);
+  const list = () => form.children.find(one => one.attributes?.class === "times-preview").children;
+  return {
+    title: () => list()[0].textContent,
+    rows: () => Object.fromEntries(list().filter(one => one.attributes["data-change"]).map(one => [one.attributes["data-change"], one.children.map(part => part.textContent)])),
+    /** The rows of one setting, each as [its places, what changes]. */
+    of: name => list().filter(one => one.attributes["data-change"] === name).map(one => [one.querySelector("small").textContent, one.children[1].textContent]),
+    field: name => form.querySelectorAll("label").find(one => one.querySelector("code").textContent === name).querySelector("small").textContent,
+    asked: form.querySelectorAll("code").map(one => one.textContent),
+    enter(value) { const box = form.querySelector("input"); box.value = value; return box.send("input"); },
+    async write() { await form.send("submit"); return next.text; },
+  };
+}
+const heads = "Tunnel head switchover", tunnels = spf(7).replace("spf_delay: 7", "meshes: {gold: {demands: d, count: 2, routing: centralized_te}, silver: {demands: d, count: 2, routing: centralized_te, admission: none}}, spf_delay: 7");
+const stating = (stated, without = [], admission = "none") => view => {
+  view.times.switchover = { stated: stated.map(value => ({ value, count: 2, paths: [["rules", 0, "set", "switchover"]], files: [] })), without };
+  view.domains = view.domains.map(one => ({ ...one, admission }));
+};
+
+test("the list of changes names what a simulation changes besides its times", async () => {
+  const on = `${tunnels}rules: [{nodes: a, set: {switchover: true}}]\n`;
+  const all = await opened(on, stating([true]));
+  assert.equal(all.title(), "Changes to the draft");
+  assert.deepEqual([all.rows().switchover, all.rows().admission], [[`${heads}a`, "on → off"], ["Admissionnet / gold", "not set → none"]]);
+  assert.deepEqual((await opened(on, stating([true], ["b"]))).of("switchover"), [["a", "on → off"], ["b", "not set → off"]]);
+  assert.equal((await opened(on.replace("true", "false"), stating([false]))).rows().switchover, undefined, "what is off already does not change");
+  const both = await opened(tunnels.replace(", admission: none}}}\n", "}}}\n"), stating([], [], "controlled"));
+  assert.deepEqual(both.of("admission"), [["net / gold", "not set → none"], ["net", "controlled → none"]]);
+  await both.enter("x");
+  assert.deepEqual(both.rows(), {}, "nothing changes while a time is missing");
+  await both.enter("2");
+  assert.ok(both.rows().admission);
+});
+
+test("a switchover that no node states, and an empty section of meshes, get their row", async () => {
+  for (const text of [tunnels, spf(7).replace("spf_delay: 7", "meshes: {}, spf_delay: 7")]) {
+    const one = await opened(text);
+    assert.deepEqual(one.rows().switchover, [`${heads}**`, "not set → off"]);
+    assert.match(await one.write(), /switchover: false/);
+  }
+});
+
+test("the first domain that the form makes is in the list with its admission", async () => {
+  const one = await opened(model("shortest_paths").replace(/domains: .*\n/, "").replace(/questions: .*\n/, ""));
+  assert.deepEqual([one.rows().routing, one.rows().admission], [["Routingnet", "not set → shortest_paths"], ["Admissionnet", "not set → none"]]);
+  assert.match(await one.write(), /admission: none/);
+});
+
+test("a file that cannot be read is compared as one that states nothing", () => {
+  for (const disk of ["", "- 1\n", "a: *gone\n"]) {
+    const rows = besides({ disk, next: "units: {time: s}\nquestions: {one: {type: placement}}\n" });
+    assert.deepEqual(rows.map(({ name, after }) => [name, after]), [['["units","time"]', ["s"]], ["questions", ["added"]]], disk);
+  }
+});
+
+test("every row besides the entries of a section gives its reason", () => {
+  const base = "domains: {old: {nodes: a}}\nstudy: {vars: {}}\n", rows = besides({
+    disk: base, draft: base.replace("nodes: a", "nodes: a, spf_delay: 2"), asked: name => name === "spf_delay",
+    next: `${base.replace("nodes: a", "nodes: a, spf_delay: 2, forwarding: {admission: none}").replace("vars: {}", "vars: {}, time_outputs: {lost: [rate]}")}units: {time: s, resolution: 0.5}\nrules: [{nodes: a, set: {switchover: false}}]\n`,
+  });
+  assert.deepEqual(Object.fromEntries(rows.map(({ name, reason }) => [name, reason])), {
+    switchover: "Tunnel heads do not switch over by themselves in a simulation.",
+    admission: "Traffic that does not fit is dropped at the full link, so answers without time can change too.",
+    spf_delay: "The draft has this change, and it is not saved yet.",
+    time_outputs: "The pages of a failure show these readings.",
+    '["units","time"]': "The times in the file have this unit.",
+    '["units","resolution"]': "A simulation counts rates in steps of this size, and rounds capacity down and offered traffic up.",
+  });
+  const [first] = besides({ disk: "", next: "domains: {net: {nodes: a}}\n" });
+  assert.equal(first.reason, "Traffic needs a domain that routes it, so the model gets its first one.");
+});
+
+test("a place whose value before is not known does not share the row of one that is", () => {
+  const rule = (nodes, on) => `{nodes: ${nodes}, set: {switchover: ${on}}}`;
+  const rows = besides({ disk: `rules: [${rule("a", true)}]\n`, next: `rules: [${rule("a", false)}, ${rule("[b, c]", false)}]\n` });
+  assert.deepEqual(rows.map(({ before, after, where }) => [before, after, where]), [[["true"], ["false"], ["a"]], [[], ["false"], ["b", "c"]]]);
+});
+
+const twoOf = (a, b) => `questions:\n  time-a: {type: loss_over_time, demands: d, failures: one, horizon: ${a}}\n  time-b: {type: loss_over_time, demands: d, failures: one, horizon: ${b}}\n`;
+const asking = (...horizons) => spf(7).replace(/questions: .*\n/, twoOf(...horizons));
+
+test("the simulated time names the questions that get it", async () => {
+  const both = await opened(asking(60, 60)), one = await opened(asking(60, 20));
+  assert.equal(both.field("horizon"), "From the model · time-a, time-b");
+  assert.equal(one.field("horizon"), "From the model · time-a · 1 question with another value");
+  const many = await opened(asking(60, 60).replace(/$/, [..."cdef"].map(name => `  time-${name}: {type: loss_over_time, demands: d, failures: one, horizon: 60}\n`).join("")));
+  assert.equal(many.field("horizon"), "From the model · time-a, time-b, time-c, + 3 more");
+});
+
+test("a field answers for its own places, and the same setting at another one has a row", async () => {
+  const text = asking(60, 60), draft = new Draft(text), view = await check(text), next = text.replaceAll("horizon: 60", "horizon: 90").replace("spf_delay: 7", "spf_delay: 8");
+  const rows = (form, after = next) => besides({ disk: text, next: after, ...form.changes }).map(({ name, where }) => [name, where]);
+  assert.deepEqual(rows(timesForm(draft, view, null, { whole: true })), []);
+  // Simulate asks about one question, so what happens to the others is not in its field.
+  assert.deepEqual(rows(timesForm(draft, view)), [["horizon", ["time-a", "time-b"]]]);
+  const varied = asking(60, 20), whole = timesForm(new Draft(varied), await check(varied), null, { whole: true });
+  assert.deepEqual(besides({ disk: varied, next: varied.replace("horizon: 20", "horizon: 90"), ...whole.changes }).map(({ where }) => where), [["time-b"]]);
+  const nodes = `${spf(7)}rules: [{nodes: a, set: {detection_time: 1}}, {nodes: b, set: {detection_time: 2}}]\n`, form = timesForm(new Draft(nodes), await check(nodes));
+  assert.deepEqual(besides({ disk: nodes, next: nodes.replace("detection_time: 1", "detection_time: 4"), ...form.changes }), [], "the value in the field");
+  assert.deepEqual(besides({ disk: nodes, next: nodes.replace("detection_time: 2", "detection_time: 4"), ...form.changes }).map(({ name, where }) => [name, where]), [["detection_time", ["b"]]], "the value of another node");
+});
+
+test("a value of one node is not told of the others", async () => {
+  // The value of `a` comes from another file.
+  const one = await opened(tunnels, view => { view.times.switchover = { stated: [{ value: true, count: 1, paths: [], files: ["part.yaml"] }], without: ["b"] }; });
+  assert.deepEqual(one.of("switchover"), [["b", "not set → off"]]);
+});
+
+test("a value before that is not known says why", () => {
+  const rule = (nodes, on) => `{nodes: ${nodes}, set: {switchover: ${on}}}`;
+  const rows = besides({ disk: `rules: [${rule("a", true)}]\n`, next: `rules: [${rule("a", false)}, ${rule("b", false)}]\n` });
+  const why = " Another rule or file can state the value before, so it is not shown.";
+  assert.deepEqual(rows.map(({ reason }) => reason.endsWith(why)), [false, true]);
+});
+
+test("more than three changes of a setting stand in a row that opens, each with its own values", async () => {
+  const text = values => `questions:\n${values.map((value, i) => `  time-${"abcd"[i]}: {type: loss_over_time, horizon: ${value}}\n`).join("")}`;
+  const texts = { disk: text([50, 40, 30, 20]), next: text([54, 23, 32, 41]), open: new Set() }, [row, ...more] = changeRows(texts);
+  const inside = row => row.children[1].children.map(one => one.children.map(part => part.textContent));
+  assert.deepEqual([more.length, row.tagName, row.children[0].textContent, inside(row)], [0, "details", "Simulated time4 changes", []]);
+  row.open = true;
+  row.send("toggle");
+  const all = [["time-a", "50 → 54"], ["time-b", "40 → 23"], ["time-c", "30 → 32"], ["time-d", "20 → 41"]];
+  assert.deepEqual(inside(row), all);
+  assert.deepEqual(inside(changeRows(texts)[0]), all, "the row stays open when the list is drawn again");
+  // Three stand in the list as they are.
+  assert.deepEqual(changeRows({ disk: text([50, 40, 30]), next: text([54, 23, 32]) }).map(one => one.children.map(part => part.textContent)), [["Simulated timetime-a", "50 → 54"], ["Simulated timetime-b", "40 → 23"], ["Simulated timetime-c", "30 → 32"]]);
+});
+
+test("places without a known value stand in the same row that opens, and each says why", () => {
+  const rule = (nodes, on) => `{nodes: ${nodes}, set: {switchover: ${on}}}`, open = new Set(['["switchover",null]']);
+  const [row] = changeRows({ open, disk: `rules: [${rule("a", true)}]\n`, next: `rules: [${rule("a", false)}, ${rule("[b, c, d]", false)}]\n` });
+  assert.deepEqual(row.children[1].children.map(one => one.children.map(part => part.textContent)), [["a", "on → off"], ["b", "→ off"], ["c", "→ off"], ["d", "→ off"]]);
+});
+
+test("Times writes no unit that another file of the model states, and tells why the routing stands in its rule", async () => {
+  const text = "recipe:\n  - add: {file: part.yaml}\n", view = await check(spf(7).replace(", admission: none", "")), next = new Draft(text);
+  Object.assign(view.stated, { time: "s", resolution: "0.5" });
+  view.domains = view.domains.map(one => ({ ...one, admission: null }));
+  const form = timesForm(new Draft(text), view, null, { whole: true });
+  form.write(next, form.values, []);
+  assert.doesNotMatch(next.text, /units/);
+  assert.match(next.text, /forwarding: \{routing: shortest_paths, admission: none\}/);
+  const rows = besides({ disk: text, next: next.text, ...form.changes }), row = rows.find(({ name }) => name === "admission");
+  assert.deepEqual([row.before, row.where, rows.some(({ name }) => name === "routing")], [["not set"], ["net"], false]);
+  assert.match(row.reason, /NetLab asks for the routing beside it, which stays as it is\.$/);
+});
+
+/** Every key of a text with its value, as often as it is there, without regard to its place. */
+function keys(text) {
+  const found = [], walk = value => { for (const [name, one] of Object.entries(value ?? {})) if (one && typeof one === "object") walk(one); else if (!/^\d+$/.test(name)) found.push(`${name}=${one}`); };
+  walk(new Draft(text).value([]));
+  return found;
+}
+
+test("every setting that the form writes has a field or a row", async () => {
+  const bgp = model("bgp").replace(", delay: 3", ""), bare = model("shortest_paths");
+  const texts = {
+    tunnels, bgp, bare, "no domain": bare.replace(/domains: .*\n/, "").replace(/questions: .*\n/, ""), "no failures": bare.replace(/failures: .*\n/, "").replace(", failures: one", ""),
+    controlled: bare.replace(", admission: none", ""), group: bare.replace(/domains: \{net: (.*)\}\n/, "domains: {eu: {domains: {net: $1}}}\n"), "in a recipe": `recipe:\n  - add:\n${tunnels.replace(/^/gm, "      ").trimEnd()}\n`,
+  };
+  for (const [name, text] of Object.entries(texts)) {
+    const one = await opened(text), rows = one.rows(), left = keys(text), after = await one.write();
+    const fresh = keys(after).filter(said => { const at = left.indexOf(said); if (at >= 0) left.splice(at, 1); return at < 0; }).map(said => said.split("=")[0]);
+    assert.ok(fresh.length > 4, name);
+    // The question is one row with its fields in the tooltip, and the nodes of a rule are the place in a row.
+    const question = rows.questions ? ["type", "demands", "failures"] : [], named = [...one.asked, ...question, ...Object.keys(rows).map(said => said.startsWith("[") ? JSON.parse(said).at(-1) : said)];
+    const places = Object.values(rows).map(([label]) => label).join();
+    assert.deepEqual(fresh.filter(said => !named.includes(said) && !(said === "nodes" && places.includes("**")) && said !== "nodes"), [], `${name}\n${after}`);
+  }
 });

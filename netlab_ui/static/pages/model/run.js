@@ -1,5 +1,6 @@
 // Runs the open model. It is saved first, so that the results belong to a file.
 import { button, dialog, element, field, form, input } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { save } from "./save.js";
 import { amount } from "./parts.js";
 import { text } from "./text.js";
@@ -54,11 +55,11 @@ export function askOptions(app, answer, options, set) {
   const some = chosen({ questions }, options), asks = questions.map(({ name }) => [name, box(name, !some || some.includes(name))]), longest = limit(options.solve, solve), building = limit(options.build, build);
   const keep = { loads: still && box(words.loads, options.loads), delivery: timed && box(words.delivery, options.delivery),
     recovery: timed && box(words.recovery, options.recovery), timeLoads: timed && box(words.timeLoads, options.timeLoads) };
-  const group = (title, rows, more = "") => rows.length ? element("fieldset", {}, element("legend", {}, title), ...rows, more) : "";
+  const group = (title, rows, about) => rows.length ? element("fieldset", {}, element("legend", {}, tip(element("span", {}, title), about)), ...rows) : "";
   const sheet = dialog(words.options, form("model", [
     study ? "" : group(words.questions, asks.map(([, one]) => one.row)),
     field(words.solve, longest, null, element("span", {}, words.seconds)), field(words.build, building, null, element("span", {}, words.seconds)),
-    study ? "" : group(words.keep, Object.values(keep).filter(Boolean).map(one => one.row), element("small", {}, words.keepTip)),
+    study ? "" : group(words.keep, Object.values(keep).filter(Boolean).map(one => one.row), words.keepTip),
   ], text.use, [button(text.cancel, () => sheet.close())], () => {
     const read = (node, most) => { if (!node.value.trim()) return null; const typed = amount(node.value); return typed > 0 && typed <= most ? typed : undefined; };
     const times = [read(longest, solve), read(building, build)], picked = asks.filter(([, one]) => one.node.checked).map(([name]) => name);

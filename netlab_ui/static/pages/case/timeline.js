@@ -3,7 +3,7 @@ import { svgElement as svg } from "../../dom.js";
 import { button, element, keepFocus } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { ticks, time } from "../../metrics/values.js";
-import { axisPercent } from "../../quantity.js";
+import { axisPercent, quantityText, timeText } from "../../quantity.js";
 import { text } from "./text.js";
 
 const causes = ["down", "loop", "no_route", "capacity"];
@@ -15,6 +15,20 @@ export const causeName = cause => text.causes[cause] ?? cause;
 export const causeLook = cause => causes.includes(cause) ? `cause-${cause}` : "cause-other";
 export const swatch = look => element("i", { class: `swatch ${look}` });
 const short = (name, most) => name.length > most ? `${name.slice(0, most - 1)}…` : name;
+
+/** The fields of an event sit beside its name on Run and in the history of a Case. */
+export function eventFields({ display }, fallback) {
+  if (!display) return element("span", {}, fallback);
+  const fields = display.forecast ? [...display.fields, ...gateFields(display.forecast, display.more)] : display.fields;
+  return element("span", { class: "event-fields" }, display.name,
+    ...fields.flatMap(field => [" · ", element("span", {}, field)]));
+}
+
+/** What a gate checked, at what time, and the forecast beside its limit. */
+export function gateFields({ gate, at, message, metric, demands, study, value, limit }, more) {
+  const reading = message ? ["Refused"] : [metric, demands, quantityText(value, "number", true), `Limit ${quantityText(limit, "number", true)}`, study];
+  return [`Gate ${gate}`, timeText(at), ...reading, more ? `${more} more` : ""].filter(Boolean);
+}
 
 /** `down` has the elements that fail or recover here: { name, start, end }, null for what lies outside.
  * `without` has the loss at the same times without this failure, as steps { start, end, share }, and `withoutName` its name. `withoutUntil` says up to where it is known: { said, why }.

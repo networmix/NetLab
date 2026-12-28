@@ -288,6 +288,14 @@ def test_the_timeline_view_has_the_clock_and_the_tunnels():
         broken[0]["text"]
         == "Tunnel breaks on link P1-E1. wan/bulk E1 to R over P1-E1, R-P1 (LSP 0)"
     )
+    assert broken[0]["display"] == {
+        "name": "Tunnel break",
+        "fields": ["link P1-E1", "wan/bulk", "E1 → R"],
+    }
+    assert installed["display"] == {
+        "name": "Controller cycle 1",
+        "fields": ["wan", "Read 30 s", "Tunnels −4 +3"],
+    }
     assert installed["instant"]["exact"] == cycle["instant"]["exact"] == "31050/1"
     assert installed["text"] == (
         "Controller cycle 1 installed in wan. Read at 30000 ms, "

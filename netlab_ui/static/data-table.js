@@ -37,7 +37,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     }
     return element("th", { scope: "col", "data-kind": column.kind, "aria-sort": order ? orders[order] : null,
       "data-numeric": column.numeric ? "" : null,
-      "aria-current": column.current ? "true" : null }, ...column.control ? [column.control] : control ? [control] : content);
+      "aria-current": column.current ? "true" : null }, ...column.control ? [column.control] : control ? [tip(control, column.explanation)] : content);
   }
 
   function filter(column) {

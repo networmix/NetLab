@@ -426,6 +426,15 @@ def _header(row: Object) -> Object:
     return {k: row[k] for k in ("row", "coordinates", "status", "reason")}
 
 
+_PACKAGE_WARNINGS = {
+    key: (state, f"{state}. The cause of the shift is uncertain.")
+    for key, state in {
+        "changed": "Package builds changed",
+        "unknown": "Unknown package build",
+    }.items()
+}
+
+
 def _pair(a: Object, b: Object) -> Object:
     warnings = list(dict.fromkeys([*a["warnings"], *b["warnings"]]))
     packages = a["packages"].keys() & b["packages"].keys()
@@ -438,12 +447,12 @@ def _pair(a: Object, b: Object) -> Object:
         )
     ]
     if changed:
-        warnings.append("Package builds changed. The cause of the shift is uncertain.")
+        warnings.append(_PACKAGE_WARNINGS["changed"][1])
     if any(
         not row["packages"] or any(not v[1] for v in row["packages"].values())
         for row in (a, b)
     ):
-        warnings.append("Unknown package build. The cause of the shift is uncertain.")
+        warnings.append(_PACKAGE_WARNINGS["unknown"][1])
     edits = (
         list(_changes(a["document"], b["document"]))
         if a["document"] and b["document"]

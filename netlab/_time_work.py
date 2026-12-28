@@ -140,6 +140,13 @@ class RunFinish:
         after = self.end.amount - self.finish_by.amount
         return Quantity(max(after, Fraction(0)), self.end.unit)
 
+    @property
+    def slack(self) -> Quantity | None:
+        """Time left before the deadline when the work finished in time."""
+        if self.status != "in_time" or self.end is None:
+            return None
+        return Quantity(self.finish_by.amount - self.end.amount, self.end.unit)
+
 
 @dataclass(frozen=True, slots=True)
 class Breach:

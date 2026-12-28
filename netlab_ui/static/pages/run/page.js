@@ -1,9 +1,10 @@
 // The checked run at the project-relative address shared with Case.
 import { chooser, exactText } from "../../dom.js";
 import { isLong, momentText, nameText, percent, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, tooltipQuantityText, unitText } from "../../quantity.js";
+import { notRecorded } from "../../metrics/text.js";
 import { metric } from "../../metrics/metric.js";
-import { greatest, lacking, needed } from "../../metrics/reading.js";
-import { button, element, focusOn, input, placesOf, segmented } from "../../frame/controls.js";
+import { greatest, lacking, lackingTip } from "../../metrics/reading.js";
+import { button, element, input, placesOf, readingPlace, replaceParts, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { readAddress } from "../../frame/address.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
@@ -12,20 +13,23 @@ import { readingEnds, whileReading } from "../../frame/visit.js";
 import { resultOverlays } from "../../map/layers.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf } from "../../map/network.js";
+import { eventFields, gateFields } from "../case/timeline.js";
 import { nameSavedFiles, savedFileLabels } from "../results/labels.js";
 import { comparePicker } from "../study/compare-picker.js";
 import { lossChart, lossLegend, timeOnAxis } from "./chart.js";
 import { text } from "./text.js";
 
 const sections = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
-const reading = (amount, shown, missing = text.notRecorded) => amount
+const stateNote = (shown, explanation) => explanation ? tip(element("span", {}, shown), explanation) : shown;
+const gapNote = reason => stateNote(reason?.state, reason?.message);
+const reading = (amount, shown, missing = notRecorded) => amount
   ? element("span", { title: tooltipQuantityText(amount) }, shown) : missing;
 const combinedText = (combined, shown, { largest = false } = {}) => {
-  const { value, bound, complete, reason } = combined;
+  const { value, bound } = combined;
   const said = !value ? lacking(combined) : bound === "at_least" ? text.atLeast(shown) : bound === "at_most" ? text.upTo(shown) : largest ? greatest(shown, value.approx) : shown;
-  // The words for one missing reading are its reason.
-  if (complete || !reason || !value && said !== "–") return reading(value, said, said);
-  return element("span", {}, reading(value, said, said), " · ", reason);
+  const [explanation, options] = lackingTip(combined);
+  const number = reading(value, said, said);
+  return explanation || options.lines?.length ? tip(element("span", {}, number), explanation, options) : number;
 };
 const precise = (label, ...args) => value(label, reading(...args));
 const value = (label, amount) => element("div", { role: "group", "aria-label": label },
@@ -60,14 +64,19 @@ export const up = (state, owner) => state.from || state.to || state.at || state.
   ? { page: "run", state: without(state, "from", "to", "at", "participant", "participant_by", "offset", "breakdown_offset", "node") }
   : list(state, owner);
 
-function disclosure(label, content, closeLabel = label) {
-  content.hidden = true;
-  const toggle = button(label, () => {
-    content.hidden = !content.hidden;
-    toggle.textContent = content.hidden ? label : closeLabel;
-    toggle.setAttribute("aria-expanded", String(!content.hidden));
-  }, { class: "quiet", "aria-expanded": "false" });
-  return element("div", {}, toggle, content);
+function disclosure(key, label, content, closeLabel = label) {
+  const toggle = button(label, () => { fold.open = !fold.open; }, { class: "quiet", "data-focus": key });
+  const fold = element("div", { "data-fold": key }, toggle, content);
+  Object.defineProperty(fold, "open", {
+    get: () => !content.hidden,
+    set: open => {
+      content.hidden = !open;
+      toggle.textContent = open ? closeLabel : label;
+      toggle.setAttribute("aria-expanded", String(open));
+    },
+  });
+  fold.open = false;
+  return fold;
 }
 
 function grid(label, headers, rows, current = -1) {
@@ -95,23 +104,34 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
     return reading.value?.unit === "s" ? scaleReading(reading, 3, "ms") : reading;
   })) : [];
   const volumes = saved ? showVolumeReadings(events.rows.map(row => row.lost_reading)) : [];
-  const cell = (item, shown, className = "number", missing = text.notRecorded) => element("td", {
+  const cell = (item, shown, className = "number", missing = notRecorded) => element("td", {
     class: className, title: item && tooltipQuantityText(item),
   }, item == null ? missing : shown);
   const { record, question, study, run, from, to, revision, by, participant, participant_by } = state;
   const caseAddress = { record, question, study, run, from, to, revision, by, participant, participant_by, order: state.order, run_above: state.above };
-  const eventText = (event, group) => `${clock(event.at, group.map(one => one.at))} · ${event.label}`;
-  const open = ([first, ...others]) => first ? element("a", {
-    href: app.href("case", { ...caseAddress, event: first.at.exact }),
-    title: [first, ...others].map((event, _, group) => eventText(event, group)).join("\n"),
-    class: `run-event-link${first.at.exact === instant?.at.exact ? " run-at" : ""}`,
-  }, element("span", {}, first.label), others.length ? element("span", {}, ` +${others.length}`) : "") : "";
+  const open = ([first, ...others]) => {
+    if (!first) return "";
+    const group = [first, ...others];
+    const times = group.map(one => one.at);
+    const lines = group.map(event => [clock(event.at, times), event.description]);
+    const link = event => element("a", {
+      href: app.href("case", { ...caseAddress, event: event.at.exact }),
+      class: `run-event-link${event.at.exact === instant?.at.exact ? " run-at" : ""}`,
+    }, eventFields(event, event.label));
+    if (!others.length && !first.display) return tip(link(first), null, { lines });
+    return element("div", { class: "run-event-group" },
+      tip(link(first), null, { lines, tapFirst: true, scroll: true }),
+      others.length ? element("details", { "data-fold": `run-events-${first.at.exact}` },
+        element("summary", { "aria-label": text.omitted(others.length), "data-focus": `run-events-${first.at.exact}` }, `+${others.length}`),
+        element("ul", { class: "run-items" }, ...others.map(event => element("li", {},
+          tip(link(event), event.description, { tapFirst: true }))))) : "");
+  };
   const rows = events.rows.map((row, index) => [
     element("td", {}, !row.events.length && row.start.exact === begin.exact ? text.start : open(row.events)),
     element("td", {},
       tip(element("a", { class: "run-event-time",
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
-        exactly([row.start, row.end]), { number: true }),
+        exactly([row.start, row.end]), { tapFirst: true }),
       index === current ? element("div", { class: "run-at", title: momentText(instant.at) }, text.at(clock(instant.at))) : ""),
     ...events.convergence && saved ? [
       element("td", { class: "number" }, combinedText(row.peak_during_reading, peaks[index][0])),
@@ -135,7 +155,8 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
       ...events.convergence ? [head("convergence", text.withUnit(text.convergence, "ms"))] : [], ...saved ? [head("loss", text.lost)] : []], rows, current) : "",
     events.ended.length ? element("section", { "aria-label": text.atEnd },
       element("h3", {}, text.atEnd), element("ul", { class: "run-items" },
-        ...events.ended.map(event => element("li", { title: momentText(event.at) }, eventText(event, events.ended))))) : "",
+        ...events.ended.map(event => element("li", { title: momentText(event.at) },
+          event.display ? tip(eventFields(event), event.description) : event.label)))) : "",
     pages(app, state, events, "offset"));
 }
 
@@ -157,8 +178,10 @@ function breakdownChoice(app, { by, options, participant_by }, exportLoss) {
 
 function lossBreakdown(app, state, data, showVolume) {
   const { by, rows, unknown, unknown_bgp: unknownBgp, no_failure: noFailure, participant, participant_by, participant_label, recovery_saved: recoverySaved } = data;
-  const unknownReason = unknownBgp?.exact === unknown?.exact ? text.unknownBgp
-    : recoverySaved ? text.unknownRecovery : text.unknownUnrecorded;
+  const unknownReason = [
+    unknownBgp && text.unknownBgp,
+    unknownBgp?.exact !== unknown?.exact && (recoverySaved ? text.unknownRecovery : text.unknownUnrecorded),
+  ].filter(Boolean).join(" ");
   const groupName = text.breakdown[by];
   const failures = by === "element", works = by === "operation";
   const layout = failures ? "failures" : works ? "works" : "";
@@ -180,8 +203,8 @@ function lossBreakdown(app, state, data, showVolume) {
         ...failures ? [bars(row.bands, "failed"),
           reading(text.breakdown.element, null, row.failures, "run-extra-reading"),
           reading(text.downTime, row.down_time, duration(row.down_time, durations[index]), "run-extra-reading")] : [],
-        failures || works ? reading(text.alone, row.alone, row.alone == null ? text.notRecorded : showVolume(row.alone)) : "",
-        reading(text.lost, row.lost, row.lost == null ? text.notRecorded : showVolume(row.lost), "run-participant-lost")));
+        failures || works ? reading(text.alone, row.alone, row.alone == null ? notRecorded : showVolume(row.alone)) : "",
+        reading(text.lost, row.lost, row.lost == null ? notRecorded : showVolume(row.lost), "run-participant-lost")));
   });
   const list = rows => element("ul", { class: `run-participants ${layout}` }, ...rows);
   return element("section", { class: "run-breakdown", "aria-label": text.groupLoss },
@@ -192,13 +215,13 @@ function lossBreakdown(app, state, data, showVolume) {
         failures || works ? element("span", {}, text.alone) : "",
         failures ? tip(element("span", {}, text.lost), text.involvedLoss) : element("span", {}, text.lost)),
       list(figures.slice(0, 6)),
-      figures.length > 6 ? disclosure(text.more(figures.length - 6), list(figures.slice(6)), text.fewer) : "")
-      : unknown?.approx > 0 ? "" : element("p", { class: "note" }, text.noParticipantLoss),
+      figures.length > 6 ? disclosure("run-participants", text.more(figures.length - 6), list(figures.slice(6)), text.fewer) : "")
+      : unknown?.approx > 0 ? "" : element("p", { class: "note" }, stateNote(text.noParticipantLoss, text.noParticipantLossHelp)),
     participant_by === undefined ? "" : element("p", {}, `${text.breakdown[participant_by]} · ${participant_label ?? nameText(participant)}`, " ",
       element("a", { href: app.href("run", clear) }, text.wholeSelection)),
-    unknown?.approx > 0 ? element("p", { class: "note" }, `${allTraffic}${text.unknown} `,
-      element("span", { title: `${tooltipQuantityText(unknown)} · ${unknownReason}` }, showVolume(unknown))) : "",
-    noFailure?.approx > 0 ? element("p", { class: "note" }, `${allTraffic}${text.noFailure} `, element("span", { title: tooltipQuantityText(noFailure) }, showVolume(noFailure))) : "",
+    unknown?.approx > 0 ? element("p", { class: "note" }, allTraffic, stateNote(text.unknown, unknownReason), " ",
+      element("span", { title: tooltipQuantityText(unknown) }, showVolume(unknown))) : "",
+    noFailure?.approx > 0 ? element("p", { class: "note" }, allTraffic, stateNote(text.noFailureRun, text.noFailureHelp), " ", element("span", { title: tooltipQuantityText(noFailure) }, showVolume(noFailure))) : "",
     pages(app, state, data, "breakdown_offset"));
 }
 
@@ -244,7 +267,7 @@ function schedule(data, choose, clock, showVolume) {
       button(`${span([lane.start, lane.stop], clock)} · ${lane.text}`, () => choose(lane.start.exact), { class: "quiet", title: exactly([lane.start, lane.stop]) })));
     const lines = Object.keys(trackCauses).map(cause => [cause, lanes.filter(lane => trackMarks[lane.kind].cause === cause)]);
     return element("div", { class: "run-track" },
-      disclosure(name, element("ul", { class: "run-items" }, ...readings)),
+      disclosure(`run-track-${name}`, name, element("ul", { class: "run-items" }, ...readings)),
       element("div", { class: "run-track-lanes" }, ...lines.filter(([, items]) => items.length)
         .map(([kind, items]) => bars(items, undefined, kind, clock))));
   });
@@ -276,9 +299,9 @@ function schedule(data, choose, clock, showVolume) {
       move(previous, "‹", text.previousTime),
       tip(element("span", { class: "run-moment-reading", role: "status" },
         element("strong", {}, span(instant.span, clock)), " ",
-        loss ? element("span", {}, `${text.share} ${loss.share == null ? loss.reason.state : percent(loss.share)}`,
+        loss ? element("span", {}, `${text.share} `, loss.share == null ? loss.reason?.state ?? notRecorded : percent(loss.share),
           loss.lost == null ? "" : ` · ${showVolume(loss.lost)}`) : ""),
-      "", { lines }),
+      loss?.reason?.message, { lines }),
       move(next, "›", text.nextTime)) : "",
   };
 }
@@ -288,8 +311,13 @@ function maintenance(app, state, work, showVolume, clock) {
   const items = (entries, content) => element("ul", { class: "run-items" }, ...entries.map(entry =>
     element("li", {}, content(entry))));
   const amount = item => element("td", { class: "number", title: item && tooltipQuantityText(item) },
-    item == null ? text.notRecorded : item.approx === 0 ? "0" : showVolume(item));
+    item == null ? notRecorded : item.approx === 0 ? "0" : showVolume(item));
   const amounts = [text.lost, text.alone].map(label => element("th", { scope: "col", class: "number" }, label));
+  const waited = ({ start, end, label, forecast, more }) => {
+    const interval = moments([start, end], clock);
+    if (!forecast) return element("span", {}, interval, " · ", label);
+    return element("span", {}, interval, " · ", stateNote(gateFields(forecast, more).join(" · "), label));
+  };
   return element("section", { class: "run-work" },
     element("h2", {}, text.maintenanceForRun),
     element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent),
@@ -302,7 +330,7 @@ function maintenance(app, state, work, showVolume, clock) {
       item.rollback.length ? element("p", {}, text.rollback(item.rollback.join(", "))) : "",
       items(item.stages, stage => element("div", {},
         element("strong", {}, `${text.stage(stage.index)} · `, stage.start ? moments([stage.start], clock) : text.pending),
-        element("div", { class: "note" }, stage.gate ? text.stageGate(stage.gate.done, timeText(stage.gate.hold))
+        element("div", { class: "note" }, stage.gate ? stateNote(text.stageGate(stage.gate.done, timeText(stage.gate.hold)), text.stageGateHelp)
           : tip(element("span", {}, text.scheduled(clock(stage.scheduled))), momentText(stage.scheduled))))))),
     tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.ended, ...amounts, text.phases, text.waits], tasks.map(task => [
       element("td", {}, element("span", { class: "run-work-name", title: task.plan }, task.plan)),
@@ -310,7 +338,7 @@ function maintenance(app, state, work, showVolume, clock) {
       element("td", {}, text.workStatus[task.status]), element("td", {}, task.end ? moments([task.end], clock) : "–"),
       amount(task.lost), amount(task.alone),
       element("td", {}, items(task.phases, phase => moments([phase.start, phase.end], clock, ` · ${phase.label}`))),
-      element("td", {}, items(task.waits, wait => moments([wait.start, wait.end], clock, ` · ${wait.label}`))),
+      element("td", {}, items(task.waits, waited)),
     ])) : "", pages(app, state, work, "work_offset"));
 }
 
@@ -369,23 +397,29 @@ function mapData(data, apply, showVolume) {
 
 export function mount(host, app) {
   let map, network, focus, mapError, loaded, several = false;
-  let checked, placed;
+  let checked, drawnAt = null;
   const places = placesOf(host);
 
   async function show(state, visit) {
     checked = null;
-    const activeControl = host.querySelector(":is(.run-event-sort, .run-moment-nav button):focus");
-    const detailsOpen = host.querySelector(".run-details details")?.open ?? (state.tab === "work");
+    const file = visit.record;
+    const project = app.files?.signal;
+    // An address without a revision can reopen the same checked file on a new place.
+    const staying = drawnAt && (drawnAt.place === app.place || project && drawnAt.project === project &&
+      drawnAt.file.id === file?.id && drawnAt.file.revision === file.revision);
+    drawnAt = null;
+    const place = staying ? readingPlace(host, visit.signal) : null;
+    const detailsOpen = (staying ? host.querySelector(".run-details details")?.open : undefined) ?? (state.tab === "work");
     const back = toList(app, state);
-    places.read();
+    if (staying) places.read(); else places.clear();
     host.replaceChildren(back);
     if (!state.record) {
-      host.append(element("p", { class: "empty" }, text.none));
+      host.append(element("p", { class: "empty" }, stateNote(text.none, text.noneHelp)));
       return;
     }
     const loading = element("p", { role: "status" }, text.loading);
     host.append(loading);
-    const file = visit.record;
+    place?.wait();
     const read = await visit(whileReading(visit, async () => {
       const notice = await visit(recordStatus(visit));
       if (notice?.empty) return { notice };
@@ -395,7 +429,7 @@ export function mount(host, app) {
         element("section", { class: `run-time run-history ${state.by && state.by !== "element" ? "" : "run-failure-axis"}` }, plotSize));
       host.append(layout);
       const width = Math.floor(plotSize.clientWidth);
-      host.replaceChildren(back, loading);
+      host.removeChild(layout);
       const request = {
         id: file.id, question: state.question, study: query(state.study), run: query(state.run),
         start: state.from, end: state.to, at: state.at, revision: file.revision, offset: query(state.offset), work_offset: query(state.work_offset),
@@ -406,7 +440,10 @@ export function mount(host, app) {
       };
       const data = await visit.request("/screens/run", request);
       return { data, notice, request, width };
-    }, reason => readingEnds(loading, reason)));
+    }, reason => {
+      place?.clear();
+      readingEnds(loading, reason);
+    }));
     if (!read) return;
     const { data, notice, request, width } = read;
     if (notice?.empty) {
@@ -421,7 +458,7 @@ export function mount(host, app) {
       return;
     }
     if (!data.questions.length) {
-      host.replaceChildren(back, notice ? recordNotice(app, notice) : element("p", { class: "empty" }, text.none));
+      host.replaceChildren(back, notice ? recordNotice(app, notice) : element("p", { class: "empty" }, stateNote(text.noTimedRuns, text.noneHelp)));
       return;
     }
     const address = { record: state.record, question: data.question, study: data.study, run: data.run };
@@ -506,12 +543,13 @@ export function mount(host, app) {
     const convergence = () => {
       const reading = data.convergence_reading;
       const [shown] = readableReadingFormatter([reading.value])([reading]);
-      return metric("convergence", combinedText(reading, shown, { largest: reading.complete }), { below: needed(reading) });
+      return metric("convergence", combinedText(reading, shown, { largest: reading.complete }));
     };
     const interval = zoomed ? span([data.start, data.end], clock) : "";
-    host.replaceChildren(element("div", { class: "run-head" }, lead, questions, compare),
+    const parts = [element("div", { class: "run-head" }, lead, questions, compare),
       recordNotice(app, notice),
-      data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
+      data.complete ? "" : element("p", { role: "status", class: "note" },
+        stateNote(text.incomplete(...readableQuantities([data.covered[1], data.horizon])), data.incomplete_window)),
       zoomed ? element("a", { class: "run-range-chip", title: exactly([data.start, data.end]),
         href: app.href("run", without(pinned, "from", "to", "at", "offset", "breakdown_offset")), "aria-label": text.reset,
         "aria-description": `${text.interval} · ${interval}` },
@@ -523,7 +561,7 @@ export function mount(host, app) {
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))
             : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${clock(deadline)}`), momentText(deadline)) : "" })
           : "", data.scheduled ? "" : convergence()] : [
-        metric("run_loss", reading(share, percent(share), data.chart.share_reason?.state),
+        metric("run_loss", reading(share, percent(share), gapNote(data.chart.share_reason)),
           { label: shareLabel, description: zoomed ? text.intervalShareHelp : undefined }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0]),
           { description: zoomed ? text.intervalLossTime : undefined }),
@@ -539,20 +577,20 @@ export function mount(host, app) {
           !isSchedule && showBreakdown ? lossBreakdown(app, pinned, data.breakdown, showVolume) : "",
           lossLegend(data.chart, showVolume,
             !isSchedule && data.breakdown?.by === "element" && data.breakdown.rows.some(row => row.bands.length)),
-          data.traffic_saved ? disclosure(text.range, element("div", {},
+          data.traffic_saved ? disclosure("run-time-range", text.range, element("div", {},
             range(data, zoom),
             element("dl", { class: "run-values" }, value(text.covered, moments(data.covered, clock)),
               precise(text.peak, data.chart.peak, readableQuantities([data.chart.peak])[0]),
-              data.stable_from == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable_from, clock(data.stable_from))))) : ""),
+              data.stable_from == null ? value(text.stable, gapNote(data.stable_reason)) : precise(text.stable, data.stable_from, clock(data.stable_from))))) : ""),
         mapRoom, isSchedule ? annotations : "", isSchedule && showBreakdown ? element("div", { class: "run-schedule-loss" },
           lossChoices(), lossBreakdown(app, pinned, data.breakdown, showVolume)) : "", detail),
-      several || state.above ? "" : listLink);
+      several || state.above ? "" : listLink];
+    places.unfold(parts);
+    replaceParts(host, parts);
+    place?.restore();
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });
-    if (activeControl) focusOn(activeControl, host);
-    const run = JSON.stringify([file.id, data.revision, address]);
-    if (placed !== run) places.clear();
-    placed = run;
     places.scroll();
+    drawnAt = { place: app.place, project, file };
     // A folder may list a study in place of its individual runs.
     try {
       const { files } = await visit.request("/results", { model: null });
@@ -572,7 +610,7 @@ export function mount(host, app) {
       if (error.name === "AbortError" || error.code === "record_changed") throw error;
     }
 
-    const mapNotice = explanation => element("p", { class: "note", role: "status" }, explanation, " ",
+    const mapNotice = (state, explanation) => element("p", { class: "note", role: "status" }, stateNote(state, explanation), " ",
       button(text.mapTable, () => {
         const table = host.querySelector(".run-details");
         table?.focus();
@@ -583,7 +621,7 @@ export function mount(host, app) {
         network = recordNetworkOf(await visit.request("/screens/record", { id: file.id, revision: data.revision, view: "record_map" }));
         map = createMap(element("div", {}), { network, layers: { ...resultOverlays(), ...isSchedule ? { defaultColor: "utilization" } : { color: null } },
           shortFailureCounts: isSchedule, legendBelow: isSchedule,
-          drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: (selected, _drawn, links) => focus?.(selected, links),
+          drawingFallback: () => mapNotice(text.mapTooLarge, text.mapTooLargeHelp), onSelect: (selected, _drawn, links) => focus?.(selected, links),
           onOpen: () => host.querySelector(".run-link-card")?.replaceChildren() });
       } catch (error) {
         if (error.name === "AbortError" || error.code === "record_changed") throw error;
@@ -591,7 +629,7 @@ export function mount(host, app) {
         else { mapRoom.replaceChildren(mapNotice(error.message)); return; }
       }
     }
-    if (!map) { mapRoom.replaceChildren(mapNotice(mapError)); return; }
+    if (!map) { mapRoom.replaceChildren(mapNotice(mapError, text.mapTooLargeHelp)); return; }
     focus = null;
     map.measure(null);
     map.show(null);
@@ -619,7 +657,7 @@ export function mount(host, app) {
           }, row.node)),
           element("td", { class: row.loss_share > 0 ? "number run-losing" : "number", title: tooltipQuantityText(row.delivered_rate) }, quantityText(row.delivered_rate)),
           element("td", { class: "number", title: tooltipQuantityText(row.offered_rate) }, quantityText(row.offered_rate))])) : element("p", { class: "note" },
-          moment.nodes == null ? text.notRecorded : text.noDestination),
+          moment.nodes == null ? notRecorded : stateNote(text.noDestination, text.noDestinationHelp)),
           moment.nodes?.length > nodes.length ? element("p", { class: "note" }, text.omitted(moment.nodes.length - nodes.length)) : "");
         places.scroll();
       } catch (error) {
@@ -644,7 +682,7 @@ export function mount(host, app) {
         ({ map_losses } = await visit.request("/screens/run", { ...request, revision: data.revision, map_losses_only: true }));
       } catch (error) {
         if (error.name === "AbortError" || error.code === "record_changed") throw error;
-        mapRoom.append(mapNotice(error.code === "too_large" ? text.colorsTooLarge : error.message));
+        mapRoom.append(error.code === "too_large" ? mapNotice(text.colorsTooLarge, text.colorsTooLargeHelp) : mapNotice(error.message));
       }
     }
     if (map_losses?.element.length || map_losses?.node.length) mapRoom.append(element("p", { class: "note run-map-legend" },
