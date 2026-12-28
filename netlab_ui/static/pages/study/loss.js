@@ -107,10 +107,11 @@ export function often({ draw_losses: found, point_count: points, point_label: la
   const { draws, confidence } = found.sample ?? {};
   const sample = [draws == null ? "" : words.countDraws(draws), confidence ? words.intervals(confidence) : ""].filter(Boolean).join(" · ");
   return element("section", { class: "often" },
-    element("h2", {}, tip(element("span", {}, words.often), found.notes.join("\n"), { scroll: true })),
+    element("h2", {}, tip(element("span", {}, words.often), found.explanations?.join("\n"), { scroll: true })),
     sample ? element("p", { class: "note" }, sample) : "", element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.often },
     element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.variant), ...used.map(head))),
     element("tbody", {}, ...lines.map(({ row, line }) => tipRow(element("tr", {}, element("th", { scope: "row" }, row.label, line?.priority == null ? "" : element("small", {}, ` ${words.priority(line.priority)}`), line ? over(row.runs) : "",
       line && draws == null && row.draws != null ? element("small", {}, ` ${words.countDraws(row.draws)}`) : ""),
-      ...line ? used.map(one => element("td", { class: "number" }, cell(one.of(line, row), row))) : [element("td", { colspan: Math.max(1, used.length) }, stateTip(row))])))))));
+      ...line ? used.map(one => element("td", { class: "number" }, cell(one.of(line, row), row))) : [element("td", { colspan: Math.max(1, used.length) }, stateTip(row))])))))),
+    ...found.findings?.map(finding => element("p", { class: "note" }, finding)) ?? []);
 }

@@ -70,7 +70,7 @@ function stoppedRuns(rows, variants, link) {
     if (!row.stopped.length) return [];
     const variant = variants.find(one => one.variant_key === row.variant_key);
     const total = row.stopped.reduce((count, group) => count + group.count, 0);
-    const heading = words.stopped(variant.label, row.stopped[0].state, total);
+    const heading = words.stoppedCases(variant.label, total);
     return [element("section", { class: "timed-stops", "aria-label": heading },
       element("h3", {}, heading),
       element("ul", {}, ...row.stopped.map(group => {
@@ -133,7 +133,7 @@ function reading(key, row, link, value, variant, absent = "") {
     : measured.gaps.filter(gap => gap.kind === "stopped");
   const stopped = stops.reduce((n, group) => n + group.count, 0);
   const note = (label, ...details) => element("small", {}, tip(element("span", {}, label), ...details));
-  if (stopped) notes.push(note(`${stopped} ${stops[0].state}`, ...lackingTip({ gaps: stops, known })));
+  if (stopped) notes.push(note(maximum ? words.stopped(stopped) : `${stopped} ${stops[0].state}`, ...lackingTip({ gaps: stops, known })));
   for (const [state, gaps] of Map.groupBy(row.run_omissions ?? [], gap => gap.state)) {
     const count = gaps.reduce((total, gap) => total + gap.count, 0);
     notes.push(note(`${count} ${state}`, ...lackingTip({ gaps, known })));
@@ -152,7 +152,7 @@ function reading(key, row, link, value, variant, absent = "") {
   const [explanation, options] = lackingTip(measured);
   return [element("span", { class: "timed-reading" },
     element("strong", {}, caseLink(measured, link, variant, shown, [exact, absent].filter(Boolean).join("\n"))),
-    bound === "at_least" ? note(words.failures(known, total),
+    bound === "at_least" ? note(words.measured(known, total),
       [words.measuredTip, explanation].filter(Boolean).join(" "), options) : "",
     phase ? element("small", {}, words.failures(positive, known)) : "",
     ...notes)];
@@ -168,8 +168,9 @@ function worstCases(rows, variants, link) {
       const { case_ref: ref, complete } = row.metrics[key];
       return !complete || ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
     });
+    const complete = row.metrics.loss.complete;
     return [element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
-      element("p", {}, tip(element("span", {}, words.worst), row.metrics.loss.complete ? words.worstTip : words.worstRecordedTip),
+      element("p", {}, tip(element("span", {}, complete ? words.worst : words.worstMeasured), complete ? words.worstTip : words.worstRecordedTip),
         " · ", caseLink(row.worst, link, variant)),
       element("dl", { class: "facts" }, ...keys.flatMap(key => [
         element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].state ? stateTip(row.worst.readings[key])
