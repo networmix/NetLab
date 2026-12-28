@@ -8,6 +8,9 @@ export const isStudy = job => Boolean(job) && (job.rows.length > 1 || Object.key
 /** Whether a record belongs to the study that the server computes. */
 export const holds = (job, record) => isStudy(job) && folderOf(record) === job.location.split("/").at(-1);
 
+/** How many runs of a study have a record. The server reads each of them after that. */
+export const recorded = job => job.rows.filter(row => row.record).length;
+
 /** The file that opens this study now, or undefined before its first record. */
 export const fileOf = (job, files) => files.find(one => holds(job, one.name));
 

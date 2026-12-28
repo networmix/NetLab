@@ -11,7 +11,7 @@ import { described, effectText, medianOf, over, readKey, written } from "../../.
 import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
 import { often, profile } from "../../../netlab_ui/static/pages/study/loss.js";
-import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
+import { behind, fileOf, holds, isStudy, planOf, recorded } from "../../../netlab_ui/static/pages/study/running.js";
 import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
 import { timedComparison } from "../../../netlab_ui/static/pages/study/timed.js";
 import { up as upOfRun } from "../../../netlab_ui/static/pages/run/page.js";
@@ -323,6 +323,10 @@ test("a study leads to its first record until its plan stands for the records", 
   assert.equal(planOf("results-1/a.run.json", [run("results-1/a.run.json"), other]), null);
   assert.equal(planOf("results-1/a.run.json", [other, plan]), "results-1/plan.json");
   assert.equal(planOf("results-1/plan.json", [other, plan]), null);
+});
+
+test("a run counts as finished with its record, before the server has read it", () => {
+  assert.equal(recorded({ rows: [{ record: { path: "a/1.run.json" } }, { record: null }, {}] }), 1);
 });
 
 test("the plan of a study does not take back the runs that the page shows", () => {

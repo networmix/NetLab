@@ -20,7 +20,7 @@ import { often, profile, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
 import { drawing, growthRow, growthRows, mapTarget, readMap } from "./maps.js";
 import { over, readKey, same, written } from "./names.js";
-import { behind, fileOf, holds, isStudy, planOf } from "./running.js";
+import { behind, fileOf, holds, isStudy, planOf, recorded } from "./running.js";
 import { axisAddress, axisSelection } from "./selection.js";
 import { designOf, isRowsTab, listOf, rowsPanel, rowsQuery } from "./rows.js";
 import { text } from "./text.js";
@@ -82,13 +82,16 @@ export function mount(host, app) {
       const { job } = await visit.request("/project");
       if (model && !(isStudy(job) && job.model === model)) { app.open("results", { file: model }, { replace: true }); return; }
       if (!isStudy(job)) return;
+      const active = job.status === "running" || job.status === "cancelling";
+      const said = (name, words) => element("p", { class: name, role: "status", "aria-label": text.progress }, words);
+      const progress = () => said("solving", text.finished(recorded(job), job.rows.length));
+      // The job knows its runs, and the list of the records can take longer.
+      if (active) { host.replaceChildren(progress()); visit.opened(); }
       const file = fileOf(job, (await visit.request("/results", {})).files);
       if (file) { follow(file.name); return; }
-      const active = job.status === "running" || job.status === "cancelling";
       if (job.id !== lastJob) { lastJob = job.id; checked = 0; }
       const reading = active || (++checked < finalListings && job.rows.some(row => row.record));
-      const said = (name, words) => element("p", { class: name, role: "status", "aria-label": text.progress }, words);
-      host.replaceChildren(...reading ? [said("solving", text.readingTab),
+      host.replaceChildren(...reading ? [progress(),
         !active && job.reason ? element("p", { class: "note", role: "status" }, job.reason) : ""]
         : [title[0], element("h1", {}, text.current), said(null, job.reason ?? text.noRecord)]);
       visit.opened();
@@ -354,7 +357,7 @@ export function mount(host, app) {
     const runs = variants.flatMap(one => one.rows);
     const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
     const solving = app.running && holds(app.job, state.record);
-    const said = progress.running ? (solving ? text.finished : text.reading)(progress.ready, progress.total)
+    const said = solving ? text.finished(recorded(app.job), app.job.rows.length) : progress.running ? text.reading(progress.ready, progress.total)
       : [text.finished(runStatus.completed, progress.total), ...counts].join(" · ");
     const questions = answer.study_questions ?? [];
     const scope = pending && state.question ? { question: state.question, study: state.failures } : answer;
@@ -376,7 +379,7 @@ export function mount(host, app) {
       ? tip(element("small", { class: "note study-grown" }, text.grown), text.grownTip(currentQuestion.scaled_by)) : "";
     return [element("div", { class: "study-navigation" }, questionTabs(), nav, grown,
         axisPickers(), isRowsTab(tab) ? designPicker() : tab === "overview" ? runPicker() : "", growthOverviewOpen ? "" : seedPicker(), compareControl()),
-      progress.running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
+      solving || progress.running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" ? ` · ${text.readingOther}` : "") : "",
       !pending && !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
       recordNotices(app, answer.record_notices), ...content,
