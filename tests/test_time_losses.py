@@ -1,5 +1,6 @@
 """Loss attribution with observed time, exact boundaries and scoped traffic."""
 
+from copy import deepcopy
 from csv import DictReader
 from dataclasses import replace
 from fractions import Fraction
@@ -785,6 +786,57 @@ def test_masked_repair_does_not_join_running_failure_convergence(tmp_path):
     result = netlab.losses(run, by="failure", within=(25, 29))
     assert result.lost.amount == 32
     assert _amounts(result) == {"a": (32, 32)}
+
+
+def test_failure_handoff_does_not_credit_a_repair_at_an_unrelated_cut(tmp_path):
+    doc = _document(independent=True)
+    doc["failures"]["a2"] = doc["failures"]["a"].copy()
+    doc["questions"]["time"]["outages"] = [
+        {"failures": "a", "start": 1, "end": 5},
+        {"failures": "a2", "start": 3, "end": 7},
+        {"failures": "b", "start": 5, "end": 7},
+    ]
+    run = _run(tmp_path, doc)
+
+    breakdown = netlab.losses(run, by="failure", within=(5, 7))
+    assert breakdown.lost.amount == 32
+    assert _amounts(breakdown) == {"a2": (32, 0), "b": (32, 0)}
+
+
+def test_link_failing_with_its_destination_acts_when_the_destination_returns(tmp_path):
+    doc = _document()
+    doc["failures"]["tail"] = {"nodes": "T", "effect": "down"}
+    doc["questions"]["time"]["outages"] = [
+        {"failures": "tail", "start": 1, "end": 4},
+        {"failures": "b", "start": 1, "end": 7},
+    ]
+    run = _run(tmp_path, doc)
+
+    released = netlab.losses(run, by="failure", within=(4, 7))
+    assert released.lost.amount == 24
+    assert _amounts(released)["b"][0] == 24
+
+
+def test_link_failure_handoff_keeps_its_share_while_an_endpoint_is_down(tmp_path):
+    doc = _document()
+    doc["failures"]["node"] = {"nodes": "X", "effect": "down"}
+    doc["questions"]["time"]["outages"] = [
+        {"failures": "a", "start": 0, "end": 7},
+        {"failures": "node", "start": 2, "end": 6},
+    ]
+    split = deepcopy(doc)
+    split["failures"]["a2"] = split["failures"]["a"].copy()
+    outages = split["questions"]["time"]["outages"]
+    outages[0]["end"] = 4
+    outages.append({"failures": "a2", "start": 3, "end": 7})
+    long = netlab.losses(_run(tmp_path, doc), by="failure", within=(4, 6))
+    split_path = tmp_path / "split"
+    split_path.mkdir()
+    divided = netlab.losses(_run(split_path, split), by="failure", within=(4, 6))
+
+    assert (long.lost.amount, divided.lost.amount) == (16, 16)
+    assert _amounts(long) == {"a": (16, 0), "node": (16, 0)}
+    assert _amounts(divided) == {"a2": (16, 0), "node": (16, 0)}
 
 
 @pytest.mark.parametrize("section, target", [("nodes", "X"), ("links", "a")])
