@@ -7,6 +7,7 @@ import { button, element, keepFocus, placesOf, replaceParts, segmented, select }
 import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
+import { whileReading } from "../../frame/visit.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { percent } from "../../quantity.js";
 import { nameSavedFiles, savedFileLabels, watchRunLabels } from "../results/labels.js";
@@ -127,23 +128,36 @@ export function mount(host, app) {
     const key = keyOf(state), kept = drawn?.key === key && !drawn.pending && !drawn.answer.other_revision;
     const distributionChanged = state.tab === "distribution" && ["tab", "limit", "metric", "kind", "objects"].some(name => state[name] !== drawn?.state[name]);
     if (kept) draw({ ...drawn, state, title, saveCsv: null, saveRows: null, cases: distributionChanged ? null : drawn.cases,
+      readStopped: false, readError: null, networkStopped: false, networkError: null, distributionError: null,
       map: state.variant === drawn.state.variant && state.tab === drawn.state.tab && state.growth_run === drawn.state.growth_run ? drawn.map : null });
     else if (drawn?.state.record === state.record ? drawn?.state.revision !== state.revision : state.record !== followed) {
       drawn = null;
       host.replaceChildren(...title);
     }
     else if (drawn && drawn.state.record === state.record) {
-      draw({ ...drawn, key, state, title, pending: true, cases: null, rows: null, saveCsv: null, saveRows: null, rowError: null, map: null });
+      draw({ ...drawn, key, state, title, pending: true, cases: null, rows: null, saveCsv: null, saveRows: null, rowError: null, map: null,
+        readStopped: false, readError: null, networkStopped: false, networkError: null, distributionError: null });
     }
     if (!state.record) { await visit(current(state.file, title, visit)); return; }
-    const { files } = await visit.request("/results", {});
-    if (followPlan(state, files)) return;
-    const notice = await visit(recordStatus(visit));
-    if (notice?.empty) {
+    function finishRead(reason) {
+      if (reason && (drawn?.key !== key || drawn.pending)) refuse(reason);
+      else if (drawn?.key === key && (reason || drawn.pending || drawn.answer.progress.running)) {
+        draw({ ...drawn, readStopped: true, readError: reason });
+      }
+    }
+    const listing = await visit(whileReading(visit, async () => {
+      const listing = await visit.request("/results", {});
+      if (followPlan(state, listing.files)) return null;
+      const notice = await visit(recordStatus(visit));
+      if (!notice?.empty) return listing;
       drawn = null;
       host.replaceChildren(...title, recordNotice(app, notice));
-      return;
-    }
+      return null;
+    }, reason => {
+      if (reason || visit.signal.aborted) finishRead(reason);
+    }));
+    if (!listing) return;
+    const { files } = listing;
     // A record without a plan is a study of its own, whatever else was opened before.
     const { id, kind, revision } = visit.record;
     const target = kind === "plan" ? { plan: id, plan_revision: revision } : { record: id, record_revision: revision };
@@ -189,30 +203,30 @@ export function mount(host, app) {
     const stands = drawn?.key === key && !drawn.pending ? drawn.answer : null;
     let answer = null, took = 0, waited = false;
     // The other run can take long to read, so the page shows this one first.
-    while (!(kept && beside) && (!answer || answer.progress.running)) {
-      // An answer takes the place of a record that could be read, so a long one is asked for less often.
-      if (answer) {
-        waited = true;
-        if (app.running && holds(app.job, state.record)) visit.waits();
-        await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
-      }
-      const began = performance.now();
-      let found;
-      try {
-        found = await visit.request("/screens/variants", query);
-      } catch (error) {
-        if (error.code !== "invalid") throw error;
-        return refuse(error.message);
-      }
-      took = performance.now() - began;
-      const last = answer ?? stands;
-      answer = last && JSON.stringify(found) === JSON.stringify(last) ? last : found;
-      if (!behind(before, answer)) {
-        const keptRows = drawn?.key === key && drawn.answer.question === answer.question && drawn.answer.study === answer.study;
-        draw({ ...answer === drawn?.answer ? drawn : {}, key, state, title, files, answer, waiting: Boolean(beside), saveCsv,
-          rows: keptRows ? drawn.rows : null, saveRows: keptRows ? drawn.saveRows : null });
-        await visit(showRows(answer));
-      }
+    if (!(kept && beside)) {
+      const completed = await visit(whileReading(visit, async () => {
+        while (!answer || answer.progress.running) {
+          // An answer takes the place of a record that could be read, so a long one is asked for less often.
+          if (answer) {
+            waited = true;
+            if (app.running && holds(app.job, state.record)) visit.waits();
+            await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
+          }
+          const began = performance.now();
+          const found = await visit.request("/screens/variants", query);
+          took = performance.now() - began;
+          const last = answer ?? stands;
+          answer = last && JSON.stringify(found) === JSON.stringify(last) ? last : found;
+          if (!behind(before, answer)) {
+            const keptRows = drawn?.key === key && drawn.answer.question === answer.question && drawn.answer.study === answer.study;
+            draw({ ...answer === drawn?.answer ? drawn : {}, key, state, title, files, answer, saveCsv,
+              rows: keptRows ? drawn.rows : null, saveRows: keptRows ? drawn.saveRows : null });
+            await visit(showRows(answer));
+          }
+        }
+        return true;
+      }, finishRead));
+      if (!completed) return;
     }
     let besideModel;
     try {
@@ -226,7 +240,15 @@ export function mount(host, app) {
       if (error.name === "AbortError" || error.code === "record_changed") throw error;
     }
     if (waited && followPlan(state, (await visit.request("/results", {})).files)) return;
-    if (state.tab === "distribution" && drawn.answer.question && !drawn.answer.missing_selection) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), ...target }) });
+    if (state.tab === "distribution" && drawn.answer.question && !drawn.answer.missing_selection) {
+      draw({ ...drawn, distributionReading: true });
+      let cases = drawn.cases;
+      await visit(whileReading(visit, async () => {
+        cases = await visit.request("/screens/study", { ...askedCases(state, drawn.answer), ...target });
+      }, reason => {
+        draw({ ...drawn, cases, distributionReading: false, distributionError: reason });
+      }));
+    }
     const shown = drawn.answer, question = shown.study_questions?.find(one => questionKey(one) === questionKey(shown));
     const tab = chosenTab(parts(shown, state.tab), state);
     const map = ["overview", "growth", "loss"].includes(tab) && mapTarget(shown,
@@ -270,45 +292,51 @@ export function mount(host, app) {
     }
     visit.signal.addEventListener("abort", leave, { once: true });
     globalThis.addEventListener?.("pagehide", leave, { once: true });
-    try {
-      ({ visit: networkVisit } = await visit.request(interest, {}));
-      let revision = state.versus_revision, shown = null;
-      const otherQuestion = readQuestionKey(state.other_question);
-      while (!gone) {
-        const began = performance.now();
-        answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: revision,
-          ...otherQuestion ? { other_scope: otherQuestion } : { other_question: state.other_question },
-          other_variant: state.other_variant, network_visit: networkVisit });
-        if (gone) return;
-        if (!revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
-        revision = answer.other_revision;
-        if (revision) visit.compared = { ...beside, model: besideModel, revision };
-        const { other, ...rest } = answer;
-        const { network_comparison, network_differences, ...readings } = other ?? {};
-        const waiting = Boolean(answer.progress.running || answer.other_running);
-        const current = JSON.stringify([rest, readings, waiting]);
-        if (current === shown) {
-          const previous = drawn.answer.other;
-          drawn = { ...drawn, answer };
-          const line = host.querySelector(".study-network-differences");
-          if (line && JSON.stringify([network_comparison, network_differences]) !==
-              JSON.stringify([previous?.network_comparison, previous?.network_differences])) {
-            updateNetworkDifferences(line, other, ...[state.record, state.versus].map(name => drawn.runNames?.get(name) ?? drawn.savedNames?.get(name) ?? name), waiting);
+    draw({ ...drawn, waiting: true });
+    await visit(whileReading(visit, async () => {
+      try {
+        ({ visit: networkVisit } = await visit.request(interest, {}));
+        let revision = state.versus_revision, shown = null;
+        const otherQuestion = readQuestionKey(state.other_question);
+        while (!gone) {
+          const began = performance.now();
+          answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: revision,
+            ...otherQuestion ? { other_scope: otherQuestion } : { other_question: state.other_question },
+            other_variant: state.other_variant, network_visit: networkVisit });
+          if (gone) return;
+          if (!revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
+          revision = answer.other_revision;
+          if (revision) visit.compared = { ...beside, model: besideModel, revision };
+          const { other, ...rest } = answer;
+          const { network_comparison, network_differences, ...readings } = other ?? {};
+          const waiting = Boolean(answer.progress.running || answer.other_running);
+          const current = JSON.stringify([rest, readings, waiting]);
+          if (current === shown) {
+            const previous = drawn.answer.other;
+            drawn = { ...drawn, answer };
+            const line = host.querySelector(".study-network-differences");
+            if (line && JSON.stringify([network_comparison, network_differences]) !==
+                JSON.stringify([previous?.network_comparison, previous?.network_differences])) {
+              updateNetworkDifferences(line, other, ...[state.record, state.versus].map(name => drawn.runNames?.get(name) ?? drawn.savedNames?.get(name) ?? name), waiting);
+            }
+          } else {
+            shown = current;
+            draw({ ...drawn, key: keyOf(state), answer, waiting });
           }
-        } else {
-          shown = current;
-          draw({ ...drawn, key: keyOf(state), answer, waiting });
+          if (!waiting && !network_comparison?.pending) break;
+          const delay = Math.min(Math.max(pause[0], 2 * (performance.now() - began)), pause[1]);
+          await visit(new Promise(done => { setTimeout(done, delay); }));
         }
-        if (!waiting && !network_comparison?.pending) break;
-        const delay = Math.min(Math.max(pause[0], 2 * (performance.now() - began)), pause[1]);
-        await visit(new Promise(done => { setTimeout(done, delay); }));
+      } finally {
+        leave();
+        visit.signal.removeEventListener("abort", leave);
+        globalThis.removeEventListener?.("pagehide", leave);
       }
-    } finally {
-      leave();
-      visit.signal.removeEventListener("abort", leave);
-      globalThis.removeEventListener?.("pagehide", leave);
-      if (!visit.signal.aborted && drawn?.waiting) draw({ ...drawn, key: keyOf(state), answer: answer ?? drawn.answer, waiting: false });
-    }
+    }, reason => {
+      if (reason || drawn.waiting || drawn.answer.other?.network_comparison?.pending) {
+        draw({ ...drawn, waiting: false, networkStopped: true, networkError: reason });
+      }
+    }));
     await visit(extras);
   }
 
@@ -356,14 +384,16 @@ export function mount(host, app) {
     if (!mapped?.drawing) host.querySelector?.(".map-sides")?.remove();
   }
 
-  function drawnPage({ state, title, files, answer, waiting, pending, cases, rows, rowError, saveRows, saveCsv, map, runNames, runFiles, savedNames, savedFiles }) {
+  function drawnPage({ state, title, files, answer, waiting, pending, cases, rows, rowError, saveRows, saveCsv, map, runNames, runFiles, savedNames, savedFiles,
+    readStopped, readError, networkStopped, networkError, distributionReading, distributionError }) {
     /** A run by its time, or by its file while the saved results are read. */
     const named = name => runNames?.get(name) ?? savedNames?.get(name) ?? name;
     const { variants, progress, run_status: runStatus } = answer;
     const chosen = designOf(variants, state.variant, readKey, same);
     const axes = (answer.axes ?? []).filter(one => one.key !== "seed" && one.values.length > 1);
-    const list = parts(answer, state.tab);
-    if (pending && Object.hasOwn(text.tabs, state.tab) && !list.some(one => one.id === state.tab)) list.push({ id: state.tab, label: text.tabs[state.tab] });
+    const stopped = readStopped || networkStopped, running = progress.running && !stopped;
+    const list = parts(answer, running ? state.tab : null);
+    if (pending && !readStopped && Object.hasOwn(text.tabs, state.tab) && !list.some(one => one.id === state.tab)) list.push({ id: state.tab, label: text.tabs[state.tab] });
     const tab = chosenTab(list, state);
     const primary = new Set(["overview", "cases", "demands", "equipment"]);
     const main = list.filter(one => primary.has(one.id));
@@ -372,7 +402,7 @@ export function mount(host, app) {
       href: app.href("study", { ...state, ...resetRows, tab: one.id === "overview" ? null : one.id }),
       "aria-current": one.id === tab ? "true" : null,
     }, one.label));
-    const nav = element("nav", { class: "parts", "aria-label": text.parts, "data-running": String(progress.running), "data-completed": runStatus.completed ?? 0 }, ...sectionLinks(main));
+    const nav = element("nav", { class: "parts", "aria-label": text.parts, "data-running": String(running), "data-completed": runStatus.completed ?? 0 }, ...sectionLinks(main));
     const moreTabs = () => element("nav", { class: "parts study-detail-links", "aria-label": text.otherPages },
       ...sectionLinks(secondary), element("a", { href: app.href("tables", {
         record: state.record, ...tableOf(pending ? state : { ...state, question: answer.question, failures: answer.study }),
@@ -380,19 +410,21 @@ export function mount(host, app) {
     const runs = variants.flatMap(one => one.rows);
     const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
     const solving = app.running && holds(app.job, state.record);
-    const said = solving ? text.finished(...finished(app.job)) : progress.running ? text.reading(progress.ready, progress.total)
+    const said = solving ? text.finished(...finished(app.job)) : running ? text.reading(progress.ready, progress.total)
       : [text.finished(...finished(null, answer)), ...counts].join(" · ");
     const questions = answer.study_questions ?? [];
     const scope = pending && state.question ? { question: state.question, study: state.failures } : answer;
     const currentQuestion = questions.find(one => state.unanswered ? one.question === state.unanswered : questionKey(one) === questionKey(scope));
     const unanswered = currentQuestion?.status === "unanswered";
     const growthOverviewOpen = currentQuestion?.panel === "growth" && tab === "overview";
+    const problem = reason => element("p", { class: "note", role: "alert" }, reason);
     const view = { overview, loss, growth, cases: readingRows, demands: readingRows,
-      distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, record: state.record, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", { role: "status" }, text.wait)],
+      distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, record: state.record, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : "",
+        distributionError ? problem(distributionError) : distributionReading ? element("p", { role: "status" }, text.wait) : ""],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }),
         download: saveCsv })] }[tab];
     const reading = list.find(one => one.id === tab).reading;
-    const content = pending || reading ? [element("p", { class: "note", role: "status" }, text.readingTab)]
+    const content = pending && readStopped ? [] : pending || reading ? [element("p", { class: "note", role: "status" }, text.readingTab)]
       : answer.missing_selection && !isRowsTab(tab)
         ? [element("p", { class: "note", role: "status" }, text.noSelectedRecords(answer.missing_selection))]
       : unanswered && tab !== "equipment" && (tab !== "overview" || !variants.length)
@@ -403,10 +435,11 @@ export function mount(host, app) {
     return [element("div", { class: "study-navigation" }, questionTabs(), nav, grown,
         axisPickers(), isRowsTab(tab) ? designPicker() : "",
         element("div", { class: "study-run-controls" }, tab === "overview" ? runPicker() : "", compareControl())),
-      solving || progress.running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
+      readError ? problem(readError) : solving || running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" && (pending || reading || !answer.other) ? ` · ${text.readingOther}` : "") : "",
       !pending && !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
-      recordNotices(app, answer.record_notices),
+      networkError && (tab !== "overview" || pending || reading || unanswered || !variants.length || answer.missing_selection) ? problem(networkError) : "",
+      recordNotices(app, answer.record_notices, { reading: !stopped }),
       !growthOverviewOpen && (tab !== "overview" || state.seed) ? seedPicker() : "",
       ...content,
       tab === "overview" && !unanswered && (currentQuestion?.panel === "growth" || !hasMetrics(answer) && !answer.timed_overview?.length) ? metricsButton() : "",
@@ -576,19 +609,22 @@ export function mount(host, app) {
       if (unanswered) return [element("p", { class: "note", role: "status" }, currentQuestion.reason), comparisonRoom];
       const own = hasMetrics(answer);
       const timed = currentQuestion?.panel === "time" && (answer.timed_overview ?? []).length;
+      const reading = stopped ? new Set(variants.flatMap(one => one.rows.filter(row =>
+        row.issues.some(issue => issue.rule === "record-reading")).map(row => row.row))) : null;
       const body = [...timed ? [
         metricsButton(),
         ...overTime(every),
       ] : !own ? [
-        ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings),
+        ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings, reading),
       ] : [], comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
       const plot = curve(answer.availability, variants, answer.bw_levels, split ? room - table - 32 : room,
         { chosen, choose: selectDesign, overlaid: other?.availability, other: other?.question ? text.studyQuestion(named(state.versus), other) : named(state.versus) });
       const parts = element("div", { class: "overview" }, element("div", {}, ...body), plot);
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       const differences = element("div", { class: "study-network-differences" });
-      if (other) updateNetworkDifferences(differences, other, named(state.record), named(state.versus), waiting);
-      return [other ? differences : "", parts, ...growing ? growthOverview() : timed ? [] : [profile(answer, chosen, room), mapRoom(false)], other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
+      if (other) updateNetworkDifferences(differences, other, named(state.record), named(state.versus), waiting, networkStopped);
+      if (networkError) differences.append(problem(networkError));
+      return [other || networkError ? differences : "", parts, ...growing ? growthOverview() : timed ? [] : [profile(answer, chosen, room), mapRoom(false)], other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
         text.studyQuestion(named(state.record), current), text.studyQuestion(named(state.versus), other))] : [],
         ...answer.progress.running ? [] : [leftOut(answer)]];
     }

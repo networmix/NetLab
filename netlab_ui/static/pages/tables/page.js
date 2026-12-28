@@ -3,8 +3,9 @@ import { dataTable } from "../../data-table.js";
 import { chooser, exactText, redraw } from "../../dom.js";
 import { absent, nameText, numberFormat, quantityText, unitText } from "../../quantity.js";
 import { button, element, input } from "../../frame/controls.js";
-import { recordNotice, recordNotices, recordReason, recordStatus } from "../../frame/record.js";
+import { isRecordChange, recordNotice, recordNotices, recordReason, recordStatus } from "../../frame/record.js";
 import { upLink } from "../../frame/tabs.js";
+import { readingEnds, whileReading } from "../../frame/visit.js";
 import { holds, planOf } from "../study/running.js";
 import { text } from "./text.js";
 
@@ -51,7 +52,7 @@ export function tableAddress(record, query) {
 export const csvName = (name, { used, planned }) => used < planned ? name.replace(/(\.csv)?$/, `-${used}-of-${planned}-runs.csv`) : name;
 
 export function mount(host, app) {
-  let current, timer;
+  let current;
   const active = scope => current === scope && !scope.visit.signal.aborted;
   const change = values => app.move({ cursor: null, snapshot: null, ...values });
   const header = state => element("div", { class: "tables-heading" },
@@ -65,46 +66,50 @@ export function mount(host, app) {
   }
 
   async function show(state, visit) {
-    clearTimeout(timer);
     const scope = current = { state, visit, busy: true, linkLoads: state.table === "link_loads" };
     if (scope.linkLoads) host.removeAttribute("aria-busy");
     else host.setAttribute("aria-busy", "true");
+    let polling = false;
     try {
-      const showing = host.dataset.record === state.record && host.dataset.revision === state.revision
-        && host.querySelector(".tables-content");
-      if (state.record && scope.linkLoads && (!showing || host.dataset.table !== state.table)) {
-        redraw(host, header(state), element("p", { class: "note", role: "status" }, text.preparingLoads));
-      } else if (!state.record || !showing) {
-        redraw(host, header(state), element("p", { class: "note" }, state.record ? text.loading : text.none));
-      }
-      if (!state.record) return;
-      const file = visit.record;
-      let target;
-      if (file?.kind === "plan") target = { plan: file.id, plan_revision: file.revision };
-      if (file?.kind === "run") {
-        if (await visit(followPlan(state, visit))) return;
-        const { job } = await visit.request("/project");
-        target = holds(job, state.record) ? { job: job.id } : { record: file.id, record_revision: file.revision };
-      }
-      if (!target) {
-        const notice = await visit(recordStatus(visit));
-        redraw(host, header(state), notice ? recordNotice(app, notice) : element("p", { class: "note" }, text.none));
-        return;
-      }
-      scope.body = request(state, target);
-      await visit(read(scope));
-    } catch (error) {
-      if (!active(scope)) return;
-      if (error.code === "record_changed") throw error;
-      problem(scope, error);
-      // What another choice has drawn does not come back under this one.
-      await visit(Promise.resolve());
-      for (const one of host.querySelectorAll("[data-old]")) one.remove();
-    } finally {
-      if (active(scope)) {
-        scope.busy = false;
+      await visit(whileReading(visit, async () => {
+        const showing = host.dataset.record === state.record && host.dataset.revision === state.revision
+          && host.querySelector(".tables-content");
+        if (state.record && scope.linkLoads && (!showing || host.dataset.table !== state.table)) {
+          scope.waiting = element("p", { class: "note", role: "status" }, text.preparingLoads);
+          redraw(host, header(state), scope.waiting);
+        } else if (!state.record || !showing) {
+          scope.waiting = state.record && element("p", { class: "note", role: "status" }, text.loading);
+          redraw(host, header(state), scope.waiting || element("p", { class: "note" }, text.none));
+        }
+        if (!state.record) return;
+        const file = visit.record;
+        let target;
+        if (file?.kind === "plan") target = { plan: file.id, plan_revision: file.revision };
+        if (file?.kind === "run") {
+          if (await visit(followPlan(state, visit))) return;
+          const { job } = await visit.request("/project");
+          target = holds(job, state.record) ? { job: job.id } : { record: file.id, record_revision: file.revision };
+        }
+        if (!target) {
+          const notice = await visit(recordStatus(visit));
+          redraw(host, header(state), notice ? recordNotice(app, notice) : element("p", { class: "note" }, text.none));
+          return;
+        }
+        scope.body = request(state, target);
+        polling = await visit(read(scope));
+      }, (reason, error) => {
+        if (current !== scope) return;
         host.removeAttribute("aria-busy");
-      }
+        if (!polling && scope.waiting) readingEnds(scope.waiting, null);
+        if (reason) {
+          problem(scope, error);
+          // What another choice has drawn does not come back under this one.
+          for (const one of host.querySelectorAll("[data-old]")) one.remove();
+        }
+      }));
+      if (polling) void poll(scope);
+    } finally {
+      if (active(scope)) scope.busy = false;
     }
   }
 
@@ -125,23 +130,32 @@ export function mount(host, app) {
     // Which table opens by itself, and with it the columns, depends on the records. Link loads come with their rows.
     if (!reading || (scope.linkLoads ? some && answer.available > 0 : some || scope.state.table)) {
       scope.shown = null;
-      draw(scope, answer);
+      draw(scope, answer, reading);
       scope.shown = { answer, body: scope.body };
       host.dataset.record = scope.state.record;
       host.dataset.revision = scope.state.revision;
       host.dataset.table = answer.table;
     }
-    if (reading) poll(scope);
+    return reading;
   }
 
-  function poll(scope) {
+  async function poll(scope) {
     const { visit } = scope;
-    timer = setTimeout(async () => {
-      if (!active(scope)) return;
-      try { await visit(read(scope)); }
-      catch (error) { if (active(scope)) problem(scope, error); }
-      finally { if (active(scope)) app.refresh(); }
-    }, pollDelay);
+    try {
+      await visit(whileReading(visit, async () => {
+        do {
+          await visit(new Promise(done => { setTimeout(done, pollDelay); }));
+          if (!active(scope)) return;
+        } while (await visit(read(scope)));
+      }, (reason, error) => {
+        if (current !== scope) return;
+        if (scope.waiting) readingEnds(scope.waiting, null);
+        if (reason) problem(scope, error);
+      }));
+    } catch (error) {
+      // The first read goes through the frame directly. On a later read, reopen the address for its replacement check.
+      if (active(scope) && isRecordChange(error)) app.open("tables", scope.state, { again: true });
+    } finally { if (active(scope)) app.refresh(); }
   }
 
   function problem(scope, error, exporting = false) {
@@ -153,7 +167,7 @@ export function mount(host, app) {
     };
     const tooLarge = error.code === "too_large" && scope.linkLoads;
     const directions = tooLarge && (scope.body?.group_by.length || scope.body?.pivot != null || scope.body?.sort.length);
-    if (brokenFilter || error.code === "conflict" || !scope.shown || tooLarge) {
+    if (!exporting || error.code === "conflict" || !scope.shown || tooLarge) {
       const previous = host.querySelector(".tables-content");
       const notice = element("div", { class: "tables-problem", role: "alert" },
         element("p", {}, error.message),
@@ -188,7 +202,8 @@ export function mount(host, app) {
     }
   }
 
-  function draw({ state }, answer) {
+  function draw(scope, answer, reading) {
+    const { state } = scope;
     // While records are read another table can become the one that opens by itself. A choice about columns keeps this one.
     const arrange = values => change({ ...answer.progress.running ? { table: answer.table } : {}, ...values });
     const { available_columns: fields, columns, rows, group_by: groups, sort, filters } = answer;
@@ -314,11 +329,12 @@ export function mount(host, app) {
         return extra;
       },
     });
+    scope.waiting = reading ? element("span", { role: "status" }, text.loading) : null;
     redraw(host, header(state), element("div", { class: "tables-content" }, tabs, recordNotices(app, answer.record_notices),
       element("div", { class: "tables-controls" }, answer.choices.length ? question : "", group, pivot, measure),
       form, chips, missing, element("div", { class: "tables-count note" },
         text.matched(count(answer.matched), count(answer.available)),
-        answer.progress.running ? element("span", {}, text.loading) : ""),
+        scope.waiting ?? ""),
       pagination, grid));
   }
 

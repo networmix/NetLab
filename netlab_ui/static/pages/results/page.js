@@ -8,6 +8,7 @@ import { exactText, svgElement as svg } from "../../dom.js";
 import { percent, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
+import { readingEnds, whileReading } from "../../frame/visit.js";
 import { opensRow, tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
@@ -72,11 +73,11 @@ export function mount(host, app) {
   const places = placesOf(host);
 
   /** The runs of the project, when the address names no record. */
-  function runs(rows) {
+  function runs(rows, waits = null) {
     return rows.length ? element("table", { class: "rows" },
       element("thead", {}, element("tr", {}, element("th", {}, text.run), element("th", {}, text.status))),
       element("tbody", {}, ...rows.map(row => element("tr", {}, element("td", {}, row.record ? element("a", { href: app.href("results", { record: row.record, revision: row.content_sha256 }) }, row.name) : row.name,
-        ...row.time_record ? [" ", element("a", { class: "quiet", href: app.href("run", { record: row.time_record, revision: row.content_sha256 }) }, text.course)] : []), element("td", {}, row.status)))))
+        ...row.time_record ? [" ", element("a", { class: "quiet", href: app.href("run", { record: row.time_record, revision: row.content_sha256 }) }, text.course)] : []), element("td", {}, waits && row.status === text.reading ? waits(row.status) : row.status)))))
       : element("p", { class: "empty" }, text.none);
   }
 
@@ -594,12 +595,29 @@ export function mount(host, app) {
         return;
       }
       // The rows of the plan, whatever else is open. They are read one after the other.
-      for (let reading = true; reading;) {
-        const { variants, progress } = await visit.request("/screens/variants", { plan_revision: file.revision });
-        keepFocus(host, () => host.replaceChildren(...nav, runs(variants.flatMap(one => one.rows.map(planned)))));
-        reading = progress.running;
-        if (reading) await visit(new Promise(done => { setTimeout(done, pause); }));
-      }
+      const problem = element("p", { class: "note" });
+      let waits = [];
+      const waiting = status => {
+        const node = element("span", {}, status);
+        waits.push(node);
+        return node;
+      };
+      await visit(whileReading(visit, async () => {
+        for (let reading = true; reading;) {
+          const { variants, progress } = await visit.request("/screens/variants", { plan_revision: file.revision });
+          waits = [];
+          keepFocus(host, () => host.replaceChildren(...nav, runs(variants.flatMap(one => one.rows.map(planned)), waiting)));
+          reading = progress.running;
+          if (reading) await visit(new Promise(done => { setTimeout(done, pause); }));
+        }
+      }, reason => {
+        for (const node of waits) readingEnds(node, null);
+        if (reason) {
+          if (nav[0].parentNode === host) nav[0].after(problem);
+          else host.replaceChildren(...nav, problem);
+          readingEnds(problem, reason);
+        }
+      }));
       return;
     }
     shownBy = visit;

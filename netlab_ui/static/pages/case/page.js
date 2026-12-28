@@ -18,6 +18,7 @@ import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tupleKey } from "../../identity.js";
 import { exactText, svgElement } from "../../dom.js";
 import { tip } from "../../frame/tips.js";
+import { readingEnds, whileReading } from "../../frame/visit.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { chosenOverlays, resultOverlays } from "../../map/layers.js";
@@ -229,7 +230,7 @@ export function mount(host, app) {
     if (healthy || scale || row.failure && !course) return open;
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = now === known.seen ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
+    const phase = now === known.seen && known.moment ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.after_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", alongRun() && !isWord(now) ? { title: momentText(instant(now)) } : {}, known.axis.text(onAxis(now))), walk(1, "›", text.later)) : "",
@@ -434,8 +435,9 @@ export function mount(host, app) {
     const { row, time: course, is_healthy: whole } = known.failure, one = whole || !course && now === "after" ? row : now === known.seen ? known.moment : null;
     // Without a run the case itself is the network after convergence.
     const when = whole || !course && now !== "before" ? null : inWords(now);
-    if (!one) return metric("utilization", "…", { below: when });
-    return one.utilization ? metric("utilization", figure(one.utilization, readingText(one.utilization)), { below: fullestName(one.fullest, when) }) : "";
+    const reason = known.momentError && element("small", { class: "placement-reason", role: "alert" }, known.momentError);
+    if (!one) return metric("utilization", reason || element("span", { "data-moment-wait": "" }, "…"), { below: when });
+    return one.utilization ? metric("utilization", figure(one.utilization, readingText(one.utilization)), { below: reason || fullestName(one.fullest, when) }) : reason || "";
   }
   /** The moment that is shown, as it stands after a name. */
   function inWords(now) {
@@ -479,12 +481,12 @@ export function mount(host, app) {
     const details = known.details, wire = address && details?.wires.find(one => chosen(one.identity));
     const panels = {
       limit: () => limitPanel({ ...all, scale: failure.scale, chosen }),
-      loss: () => moment.failure ? [element("p", { class: "note", role: "status" }, text.loss.failed)] : [
+      loss: () => moment?.failure ? [element("p", { class: "note", role: "status" }, text.loss.failed)] : [
         ...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }),
-        ...lossPanel({ ...all, chosen: demandChoice(state), without: withoutName(moment.reference) }),
+        ...moment ? lossPanel({ ...all, chosen: demandChoice(state), without: withoutName(moment.reference) }) : [],
         workReadings(failure.time?.works ?? [], failure.time?.work_unknown),
       ],
-      demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel({ ...all, update: known.update }),
+      demands: () => demandsPanel({ ...all, chosen: moment?.path?.leaf }), path: () => moment ? pathPanel({ ...all, update: known.update }) : [],
       nodes: () => [
         ...!state.node && state.place && !collection ? [element("p", { class: "note", role: "status" }, text.placeNeedsMap(state.place))] : [],
         ...nodesPanel({ ...all, collection }),
@@ -545,7 +547,7 @@ export function mount(host, app) {
   }
 
   /** The time that the part below the tabs is of. The recovery of all demands is of the whole failure. */
-  const said = now => known.failure.time && chosenTab(partsOf(known.failure), app.state) !== "demands" && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(known.axis.text(onAxis(now))))] : [];
+  const said = now => known.failure.time && chosenTab(partsOf(known.failure), app.state) !== "demands" && known.moment && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(known.axis.text(onAxis(now))))] : [];
 
   function drawPanel(state, now) {
     scene.panel.replaceChildren(...said(now), ...panel(state, now));
@@ -573,7 +575,7 @@ export function mount(host, app) {
       });
       leaveNow(host, ofFailure);
     }
-    if (stays && now === known.seen) {
+    if (stays && known.moment && now === known.seen) {
       // The links of the part below the tabs lead on from the present address too. A part that changes is hidden.
       if (ofPanel.every(name => (known.state[name] ?? null) === (state[name] ?? null))) keepFocus(host, () => drawPanel(state, now));
       return;
@@ -589,7 +591,7 @@ export function mount(host, app) {
     settle(host);
     known.state = state;
     const { failure, moment } = known;
-    const updates = failure.time?.last_updates.filter(one => sameDemand(one.leaf, moment.path?.leaf));
+    const updates = failure.time?.last_updates.filter(one => sameDemand(one.leaf, moment?.path?.leaf));
     known.update = updates?.find(one => one.node === state.node) ?? updates?.[0] ?? null;
     keepFocus(host, () => { drawChoice(now); drawPanel(state, now); });
     drawMap(state);
@@ -603,7 +605,7 @@ export function mount(host, app) {
     if (map.node.parentNode !== scene.mapRoom) scene.mapRoom.replaceChildren(map.node, finder.node);
     const { failure, moment } = known;
     map.mark([...failure.group?.wires ?? [], ...limiting(failure)].map(wireKey));
-    const shows = drawn(moment, demandChoice(state), known.names);
+    const shows = moment ? drawn(moment, demandChoice(state), known.names) : {};
     map.show(shows);
     // The path and the loads color the map by themselves. The colors of the network come only when they are chosen.
     const plain = !state.layer && !shows.path && !shows.loads;
@@ -690,6 +692,7 @@ export function mount(host, app) {
     if (!record) { empty(null); return; }
     const { id, revision } = visit.record;
     if (record !== known.record || revision !== known.revision) { clear(); host.replaceChildren(); }
+    known.momentError = null;
     if (known.failure) leaveChoice(state, stays);
     const notice = known.id === id ? known.notice : await visit(recordStatus(visit));
     if (notice?.empty || !question || Object.values(one).some(Number.isNaN)) {
@@ -722,14 +725,16 @@ export function mount(host, app) {
     }
     const now = momentOf(state), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
     const leaf = demand ?? (!state.whole_demand && routed ? known.failure.time.last_updates[0]?.leaf : undefined);
-    try { known.moment = await visit(ask("failure_moment", {
+    const loading = host.querySelector("[data-moment-wait]");
+    known.moment = await visit(whileReading(visit, () => ask("failure_moment", {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && (tab === "fib" || tab === "nodes" && !routed) ? { node: state.node } : {},
       ...state.whole_demand ? { demand: state.whole_demand } : {}, ...tab === "nodes" && (routed || !state.node) || tab === "fib" && !state.node ? { list_nodes: true } : {},
-    })); } catch (error) {
-      if (error.name !== "AbortError") waits(false);
-      throw error;
-    }
-    known.seen = now;
+    }), reason => {
+      if (loading) readingEnds(loading, reason);
+      known.momentError = reason;
+      waits(false);
+    }));
+    known.seen = known.moment ? now : null;
     known.inventory = null;
     known.detailError = null;
     if (known.walkKey !== walkKey) known.walk = null;

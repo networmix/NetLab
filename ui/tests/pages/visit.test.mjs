@@ -6,7 +6,7 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { createDraft } from "../../../netlab_ui/static/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/frame/files.js";
 import { createInputVersions, readRecord } from "../../../netlab_ui/static/frame/record.js";
-import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
+import { createVisit, patient, readingEnds, whileReading } from "../../../netlab_ui/static/frame/visit.js";
 import { pages } from "../../../netlab_ui/static/pages/index.js";
 
 const page = id => new URL(`../../../netlab_ui/static/pages/${id}/page.js`, import.meta.url);
@@ -144,8 +144,10 @@ test("study names the saved file and revision in its request", async () => {
       throw stop;
     });
     visit.record = { kind, id: "saved", revision: "checked" };
-    const { show } = mounts.get("study")(new Node("section"), { href: () => "#" });
-    await assert.rejects(show({ record: `example.${kind}.json` }, visit), stop);
+    const host = new Node("section");
+    const { show } = mounts.get("study")(host, { href: () => "#" });
+    await show({ record: `example.${kind}.json` }, visit);
+    assert.match(host.textContent, /request captured/);
     assert.deepEqual(calls, [["/screens/variants", { ...target, use_study_question: true, cost_normalization: "total" }]]);
   }
 });
@@ -317,6 +319,34 @@ test("whatever a page waits for goes through its visit", () => {
     const text = readFileSync(page(id), "utf8");
     assert.deepEqual(text.match(/^.*(?:\bawait (?!visit[(.])|\.then\().*$/gm) ?? [], [], id);
   }
+});
+
+test("a wait ends once, leaving a final refusal at the same place", async () => {
+  for (const code of [null, "invalid", "too_large", "internal", "busy", "record-reading", "record_changed", "comparison_changed"]) {
+    const visit = createVisit(() => {});
+    const node = new Node("p"), refusal = Object.assign(new Error("Could not read the record"), { code });
+    node.textContent = "Reading…";
+    let ends = 0;
+    const read = whileReading(visit, () => {
+      if (code) throw refusal;
+      return "answer";
+    }, reason => { ends++; readingEnds(node, reason); });
+    if (["busy", "record-reading", "record_changed", "comparison_changed"].includes(code)) {
+      await assert.rejects(read, refusal);
+    } else assert.equal(await read, code ? null : "answer");
+    visit.end();
+    assert.equal(ends, 1, code);
+    const final = ["invalid", "too_large", "internal"].includes(code);
+    assert.equal(node.textContent, final ? refusal.message : "", code);
+    assert.equal(node.getAttribute("role"), final ? "alert" : null, code);
+  }
+  const visit = createVisit(() => {}), pending = Promise.withResolvers(), reasons = [];
+  const read = whileReading(visit, () => pending.promise, reason => reasons.push(reason));
+  visit.end();
+  assert.deepEqual(reasons, [null], "the wait ends before a late answer");
+  pending.reject(new Error("Late refusal"));
+  await assert.rejects(read, { name: "AbortError" });
+  assert.deepEqual(reasons, [null], "the refusal belongs to the old visit");
 });
 
 test("a server that answers later is asked until it does, fails, or the visit is over", async () => {

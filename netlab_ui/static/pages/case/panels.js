@@ -34,7 +34,8 @@ const opens = (on, ...cells) => opensRow(element("tr", { class: on ? "opens chos
 /** Why a demand loses traffic. A reason without an amount is one of those that its record gives for all its parts. */
 const whyOf = loss => Object.keys(loss).map(causeName).join(Object.values(loss).includes(null) ? text.loss.or : ", ");
 /** The demand that a person has chosen, when it is not in the list of those that lose traffic. */
-function chosenDemand({ demands }, units, names) {
+function chosenDemand(moment, units, names) {
+  const demands = moment?.demands;
   const one = demands?.whole ?? demands?.chosen;
   if (!one || (!demands.whole && demands.rows.some(row => sameDemand(row.leaf, one.leaf)))) return [];
   return [demands.whole ? element("h3", {}, one.name) : element("h3", { title: flowTip(one, names) }, flowName(one, names)), element("p", {}, one.lost > 0 ? text.loss.of(amount(one.delivered), amount(one.offered, units.rate), amount(one.lost)) : text.loss.whole(amount(one.offered, units.rate)))];
@@ -168,6 +169,7 @@ export function pathPanel({ course, moment, units, link, now, clock, update, nam
 }
 
 export function nodesPanel({ clock, fib: tables = false, moment, units, link, node, collection, course, find, words, names: called = addresses }) {
+  if (!moment) return collection ? placeHead({ link, ...collection, names: called }) : [];
   const { fib, updates } = moment, routes = Boolean(course?.routes);
   // The changes of the forwarding tables, and the nodes that have one.
   if (tables && !node) return [...collection ? placeHead({ link, ...collection, names: called }) : [], ...updated(updates, link, clock, true, called), ...tablesOf()];
@@ -245,13 +247,14 @@ function loadsTable(label, rows, units, link, names, chosen = () => false, all =
 }
 
 export function linksPanel({ moment, network, units, link, chosen, wire, wireGroup, cable, either, compute, find, words, inventory, detailError, names = addresses }) {
-  if (cable && network) return cableCard({ network, down: moment.down, either, link, name: cable, names });
+  const down = moment?.down;
+  if (cable && network) return cableCard({ network, down, either, link, name: cable, names });
   const between = ([, a, b]) => text.between(names.node(a), names.node(b)), title = wire => tipOf(text.between(wire[1], wire[2]), between(wire));
-  const { wires } = moment.down, ends = ([, a, b]) => [...names.words(a), ...names.words(b)], failed = wires.filter(one => has(words, one[0], ...ends(one))), { placement_loads: placed } = moment, all = loadsOf(placed ?? moment), known = all.filter(one => has(words, one.name, ...ends(one.wire)) || has(words, one.label));
+  const wires = down?.wires ?? [], ends = ([, a, b]) => [...names.words(a), ...names.words(b)], failed = wires.filter(one => has(words, one[0], ...ends(one))), placed = moment?.placement_loads, all = moment ? loadsOf(placed ?? moment) : [], known = all.filter(one => has(words, one.name, ...ends(one.wire)) || has(words, one.label));
   const rows = [...known.filter(one => chosen(one.wire)), ...known.filter(one => !chosen(one.wire))];
   const loads = label => [loadsTable(label, rows.slice(0, most), units, link, names, chosen, all), rows.length > most ? note(text.links.more(rows.length - most)) : ""];
   return [
-    ...wire ? linkCard({ network, down: moment.down, link, wire, names }) : [],
+    ...wire ? linkCard({ network, down, link, wire, names }) : [],
     ...detailError ? [note(detailError)] : [],
     ...wireGroup ? [element("h3", {}, text.objects.links(wireGroup.length)), element("ul", {}, ...wireGroup.map(wire =>
       element("li", {}, element("a", { href: link({ tab: "links", ...wireAddress(wire) }) }, wire[0]), " · ", element("span", { title: title(wire) }, between(wire)))))] : [],
@@ -260,7 +263,7 @@ export function linksPanel({ moment, network, units, link, chosen, wire, wireGro
       const [name] = wire;
       return opens(chosen(wire), element("td", {}, element("a", { href: link({ tab: "links", ...wireAddress(chosen(wire) ? null : wire) }), title: title(wire) }, between(wire))), element("td", {}, name));
     })), failed.length > most ? note(text.links.others(failed.length - most)) : "", element("h3", {}, text.links.load)] : [],
-    ...moment.loads ? loads(text.tabs.links)
+    ...!moment ? [] : moment.loads ? loads(text.tabs.links)
       : [note(text.links.unknown), ...moment.can_compute_loads ? [button(text.links.compute, compute)] : moment.no_loads_reason ? [note(moment.no_loads_reason)] : [],
         ...placed ? [element("h3", {}, text.links.settled), note(text.links.source(placed.question)), ...placed.loads ? loads(text.links.settled) : [placed.no_loads_reason ? note(placed.no_loads_reason) : button(text.links.show, compute)]] : []],
     ...inventory ? [

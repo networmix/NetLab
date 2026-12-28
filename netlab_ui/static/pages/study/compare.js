@@ -314,7 +314,7 @@ function subject(item, row) {
   return tip(element("span", {}, name || text.run), exact);
 }
 
-export function readingTable(variants, explanation) {
+export function readingTable(variants, explanation, reading = null) {
   const byQuantity = new Map(), shown = new Map();
   for (const reading of variants.flatMap(variant => variant.rows.flatMap(row => row.readings))) {
     shown.set(reading, {});
@@ -327,6 +327,9 @@ export function readingTable(variants, explanation) {
     const labels = readingLabels(key, readings);
     readings.forEach((reading, i) => { shown.get(reading)[key] = labels[i]; });
   }
+  if (reading?.size) variants = variants.map(variant => ({ ...variant,
+    rows: variant.rows.filter(row => row.readings.length || !reading.has(row.row)),
+  })).filter(variant => variant.rows.length);
   return variants.map(variant =>
     element("section", { class: "answer-variant" }, element("h3", {}, tip(element("span", {}, variant.label), explanation)),
       ...variant.rows.map(row => element("div", {},
@@ -367,13 +370,13 @@ export function pairedReadings(paired, title, other) {
 }
 
 /** Summarize the two estimates once, with provenance and exclusions on demand. */
-export function networkDifferences(other, ownName, otherName, reading = false) {
+export function networkDifferences(other, ownName, otherName, reading = false, stopped = false) {
   if (!other) return [];
   const words = text.networkDifferences, names = { own: ownName, other: otherName };
   const statusOf = (lines, explanation = "") => element("p", { class: "note", role: "status", "aria-label": words.status,
     "data-comparison": JSON.stringify([lines, explanation]) }, tip(element("span", {}, lines.join(" · ")), explanation || null));
   if (reading) return [statusOf([text.readingOther])];
-  const comparison = other.network_comparison ?? {};
+  const comparison = other.network_comparison ?? {}, pending = comparison.pending && !stopped;
   const kind = name => words.kinds[name] ?? name;
   const count = values => values.map(value => value.join(", ") || "none");
   const entries = other.network_differences ?? [];
@@ -397,17 +400,17 @@ export function networkDifferences(other, ownName, otherName, reading = false) {
   }
   const lines = [
     entries.some(entry => entry.network.total) ? words.differ
-      : comparison.pending ? words.pending
+      : pending ? words.pending
       : comparison.unavailable ? words.unavailable
       : comparison.pairs && comparison.missing === comparison.pairs ? words.missing : "",
-    comparison.unavailable && (comparison.pending || entries.some(entry => entry.network.total)) ? words.unavailable : "",
+    comparison.unavailable && (pending || entries.some(entry => entry.network.total)) ? words.unavailable : "",
     comparison.missing && comparison.missing < comparison.pairs ? words.partial : "",
     other.scope_reason,
     entries.some(entry => entry.failures?.length) ? words.failures([...new Set(failures)].sort().join(", ")) : "",
     other.offered_differs ? words.offered : "",
   ].filter(Boolean);
   const notes = [
-    comparison.pending && lines.includes(words.differ) ? words.pending : "",
+    pending && lines.includes(words.differ) ? words.pending : "",
     ...entries.flatMap(entry => [
       entry.different_samples ? words.samples : "",
       entry.sample_sizes?.length ? words.sampleSizes(...count(entry.sample_sizes)) : "",
@@ -434,8 +437,8 @@ export function networkDifferences(other, ownName, otherName, reading = false) {
 }
 
 /** Keep the live line and the disclosure in place while more pairs finish. */
-export function updateNetworkDifferences(root, other, ownName, otherName, reading) {
-  const [line, details] = networkDifferences(other, ownName, otherName, reading);
+export function updateNetworkDifferences(root, other, ownName, otherName, reading, stopped) {
+  const [line, details] = networkDifferences(other, ownName, otherName, reading, stopped);
   if (!line) { root.replaceChildren(); return; }
   const [oldLine, oldDetails] = root.children;
   if (!oldLine) { root.append(...details ? [line, details] : [line]); return; }

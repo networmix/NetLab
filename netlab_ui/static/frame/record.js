@@ -317,10 +317,15 @@ function noticeGroup(app, notices) {
     noQuestions && !sources.size ? element("p", {}, words.whereToAdd) : "");
 }
 
-export function recordNotices(app, notices) {
+export function recordNotices(app, notices, { reading = true } = {}) {
   if (!notices) return "";
   const groups = new Map();
-  for (const notice of notices.rows) {
+  for (let notice of notices.rows) {
+    if (!reading) {
+      const issues = notice.issues.filter(issue => issue.rule !== "record-reading");
+      if (!issues.length && notice.issues.length) continue;
+      notice = { ...notice, issues };
+    }
     const reasons = [...new Set(notice.issues.map(one => JSON.stringify(issueReason(one))))].sort();
     const key = JSON.stringify([notice.status, notice.no_questions, reasons]);
     if (!groups.has(key)) groups.set(key, []);

@@ -680,6 +680,7 @@ test("Case opens a failed calculation without figures and keeps the next address
   const host = new Node("section"), requests = [];
   const app = { state: { record: "a.run.json", question: "fit", case: "1" }, href: writeAddress };
   const visit = async work => work;
+  visit.signal = new AbortController().signal;
   visit.record = { kind: "run", id: "a", revision: "one" };
   visit.request = async (_path, body) => {
     requests.push(body);
@@ -711,7 +712,7 @@ test("the losses of a case that stand beside each other read alike only if they 
     const host = new Node("section"), app = { state: { record: "a.run.json", question: "lost", case: "1" }, href: writeAddress, say() {} }, visit = async work => work;
     const loss = share => ({ share, lost: share, offered: 1, excused: 0, interval: null }), one = lost("a-b", after);
     const row = { ...one, after: loss(after), during: loss(during), readings: { ...one.readings, after: exact(after), during: exact(during), ...end === null ? {} : { simulated: exact(end) } }, simulated: end === null ? null : loss(end), traffic_changes: false };
-    Object.assign(visit, { record: { kind: "run", id: "a", revision: "one" }, request: async (_path, body) => {
+    Object.assign(visit, { signal: new AbortController().signal, record: { kind: "run", id: "a", revision: "one" }, request: async (_path, body) => {
       if (body.view === "record_status") return { notice: null };
       if (body.view === "failure") return { ...list("lost", "link", 1), row, rank: 0, list: { question: "lost", study: 0 }, time: null, reference: { kind: "healthy", loss: loss(without), reading: exact(without), course: [], until: null } };
       if (body.view === "failure_moment") return { phase: "after", nodes: null, node_list: { names: ["A", "B"], total: 2 } };

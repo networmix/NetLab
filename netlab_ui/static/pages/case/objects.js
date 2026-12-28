@@ -53,7 +53,7 @@ export function linkCard({ network, down, link, wire, names = addresses }) {
   const byEnds = one => tupleKey(one.identity.slice(1).sort()), parallel = Map.groupBy([wire, ...beside], byEnds);
   return [element("h3", { title: tipOf(linkName(wire.identity), linkName(wire.identity, names)) }, linkName(wire.identity, names)), facts([
     [text.objects.name, wire.label ?? name],
-    ...down.wires.some(one => wireKey(one) === key) ? [[text.objects.state, text.objects.failed]] : [],
+    ...down?.wires.some(one => wireKey(one) === key) ? [[text.objects.state, text.objects.failed]] : [],
     [text.links.capacity, there === home ? there : `${text.flow(names.node(a), names.node(b))} ${there}, ${text.flow(names.node(b), names.node(a))} ${home}`],
     ...wire.carriers.length ? [[text.objects.cables, ...list([...new Set(wire.carriers.map(one => one.address))].map(one => cableTo(link, one)))]] : [],
     ...beside.length ? [[text.objects.beside, ...list(beside.map(one => linkTo(link, one.identity, names, parallel.get(byEnds(one)).length > 1 ? one.label ?? `${one.identity[0]} · ${linkName(one.identity, names)}` : undefined)))]] : [],
@@ -62,12 +62,12 @@ export function linkCard({ network, down, link, wire, names = addresses }) {
 
 /** A chosen cable: its ends, length and sections, and the links that it carries. */
 export function cableCard({ network, down, either, link, name, names = addresses }) {
-  const cable = network.physical.find(one => one.address === name), failed = new Set(down.wires.map(wireKey));
+  const cable = network.physical.find(one => one.address === name), failed = new Set(down?.wires.map(wireKey));
   if (!cable) return [back(link, { cable: null }, text.objects.allLinks), element("p", { class: "note" }, text.nothing)];
   const same = one => isCable(one) && one !== cable && one.ends && cable.ends && tupleKey([...one.ends].sort()) === tupleKey([...cable.ends].sort()), beside = network.physical.filter(same);
   // A cable of several sections is cut with any of them. Of alternatives only one failed: `either` names them, and the
   // cable is down for sure if each of them cuts it.
-  const own = [name, ...cable.segments], cut = own.filter(one => down.physical.includes(one)), ways = (down.either ?? []).map(set => set.filter(one => own.includes(one)));
+  const own = [name, ...cable.segments], cut = own.filter(one => down?.physical.includes(one)), ways = (down?.either ?? []).map(set => set.filter(one => own.includes(one)));
   const state = cut.length ? cut[0] === name ? text.objects.failed : text.objects.section(cut.join(", "))
     : !ways.some(one => one.length) ? null : ways.every(one => one.length) ? text.objects.section(ways.map(one => one.join(", ")).join(text.loss.or)) : text.objects.either(either);
   return [back(link, { cable: null }, text.objects.allLinks), element("h3", {}, name), facts([

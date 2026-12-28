@@ -8,6 +8,7 @@ import { recordNotice, recordStatus } from "../../frame/record.js";
 import { readAddress } from "../../frame/address.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
+import { readingEnds, whileReading } from "../../frame/visit.js";
 import { resultOverlays } from "../../map/layers.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf } from "../../map/network.js";
@@ -384,27 +385,33 @@ export function mount(host, app) {
     const loading = element("p", { role: "status" }, text.loading);
     host.append(loading);
     const file = visit.record;
-    const notice = await visit(recordStatus(visit));
+    const read = await visit(whileReading(visit, async () => {
+      const notice = await visit(recordStatus(visit));
+      if (notice?.empty) return { notice };
+      // Measure the long-run plot before asking the API for one peak per column.
+      const plotSize = element("div", { class: "run-plot" });
+      const layout = element("div", { class: "run-layout", "aria-hidden": "true" },
+        element("section", { class: `run-time run-history ${state.by && state.by !== "element" ? "" : "run-failure-axis"}` }, plotSize));
+      host.append(layout);
+      const width = Math.floor(plotSize.clientWidth);
+      host.replaceChildren(back, loading);
+      const request = {
+        id: file.id, question: state.question, study: query(state.study), run: query(state.run),
+        start: state.from, end: state.to, at: state.at, revision: file.revision, offset: query(state.offset), work_offset: query(state.work_offset),
+        by: state.by, participant: state.participant, participant_by: state.participant_by, breakdown_offset: query(state.breakdown_offset),
+        event_order: state.order ?? "loss",
+        work_losses: state.tab === "work",
+        pixels: width > 0 ? Math.min(width, 1200) : undefined,
+      };
+      const data = await visit.request("/screens/run", request);
+      return { data, notice, request, width };
+    }, reason => readingEnds(loading, reason)));
+    if (!read) return;
+    const { data, notice, request, width } = read;
     if (notice?.empty) {
       host.replaceChildren(back, recordNotice(app, notice));
       return;
     }
-    // Measure the long-run plot before asking the API for one peak per column.
-    const plotSize = element("div", { class: "run-plot" });
-    const layout = element("div", { class: "run-layout", "aria-hidden": "true" },
-      element("section", { class: `run-time run-history ${state.by && state.by !== "element" ? "" : "run-failure-axis"}` }, plotSize));
-    host.append(layout);
-    const width = Math.floor(plotSize.clientWidth);
-    host.replaceChildren(back, loading);
-    const request = {
-      id: file.id, question: state.question, study: query(state.study), run: query(state.run),
-      start: state.from, end: state.to, at: state.at, revision: file.revision, offset: query(state.offset), work_offset: query(state.work_offset),
-      by: state.by, participant: state.participant, participant_by: state.participant_by, breakdown_offset: query(state.breakdown_offset),
-      event_order: state.order ?? "loss",
-      work_losses: state.tab === "work",
-      pixels: width > 0 ? Math.min(width, 1200) : undefined,
-    };
-    const data = await visit.request("/screens/run", request);
     if (data.question_notice) {
       const { name, status, messages } = data.question_notice;
       host.replaceChildren(back, recordNotice(app, notice), element("section", { class: "run-status-notice" },

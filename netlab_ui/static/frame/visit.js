@@ -1,8 +1,41 @@
+import { isRecordChange } from "./record.js";
+
 // One opening of an address. The person can go on before an answer comes, and what comes then belongs to a page that
 // is no longer asked for. So whatever a page waits for goes through its visit, and after its end nothing goes on.
 
 /** The refusals of a server that answers later: it reads something else first, or records that this answer needs. */
 const later = ["busy", "record-reading"];
+
+/** These failures belong to the visit or to the frame, so the page must not report them as a final refusal. */
+const isFinalRefusal = error => error.name !== "AbortError" && !isRecordChange(error) && !later.includes(error.code);
+
+/** A place reporting that a read is in progress. On refusal it has the reason where the waiting used to be. */
+export function readingEnds(node, reason) {
+  if (reason) node.setAttribute("role", "alert");
+  else node.setAttribute("hidden", "");
+  node.replaceChildren(...reason ? [reason] : []);
+}
+
+/** Read an answer, possibly in several requests. A final refusal ends the wait and gives null in place of an answer.
+ * `finish(reason, refusal)` owns only this wait. It runs once, even if a newer visit ends this one while a request is pending.
+ */
+export async function whileReading(visit, work, finish) {
+  const { signal } = visit;
+  const leave = () => finish(null);
+  if (signal.aborted) { leave(); signal.throwIfAborted(); }
+  signal.addEventListener("abort", leave, { once: true });
+  let refusal = null;
+  try {
+    return await visit(work());
+  } catch (error) {
+    if (signal.aborted || !isFinalRefusal(error)) throw error;
+    refusal = error;
+    return null;
+  } finally {
+    signal.removeEventListener("abort", leave);
+    if (!signal.aborted) finish(refusal?.message ?? null, refusal);
+  }
+}
 
 /**
  * Asks again for as long as the server refuses with one of the reasons above, which can take minutes. The end of the
