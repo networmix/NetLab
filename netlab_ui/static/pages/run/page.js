@@ -313,10 +313,10 @@ function maintenance(app, state, work, showVolume, clock) {
   const amount = item => element("td", { class: "number", title: item && tooltipQuantityText(item) },
     item == null ? notRecorded : item.approx === 0 ? "0" : showVolume(item));
   const amounts = [text.lost, text.alone].map(label => element("th", { scope: "col", class: "number" }, label));
-  const waited = ({ start, end, label, forecast, more }) => {
+  const waited = ({ start, end, label, fields, forecast, more }) => {
     const interval = moments([start, end], clock);
-    if (!forecast) return element("span", {}, interval, " · ", label);
-    return element("span", {}, interval, " · ", stateNote(gateFields(forecast, more).join(" · "), label));
+    const shown = forecast ? gateFields(forecast, more) : fields;
+    return element("span", {}, interval, " · ", shown ? stateNote(shown.join(" · "), label) : label);
   };
   return element("section", { class: "run-work" },
     element("h2", {}, text.maintenanceForRun),

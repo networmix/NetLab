@@ -7498,6 +7498,7 @@ def check_run_event_words(
     models = {
         "tunnels": source / "tests/data/models/backbone_tunnels.yaml",
         "gated": source / "netlab_ui/examples/gated_upgrade.yaml",
+        "rollout": source / "tests/data/models/rollout.yaml",
     }
     for name, model in models.items():
         local = project / f"{name}.yaml"
@@ -7515,7 +7516,7 @@ def check_run_event_words(
                     name,
                     local,
                     project / f"{name}.run.json",
-                    names="timed",
+                    names="nights" if name == "rollout" else "timed",
                     workers=1,
                     time_outputs=TimeSelection(delivery=True, recovery=True),
                 )
@@ -7529,6 +7530,21 @@ def check_run_event_words(
         if not more.evaluate("node => node.open"):
             more.locator(":scope > summary").click()
         return more.locator(".event-fields:visible")
+
+    def open_events(page: Page) -> Locator:
+        detail = page.locator(".run-details > details").filter(
+            has=page.locator(".run-events")
+        )
+        if not detail.evaluate("node => node.open"):
+            detail.locator(":scope > summary").click()
+        return detail.locator(".run-events")
+
+    def open_event(events: Locator, pattern: str) -> Locator:
+        event = events.locator(".run-event-link").filter(has_text=pattern).first
+        fold = event.locator("xpath=ancestor::details[@data-fold][1]")
+        if fold.count() and not fold.evaluate("node => node.open"):
+            fold.locator(":scope > summary").click()
+        return event
 
     for width in WIDTHS:
         with workspace(
@@ -7575,19 +7591,7 @@ def check_run_event_words(
                 "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
             )
             screen(page, "run?record=gated.run.json&question=timed&run=0&tab=events")
-            detail = page.locator(".run-details > details").filter(
-                has=page.locator(".run-events")
-            )
-            if not detail.evaluate("node => node.open"):
-                detail.locator(":scope > summary").click()
-            waits = (
-                page.locator(".run-events .run-event-link")
-                .filter(has_text="Gate operating/one-more")
-                .first
-            )
-            fold = waits.locator("xpath=ancestor::details[@data-fold][1]")
-            if fold.count() and not fold.evaluate("node => node.open"):
-                fold.locator(":scope > summary").click()
+            waits = open_event(open_events(page), "Gate operating/one-more")
             expect(waits).to_contain_text(
                 "0 s · loss · gold · 8 Gb/s · Limit 0 Gb/s · one-link"
             )
@@ -7613,6 +7617,48 @@ def check_run_event_words(
             expect(popup).to_contain_text(
                 "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
             )
+            fits(page)
+
+            rollout = "record=rollout.run.json&question=nights&run=0"
+            limit = "max_unavailable nodes of spines"
+            examples = (
+                ("Maintenance waits", "os", "S[2]"),
+                ("Drain waits", "silent", "S[3]"),
+            )
+            screen(page, f"run?{rollout}&tab=work")
+            wait = (
+                page.locator(".run-work [data-tip]:visible")
+                .filter(has_text=f"{limit} · 1 of 1")
+                .first
+            )
+            wait.hover()
+            expect(popup).to_contain_text(f"{limit}, 1 of 1 used")
+            screen(page, f"run?{rollout}&tab=events")
+            events = open_events(page)
+            for kind, name, target in examples:
+                event = open_event(events, f"{kind} · {name} · {target} · {limit}")
+                expect(event.locator(".event-fields > span")).to_have_text(
+                    [name, target, limit, "1 of 1"]
+                )
+                event.hover()
+                expect(popup).to_contain_text(
+                    f"{kind} for {name} on {target}: {limit}, 1 of 1 used"
+                )
+            fits(page)
+
+            screen(page, f"case?{rollout}&tab=path")
+            facts = history(page)
+            for kind, name, target in examples:
+                event = facts.filter(
+                    has_text=f"{kind} · {name} · {target} · {limit}"
+                ).first
+                expect(event.locator(":scope > span")).to_have_text(
+                    [name, target, limit, "1 of 1"]
+                )
+                event.click()
+                expect(popup).to_contain_text(
+                    f"{kind} for {name} on {target}: {limit}, 1 of 1 used"
+                )
             fits(page)
     print("PASS event fields and explanations in Run and Case", flush=True)
 

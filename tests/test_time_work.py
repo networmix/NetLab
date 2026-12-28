@@ -24,6 +24,7 @@ import yaml
 import netlab
 from netlab import ModelJob, read_run, run_jobs
 from netlab._screen_study import ScreenStudy
+from netlab._screen_time import phase_reader, timeline_facts
 from netlab._view_summary import _question
 from netlab.views import RunExplorer, case_screen_view, timeline_view
 
@@ -176,6 +177,14 @@ def test_work_sent_back_before_its_shutdown_counts_as_not_started():
     assert (first.status, _spans(first.phases)) == ("not_started", [(0, 300)])
     # The gate at 300, and then the limit of one spine at a time.
     assert [wait[::2] for wait in _waits(first)] == [(300, "gate"), (600, "limits")]
+    events, _ = timeline_facts(run, phase_reader(run._owner_model))
+    (returned,) = [event for event in events if event["kind"] == "task_return"]
+    assert returned["text"].startswith(
+        "Maintenance returns to the queue for os on S[1]: gate operating/n-1"
+    )
+    assert returned["display"]["name"] == "Maintenance returns to the queue"
+    assert returned["display"]["fields"] == ["os on S[1]"]
+    assert returned["display"]["forecast"]["gate"] == "operating/n-1"
     assert _spans(third.phases) == [(300, 600), (600, 1380), (1380, 1500)]
     (plan,) = run.plans
     assert (plan.done, plan.not_started, plan.not_finished, plan.end) == (1, 3, 0, None)

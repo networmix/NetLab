@@ -184,6 +184,11 @@ def _reason_text(reason: Mapping[str, Any], run: TimeRun) -> str:
     return reason_text(reason) + (f", {form.format(reading)}" if reading else "")
 
 
+def wait_fields(reason: Mapping[str, Any]) -> list[str]:
+    """The limit or blocker of a wait, and any reading of it."""
+    return [field for field in (reason_text(reason), reading_text(reason)) if field]
+
+
 def _work_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str:
     kind = event["kind"]
     is_task = kind in _TASK_EVENTS
@@ -204,16 +209,22 @@ def _work_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str:
 def event_display(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> Object:
     """Short event names and their fields for Run and Case."""
     kind = event["kind"]
-    if kind == "task_wait" and (reason := event.get("reason")):
+    if kind in {"task_wait", "task_return", "health_wait"} and (
+        reason := event.get("reason")
+    ):
+        task = kind != "health_wait"
+        member = event["element"]["task" if task else "group"]
+        name, _, target = member
         gate = gate_wait(reason, run)
-        if gate:
-            return {
-                "display": {
-                    "name": _TASK_EVENTS[kind],
-                    "fields": [member_text(event["element"]["task"])],
-                    **gate[1],
-                }
+        return {
+            "display": {
+                "name": (_TASK_EVENTS if task else _HEALTH_EVENTS)[kind],
+                "fields": [member_text(member)]
+                if gate
+                else [name, target_text(target), *wait_fields(reason)],
+                **(gate[1] if gate else {}),
             }
+        }
     if kind in {"task_phase", "health_phase"}:
         task = kind == "task_phase"
         member = event["element"]["task" if task else "group"]
