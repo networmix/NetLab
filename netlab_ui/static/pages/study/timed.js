@@ -59,7 +59,7 @@ function caseLink({ case_ref: ref, several_events }, link, variant, label = null
   const index = (several_events ? words.runRecord : words.caseRecord)(ref.run_index);
   const title = [exact, variant?.label, seed, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
   const target = element(href ? "a" : "span", { href, title }, caption);
-  if (exact) tip(target, title);
+  if (exact) tip(target, title, { number: true });
   return exact && seed ? element("span", {}, target, element("small", {}, seed)) : target;
 }
 
