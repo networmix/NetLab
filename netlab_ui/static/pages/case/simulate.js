@@ -123,7 +123,21 @@ export async function simulate(app, { ask, source, still, started = () => {} }, 
   for (const one of needs?.controls ?? []) one.addEventListener("input", () => { proposal.change(); clearTimeout(typing); typing = setTimeout(fill, 400); });
   // The panel is about one failure and one text, and ends for good with them. Its own save changes the text too.
   visit.signal.addEventListener("abort", leave, { once: true, signal: over.signal });
-  draft.on(() => { if (!sending && moved()) leave(); }, over.signal);
+  draft.on(() => {
+    if (sending || !moved()) return;
+    if (still() && draft.id === id && !draft.changed) outdated(); else leave();
+  }, over.signal);
+
+  /** The file was read again with another text, so nothing here holds. The person can ask for the same with the new one. */
+  function outdated() {
+    clearTimeout(typing);
+    clearInterval(clock);
+    proposal.end();
+    shown.replaceChildren();
+    for (const one of needs?.controls ?? []) one.disabled = true;
+    refuse({ problem: words.outdated, code: "conflict" });
+    sheet.querySelector("form").update();
+  }
 
   /** The panel closes a moment later, so what it may do ends here. */
   function leave() { over.abort(); sheet.close(); }

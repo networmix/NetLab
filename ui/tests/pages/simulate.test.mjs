@@ -170,7 +170,12 @@ for (const [name, action] of Object.entries(actions)) {
         await change(one);
         // At the event itself: the button is off, and the dialog about anything else is closed.
         if (late && what === "field") assert.equal(one.sheet().querySelector("button[type=submit]").disabled, true);
-        if (what !== "field") assert.equal(document.body.children.length, 0);
+        // A dialog that is open says that the same file has another text, and offers to ask again.
+        if (what === "same file again" && (late || action.path !== "/preview/over-time")) {
+          assert.match(one.sheet().textContent, /The model has changed since this form was opened\.\s*Check again/);
+          assert.equal(one.sheet().querySelector("button[type=submit]").disabled, true);
+          assert.ok(one.sheet().querySelectorAll("input").every(node => node.disabled));
+        } else if (what !== "field") assert.equal(document.body.children.length, 0);
         one.release();
         await turn();
         await one.press();
