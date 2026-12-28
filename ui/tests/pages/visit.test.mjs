@@ -500,6 +500,36 @@ test("Study polls the network line without replacing its details, numbers or pic
   assert.deepEqual(interests, [{}, { leave: "visit" }]);
 });
 
+test("Study has the other run read ahead while its own is read, and leaves both visits", async () => {
+  const name = "A.plan.json", beside = "B.plan.json", second = Promise.withResolvers(), asked = [];
+  let polls = 0, opened = 0;
+  const own = running => ({
+    variants: [], sources: [], metrics: [], questions: [], seeds: [],
+    run_status: { completed: 1 }, progress: { total: 2, running },
+  });
+  const interest = body => {
+    asked.push(body);
+    return Object.keys(body).length ? {} : { visit: `visit ${++opened}` };
+  };
+  const visit = Object.assign(createVisit(async (path, body, { signal }) => {
+    if (path === "/results") return { files: [{ name, id: "A", kind: "plan" }, { name: beside, id: "B", kind: "plan" }] };
+    if (path === "/screens/network-interest") return interest(body);
+    if (!body.other) return own(++polls === 1);
+    second.resolve();
+    return new Promise((_, refuse) => { signal.addEventListener("abort", () => refuse(signal.reason)); });
+  }), { record: { id: "A", kind: "plan", revision: "own" }, pin() {} });
+  const state = { record: name, versus: beside };
+  const app = { state, href: writeAddress, request: async (_, body) => interest(body) };
+  const host = new Node("section");
+  host.querySelector = selector => descendants(host).find(one => one.attributes?.class === selector.slice(1));
+  const showing = mounts.get("study")(host, app).show(state, visit);
+  await Promise.race([second.promise, showing.then(() => assert.fail("Study stopped before it asked for the other run"))]);
+  assert.deepEqual(asked, [{}, { visit: "visit 1", plan: "B" }, {}]);
+  visit.end();
+  await assert.rejects(showing, { name: "AbortError" });
+  assert.deepEqual(asked.slice(3), [{ leave: "visit 1" }, { leave: "visit 2" }]);
+});
+
 async function studyProgress(run_status, total) {
   const nodes = await rendered("study", {
     "/results": { files: [] },

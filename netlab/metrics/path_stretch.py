@@ -69,23 +69,27 @@ def _exact(value: float) -> Fraction:
 def _portions(
     paths: list[PathObservation], references: Mapping[Hashable, float]
 ) -> list[tuple[Fraction, Fraction]] | None:
-    # Exact ratios: a path at the reference cost has stretch exactly 1.
+    """The delivered volume at each stretch, from the least stretch."""
     from netlab_model import read_fraction
 
-    portions = []
+    # Many paths share a cost and a reference, so their volumes are added first.
+    volumes: dict[tuple[float, float], Fraction | int] = {}
     for path in paths:
         denominator = nonnegative(references.get(path.pair), "path reference")
         if not denominator or path.cost is None:
             return None
-        assert path.delivered is not None
-        portions.append(
-            (
-                _exact(path.cost) / _exact(denominator),
-                read_fraction(str(path.delivered)),
-            )
+        volume = path.delivered
+        assert volume is not None
+        key = path.cost, denominator
+        volumes[key] = volumes.get(key, 0) + (
+            int(volume) if isinstance(volume, Integral) else read_fraction(str(volume))
         )
-
-    return sorted(portions)
+    # Exact ratios: a path at the reference cost has stretch exactly 1.
+    portions: dict[Fraction, Fraction] = {}
+    for (cost, denominator), volume in volumes.items():
+        stretch = _exact(cost) / _exact(denominator)
+        portions[stretch] = portions.get(stretch, Fraction()) + volume
+    return sorted(portions.items())
 
 
 def _quantiles(

@@ -34,9 +34,6 @@ def model_changes(
     *,
     omit_additions: frozenset[str] = frozenset(),
     group_fields: bool = False,
-    omit_kinds: frozenset[str] = frozenset(),
-    count_fields: bool = False,
-    merge_link_members: bool = False,
 ) -> dict:
     """List changes between models, optionally grouping equal field transitions."""
     from netlab_model import changes, model_document
@@ -44,50 +41,9 @@ def model_changes(
     found = tuple(
         one
         for one in changes(before, after)
-        if one.kind not in omit_kinds
-        and (one.status != "added" or one.kind not in omit_additions)
+        if one.status != "added" or one.kind not in omit_additions
     )
-    if merge_link_members:
-        members = {one.address for one in found if one.kind == "link_members"}
-        aliases = {
-            model.links.identity(row): name
-            for model in (before, after)
-            if members
-            for row, name in enumerate(model.links.addresses)
-            if name in members
-        }
-        links = {
-            (aliases.get(one.address, one.address), one.status, one.field)
-            for one in found
-            if one.kind == "links"
-        }
-        found = tuple(
-            one
-            for one in found
-            if one.kind != "link_members"
-            or (one.address, one.status, one.field) not in links
-        )
     rows = _group_fields(found) if group_fields else [(one, 1, []) for one in found]
-    if count_fields:
-        counts: Counter[tuple[str, str, str]] = Counter()
-        for item, count, _ in rows:
-            if item.field == "attrs" and item.status == "changed":
-                before_attrs = item.before if isinstance(item.before, Mapping) else {}
-                after_attrs = item.after if isinstance(item.after, Mapping) else {}
-                for name in before_attrs.keys() | after_attrs.keys():
-                    if _value_key(before_attrs.get(name)) != _value_key(
-                        after_attrs.get(name)
-                    ):
-                        counts[item.kind, f"attrs.{name}", item.status] += count
-            else:
-                counts[item.kind, item.field or "", item.status] += count
-        return {
-            "total": len(found),
-            "fields": [
-                {"kind": kind, "field": name, "status": status, "count": count}
-                for (kind, name, status), count in sorted(counts.items())
-            ],
-        }
     rows = rows[:MAX_CHANGES]
     added_demands = {}
     if any(one.kind == "demands" and one.status == "added" for one, _, _ in rows):
@@ -110,6 +66,72 @@ def model_changes(
                 **({"count": count, "addresses": addresses} if count > 1 else {}),
             }
             for one, count, addresses in rows
+        ],
+    }
+
+
+def network_changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict:
+    """Count the changes between the `network_facts` of two models by kind, field and status."""
+    from netlab_model import changes
+
+    # Equal rows are most of a network, and equal text means equal facts.
+    own, other = before["facts"], after["facts"]
+    same = {
+        kind: {
+            address
+            for address, row in rows.items()
+            if other.get(kind, {}).get(address) == row
+        }
+        for kind, rows in own.items()
+    }
+    found = changes(
+        *(
+            {
+                kind: {
+                    address: row
+                    for address, row in rows.items()
+                    if address not in same.get(kind, ())
+                }
+                for kind, rows in side.items()
+            }
+            for side in (own, other)
+        )
+    )
+    # A changed link is also a changed member of the record that made it.
+    members = {one.address for one in found if one.kind == "link_members"}
+    names = {**before["links"], **after["links"]} if members else {}
+    links = {
+        (
+            name if (name := names.get(one.address)) in members else one.address,
+            one.status,
+            one.field,
+        )
+        for one in found
+        if one.kind == "links"
+    }
+    found = tuple(
+        one
+        for one in found
+        if one.kind != "link_members"
+        or (one.address, one.status, one.field) not in links
+    )
+    counts: Counter[tuple[str, str, str]] = Counter()
+    for one in found:
+        if one.field == "attrs" and one.status == "changed":
+            old, new = (
+                side if isinstance(side, Mapping) else {}
+                for side in (one.before, one.after)
+            )
+            for name in old.keys() | new.keys():
+                if old.get(name) != new.get(name):
+                    counts[one.kind, f"attrs.{name}", one.status] += 1
+        else:
+            counts[one.kind, one.field or "", one.status] += 1
+    return {
+        "total": len(found),
+        "fields": [
+            {"kind": kind, "field": name, "status": status, "count": count}
+            for (kind, name, status), count in sorted(counts.items())
         ],
     }
 

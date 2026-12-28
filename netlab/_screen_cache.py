@@ -9,6 +9,7 @@ import re
 import stat
 import sys
 import time
+from base64 import b64decode, b64encode
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from functools import cache
@@ -18,8 +19,11 @@ from io import BytesIO
 from pathlib import Path
 from secrets import token_hex
 from typing import TYPE_CHECKING, Any
+from zlib import compress, decompress
 
 if TYPE_CHECKING:
+    from netlab_model import Model
+
     from .results import Run
 
 _LIMIT = 64 * 1024 * 1024
@@ -190,49 +194,75 @@ def cache_link_loads(run: Run, file_sha256: str, receipt: str) -> dict:
     return result
 
 
-def has_model(digest: str, staging: Path) -> bool:
-    """Whether a checked model can be used without opening its publication."""
-    return (staging / digest).is_file() or read_part(
-        "model", digest, digest
-    ) is not None
+# Study compares what is asked of a network apart from the network itself.
+_QUESTION_KINDS = {"questions", "failures", "maintenance", "campaigns", "health"}
 
 
-def remember_model(run: Run, staging: Path) -> None:
-    """Keep the model of a checked record for later comparison."""
-    record = run._record or {}
-    provenance = record.get("provenance", {}).get("model")
-    if not provenance:
-        return
-    digest = provenance["sha256"]
-    if has_model(digest, staging):
-        return
-    model = {
-        "provenance": {"model": provenance},
-        "max_rows": record["settings"].get("max_rows"),
+def network_facts(model: Model) -> dict:
+    """The facts of a model that Study compares, as JSON: a model is built once for all its pairs."""
+    from netlab_model import model_facts
+
+    facts = {
+        kind: {
+            address: {
+                name: {key: _fact(one) for key, one in value.items()}
+                if name == "attrs" and isinstance(value, Mapping)
+                else _fact(value)
+                for name, value in row.items()
+            }
+            for address, row in rows.items()
+        }
+        for kind, rows in model_facts(model).items()
+        if kind not in _QUESTION_KINDS
     }
+    links = model.links
+    return {
+        "facts": facts,
+        "links": {
+            links.identity(row): name for row, name in enumerate(links.addresses)
+        },
+    }
+
+
+def _fact(value: Any) -> str | None:
+    """One text for each value that a model distinguishes: 0.5 and 1/2 are one, 1 and true are two."""
+    from netlab_model import fraction_text, model_number
+
+    if value is None:
+        return None
+    if isinstance(value, (bool, str)):
+        return json.dumps(value)
+    if isinstance(value, Mapping):
+        items = sorted(
+            (_fact(key) or "null", _fact(one) or "null") for key, one in value.items()
+        )
+        return "{" + ",".join(f"{key}:{one}" for key, one in items) + "}"
+    if isinstance(value, Sequence):
+        return "[" + ",".join(_fact(one) or "null" for one in value) + "]"
+    return fraction_text(model_number(value))
+
+
+def read_network(digest: str, staging: Path) -> dict | None:
+    """Return the network of a checked model, kept for the comparisons of a study."""
+    path = staging / digest
+    if path.is_file():
+        return json.loads(decompress(path.read_bytes()))
+    kept = read_part("network", digest, digest)
+    return None if kept is None else json.loads(decompress(b64decode(kept["packed"])))
+
+
+def write_network(digest: str, staging: Path, value: Mapping[str, Any]) -> None:
+    """Keep the network of a checked model for this server, and for later ones."""
+    packed = compress(_encode(value), level=1)
     draft = staging / token_hex(16)
     try:
         with draft.open("xb") as file:
-            file.write(_encode(model))
+            file.write(packed)
         draft.replace(staging / digest)
     finally:
         draft.unlink(missing_ok=True)
-    write_part("model", digest, digest, model)
-
-
-def comparison_model(digest: str, staging: Path):
-    """Build the checked model alone, without rereading the answer."""
-    from .run_record import _checked_model
-
-    path = staging / digest
-    model = (
-        json.loads(path.read_bytes())
-        if path.is_file()
-        else read_part("model", digest, digest)
-    )
-    if model is None or model["provenance"]["model"]["sha256"] != digest:
-        raise ValueError("The checked model is unavailable")
-    return _checked_model(model["provenance"], model["max_rows"])
+    entry = {"packed": b64encode(packed).decode("ascii")}
+    write_part("network", digest, digest, entry)
 
 
 def prune_summaries() -> None:
