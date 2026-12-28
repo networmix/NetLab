@@ -44,15 +44,15 @@ metrics are checked.
 
 ## What CI runs
 
-[CI](../.github/workflows/python-test.yml) builds the packages once for each Python
-version. The following jobs install them and run at the same time, and a failed job does
-not stop the others:
+[CI](../.github/workflows/python-test.yml) builds the packages once per tested Python
+version on Ubuntu and once for Python 3.12 on macOS. The following jobs install their
+platform's packages and run independently:
 
 - lint and types;
 - three parts of the tests, with coverage;
 - the archives, live metrics and UI tests against the installed wheel;
-- all Chromium sections and the Node.js suite against the installed UI on
-  Ubuntu and macOS, with Python 3.12.
+- ten parts of the Chromium smoke test and the Node.js suite against the installed UI
+  on Ubuntu and macOS, with Python 3.12.
 
 The last job, "All checks", passes only if every other job succeeded. For each Python
 version it also compares the results with the list of all collected tests: each test
@@ -70,10 +70,21 @@ type: "json" }`. As in CI, a skipped test fails the stage.
 
 If the packages cannot be built, the target stops, because the other stages have nothing
 to check. After a failure in another stage the rest still run, and the target fails at
-the end. To repeat one stage, name it, for example `bash dev/check_installed.sh
-build/installed browser`. The stages test the wheel that is already built, so repeat the
-whole target after a change to the code. If Chromium does not start on Linux because
-system libraries are missing, install them with
+the end. Run `bash dev/check_installed.sh build/installed browser` to repeat all
+Chromium sections. To run one of the ten parts, prepare the environment once and
+choose a part with `--part K/N`, for example:
+
+```sh
+bash dev/check_installed.sh build/installed browser-environment
+bash dev/check_installed.sh build/installed browser --part 2/10
+```
+
+If one part takes much longer than the others, update `LONG_SECTION_SECONDS` in
+`ui/tests/browser_smoke.py` from the `DONE` lines of the logs.
+
+The stages test the wheel that is already built, so repeat the whole target after a
+change to the code. If Chromium does not start on Linux because system libraries are
+missing, install them with
 `build/installed/netlab-browser/bin/python -m playwright install-deps chromium` and
 repeat the `browser` stage.
 

@@ -3,6 +3,8 @@
 #
 #   bash dev/check_installed.sh WORK          run every stage in the directory WORK
 #   bash dev/check_installed.sh WORK STAGE    run one stage; CI gives each its own step
+#   bash dev/check_installed.sh WORK browser --part K/N [--single-process]
+#                                           run one prepared browser part
 #
 # Stages:
 #   packages     build and check the NetLab archives, and wheel every dependency
@@ -11,13 +13,23 @@
 #   metrics      verify live metrics and reopen their records
 #   ui           run the UI tests; a skipped test is a failure
 #   node         test the JavaScript from the installed wheel
+#   browser-environment   install the browser environment and Chromium once
 #   browser      run all UI scenarios in Chromium
 #
 # PYTHON selects the Python of the environments. NETLAB_TEST_VENV moves the
 # environment of the metrics and ui stages; a relative path starts at the checkout.
 set -euo pipefail
 
-[ "$#" -eq 1 ] || [ "$#" -eq 2 ] || { sed -n '2,17s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() {
+  sed -n '2,20s/^# \{0,1\}//p' "$0" >&2
+  exit 2
+}
+if [ "$#" -eq 0 ]; then
+  usage
+elif [ "$#" -gt 2 ]; then
+  [ "$2" = browser ] && [ "$3" = --part ] || usage
+  [ "$#" -eq 4 ] || { [ "$#" -eq 5 ] && [ "$5" = --single-process ]; } || usage
+fi
 checkout="$(cd "$(dirname "$0")/.." && pwd -P)"
 mkdir -p "$1"
 work="$(cd "$1" && pwd -P)"
@@ -185,8 +197,9 @@ PY
     cd "$(mktemp -d "$work/netlab-node-tests.XXXXXX")"
     # The test files import the app through relative paths. Copy the tests so
     # Node resolves those paths here and loads the package from the wheel.
-    mkdir ui
+    mkdir -p ui tests/data/models
     cp -R "$checkout/ui/tests" ui/tests
+    cp "$checkout/tests/data/models/failover.yaml" tests/data/models/
     ln -s "$installed/netlab_ui" netlab_ui
     ui_node_tests > node-files
     files=()
@@ -206,7 +219,7 @@ PY
     grep -qx '# skipped 0' node.tap
     grep -qx '# todo 0' node.tap
     ;;
-  browser)
+  browser-environment)
     new_environment "$work/netlab-browser"
     python="$work/netlab-browser/bin/python"
     cd "$work"
@@ -218,7 +231,28 @@ PY
     else
       "$python" -m playwright install chromium
     fi
-    "$python" -I "$checkout/ui/tests/browser_smoke.py"
+    ;;
+  browser)
+    if [ "$#" -eq 2 ]; then
+      bash "$checkout/dev/check_installed.sh" "$work" browser-environment
+    fi
+    python="$work/netlab-browser/bin/python"
+    if [ ! -x "$python" ]; then
+      echo "Run the browser-environment stage before running a browser part." >&2
+      exit 1
+    fi
+    export PLAYWRIGHT_BROWSERS_PATH="$work/netlab-chromium"
+    cd "$work"
+    marker="PASS installed NetLab UI browser smoke"
+    if [ "$#" -gt 2 ]; then
+      marker="$marker part $4"
+    fi
+    log="$(mktemp "$work/netlab-browser-smoke.XXXXXX")"
+    "$python" -I "$checkout/ui/tests/browser_smoke.py" "${@:3}" | tee "$log"
+    if [ "$(tail -n 1 "$log")" != "$marker" ]; then
+      echo "Browser check did not finish: expected $marker" >&2
+      exit 1
+    fi
     ;;
   *)
     echo "Unknown stage: $2" >&2

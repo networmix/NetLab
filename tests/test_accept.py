@@ -78,6 +78,27 @@ def test_missing_or_interrupted_report_cannot_pass(tmp_path):
         accept.test_result(report)
 
 
+def test_missing_or_interrupted_browser_part_cannot_pass(tmp_path):
+    log = tmp_path / "browser.log"
+    with pytest.raises(FileNotFoundError):
+        accept.check_browser_log(log, "1/10")
+    passed = "PASS installed NetLab UI browser smoke part 1/10\n"
+    finished = "Finished installed check: browser\n"
+    for incomplete in (
+        "RUN model-actions\n",
+        passed,
+        finished,
+        passed + finished + "extra\n",
+    ):
+        log.write_text(incomplete)
+        with pytest.raises(ValueError, match="browser part 1/10 did not finish"):
+            accept.check_browser_log(log, "1/10")
+    log.write_text(passed + finished)
+    accept.check_browser_log(log, "1/10")
+    with pytest.raises(ValueError, match="browser part 2/10 did not finish"):
+        accept.check_browser_log(log, "2/10")
+
+
 def test_skipped_test_names_the_reason(tmp_path):
     report = tmp_path / "junit.xml"
     report.write_text(
@@ -190,7 +211,8 @@ def test_verdict_names_the_checked_sources_and_failures(
         args.extend(["--netgraph", str(repo), "HEAD" if scenario == "local" else pin])
 
     def checks(work, version, rows):
-        assert ("node" in rows) == ("browser" in rows) == (version == "3.12")
+        for stage in accept.UI_STAGES:
+            assert (stage in rows) == (version == "3.12")
         if scenario == "setup":
             raise RuntimeError("no space")
         for stage, row in rows.items():
@@ -208,7 +230,7 @@ def test_verdict_names_the_checked_sources_and_failures(
     assert "each-test-once" in output
     assert f"Local checks on {accept.os.uname().sysname}" in output
     assert "Unchecked here are the GitHub Actions runs on Linux and macOS." in output
-    for stage in ("node", "browser"):
+    for stage in accept.UI_STAGES:
         assert [
             line.split()[0] for line in output.splitlines() if stage in line.split()
         ] == ["3.12"]

@@ -324,6 +324,7 @@ def test_failed_case_preserves_causes_without_fabricating_readings(tmp_path):
         {
             "row": run.row,
             "reason": "solver-refused",
+            "state": "Not calculated",
             "message": "No stable forwarding",
             "cases": 1,
         }

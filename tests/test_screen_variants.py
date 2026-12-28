@@ -110,6 +110,18 @@ def test_timed_maxima_give_only_positive_bounds_for_incomplete_reads():
         2,
     )
     assert loss["gaps"] == [{**missing.view(), "count": 1}]
+    assert loss["gaps"][0]["message"] == "This was not simulated."
+
+    mixed = _time_overview(
+        [rows[0], row(4, {"loss": Reading(F(1), ("Mb/s", "s"))})], 1
+    )["metrics"]["loss"]
+    assert mixed["value"] is None
+    (gap,) = mixed["gaps"]
+    assert (gap["state"], gap["message"], gap["count"]) == (
+        "Different units",
+        "The readings use different units.",
+        2,
+    )
 
 
 def linked_study(
