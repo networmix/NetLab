@@ -26,6 +26,7 @@ import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
 import { lossLegend } from "../../../netlab_ui/static/pages/run/chart.js";
 import { caseName, caseWord, failureName, mount, planned } from "../../../netlab_ui/static/pages/results/page.js";
 import { Node } from "./document.mjs";
+import { tipsIn } from "./tips.mjs";
 
 test("the time of a mark or of an address need not be one that the part of a run has", () => {
   const instants = ["1", "4/3", "2"].map(exact => ({ exact, at: exactNumber(exact) })), to = (exact, by) => beside(instants, exact, by)?.exact;
@@ -931,6 +932,25 @@ test("the tooltip of a reading names every cause that it lacks something for, wi
   const at = end => ({ ...gap("stopped", 1), end });
   assert.deepEqual(lacks(0.25, 0, 2, at(3), at(4))[1].lines, [["2 not reached", "Why stopped."]]);
   assert.deepEqual([read(0.25, 3), null].map(lackingTip), [[null, { lines: [], scroll: false }], [null, { lines: [], scroll: false }]]);
+});
+
+test("Results attaches every reason and count to the visible convergence and loss bounds", async () => {
+  const gaps = [
+    { kind: "not_recorded", count: 2, message: "Set recovery: true to record routing changes." },
+    { kind: "not_recorded", count: 1, message: "The recorded times use mixed units." },
+    { kind: "calculation_failed", count: 1, message: "The iteration budget was exceeded." },
+  ];
+  const one = list("late", "link", 5, { units: { rate: "Gb/s", time: "ms" }, time_questions: ["late"], runs: { timed: 5, total: 5 } });
+  const bound = value => read(value, 1, { bound: "at_least", total: 5, gaps, losing: 1 });
+  one.summary = { ...one.summary, during: bound(0.5), convergence: bound(50) };
+  const { host } = await results({ questions: [question("late")], lists: [one], list: { ...one, rows: [], found: 0, rest: null } });
+  for (const [id, shown] of [["loss_before", "at least 50.0%"], ["convergence", "at least 50 ms"]]) {
+    const reading = classed(host, "metric").find(node => node.attributes["data-metric"] === id);
+    const [, explanation = ""] = tipsIn(reading).find(([value]) => value === shown) ?? [];
+    assert.match(explanation, /2 not recorded: Set recovery: true to record routing changes\./);
+    assert.match(explanation, /1 not recorded: The recorded times use mixed units\./);
+    assert.match(explanation, /1 not calculated: The iteration budget was exceeded\./);
+  }
 });
 
 test("the failures that are not shown say what is known of them", async () => {

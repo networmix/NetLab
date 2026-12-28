@@ -141,6 +141,9 @@
 .run-event-link { display: flex; gap: var(--space-1); }
 .run-event-link > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .run-event-link:hover, .run-event-time:hover { text-decoration: underline; }
+.run-event-group .run-event-link { white-space: normal; overflow-wrap: anywhere; }
+.run-event-group summary { cursor: pointer; min-block-size: var(--control-least); }
+.run-event-group .run-items { max-block-size: 15rem; overflow: auto; }
 .run-pages { margin-block: var(--space-3); }
 .run-items li + li { margin-block-start: var(--space-1); }
 @container (min-width: 987px) {

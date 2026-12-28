@@ -109,16 +109,18 @@ export function mount(host, app) {
     return note(value, [witness ? atName(witness) : null, explanation].filter(Boolean).join(" "), { lines: [...lines, ...causes], scroll });
   };
   /** A measured value in a unit that is easy to read, the same as that of the one `beside` it. The tooltip has it in the unit of the model. */
-  const readable = (reading, { largest = false, beside = null } = {}) => {
+  const readable = (reading, { largest = false, beside = null, explain = false } = {}) => {
     const { value: quantity, bound } = reading, [value] = readableReadingFormatter([quantity, beside?.value])([reading]);
     const display = bound === "at_least" ? text.atLeast(value) : bound === "at_most" ? text.upTo(value) : largest ? greatest(value, quantity.approx) : value;
     const precise = time(quantity.approx, quantity.unit);
-    return reading.at_case ? atCase(display, reading.at_case, [[text.readingValue, precise]])
+    return reading.at_case || explain && reading.gaps.length
+      ? atCase(display, reading.at_case, [[text.readingValue, precise]], explain ? reading : null)
       : element("span", { title: precise }, display);
   };
-  const settled = (time, unit, beside) => {
+  const settled = (time, unit, beside, explain = false) => {
     const [own, other] = [time, beside].map(one => numberOf(one) === null ? null : { ...one, value: { ...one.value, unit } });
-    return own ? readable(own, { largest: !time.same, beside: other }) : readingNote(time, lacking(time));
+    return own ? readable(own, { largest: !time.same, beside: other, explain })
+      : explain ? readingNote(time, lacking(time)) : lacking(time);
   };
   /** The largest loss of several failures. */
   const lossText = reading => readingText(reading, { largest: true });
@@ -369,14 +371,14 @@ export function mount(host, app) {
       const count = counts && numberOf(found) !== null ? [found.base?.approx !== 0 ? text.change(found.higher, found.lower, found.total, one) : text.lossIn(found.losing, found.total, one)] : [];
       const lines = id === "loss_after" ? exactEnd(found, simulated) : [];
       const below = [...count, ...unknown(found)].join(" · ");
-      return metric(id, atCase(lossText(found), found.at_case, lines, below ? null : found), { below: below ? readingNote(found, below) : null });
+      return metric(id, atCase(lossText(found), found.at_case, lines, found), { below: below || null });
     };
     const [run, count] = list.ask ? simulateAll(view, list) : [];
     const before = () => run && !part ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : loss("loss_before", during, !part);
     const untimed = convergence && unknown(simulatedOnly(convergence), text.restIn).join(" · ");
     const timed = [before(), simulated.differs && apart(simulated, summary.after) ? loss("loss_simulated", simulated, !part) : "",
-      ...convergence ? [metric("convergence", settled(convergence, units.time, beside.convergence),
-        { below: untimed ? readingNote(convergence, untimed) : null })] : []];
+      ...convergence ? [metric("convergence", settled(convergence, units.time, beside.convergence, true),
+        { below: untimed || null })] : []];
     return element("div", { class: "figures" },
       loss("loss_after", after, failed),
       // What some of the runs say is told once for all that they measured, with an offer of the others.

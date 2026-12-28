@@ -686,8 +686,11 @@ def check_tables_address(
             page.goto(page.url.split("#", 1)[0] + "#/tables?record=batch.plan.json")
             page.get_by_text("Missing results (20)", exact=True).click()
             expect(page.locator(".tables-missing li")).to_have_count(20)
-            expect(page.locator(".tables-missing li").first).to_have_text(
-                f"design-00 · Record not found at {project / 'design-00.run.json'}."
+            missing = page.locator(".tables-missing li").first
+            expect(missing).to_have_text("design-00 · Incomplete run")
+            missing.get_by_text("Incomplete run", exact=True).focus()
+            expect(page.get_by_role("tooltip")).to_have_text(
+                f"Record not found at {project / 'design-00.run.json'}."
             )
     print(
         "PASS direct Tables address and missing paths for twenty records at 1280 and 390 px",
@@ -5925,6 +5928,13 @@ def check_run_event_words(
     for name, model in models.items():
         local = project / f"{name}.yaml"
         shutil.copyfile(model, local)
+        if name == "gated":
+            local.write_text(
+                local.read_text().replace(
+                    "phases: [{drain: hard}]",
+                    "phases: [{drain: hard}, {after: 5, drain: hard}]",
+                )
+            )
         run_jobs(
             [
                 ModelJob(
@@ -5944,7 +5954,8 @@ def check_run_event_words(
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             popup = page.get_by_role("tooltip")
-            screen(page, "run?record=tunnels.run.json&question=timed&run=0&order=time")
+            screen(page, "run?record=tunnels.run.json&question=timed&run=1&order=time")
+            page.locator(".run-event-group summary").click()
             installed = page.get_by_role("link", name=re.compile("Controller cycle 1"))
             fields = ["wan", "Read 30 s", "Tunnels −4 +3"]
             expect(installed.locator(".event-fields > span")).to_have_text(fields)
@@ -5954,10 +5965,10 @@ def check_run_event_words(
                 "4 tunnels removed and 3 added"
             )
 
-            screen(page, "case?record=tunnels.run.json&question=timed&run=0&tab=path")
-            installed = page.get_by_text("Controller cycle 1", exact=False)
+            screen(page, "case?record=tunnels.run.json&question=timed&run=1&tab=path")
+            installed = page.locator(".event-fields").filter(has_text="Controller cycle 1").first
             expect(installed.locator(":scope > span")).to_have_text(fields)
-            broken = page.get_by_text("Tunnel break", exact=False).first
+            broken = page.locator(".event-fields").filter(has_text="Tunnel break").first
             expect(broken.locator(":scope > span")).to_have_text(
                 ["link P1-E1", "wan/bulk", "E1 → R"]
             )
@@ -5977,7 +5988,7 @@ def check_run_event_words(
                 "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
             )
             screen(page, "case?record=gated.run.json&question=timed&run=0&tab=path")
-            phase = page.get_by_text("Maintenance phase", exact=False).first
+            phase = page.locator(".event-fields").filter(has_text="Maintenance phase").first
             expect(phase.locator(":scope > span")).to_have_text(
                 ["upgrade on B", "drain hard"]
             )
@@ -9350,6 +9361,13 @@ questions:
             time.get_by_text("Not reached", exact=True).focus()
             expect(page.get_by_role("tooltip")).to_contain_text(
                 "Not reached before the end of the run"
+            )
+            stopped = page.locator(".run [role=status]").get_by_text(
+                "Stopped at 0 ms of 300 ms", exact=True
+            )
+            stopped.focus()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "Incomplete window. Covered "
             )
             fits(page)
     print("PASS an event shows its time and its map together", flush=True)

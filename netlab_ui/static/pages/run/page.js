@@ -109,12 +109,19 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
     const group = [first, ...others], structured = group.some(one => one.display);
     const times = group.map(one => one.at);
     const lines = group.map(event => [clock(event.at, times), structured ? event.description : event.label]);
-    const link = element("a", {
-      href: app.href("case", { ...caseAddress, event: first.at.exact }),
-      title: structured ? null : lines.map(line => line.join(" · ")).join("\n"),
-      class: `run-event-link${first.at.exact === instant?.at.exact ? " run-at" : ""}`,
-    }, eventFields(first, first.label), others.length ? element("span", {}, ` +${others.length}`) : "");
-    return structured ? tip(link, null, { lines, number: true }) : link;
+    const link = (event, title, extra = "") => element("a", {
+      href: app.href("case", { ...caseAddress, event: event.at.exact }),
+      title,
+      class: `run-event-link${event.at.exact === instant?.at.exact ? " run-at" : ""}`,
+    }, eventFields(event, event.label), extra);
+    if (!structured) return link(first, lines.map(line => line.join(" · ")).join("\n"),
+      others.length ? element("span", {}, ` +${others.length}`) : "");
+    return element("div", { class: "run-event-group" },
+      tip(link(first), null, { lines, number: true, scroll: true }),
+      others.length ? element("details", {},
+        element("summary", { "aria-label": text.omitted(others.length) }, `+${others.length}`),
+        element("ul", { class: "run-items" }, ...others.map(event => element("li", {},
+          tip(link(event), event.description, { number: true }))))) : "");
   };
   const rows = events.rows.map((row, index) => [
     element("td", {}, !row.events.length && row.start.exact === begin.exact ? text.start : open(row.events)),
@@ -145,7 +152,8 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
       ...events.convergence ? [head("convergence", text.withUnit(text.convergence, "ms"))] : [], ...saved ? [head("loss", text.lost)] : []], rows, current) : "",
     events.ended.length ? element("section", { "aria-label": text.atEnd },
       element("h3", {}, text.atEnd), element("ul", { class: "run-items" },
-        ...events.ended.map(event => element("li", { title: momentText(event.at) }, eventText(event, events.ended))))) : "",
+        ...events.ended.map(event => element("li", { title: momentText(event.at) },
+          event.display ? tip(eventFields(event), event.description) : event.label)))) : "",
     pages(app, state, events, "offset"));
 }
 
@@ -167,8 +175,10 @@ function breakdownChoice(app, { by, options, participant_by }, exportLoss) {
 
 function lossBreakdown(app, state, data, showVolume) {
   const { by, rows, unknown, unknown_bgp: unknownBgp, no_failure: noFailure, participant, participant_by, participant_label, recovery_saved: recoverySaved } = data;
-  const unknownReason = unknownBgp?.exact === unknown?.exact ? text.unknownBgp
-    : recoverySaved ? text.unknownRecovery : text.unknownUnrecorded;
+  const unknownReason = [
+    unknownBgp && text.unknownBgp,
+    unknownBgp?.exact !== unknown?.exact && (recoverySaved ? text.unknownRecovery : text.unknownUnrecorded),
+  ].filter(Boolean).join(" ");
   const groupName = text.breakdown[by];
   const failures = by === "element", works = by === "operation";
   const layout = failures ? "failures" : works ? "works" : "";
@@ -286,9 +296,9 @@ function schedule(data, choose, clock, showVolume) {
       move(previous, "‹", text.previousTime),
       tip(element("span", { class: "run-moment-reading", role: "status" },
         element("strong", {}, span(instant.span, clock)), " ",
-        loss ? element("span", {}, `${text.share} `, loss.share == null ? loss.reason.state : percent(loss.share),
+        loss ? element("span", {}, `${text.share} `, loss.share == null ? loss.reason?.state ?? notRecorded : percent(loss.share),
           loss.lost == null ? "" : ` · ${showVolume(loss.lost)}`) : ""),
-      loss?.share == null ? loss?.reason?.message : null, { lines }),
+      loss?.reason?.message, { lines }),
       move(next, "›", text.nextTime)) : "",
   };
 }
