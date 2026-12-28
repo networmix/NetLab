@@ -4423,9 +4423,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         assert "by-link-over-time" in (timed / "arpanet.yaml").read_text(
             encoding="utf-8"
         )
-        saved = page.locator(".notice").filter(
-            has_text="arpanet.yaml is saved with the question"
-        )
+        saved = page.locator(".notice").filter(has_text="arpanet.yaml saved")
         undo = button(saved, "Undo")
         expect(undo).to_be_visible()
         assert undo.evaluate(

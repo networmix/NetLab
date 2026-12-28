@@ -1097,7 +1097,9 @@ the largest scale that fits: `is_healthy` is true, and `scale` has the `factor`,
 traffic goes `from` and `to`. For a drawing its `boundary` also has the `nodes` of all
 places on the named side and all `wires` across. Pass `study` and `case` to open a
 particular failure case. If the search has no finite result, `scale.factor` is
-`None` and `scale.text` explains the recorded stop. For a selected failure,
+`None` and `scale.stop` has the `reason`, the short `state` and the `message` of the
+recorded stop. The `facts` of the `bottleneck` are its names and values to show, each
+with a `label`, a `value` and a `message` that explains the value or is `None`. For a selected failure,
 `failure_moment()` gives its own loads and demands at `at="after"` or
 `at="before"`. To see the network without failures at its own largest scale,
 omit `case` and `run` and use `at="before"`. The record of a scale that does not

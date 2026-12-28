@@ -1,6 +1,7 @@
 // The lost traffic of one failure over time by cause, and below it the FIB updates that ended a loss, on one axis.
 import { svgElement as svg } from "../../dom.js";
 import { button, element, keepFocus } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { ticks, time } from "../../metrics/values.js";
 import { axisPercent } from "../../quantity.js";
 import { text } from "./text.js";
@@ -16,7 +17,7 @@ export const swatch = look => element("i", { class: `swatch ${look}` });
 const short = (name, most) => name.length > most ? `${name.slice(0, most - 1)}…` : name;
 
 /** `down` has the elements that fail or recover here: { name, start, end }, null for what lies outside.
- * `without` has the loss at the same times without this failure, as steps { start, end, share }, and `withoutName` its name. `withoutUntil` says why it is not known up to the end.
+ * `without` has the loss at the same times without this failure, as steps { start, end, share }, and `withoutName` its name. `withoutUntil` says up to where it is known: { said, why }.
  * `axis` writes the times: { unit, text(at), ticks(start, end, most) } counts from the start of an event, or from that of the run. `unit` is that of a duration.
  * `onTime(at)` gets a time of the axis, and `onPick(update)` the update of a row. */
 export function createTimeline({ course, axis, down = [], without = [], withoutName, withoutUntil = null, unit, onTime, onPick, onStep }) {
@@ -71,13 +72,12 @@ export function createTimeline({ course, axis, down = [], without = [], withoutN
     });
     marker = svg("g", { class: "marker" }, svg("line", { y1: 22, y2: named ? height : floor }), svg("path", { d: "M-6 14h12l-6 9Z" }));
     root.append(marker);
-    if (shown.length) root.append(svg("text", { class: "axis updates-label", x: 0, y: first - 8 }, text.chart.last,
-      ...overlap ? [svg("title", {}, overlap)] : []));
+    if (shown.length) root.append(tip(svg("text", { class: "axis updates-label", x: 0, y: first - 8 }, text.chart.last), [text.chart.lastTip, overlap].filter(Boolean).join(" ")));
     drag(reach, root);
     const looks = Object.keys(text.looks).filter(look => shown.some(update => update.steps.some(step => lookOf[step.kind] === look)));
     keepFocus(node, () => node.replaceChildren(root, element("div", { class: "more" }, updates.length > few ? button(all ? text.chart.fewer : text.chart.more(updates.length - few), () => { all = !all; draw(); }, { class: "quiet" }) : "",
       element("p", { class: "key" }, ...used.map(cause => element("span", {}, swatch(causeLook(cause)), causeName(cause))), ...least > 0 ? [element("span", {}, swatch("healthy"), withoutName)] : [],
-        ...looks.map(look => element("span", {}, swatch(look), text.looks[look]))), withoutUntil ? element("p", { class: "note" }, withoutUntil) : "")));
+        ...looks.map(look => element("span", {}, swatch(look), text.looks[look]))), withoutUntil ? element("p", { class: "note" }, tip(element("span", {}, withoutUntil.said), withoutUntil.why)) : "")));
     place();
   }
 

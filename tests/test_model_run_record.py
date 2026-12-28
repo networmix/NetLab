@@ -629,19 +629,20 @@ def test_unbounded_scale_has_a_reason_and_opens_its_case(tmp_path):
             load=lambda _: record,
             loads=loads,
         )
-        assert cli["loads"]["message"] == reason
+        assert cli["loads"]["message"] == f"{reason}."
         view = explorer.failure_moment("most", study=0, case=1, at="after", loads=loads)
         assert not view["can_compute_loads"]
-        assert view["no_loads_reason"] == reason
+        assert view["no_loads_reason"] == failure["scale"]["stop"]
+        assert view["no_loads_reason"]["message"] == f"{reason}."
     selection = {"question": "most", "study": "lose-d", "state": []}
     table = table_view(study, selection=selection, table="cases")
     (case,) = (row for row in table["rows"] if row["case"] == 1)
-    assert case["scale"]["message"] == reason
+    assert case["scale"]["message"] == f"{reason}."
     assert "exact" not in case["scale"]
     exported = table_view(study, selection=selection, table="cases", format="csv")
     assert isinstance(exported, str)
     (row,) = (row for row in csv.DictReader(StringIO(exported)) if row["case"] == "1")
-    assert (row["scale"], row["scale reason"]) == ("", reason)
+    assert (row["scale"], row["scale reason"]) == ("", f"{reason}.")
 
 
 def test_unbounded_scales_do_not_supply_a_point_to_the_median(tmp_path):
@@ -691,7 +692,7 @@ def test_unbounded_scales_do_not_supply_a_point_to_the_median(tmp_path):
     assert "exact" not in scale
     assert (
         scale["message"]
-        == "Every scale is feasible for this case: no demand is left under it"
+        == "Every scale is feasible for this case: no demand is left under it."
     )
 
 

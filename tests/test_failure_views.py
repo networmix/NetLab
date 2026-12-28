@@ -1498,6 +1498,19 @@ def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp
     assert (scale["factor"]["exact"], scale["fit"]) == ("5/4", "largest")
     held = scale["bottleneck"]
     assert held["next_scale"]["exact"] == "3/2"
+    assert scale["stop"] is None
+    assert held["facts"] == [
+        dict(
+            label="Bottleneck",
+            value="Not established",
+            message="No boundary between places rules out the next step.",
+        ),
+        dict(label="Nearest boundary", value="A, out", message=None),
+        dict(label="Capacity", value="16 Gb/s", message=None),
+        dict(label="Allowed scale", value="2", message=None),
+        dict(label="Needed at scale 1.25", value="10 Gb/s", message=None),
+        dict(label="Load at scale 1.25", value="10 Gb/s", message=None),
+    ]
     (first, *_) = held["boundary"]["corridors"]
     assert (first["from"], first["to"]) == tuple(first["ends"])
     assert {first["from"], first["to"]} == set(first["wires"][0][1:])
@@ -1514,6 +1527,11 @@ def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp
         "factor": None,
         "fit": "none",
         "text": "No scale fits at this resolution",
+        "stop": {
+            "reason": "no-feasible-scale",
+            "state": "No feasible scale",
+            "message": "No scale fits at this resolution.",
+        },
         "bottleneck": None,
     }
     with pytest.raises(ValueError, match="growth has no study 1"):

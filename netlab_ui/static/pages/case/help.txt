@@ -10,7 +10,8 @@ A case is the network with some elements down, or with none.
 - A network with too many objects to draw has a table of its links in place of the map.
 ## Time
 - Before failure, During convergence and After convergence are parts of one time axis. An answer without time has no middle part. After convergence is absent if the run ended before it, or if the next event came as soon as the routes were at rest.
-- The dashed line on the axis is what the network loses at the same time without this failure. With outages only means that the outages of the question are still there. If the question has no run without failures, it is the loss just before the event. That holds only until something else changes: another event or the traffic. The line ends there, and the text below says why.
+- The dashed line on the axis is what the network loses at the same time without this failure. With outages only means that the outages of the question are still there. If the question has no run without failures, it is the loss just before the event. That holds only until something else changes: another event or the traffic. The line ends there, and Known until with its tooltip says why.
+- A state in place of a number, such as Not recorded or Not simulated, explains itself in a tooltip.
 - At least marks a number that can be larger, because the run ended or was stopped before convergence.
 - Drag the marker on the axis, or press the left and right arrow keys on it. It stops where a route or a loss changes.
 - Each row below the axis is a FIB update that ended a loss, with the steps that led to it. Click it to see the path that it repaired.
@@ -27,7 +28,7 @@ Simulate adds a question over time about this failure to the model and runs it.
 - Undo restores the file. During a run it waits for the end of the run.
 - The question takes the libraries and results of that run. If one of them is not in the project, the dialog names it.
 - If an input has changed since the run, the dialog lists the differences before you start. Compare versions shows the text of both if the run kept it.
-- If several failures leave the same network, the simulation follows the most likely one that it can, and the dialog names it.
+- If several failures leave the same network, the dialog says how many, and the simulation follows the most likely one that it can.
 
 # The largest traffic without failures {case_scale}
 A question Traffic growth limit has no failure to show. Results, Tables and Growth in Study open the network without failures at the largest scale that it found, with the traffic that is still delivered in full.

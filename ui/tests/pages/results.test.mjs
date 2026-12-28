@@ -162,12 +162,13 @@ const shown = nodes => nodes.map(one => one.textContent ?? String(one)).join("|"
 test("a part of a case that the run did not record says so and claims no loss", () => {
   const moment = { demands: null, nodes: null, places: null, loads: null, down: { wires: [], nodes: [], physical: [] },
     node_list: { names: ["A", "B"], total: 2 } }, course = { flows: null, routes: true };
-  assert.equal(shown(lossPanel({ ...parts, moment, course })), "Lost traffic is not recorded");
-  assert.match(shown(lossPanel({ ...parts, moment: { ...moment, demands: { rows: [], found: 0, total: 0 } }, course })), /^Nothing is lost$/);
-  assert.equal(shown(demandsPanel({ ...parts, moment, course })), "Recovery times are not recorded");
+  assert.equal(shown(lossPanel({ ...parts, moment, course })), "Not recorded");
+  assert.match(shown(lossPanel({ ...parts, moment: { ...moment, demands: { rows: [], found: 0, total: 0 } }, course })), /^No loss$/);
+  assert.equal(shown(demandsPanel({ ...parts, moment, course })), "Recovery time|Not recorded");
+  assert.equal(shown(demandsPanel({ ...parts, moment, course: null })), "Not simulated");
   // Every node still leads to its forwarding table.
   const nodes = shown(nodesPanel({ ...parts, moment, course }));
-  assert.match(nodes, /Received traffic is not recorded/);
+  assert.match(nodes, /^\|?Traffic to each node\|Not recorded\|/);
   assert.match(nodes, /NodeAB/);
 });
 
@@ -221,28 +222,30 @@ test("the links of a case start with all that failed", () => {
 });
 
 test("loads are computed on demand only where they can be, and otherwise the case says why not", () => {
-  const down = { wires: [] }, why = "This case has no placement.", asks = moment => {
+  const down = { wires: [] }, why = { reason: "case-has-no-placement", state: "Not calculated", message: "This case has no placement." }, asks = moment => {
     const drawn = linksPanel({ ...parts, moment: { down, loads: null, ...moment }, chosen: () => false });
-    return [drawn.filter(one => one.tag === "button").map(one => shown([one])), shown(drawn).includes(why)];
+    return [drawn.filter(one => one.tag === "button").map(one => shown([one])), /Not calculated/.test(shown(drawn)), /This case has no/.test(shown(drawn))];
   };
-  assert.deepEqual(asks({ can_compute_loads: true, no_loads_reason: null }), [["Compute loads"], false]);
-  assert.deepEqual(asks({ can_compute_loads: false, no_loads_reason: why }), [[], true]);
-  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: null } }), [["Show loads"], false]);
-  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: why } }), [[], true]);
+  assert.deepEqual(asks({ can_compute_loads: true, no_loads_reason: null }), [["Compute loads"], false, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, no_loads_reason: why }), [[], true, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: null } }), [["Show loads"], false, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: why } }), [[], true, false]);
 });
 
 test("the page of the largest scale starts with the links that limit it, and says when none is found", () => {
   const corridor = (from, to, wires, load) => ({ ends: [to, from], from, to, wires, load: { approx: load }, capacity: { approx: 60 } });
   const boundary = { capacity: { approx: 100, unit: "Gb/s" }, corridor_count: 3, corridors: [corridor("Chicago", "Denver", [["c1", "chi", "den"], ["c2", "chi", "den"]], 58.75), corridor("Atlanta", "Denver", [["a1", "atl", "den"]], 0)] };
-  const scale = { text: "scale 1.27", bottleneck: { text: ["bottleneck: Denver, in, 3 corridors", "100 Gb/s of capacity, 100.001 needed at 1.28"], boundary } };
+  const scale = { text: "scale 1.27", bottleneck: { facts: [{ label: "Bottleneck", value: "Denver, in", message: null }, { label: "Capacity", value: "100 Gb/s", message: null }, { label: "Needed at scale 1.28", value: "100.001 Gb/s", message: null }], boundary } };
   const said = shown(limitPanel({ ...parts, moment: { demands: null }, scale }));
-  assert.match(said, /^Bottleneck: Denver, in, 3 corridors\|100 Gb\/s of capacity, 100\.001 needed at 1\.28\|/);
+  assert.match(said, /^BottleneckDenver, inCapacity100 Gb\/sNeeded at scale 1\.28100\.001 Gb\/s\|/);
   assert.match(said, /Chicago → Denverc1c258\.7560/);
   assert.match(said, /\+ 1 more pair of places$/);
   assert.deepEqual(limiting({ scale }).map(([id]) => id), ["c1", "c2", "a1"]);
   // The search can stop at its own limit, and then nothing is known to hold the traffic.
   const open = { text: "scale at least 4 (max_scale)", bottleneck: null };
   assert.equal(shown(limitPanel({ ...parts, moment: { demands: null }, scale: open })), "Scale at least 4 (max_scale)");
+  const none = { text: "No scale fits at this resolution", stop: { reason: "no-feasible-scale", state: "No feasible scale", message: "No scale fits at this resolution." }, bottleneck: null };
+  assert.equal(shown(limitPanel({ ...parts, moment: { demands: null }, scale: none })), "No feasible scale");
   assert.deepEqual(limiting({ scale: open }), []);
   assert.deepEqual([{ scale }, { scale: null }].map(one => partsOf(one)[0].id), ["limit", "nodes"]);
   // The parts are those that the answer can have, and the path of the demand that waited longest opens first.
@@ -447,7 +450,7 @@ test("Simulate leaves another draft alone, and says why NetLab refuses a questio
   assert.deepEqual(refused.asked, [["/preview/over-time", { id: "7", revision: "r", text: file, name: "a", ...failure.ask, record: refused.visit.record }]]);
   const gone = desk({}, () => assert.fail("nothing is asked"));
   await simulate(gone.app, { ...failure, source: { id: null, row: "a" } }, "A – B", gone.visit);
-  assert.deepEqual(gone.said, ["The model of this record is not in the project"]);
+  assert.deepEqual(gone.said, ["Model not found"]);
 });
 
 const later = () => { const one = {}; one.promise = new Promise((resolve, reject) => Object.assign(one, { resolve, reject })); return one; };
@@ -727,7 +730,7 @@ test("Case opens a failed calculation without figures and keeps the next address
   assert.equal(readAddress(next.attributes.href).state.case, "2");
   app.state = { ...app.state, tab: "loss" };
   await page.show(app.state, visit);
-  assert.match(host.textContent, /Loss details are unavailable because the calculation gave no result/);
+  assert.match(host.textContent, /Not calculated$/);
 });
 
 test("a simulated case from the list of a study begins with its lost volume", async () => {

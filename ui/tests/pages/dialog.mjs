@@ -25,6 +25,7 @@ class Node {
     for (let node = this; node; node = node.parent) all.push(...(node.listeners[type] ?? []).map(run => run({ type, target: this, preventDefault() {} })));
     return Promise.all(all);
   }
+  matches() { return false; }
   focus() {}
   showModal() {}
   show() {}

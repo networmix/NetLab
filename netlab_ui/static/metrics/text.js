@@ -42,7 +42,7 @@ const list = {
     "Lost traffic is divided by offered traffic in each interval of the simulation, and the largest value is taken."],
   loss_after: () => ["Lost traffic after convergence", "The share of traffic that is still lost once routes have stopped changing.",
     "Lost traffic is divided by offered traffic in the last interval of the simulation, or in the placement of that case."],
-  loss_simulated: () => ["Lost traffic at the end of the simulation", "The share of traffic that is lost when the simulation ends, if routes have stopped changing by then.",
+  loss_simulated: () => ["Lost traffic at simulation end", "The share of traffic that is lost when the simulation ends, if routes have stopped changing by then.",
     "Lost traffic is divided by offered traffic in the last interval of the simulation. It can differ from the loss of the placement when the demand changes with time."],
   convergence: () => ["Convergence time", "The time from a failure or a repair until routes stop changing.",
     "With many events the time counts from the event that found the routes at rest. Events that come before they rest again belong to it."],

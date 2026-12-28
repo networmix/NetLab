@@ -958,6 +958,51 @@ def bottleneck_lines(view: Mapping) -> list[str]:
     return lines
 
 
+def bottleneck_facts(view: Mapping) -> list[dict]:
+    """The same as ``bottleneck_lines``: names with values, for a page.
+
+    A ``message`` explains the value.
+    """
+    from netlab_model import read_fraction
+
+    def fact(label: str, value: str, message: str | None = None) -> dict:
+        return {"label": label, "value": value, "message": message}
+
+    boundary, established = view["boundary"], view["status"] == "established"
+    why = None if view["reason"] is None else f"{_NO_BOUNDARY[view['reason']]}."
+    unknown = fact(
+        "Bottleneck", "Not established", why and f"{why[0].upper()}{why[1:]}"
+    )
+    if boundary is None:
+        return [unknown]
+    needed = boundary["needed_next" if established else "needed"]
+    load = None if established or needed is None else boundary["load"]
+    unit = boundary["capacity"]["unit"]
+    capacity, *crossing = (
+        f"{text} {unit}"
+        for text in _in_order(
+            [
+                read_fraction(one["exact"])
+                for one in (boundary["capacity"], needed, load)
+                if one is not None
+            ],
+            6,
+        )
+    )
+    name = boundary_name(boundary)
+    at = view["next_scale" if established else "scale"]["text"]
+    return [
+        *([fact("Bottleneck", name)] if established else [unknown]),
+        *([] if established else [fact("Nearest boundary", name)]),
+        fact("Capacity", capacity),
+        *([] if established else [fact("Allowed scale", boundary["limit"]["text"])]),
+        *(
+            fact(f"{label} at scale {at}", text)
+            for label, text in zip(("Needed", "Load"), crossing, strict=False)
+        ),
+    ]
+
+
 def _span(values: Mapping) -> str:
     """Write the least and the greatest of several numbers, or the one they share."""
     from netlab_model import read_fraction

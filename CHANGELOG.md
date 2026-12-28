@@ -418,7 +418,7 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   When a demand needs several simultaneous forwarding updates to recover,
   each of those routers counts it. Loss stands beside that of the same network
   at the same time without the failure, with the outages and works of the question.
-  For a tunnel, **FIB updates that restored demands** and **Path** show the wait
+  For a tunnel, **FIB updates** and **Path** show the wait
   for the controller, its computation and installation from the cycle recorded at that router.
   The steps show the part of each interval that falls within the selected period.
   Loss during a controller cycle counts before convergence. The period starts
