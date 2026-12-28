@@ -1,6 +1,6 @@
 """Smoke-test the installed UI and SDK from outside the checkout.
 
-Run with python -IB after installing the NetLab wheel with the sim extra,
+Run with python -IB after installing the NetLab wheel,
 Python Playwright, and its Chromium browser. Use --section to run one independent section
 (repeat it for several sections), or --part K/N to run one part of the full suite.
 Use --single-process if Chromium cannot
@@ -6638,9 +6638,14 @@ def check_results_return(
         live = root / f"results-return-live-{width}"
         live.mkdir()
         source = mixed_study().replace("11, 12, 13]", "11, 12, 13, 14, 15, 16, 17, 18]")
-        (live / "study.yaml").write_text(
-            source.replace("iterations: 19", "iterations: 12000"), encoding="utf-8"
-        )
+        source = source.replace("iterations: 19", "iterations: $draws")
+        # The runs of the last design end only with Stop, however fast the others are.
+        for price, draws in ((5, 12000), (30, 12000), (10, 1000000000)):
+            assert source.count(f"price: {price}}}") == 1
+            source = source.replace(
+                f"price: {price}}}", f"price: {price}, draws: {draws}}}"
+            )
+        (live / "study.yaml").write_text(source, encoding="utf-8")
         with workspace(
             browser, entrypoint, root / f"live-return-{width}", live
         ) as page:
@@ -7186,7 +7191,7 @@ def check_study_comparison_scope(
             violation = '[data-metric="draw_losses.violation_rate"]'
             rate = '[data-metric="cost_power.cost_per_healthy_delivery"]'
             cedar = page.locator(
-                '.paired-answers table[aria-label="design Cedar"]'
+                '.paired-answers table[aria-label="design Cedar · seed 12"]'
             ).filter(has_text="Worst")
             expect(cedar).to_contain_text("6 Gb/s")
             expect(other.locator(violation)).to_have_count(0)
@@ -7853,6 +7858,171 @@ def check_study_equipment_scroll(
     )
 
 
+AXES_STUDY = """\
+units: {rate: Gb/s, time: s, resolution: 1}
+components:
+  Box: {capex: 50, power: 5, power_max: 10}
+  Port: {capex: 7, power: 4, power_max: 6}
+network:
+  nodes:
+    a: {hardware: {component: Box}}
+    b: {hardware: {component: Box}}
+    c: {hardware: {component: Box}}
+  links:
+    ab: {ends: [a, b], capacity: $width, hardware: {component: Port}}
+    ac: {ends: [a, c], capacity: 10, hardware: {component: Port}}
+    cb: {ends: [c, b], capacity: 10, hardware: {component: Port}}
+rules:
+  - {nodes: '**', set: {detection_time: 1, fib_update_time: 1, local_repair: false}}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 10
+    forwarding: {routing: shortest_paths, admission: none}
+demands: {d: {source: a, destination: b, rate: $rate}}
+vars: {n: 1, rate: 9, width: 10}
+failures: {fail: {any: $n, links: '**'}}
+questions:
+  q: {type: placement, demands: '**', failures: fail}
+  timed: {type: loss_over_time, demands: '**', failures: fail, horizon: 60}
+study:
+  vars:
+    cut: {one: {n: 1}, two: {n: 2}}
+    load: {normal: {rate: 9}, high: {rate: 14}}
+    width: WIDTHS
+  baseline: {cut: one}
+"""
+
+
+def check_study_run_names(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Compared along one axis, a number of one run names the others that differ."""
+    for name, widths, points, worst in (
+        ("two", "[10]", ["load normal", "load high"], "load high"),
+        (
+            "three",
+            "[10, 20]",
+            [
+                f"load {load} · width {w}"
+                for load in ("normal", "high")
+                for w in (10, 20)
+            ],
+            "load high · width 10",
+        ),
+    ):
+        source = AXES_STUDY.replace("WIDTHS", widths)
+        plan = publish_study(entrypoint, root / f"study-axes-{name}", source)
+        with workspace(
+            browser, entrypoint, root / f"study-axes-{name}-ui", plan.parent
+        ) as page:
+            for width in (1280, 390):
+                page.set_viewport_size({"width": width, "height": 844})
+                placed = f"study?record={plan.name}&question=q&failures=fail"
+                screen(page, placed)
+                progress(page, f"{2 * len(points)} of {2 * len(points)} runs finished")
+                for cut in ("one", "two"):
+                    variant = page.locator(".answer-variant").filter(
+                        has=page.get_by_role("heading", name=f"cut {cut}", exact=True)
+                    )
+                    expect(variant.locator("h4")).to_have_text(points)
+                    for point in points:
+                        expect(
+                            variant.locator("h4", has_text=point).locator("xpath=..")
+                        ).to_contain_text("14 Gb/s" if "high" in point else "9 Gb/s")
+                fits(page)
+
+                # A selected coordinate is the same for all rows and is not repeated.
+                page.get_by_role("combobox", name="Load", exact=True).select_option(
+                    label="high"
+                )
+                expect(
+                    page.locator(".answer-variant").first.locator("h4")
+                ).to_have_text(["width 10", "width 20"] if name == "three" else [])
+
+                screen(page, f"{placed}&tab=loss")
+                table_rows = table(page, "Lost traffic by failure").locator("tbody tr")
+                expect(table_rows.first.locator("td").last).to_contain_text(worst)
+                screen(page, f"{placed}&tab=demands&variant=all")
+                rows = page.locator(".study-rows tbody tr")
+                expect(rows).to_have_count(2)
+                expect(rows.first).to_contain_text("load high")
+                rows.first.get_by_role("link").first.click()
+                expect(
+                    page.locator(".study-rows th[data-numeric]").last
+                ).to_be_visible()
+                expect(rows.first).to_contain_text("fail · load high")
+                screen(page, f"{placed}&tab=cases&variant=all")
+                shown = rows.filter(has_text="cut one").first
+                expect(shown).to_contain_text(worst)
+                shown.get_by_role("link").first.click()
+                expect(page.locator(".case-top .variant")).to_have_text(
+                    f"cut one · {worst}"
+                )
+
+                # Without a list of cases, the page asks for the run of its record.
+                called = page.locator(".case-top .variant")
+                screen(page, f"{placed}&tab=loss")
+                page.locator(".sources tbody a").first.click()
+                expect(called).to_have_text(f"cut one · {worst}")
+                for axis, first in (
+                    (None, f"cut one · {points[0]}"),
+                    ("load", points[0].replace("normal", "normal · cut one", 1)),
+                ):
+                    query = {"record": plan.name, "table": "cases"}
+                    if axis:
+                        chosen = {"question": "q", "study": "fail", "axis": axis}
+                        query["selection"] = json.dumps(chosen)
+                    screen(page, f"tables?{urlencode(query)}")
+                    page.locator(".tables-content tbody a").first.click()
+                    expect(called).to_have_text(first)
+                fits(page)
+
+                over_time = f"study?record={plan.name}&question=timed&failures=fail"
+                screen(page, over_time)
+                progress(page, f"{2 * len(points)} of {2 * len(points)} runs finished")
+                page.get_by_role("row", name=re.compile("^Lost volume")).get_by_role(
+                    "link"
+                ).first.click()
+                expect(called).to_have_text(f"cut one · {worst}")
+                query = parse_qs(urlsplit(page.url).fragment.partition("?")[2])
+                run = {
+                    key: query[key][0] for key in ("record", "question", "run", "above")
+                }
+                screen(page, f"run?{urlencode(run)}")
+                expect(page.locator(".run > .variant")).to_have_text(
+                    f"cut one · {worst}"
+                )
+                fits(page)
+                screen(page, over_time)
+                volume = page.get_by_role("row", name=re.compile("^Lost volume"))
+                expect(volume.locator("td").first).to_contain_text(worst)
+                screen(page, f"{over_time}&tab=cases&variant=all")
+                expect(rows.first).to_contain_text("study-1")
+                expect(rows.first).to_contain_text(points[0])
+    # The bill of a run belongs to the report of the study.
+    source = AXES_STUDY.replace("WIDTHS", "[10]") + (
+        "  metrics: [bac, cost_power]\n  placement: q\n"
+        "  bw_levels: [0.9]\n  reliable_bw_level: 0.9\n"
+    )
+    plan = publish_study(entrypoint, root / "study-axes-cost", source)
+    with workspace(
+        browser, entrypoint, root / "study-axes-cost-ui", plan.parent
+    ) as page:
+        for width in (1280, 390):
+            page.set_viewport_size({"width": width, "height": 844})
+            address = f"study?record={plan.name}&question=q&failures=fail"
+            screen(page, f"{address}&tab=equipment")
+            expect(page.locator(".equipment-totals thead th").nth(1)).to_have_text(
+                re.compile("^cut one *load (normal|high)$")
+            )
+            fits(page)
+    print(
+        "PASS a study compared along one of two or three axes names the run of a number",
+        flush=True,
+    )
+
+
 def check_study_question_scope(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -8028,15 +8198,25 @@ def check_study_live_link(
 ) -> None:
     project = root / "study-live-link"
     project.mkdir()
-    source = mixed_study().replace("11, 12, 13]", "11, 12, 13, 14, 15, 16, 17, 18]")
-    (project / "study.yaml").write_text(
-        source.replace("iterations: 19", "iterations: 12000"), encoding="utf-8"
-    )
+    # One design has so many draws that the study runs until the time limit ends it.
+    long = "\n      Elm: {cap: 2, price: 10, draws: 1000000000}\n"
+    source = mixed_study().replace("11, 12, 13]", "11]")
+    source = source.replace("iterations: 19", "iterations: $draws")
+    for price in (5, 30, 10):
+        assert source.count(f"price: {price}}}") == 1
+        source = source.replace(f"price: {price}}}", f"price: {price}, draws: 19}}")
+    source = source.replace("draws: 19}\n    seed", f"draws: 19}}{long}    seed")
+    assert long in source
+    (project / "study.yaml").write_text(source, encoding="utf-8")
     with workspace(browser, entrypoint, root / "study-live-link-ui", project) as page:
         model_file(page, "study.yaml")
-        button(page, "Run 24").click()
+        button(page, "Run options").click()
+        options = page.get_by_role("dialog", name="Run options")
+        options.get_by_role("textbox", name="Time limit of one run").fill("20")
+        button(options, "Use").click()
+        button(page, "Run 4").click()
         expect(page.get_by_role("status", name="Progress", exact=True)).to_contain_text(
-            "of 24 runs finished"
+            "of 4 runs finished"
         )
         # Run opens the study by itself. The list of the runs that are ready links to it.
         parts = page.locator('.study-navigation nav[data-running="true"]')
@@ -8052,7 +8232,7 @@ def check_study_live_link(
         expect(parts).to_be_visible(timeout=JOB_WAIT)
         expect(parts).to_have_attribute("data-completed", some)
         assert opened_record(page).endswith(".run.json")
-        progress(page, "24 of 24 runs finished")
+        progress(page, "4 of 4 runs finished · 1 timed out")
         expect(page).to_have_url(re.compile(r"#/study\?record=[^&]*/plan\.json"))
     print(
         "PASS Results opens partial Study without reloading and follows its plan",
@@ -10135,15 +10315,26 @@ def check_stopped_run(
     """Stop keeps the runs that are ready, and shows how many of all there are."""
     project = root / "stopped-run"
     project.mkdir()
-    # So many runs that some are left when Stop is pressed.
-    sizes = "".join(f"      s{n}: {{cap: {n + 10}, last: 100}}\n" for n in range(60))
     designs = GROUPED_STUDY[GROUPED_STUDY.index("      small: {") :].partition("  met")
-    source = GROUPED_STUDY.replace(designs[0], sizes).replace(
-        "design: small", "design: s0"
-    )
+
+    def sixty(short: int) -> str:
+        """A study of 60 runs, of which all but the first ones end only with Stop."""
+        sizes = "".join(
+            f"      s{n}: {{cap: {n + 10}, last: 100, "
+            f"draws: {20 if n < short else 1000000000}}}\n"
+            for n in range(60)
+        )
+        source = GROUPED_STUDY.replace(designs[0], sizes).replace(
+            "design: small", "design: s0"
+        )
+        question = "failures: cut}"
+        assert source.count(question) == 1
+        return source.replace(question, "failures: cut, seed: 1, iterations: $draws}")
+
     for width in WIDTHS:
-        name = f"study-{width}.yaml"
-        (project / name).write_text(source, encoding="utf-8")
+        name, held = f"study-{width}.yaml", f"held-{width}.yaml"
+        (project / name).write_text(sixty(40), encoding="utf-8")
+        (project / held).write_text(sixty(0), encoding="utf-8")
         with workspace(
             browser,
             entrypoint,
@@ -10160,7 +10351,7 @@ def check_stopped_run(
                 "Stopped · 0 of 60 runs finished", exact=True
             )
 
-            model_file(page, name)
+            model_file(page, held)
             # Stop comes before the study is on the screen, and after it.
             for seen in (False, True):
                 run.click()
@@ -10170,10 +10361,12 @@ def check_stopped_run(
                 expect(page).to_have_url(re.compile(r"#/results\?.*stopped="))
                 expect(none).to_be_visible(timeout=JOB_WAIT)
                 expect(results).to_have_attribute("aria-current", "page")
-                expect(button(page, name)).to_be_visible()
+                expect(button(page, held)).to_be_visible()
                 expect(page.locator("div.notice")).to_be_hidden()
                 fits(page)
                 link(page, "Model").click()
+
+            model_file(page, name)
 
             # Stop can finish before the result listing lets Study find the published runs.
             def keep_results(route: Route) -> None:
@@ -12746,6 +12939,7 @@ SECTIONS = {
     "later-runs": check_later_runs,
     "changed-record": check_changed_and_missing,
     "held-run": check_held_run,
+    "study-run-names": check_study_run_names,
     "study-question-scope": check_study_question_scope,
     "study-tables-question": check_study_tables_question,
     "study-live-link": check_study_live_link,

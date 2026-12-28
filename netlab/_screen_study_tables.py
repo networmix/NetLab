@@ -19,7 +19,14 @@ from ._screen_data import (
     runs_view,
 )
 from ._screen_groups import failure_label_fields
-from ._screen_study import ScreenStudy, _key, only_variant, page_start
+from ._screen_study import (
+    ScreenStudy,
+    _key,
+    only_variant,
+    page_start,
+    point_labels,
+    points_word,
+)
 from ._screen_table import (
     _COORDINATE,
     Column,
@@ -34,6 +41,7 @@ from ._screen_table import (
     _predicate,
     _sort_value,
     _wire,
+    coordinate_names,
     table_runs,
 )
 
@@ -68,6 +76,23 @@ _EQUIPMENT = (
     Column("count", "Count", "metric"),
     Column("value", "Total for this part", "metric"),
 )
+
+
+def _keep_most_excused(item: Object, row: Object) -> None:
+    reading = row["excused"]
+    current = item["excused"]
+    if not reading.value or current.reason == "mixed-units":
+        return
+    if current.value and current.unit != reading.unit:
+        item.update(
+            excused=Reading(None, reason="mixed-units"),
+            excused_case_ref=None,
+            excused_row=None,
+        )
+    elif not current.value or reading.value > current.value:
+        item.update(
+            excused=reading, excused_case_ref=row["case_ref"], excused_row=row["row"]
+        )
 
 
 def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
@@ -123,8 +148,14 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
                 "case_count": 1,
                 "name": row.get("name") or row["kind"],
             }
+            if not timed and row["excused"].value:
+                groups[identity].update(
+                    excused_case_ref=row["case_ref"], excused_row=row["row"]
+                )
             continue
         item = groups[identity]
+        if not timed:
+            _keep_most_excused(item, row)
         item["weight"] = Reading(item["weight"].value + weight)
         item["kind_labels"].update(labels)
         item["case_count"] += 1
@@ -354,6 +385,7 @@ def _demand_view(
             "kind": worst["kind"],
             "failure_label": worst.get("failure_label"),
             "seed": worst["seed"],
+            "row": worst["row"],
             "offered": worst["offered"].view(),
         },
         "loss": mean(group.loss, unit, reason),
@@ -370,13 +402,7 @@ def _demand_view(
 def _csv_coordinates(
     study: ScreenStudy, selection: Object, axis: str | None
 ) -> tuple[tuple[Column, ...], dict[str, Object]]:
-    names = tuple(
-        dict.fromkeys(
-            name
-            for _, _, coordinates, _, _ in study.selected_rows({}, axis)
-            for name in coordinates
-        )
-    )
+    names = tuple(study.coordinate_names(axis))
     values: dict[str, dict[str, Object]] = defaultdict(lambda: defaultdict(dict))
     for _, _, coordinates, variant, _ in study.selected_rows(selection, axis):
         point = values[_key(variant)]
@@ -391,6 +417,11 @@ def _csv_coordinates(
         }
         for variant, point in values.items()
     }
+
+
+def _source_row(row: Object) -> str:
+    """The run that a row shows, or that its largest loss is of. Empty without one."""
+    return row["row"] if "row" in row else (row["most_case"] or {}).get("row", "")
 
 
 def _failed_elements(causes: Sequence[Object]) -> list[Object]:
@@ -427,6 +458,7 @@ def study_table(
         timed = any("run_index" in row["case_ref"] for row in rows)
         if timed:
             layout += (
+                Column("excused_volume", "Excused volume", "metric"),
                 Column("row", "Run"),
                 Column("seed", "Seed"),
                 Column(
@@ -455,6 +487,8 @@ def study_table(
                 Column("time_status", "Reason"),
                 Column("time_coverage", "Covered start / end / horizon"),
             )
+        else:
+            layout += (Column("excused", "Most traffic excused in one case", "metric"),)
     elif table == "demand_summary":
         rows, coverage = _demands(study, selection, load)
         layout, default_order = _DEMANDS, ("loss", "desc")
@@ -465,6 +499,9 @@ def study_table(
             ("name", "asc"),
         )
     variants = study.variant_names(axis)
+    points = study.points(selection, axis)
+    point_names = point_labels(points)
+    planned_runs = study.planned_runs(selection, axis, baseline=False)
     columns = tuple(
         column for column in layout if column.key != "variant" or len(variants) > 1
     )
@@ -532,6 +569,11 @@ def study_table(
                 Column("runs", "Runs"),
                 *layout[2:],
             )
+            if table == "case_summary" and not timed:
+                columns += (
+                    Column("excused_case", "Case with most traffic excused"),
+                    Column("excused_row", "Run with most traffic excused"),
+                )
             question = selection.get("question")
             failures = {
                 option["study"] for option in options if option["question"] == question
@@ -539,7 +581,13 @@ def study_table(
             failure_study = selection.get(
                 "study", next(iter(failures)) if len(failures) == 1 else None
             )
+            # The largest loss is of one run, where the variant has several.
+            largest = "most" if table == "demand_summary" else "loss_share"
+            if not timed:
+                columns += (Column(f"{largest} point", ""),)
             for row, item in zip(rows, exported, strict=True):
+                if not timed:
+                    item[f"{largest} point"] = point_names.get(_source_row(row)) or None
                 variant = _key(row["variant"])
                 item.update(
                     coordinates.get(variant, {}),
@@ -563,11 +611,28 @@ def study_table(
                     and (causes := row.get("causes")) is not None
                 ):
                     item["failed_elements"] = _failed_elements(causes)
+                if ref := row.get("excused_case_ref"):
+                    item["excused_case"] = ref["case_index"]
         else:
             metric = "power" if selection.get("cost_metric") == "power" else "cost"
-            columns = (*layout[:-1], Column(metric, layout[-1].label, "metric"))
+            planned = {
+                name: entry for name, _, entry, _, _ in study.selected_rows({}, axis)
+            }
+            names = dict.fromkeys(name for entry in planned.values() for name in entry)
+            columns = (
+                *layout[:2],
+                *(Column(_COORDINATE + name, name) for name in names),
+                *layout[2:-1],
+                Column(metric, layout[-1].label, "metric"),
+            )
             for item in exported:
                 item[metric] = item["value"]
+                item.update(
+                    {
+                        _COORDINATE + name: value
+                        for name, value in planned[item["row"]].items()
+                    }
+                )
         return _csv(
             exported,
             columns,
@@ -575,10 +640,13 @@ def study_table(
             None,
             fixed_header=fixed_header,
             demand_metrics=table == "demand_summary",
+            coordinates=coordinate_names(study, axis),
             column_names={
-                "value": "power" if selection.get("cost_metric") == "power" else "cost"
+                "value": "power" if selection.get("cost_metric") == "power" else "cost",
             }
             if table == "equipment_summary"
+            else {"excused": "excused_in_one_case"}
+            if table == "case_summary"
             else None,
         )
     tag = sha256(
@@ -591,6 +659,12 @@ def study_table(
     page = rows[offset:stop]
     horizons = {row.get("loss_horizon") for row in rows} if timed else set()
     horizon = next(iter(horizons)) if len(horizons) == 1 else None
+    excused_column = "excused_volume" if timed else "excused"
+    has_excused = table == "case_summary" and any(
+        reading.value or reading.reason == "mixed-units"
+        for row in rows
+        if (reading := row.get(excused_column)) is not None
+    )
     if table in {"case_summary", "demand_summary"}:
         _loss_bars(page, rows, "loss_share" if table == "case_summary" else "loss")
     if available or table == "case_summary":
@@ -609,6 +683,10 @@ def study_table(
             **_wire(row, {"variant": variants}),
             "variant_key": _key(row["variant"]),
         }
+        if point := point_names.get(_source_row(row)):
+            result["point"] = point
+        if table == "case_summary":
+            result["runs_planned"] = planned_runs[_key(row["variant"])]
         if stop := row.get("time_stop"):
             result["time_status_detail"] = _stop_reason(stop["reason"])
         elif row.get("time_status") and (reading := row.get("lost")) and reading.reason:
@@ -620,10 +698,13 @@ def study_table(
         snapshot=study.snapshot,
         selection=selection,
         axis=axis,
+        # What the rows of one variant are, for a number that all of them give together.
+        point_label=points_word(points.values()),
         progress=study.progress,
         status="partial" if partial else "ready" if available else "unavailable",
         runs=runs,
         columns=fields,
+        **({"has_excused": has_excused} if table == "case_summary" else {}),
         sort=order,
         filters=asked,
         available=available,

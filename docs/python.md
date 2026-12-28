@@ -1773,6 +1773,11 @@ choose it explicitly, as the JSON pair of its type and value: `["str","wide"]`,
 `["int","50"]` or `["float",0.5]`. When the axes differ and the reference plan names a baseline,
 that baseline is the initial reference.
 
+A variant has several rows if the study also varies something beside the compared axis.
+Each entry of `variants[].rows` and of the `rows` in `descriptive.descriptions` then has a
+`point`, the other coordinates in which the rows of the answer differ, with the seed, such as
+`load high · seed 2`. Without such a difference there is no `point`.
+
 Each number estimates its own network, failure law and samples. When the metrics
 agree, `beside` is true and the second estimate can be shown below the first.
 `difference` compares the two medians in the order shown, without a paired confidence
@@ -1825,16 +1830,22 @@ healthy {'offered': '12/1', 'delivered': '8/1', 'lost': '4/1'}
 ```
 
 Each entry names the failure `study` and its maintenance `state`, and `basis` says what
-was read: the `healthy` network, the `worst` case or, for a question over time, the
-`first_incomplete` run, if one stopped early. `case` is the index of that case or run.
+was read. The `healthy` network and the `worst` case describe delivery or loss.
+For a question over time the `first_incomplete` run stands for the worst run if one
+stopped early. A `most_excused` entry names the case or run with the greatest
+positive excused amount among those with positive weight, using the first in a
+tie. `case` is the index of that case or run.
 `values` depends on the type of the question:
 
 | Question | `values` |
 |---|---|
-| `placement`, `replay` | `offered`, `delivered` and `lost` traffic |
+| `placement`, `replay` | `offered`, `delivered` and `lost` traffic. The `most_excused` entry has the `excused` rate. |
 | `max_flow` | `flow`, without a `case` |
 | `max_scale` | `scale`, with a `note` that says how the search ended |
-| `loss_over_time` | `lost_volume`, `worst_loss`, `time_with_loss`, `convergence`, the time from an event until routes stop changing, and `stable_from`, the moment from which they rest, with the `covered` interval, the `horizon` and the `convergence_reason` beside them |
+| `loss_over_time` | `lost_volume`, `worst_loss`, `time_with_loss`, `convergence`, the time from an event until routes stop changing, and `stable_from`, the moment from which they rest, with the `covered` interval, the `horizon` and the `convergence_reason` beside them. The `most_excused` entry has `excused_volume` over its measured time. |
+
+An excused maximum has `bound: "at_least"` if some positive-weight case or run
+could have excused more because its reading was missing or incomplete.
 
 Each value has its `unit` and is `None` if the record does not have it. `complete` is
 false if some case has no answer, if the run did not cover its window, or if the search

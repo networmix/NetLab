@@ -99,14 +99,6 @@ These items are not scheduled. Each entry says what the item is and why it waits
 
 - **Explain unknown loss when work overlaps an outage chain.** In six reviewed pairs the split outage has `unknown` loss while the uninterrupted outage has none, a difference present before the change to rebuilding attribution.
 
-- **Reuse resolved models in Study network comparisons.** Comparing a pair with 4,000 nodes
-  and 8,000 links took 1.05 s to build each recorded model (1.05 s for the first and 1.05 s
-  for the second) and 0.65 s for `model_changes`. Study can show the readings while this work
-  runs. Retain the resolved model while producing the record summary and let
-  [`model_changes`](../netlab_ui/_changes.py) read that form. A one-pair prototype instead
-  saved `model_document` in 0.30 s per record and compared its elements in 0.03 s per pair.
-  It found the same changed link. Check that the retained form preserves the other kinds
-  of differences and measure the cost on the first opening of a study.
 - **Two Case tabs while Study prepares another record.** With both slots in use by Case, preparation can evict the older reader. The next request in that tab then opens its record again.
 - **Reuse a checked Study summary from publication through export.** [Project](../netlab/jobs.py)
   the Study summary and checked Model from the sealed Run into the private

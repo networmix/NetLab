@@ -1152,6 +1152,7 @@ def _other_run(
         failure_difference,
         matching_question,
         pair_readings,
+        point_field,
         selections_added,
     )
     from ._screen_study import screen_title
@@ -1407,9 +1408,12 @@ def _other_run(
         )
         return reason, offers, roundings
 
-    own = current["descriptions"] or describe(study, ready, scope, own_variants)
+    own = current["descriptions"] or describe(
+        study, ready, scope, own_variants, current["row_points"]
+    )
     own_selected = [item for item in own if _cell_key(item["variant"]) in selected]
-    descriptions = describe(other, others, chosen, their_variants)
+    their_points = other.point_names({}, other_axis)
+    descriptions = describe(other, others, chosen, their_variants, their_points)
     declared_pair = current["declared"] and declared_here
     timed = current["timed"]
     paired, reading_differences, shared_absences = (
@@ -1456,6 +1460,14 @@ def _other_run(
                         "own_variants": [
                             {"type": kind, "value": value}
                             for kind, value in references[address]
+                        ],
+                        "rows": [
+                            {
+                                "revision": others[name].revision,
+                                **point_field(their_points, name),
+                            }
+                            for name in item["names"]
+                            if name in others
                         ],
                         "series": overview["series"],
                         "convergence": overview["metrics"]["convergence"],
@@ -1935,7 +1947,7 @@ def variants_view(
     from ._screen_cost import cost_view
     from ._screen_losses import losses_block
     from ._screen_offers import apply_offers, bottleneck_view
-    from ._screen_questions import describe
+    from ._screen_questions import describe, point_field
     from ._screen_questions import names as question_names
     from ._screen_study import (
         StudyPoints,
@@ -1958,6 +1970,8 @@ def variants_view(
     }
     if coordinate_values:
         rows_asked["coordinate_values"] = dict(coordinate_values)
+    # Every part of the answer has the same rows, so none adds a baseline to them.
+    study = replace(study, baseline_beside=False)
     selection = dict(rows_asked)
     groups, keys, addresses = _planned(study, selection, axis)
     if seed_keys and not groups:
@@ -2073,6 +2087,7 @@ def variants_view(
         fallback_to_plan=not use_study_question,
     )
     names = study.variant_names(axis)
+    row_points = study.point_names(rows_asked, axis)
     variants, divided, timed_overview = [], [], []
     for key, rows in groups.items():
         value, address = key[1], addresses[key]
@@ -2142,6 +2157,7 @@ def variants_view(
                             if "seed" in row.coordinates
                             else {}
                         ),
+                        **point_field(row_points, row.row),
                         "status": None if record is None else record.status,
                         "revision": record.revision
                         if record is not None and record.identity is not None
@@ -2261,13 +2277,12 @@ def variants_view(
             else {"question": None, "study": None}
         ),
         "declared": declared,
-        "descriptions": []
-        if declared
-        else describe(
+        "descriptions": describe(
             study,
             ready,
             overview_scope,
             _question_variants(study, groups, axis),
+            row_points,
         ),
         "availability": curves,
     }
@@ -2344,7 +2359,7 @@ def variants_view(
             study,
             other,
             metrics,
-            {**current, "timed": bool(timed_overview)},
+            {**current, "timed": bool(timed_overview), "row_points": row_points},
             groups,
             keys,
             axis,

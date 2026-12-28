@@ -1,5 +1,6 @@
 """What the page of a study asks of the workspace: the runs of a project, and two of them."""
 
+import json
 from queue import Queue
 from shutil import copytree
 from threading import Event
@@ -102,22 +103,72 @@ def area(other):
 def test_study_names_an_added_link_once():
     from netlab_model import build_model, read_document
 
-    from netlab_ui._changes import model_changes
+    from netlab._screen_cache import network_facts
+    from netlab_ui._changes import network_changes
 
     document = yaml.safe_load(STATIC)
     document.pop("study")
-    before = build_model(read_document(yaml.safe_dump(document), name="before.yaml"))
+    models = [build_model(read_document(yaml.safe_dump(document), name="before.yaml"))]
     document["network"]["links"]["extra"] = {"ends": ["A", "B"], "capacity": 4}
-    after = build_model(read_document(yaml.safe_dump(document), name="after.yaml"))
+    models.append(
+        build_model(read_document(yaml.safe_dump(document), name="after.yaml"))
+    )
+    before, after = map(network_facts, models)
     for left, right, word in ((before, after, "added"), (after, before, "removed")):
-        reported = model_changes(
-            left, right, count_fields=True, merge_link_members=True
-        )
+        reported = network_changes(left, right)
         assert [
             row
             for row in reported["fields"]
             if row["kind"] in {"links", "link_members"}
         ] == [{"kind": "links", "status": word, "field": "", "count": 1}]
+
+
+def test_network_facts_count_what_the_changes_of_the_models_name():
+    from netlab_model import build_model, changes
+
+    from netlab._screen_cache import network_facts
+    from netlab_ui._changes import network_changes
+
+    def model(**edits):
+        document = yaml.safe_load(TWO_NODES.format(capacity=10))
+        document["network"]["nodes"]["A"] = {"attrs": {"weight": 0.5, "core": True}}
+        document["network"]["nodes"]["C"] = {"count": 2}
+        document["network"]["links"]["bc"] = {"ends": ["B", "C"], "capacity": 10}
+        for path, value in edits.items():
+            *above, last = path.split("__")
+            place = document
+            for name in above:
+                place = place[name]
+            if value is None:
+                del place[last]
+            else:
+                place[last] = value
+        return build_model(document)
+
+    def count(kind, field="", status="changed", count=1):
+        return {"kind": kind, "field": field, "status": status, "count": count}
+
+    before = model()
+    for edits, expected in (
+        ({}, []),
+        ({"network__links__ab__capacity": 10.0}, []),
+        ({"network__nodes__A__attrs__weight": 0.50}, []),
+        (
+            {"network__nodes__A__attrs": {"weight": 0.25, "core": 1}},
+            [count("nodes", "attrs.core"), count("nodes", "attrs.weight")],
+        ),
+        ({"network__links__bc__capacity": 20}, [count("links", "capacity", count=2)]),
+        ({"demands__one__rate": 16}, [count("demands", "rate")]),
+        ({"units__rate": "Mb/s"}, [count("units")]),
+        ({"questions__other": {"type": "placement", "demands": "*"}}, []),
+    ):
+        after = model(**edits)
+        # The stored form is JSON, and a comparison reads it back.
+        facts = [json.loads(json.dumps(network_facts(one))) for one in (before, after)]
+        reported = network_changes(*facts)
+        assert reported["fields"] == expected, edits
+        named = [one for one in changes(before, after) if one.kind != "questions"]
+        assert reported["total"] == len(named), edits
 
 
 def test_two_runs_of_a_project_stand_side_by_side(project, monkeypatch):

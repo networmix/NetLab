@@ -139,6 +139,40 @@ def test_study_row_admission(monkeypatch, tmp_path, cores, budget, sizes, starte
         assert workspace._screen_rows_memory == 0
 
 
+def test_study_reader_progresses_with_large_record_open(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    gib = 1024**3
+    monkeypatch.setattr(workspace_module, "study_memory_budget", lambda: 8 * gib)
+    release = Event()
+
+    def read_row(_entry, _report):
+        assert release.wait(10)
+        return {"revision": "checked"}
+
+    with closing(ProjectFiles(tmp_path)) as project, closing(Workspace()) as workspace:
+        monkeypatch.setattr(workspace, "_read_screen_row", read_row)
+        entries = study_entries(project, [500] * 2)
+        reader = Mock()
+        reader.memory_in_use.return_value = 4 * gib
+        workspace._run_sessions[(project, entries[0].artifact)] = (
+            workspace_module._RunSession(reader, {}, "", 8 * gib)
+        )
+        reading = workspace_module._ScreenRead({})
+        try:
+            with workspace._changed:
+                workspace._queue_study_rows(
+                    (project, "study", "report"), reading, entries
+                )
+                assert len(reading.active) == 1
+                assert len(reading.pending) == 1
+                assert workspace._screen_rows_memory == 7500 * 1024**2
+        finally:
+            release.set()
+        wait_for_screen_rows(workspace, timeout=10)
+        assert reading.rows.keys() == set(entries)
+
+
 def test_study_keeps_three_readers_as_they_use_memory(monkeypatch, tmp_path):
     gib = 1024**3
     peak = 960 * 1024**2

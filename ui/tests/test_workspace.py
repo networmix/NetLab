@@ -24,7 +24,7 @@ import netlab
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
 from netlab_ui import _job_runner as controller
-from netlab_ui import _project_files
+from netlab_ui import _project_files, _reader_budget
 from netlab_ui import workspace as service
 from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui._worker_limits import check_worker
@@ -768,16 +768,19 @@ def test_batch_keeps_receiving_after_the_old_deadline(monkeypatch, tmp_path):
     receive.recv.side_effect = events
     monkeypatch.setattr(controller, "get_context", lambda start: context)
     monkeypatch.setattr(controller, "monotonic", Mock(side_effect=[0, 0, 181, 200]))
-    with controller.run_batch(
-        (Mock(), Mock()),
-        {},
-        None,
-        30,
-        tmp_path / "plan.json",
-        (1, 2),
-        Event(),
-        rows_at_once=6,
-    ) as updates:
+    with (
+        closing(ProjectFiles(tmp_path)) as project,
+        controller.run_batch(
+            (Mock(), Mock()),
+            {},
+            None,
+            30,
+            tmp_path / "plan.json",
+            project.identity,
+            Event(),
+            rows_at_once=6,
+        ) as updates,
+    ):
         assert list(updates) == events
     assert context.Process.call_args.kwargs["args"][-1] == 6
 
@@ -840,6 +843,7 @@ def test_batch_stop_reaches_a_live_controller_and_skips_an_exited_one(
             assert process.exitcode == 0
     expected = "completed" if moment in ("exited", "exiting") else "cancelled"
     assert outcome[-1] == (expected, None)
+    assert not list(tmp_path.glob(".netlab-spool-*"))
 
 
 @pytest.mark.parametrize(
@@ -1945,7 +1949,7 @@ def test_bad_model_settings_do_not_stop_the_next_launch(tmp_path, invalid):
         },
     ],
 )
-def test_invalid_request_does_not_dispatch_a_model(tmp_path, invalid):
+def test_invalid_request_does_not_dispatch_a_model(tmp_path, monkeypatch, invalid):
     (tmp_path / "model.yaml").write_text("network: {}\n", encoding="utf-8")
     workspace = open_workspace(tmp_path)
     try:
@@ -1970,6 +1974,160 @@ def test_invalid_request_does_not_dispatch_a_model(tmp_path, invalid):
         assert list(tmp_path.iterdir()) == [tmp_path / "model.yaml"]
     finally:
         workspace.close()
+
+
+def test_workspace_explicit_row_memory(tmp_path):
+    with closing(open_workspace(tmp_path, row_memory_mib=1536)) as workspace:
+        assert workspace.project_view()["limits"]["row_memory_bytes"] == 1536 * 1024**2
+    with pytest.raises(WorkspaceError, match="positive whole number of MiB"):
+        open_workspace(tmp_path, row_memory_mib=0)
+
+
+@pytest.mark.parametrize(
+    ("initial", "available", "parallel", "count", "census", "explicit", "expected"),
+    [
+        (2, 8, 1, 2, False, None, 3),
+        (2, 2, 1, 2, False, None, 3),
+        (3, 3, 6, 6, False, None, 3),
+        (20, 10, 1, 2, False, None, 4),
+        (8, 4.5, 1, 2, False, None, 3),
+        (12, 12, 4, 1, False, None, 5),
+        (20, 20, 4, 1, False, None, 9),
+        (20, 20, 4, 2, False, None, 4.5),
+        (12, 12, 2, 2, True, None, 12),
+        (20, 20, 1, 1, True, None, 12),
+        (8, 8, 2, 2, False, 4, None),
+        (8, 8, 2, 2, False, 3, 3),
+    ],
+)
+def test_run_uses_current_memory_and_actual_row_count(
+    tmp_path,
+    monkeypatch,
+    initial,
+    available,
+    parallel,
+    count,
+    census,
+    explicit,
+    expected,
+):
+    gib = 1024**3
+    memory = initial
+    monkeypatch.setattr(_reader_budget.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        _reader_budget, "_mac_memory_available", lambda: int(memory * gib)
+    )
+    launched = []
+
+    @contextmanager
+    def run_batch(*args, row_memory, **kwargs):
+        launched.append(row_memory)
+        yield iter([("completed", None)])
+
+    monkeypatch.setattr(service, "run_batch", run_batch)
+    jobs = tuple(
+        netlab.ModelJob(str(index), {}, tmp_path / "output.json")
+        for index in range(count)
+    )
+    with closing(
+        open_workspace(
+            tmp_path,
+            rows_at_once=parallel,
+            row_memory_mib=None if explicit is None else explicit * 1024,
+        )
+    ) as workspace:
+        memory = available
+        workspace._screen_rows_active = 3
+        workspace._screen_rows_memory = 3 * gib
+        if expected is None:
+            with pytest.raises(
+                WorkspaceError, match=r"4 GiB per row \(8 GiB total\)"
+            ) as error:
+                workspace._launch(jobs, {}, None, 60, census=census)
+            assert error.value.status == 413
+            assert not launched
+        else:
+            finished = _finished(
+                workspace, workspace._launch(jobs, {}, None, 60, census=census)
+            )
+            assert finished["status"] == "completed", finished["reason"]
+            assert launched == [expected * gib]
+            assert (
+                workspace.project_view()["limits"]["row_memory_bytes"] == expected * gib
+            )
+
+
+@pytest.mark.parametrize(
+    ("free_gib", "limit_mib"),
+    [(10, 4500), (6, 4096), (3, 3072)],
+)
+def test_large_tables_summary_starts_beside_an_open_record(
+    tmp_path, monkeypatch, free_gib, limit_mib
+):
+    mib = 1024**2
+    monkeypatch.setattr(_reader_budget.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        _reader_budget, "_mac_memory_available", lambda: free_gib * 1024 * mib
+    )
+    inspect = Mock(return_value={"revision": "checked"})
+    monkeypatch.setattr(service, "inspect", inspect)
+    with closing(open_workspace(tmp_path)) as workspace:
+        reader = Mock()
+        reader.memory_in_use.return_value = 4 * 1024 * mib
+        project = workspace._project
+        artifact = _project_files.Artifact(
+            project.path,
+            project.identity,
+            ("large.run.json",),
+            project.identity,
+            (0, 0, 300 * mib, 0, 0),
+        )
+        key = (project, artifact)
+        session = service._RunSession(reader, {}, "opened", 6 * 1024 * mib)
+        workspace._run_sessions[key] = session
+        assert workspace._run_reader_memory(artifact.stamp[2]) == limit_mib * mib
+        assert workspace._run_reader_memory(8 * mib) == 3072 * mib
+        assert workspace._screen_summary(artifact, None, None, {}) == {
+            "revision": "checked"
+        }
+        assert inspect.call_args.kwargs["memory"] == limit_mib * mib
+        assert workspace._run_sessions[key] is session
+        reader.close.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["model", "study"])
+def test_run_closes_open_record_reader(tmp_path, kind):
+    make_example("shared", tmp_path)
+    source = "shared.yaml"
+    if kind == "study":
+        source = "study.yaml"
+        write_study_without_steps(tmp_path / source)
+    record = tmp_path / "previous.run.json"
+    netlab.run_jobs(
+        [
+            netlab.ModelJob(
+                "previous",
+                tmp_path / "rerouted.yaml",
+                record,
+                names="duct-cut",
+                workers=1,
+            )
+        ]
+    )
+    with closing(open_workspace(tmp_path)) as workspace:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        selected = workspace.input_revision({"id": files[source]})
+        assert (
+            workspace.screen_record({"id": files[record.name], "view": "failures"})[
+                "source"
+            ]["name"]
+            == "rerouted.yaml"
+        )
+        assert workspace._run_sessions
+        started = workspace.start({kind: selected})
+        assert not workspace._run_sessions
+        finished = _finished(workspace, started)
+        assert finished["status"] == "completed", finished["reason"]
 
 
 def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypatch):
@@ -2009,7 +2167,7 @@ def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypa
         pipe.send.side_effect = messages.append
         stop = Mock()
         stop.poll.side_effect = lambda timeout=0.0: cancel.wait(timeout)
-        controller._execute(pipe, stop, *args, **kwargs)
+        controller._execute(pipe, stop, *args, staging=str(tmp_path), **kwargs)
         yield iter(messages)
 
     monkeypatch.setattr(netlab, "run_jobs", replace_before_display)

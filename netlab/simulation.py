@@ -286,28 +286,15 @@ def _run_questions(
                         Refusal(
                             "sim-version",
                             f"Question {name!r} requires NetLab-Sim {needed}, and "
-                            f"{installed} is installed. Run `pip install 'netlab[sim]'`",
+                            f"{installed} is installed. Run `pip install -U netlab`",
                             places=(place,),
                             elements=(name,),
                         ),
                     )
                 )
-            try:
-                from netlab_sim.frontend import Outputs as SimOutputs
-                from netlab_sim.frontend import run as run_time
-            except ModuleNotFoundError as error:
-                if error.name != "netlab_sim":
-                    raise
-                raise Refused(
-                    (
-                        Refusal(
-                            "missing-sim",
-                            f"Question {name!r} requires NetLab-Sim. Run `pip install 'netlab[sim]'`",
-                            places=(place,),
-                            elements=(name,),
-                        ),
-                    )
-                ) from error
+            from netlab_sim.frontend import Outputs as SimOutputs
+            from netlab_sim.frontend import run as run_time
+
             if time_selection is not None:
                 time_readings = SimOutputs(
                     delivery=time_selection.delivery,

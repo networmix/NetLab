@@ -567,10 +567,10 @@ class Observation:
 
 def _read_time_gap(value: Object | None) -> ReadingGap | None:
     """Restore the gap packed with a checked time observation."""
-    from netlab_model import read_fraction
-
     if value is None:
         return None
+
+    from netlab_model import read_fraction
 
     def time(key: str) -> Quantity:
         item = value[key]
@@ -800,6 +800,11 @@ def _static(
             "delivered_rate": Reading(
                 delivered * read_fraction(answer["q"]), answer["rate_unit"]
             ),
+            "excused": Reading(
+                sum(row["excused_units"] for row in case["demands"])
+                * read_fraction(answer["q"]),
+                answer["rate_unit"],
+            ),
             "path": Reading(None, answer["rate_unit"], reason="replay-loss")
             if answer["result"]["kind"] == "replay"
             else Reading(
@@ -915,6 +920,13 @@ def _timed(
         ),
         "loss_share": _time_loss_share(row, amount),
     }
+    if (excused := timed.excused_volume) is not None:
+        observed["excused_volume"] = Reading(
+            excused.amount,
+            excused.unit,
+            reason=None if full else "incomplete-horizon",
+            bound=None if full else "at_least",
+        )
     if not full and reported_loss is not None:
         observed["recorded_loss"] = Reading(
             reported_loss, (run["rate_unit"], run["time_unit"])

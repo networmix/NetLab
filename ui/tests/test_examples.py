@@ -1,6 +1,5 @@
 """Packaged examples exercise the public model and evidence APIs."""
 
-import builtins
 from fractions import Fraction
 from pathlib import Path
 
@@ -128,35 +127,15 @@ def test_failed_copy_removes_only_its_created_inputs(tmp_path, monkeypatch):
     ("name", "captures"),
     [("timed", (Fraction(1, 2), 3)), ("static-timed-cut", ())],
 )
-def test_time_example_can_be_prepared_without_sim(
-    tmp_path, monkeypatch, name, captures
-):
-    original_import = builtins.__import__
-    attempts = []
-
-    def without_sim(name, *args, **kwargs):
-        if name.startswith("netlab_sim"):
-            attempts.append(name)
-            raise ModuleNotFoundError("NetLab-Sim is unavailable", name="netlab_sim")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", without_sim)
+def test_time_example_keeps_its_outputs_and_runs(tmp_path, name, captures):
     example = make_example(name, tmp_path)
-    models = [
-        preview(job, source=path.read_bytes())
-        for job, path in zip(example.jobs, example.inputs, strict=True)
-    ]
-    assert attempts == []
-    for job, model in zip(example.jobs, models, strict=True):
+    for job, path in zip(example.jobs, example.inputs, strict=True):
+        model = preview(job, source=path.read_bytes())
         assert isinstance(job.time_outputs, TimeSelection)
         assert job.time_outputs.delivery
         assert job.time_outputs.tables_at == captures
         outcome = run(model, names=job.names, workers=1, time_outputs=job.time_outputs)
-        assert outcome.status == "refused"
-        (issue,) = outcome.issues
-        assert issue["rule"] == "missing-sim"
-        assert "message" in issue
-        assert "install" in issue["message"]
+        assert outcome.status == "completed"
 
 
 def test_static_timed_cut_sources_can_be_edited_and_reopened(tmp_path):

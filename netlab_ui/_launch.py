@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from types import FrameType
 
-from ._worker_limits import PROCESS_MEMORY
+from ._worker_limits import memory_label
 from .errors import WorkspaceError
 from .server import LocalServer, load_assets
 
@@ -40,6 +40,7 @@ def launch(
     solve_seconds: int = 60,
     build_seconds: int | None = None,
     rows_at_once: int = 1,
+    row_memory_mib: int | None = None,
 ) -> int:
     from .workspace import open_workspace
 
@@ -70,10 +71,15 @@ def launch(
                 solve_seconds=solve_seconds,
                 build_seconds=build_seconds,
                 rows_at_once=rows_at_once,
+                row_memory_mib=row_memory_mib,
+            )
+            memory = (
+                "adaptive memory per row"
+                if row_memory_mib is None
+                else f"{memory_label(workspace.row_memory_bytes)} per row"
             )
             print(
-                f"netlab ui: {rows_at_once} row(s) at once, "
-                f"{PROCESS_MEMORY // 1024**3} GiB per row.",
+                f"netlab ui: {rows_at_once} row(s) at once, {memory}.",
                 file=sys.stderr,
                 flush=True,
             )

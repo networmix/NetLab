@@ -16,6 +16,7 @@ import { recordNetworkOf } from "../../map/network.js";
 import { eventFields, gateFields } from "../case/timeline.js";
 import { nameSavedFiles, savedFileLabels } from "../results/labels.js";
 import { comparePicker } from "../study/compare-picker.js";
+import { runAbove } from "../study/run-of.js";
 import { lossChart, lossLegend, timeOnAxis } from "./chart.js";
 import { text } from "./text.js";
 
@@ -396,7 +397,7 @@ function mapData(data, apply, showVolume) {
 
 export function mount(host, app) {
   let map, network, focus, mapError, loaded, several = false;
-  let checked, drawnAt = null;
+  let checked, drawnAt = null, named = {};
   const places = placesOf(host);
 
   async function show(state, visit) {
@@ -545,7 +546,10 @@ export function mount(host, app) {
       return metric("convergence", combinedText(reading, shown, { largest: reading.complete }));
     };
     const interval = zoomed ? span([data.start, data.end], clock) : "";
-    const parts = [element("div", { class: "run-head" }, lead, questions, compare),
+    const variantKey = state.above ? serial([data.revision, state.above, data.question]) : null;
+    if (named.key !== variantKey) named = {};
+    const variant = element("p", { class: "variant", hidden: named.said ? null : "" }, named.said ?? "");
+    const parts = [element("div", { class: "run-head" }, lead, questions, compare), variant,
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" },
         stateNote(text.incomplete(...readableQuantities([data.covered[1], data.horizon])), data.incomplete_window)),
@@ -590,6 +594,9 @@ export function mount(host, app) {
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });
     places.scroll();
     drawnAt = { place: app.place, project, file };
+    if (variantKey && named.key !== variantKey) {
+      void nameVariant({ above: state.above, revision: data.revision, question: data.question }, visit, variantKey, variant);
+    }
     // A folder may list a study in place of its individual runs.
     try {
       const { files } = await visit.request("/results", { model: null });
@@ -700,6 +707,17 @@ export function mount(host, app) {
     focus = current.choose;
     map.select(selection);
     map.measure(current);
+  }
+  /** Say which run of the study this is. The numbers do not wait for the records of the others. */
+  async function nameVariant(run, visit, key, place) {
+    try {
+      const said = await visit(runAbove(run, visit, name => app.files.find(name, visit))) ?? "";
+      named = { key, said };
+      place.textContent = said;
+      place.hidden = !said;
+    } catch (error) {
+      if (error.name !== "AbortError") app.say(error.message);
+    }
   }
   return { show, up: state => up(state, checked?.state === state ? checked.list : null), drawing: () => map?.node };
 }

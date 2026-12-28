@@ -47,8 +47,10 @@ def _descriptive_readings(
         scopes = [{name} for name in study_names] if len(study_names) > 1 else [None]
         for scope in scopes:
             entries = answer_readings(outcome, studies=scope)
+            run, _, _ = _reported_time(outcome, scope)
             for reading in entries:
-                run, _, _ = _reported_time(outcome, scope)
+                if reading["basis"] == "most_excused":
+                    continue
                 if run is not None and (gap := run.convergence.gap) is not None:
                     reading["convergence_gap"] = gap.view()
                 no_interval = run is not None and not run.covered[1].amount
@@ -104,7 +106,7 @@ def _descriptive_readings(
                     else _reading_reason(scale_stop(case))
                 )
                 reading["value_states"] = {"scale": state}
-        elif reading["basis"] == "worst" and not reading["complete"]:
+        elif reading["basis"] in {"worst", "most_excused"} and not reading["complete"]:
             cases = [case for case in study.judged_cases if case.weight > 0]
             reading["cases"] = {
                 "used": sum(
@@ -621,11 +623,17 @@ def counted_states(states: Iterable[ScreenReason]) -> list[Object]:
     ]
 
 
+def point_field(points: Mapping[str, str], row: str) -> Object:
+    """The name of a row beside its variant, where the rows of the answer differ."""
+    return {"point": points[row]} if points.get(row) else {}
+
+
 def describe(
     study: ScreenStudy,
     ready: Mapping,
     scope: QuestionScope | None,
     variants: list[Object],
+    points: Mapping[str, str],
 ) -> list[Object]:
     """Retain the actual row and study of every reading, with no cross-run reduction."""
     if scope is None:
@@ -660,6 +668,7 @@ def describe(
                         if "seed" in coordinates
                         else {}
                     ),
+                    **point_field(points, name),
                     "readings": readings,
                     "reason": reason,
                     **({"reading_state": state} if state is not None else {}),
@@ -791,6 +800,7 @@ def pair_readings(
                                 "variant": variant["label"],
                                 "row": row["row"],
                                 "other_row": match["row"],
+                                **({"point": row["point"]} if "point" in row else {}),
                                 "seed": row.get("seed"),
                                 "other_seed": match.get("seed"),
                                 "own": left,

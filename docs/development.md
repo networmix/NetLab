@@ -10,7 +10,7 @@ Ubuntu). Run these commands from the root of a clean checkout:
 python3 -m venv venv
 source venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r dev/requirements-ci.txt '.[dev,sim]'
+python -m pip install -r dev/requirements-ci.txt '.[dev]'
 make check-ci
 ```
 
@@ -24,12 +24,11 @@ make PYTHON="env DYLD_FALLBACK_LIBRARY_PATH=$(brew --prefix cairo)/lib venv/bin/
 
 The [CI requirements](../dev/requirements-ci.txt) pin a commit of each sibling project,
 while [pyproject.toml](../pyproject.toml) defines the versions that a user can install.
-The `dev` extra includes the extras `visualization` and `geography`. The
-`sim` extra adds NetLab-Sim, which the tests of time questions and the type check need.
+The `dev` extra includes the extras `visualization` and `geography`.
 
 This installs a copy of NetLab, so repeat the install after you edit code that a command
 runs, or the tests that start a subprocess will use the old copy. To avoid that, install
-the checkout itself, with `-e '.[dev,sim]'` in the last pip command. `make dev` also
+the checkout itself, with `-e '.[dev]'` in the last pip command. `make dev` also
 does an editable install, but it takes the sibling projects from the package index, so
 it works only if compatible versions are published. The script
 [workspace.sh](../.superset/workspace.sh) in `.superset` does the same for a new
@@ -193,8 +192,9 @@ pushing a tag does not start it. The release needs a tag such as `v0.12.0` and e
 three files: the wheel, the source archive and `SHA256SUMS` with the checksums of both.
 The workflow stops if a file is missing, extra or changed.
 
-1. Release the sibling packages that NetLab needs first. Wait until this command finds
-   the new version, for example:
+1. Release the sibling packages that NetLab needs first, in the order NetGraph-Core,
+   NetLab-Model, NetLab-Sim, NetGraph, NetLab-TopoGen. NetGraph needs the three before it.
+   Wait after each until this command finds the new version, for example:
 
    ```bash
    python -m pip download --no-cache-dir --no-deps netlab-model==0.5.0

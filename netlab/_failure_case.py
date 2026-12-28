@@ -1489,6 +1489,7 @@ class Failures:
         return _held(healthy.timed.run, healthy.timed.end)
 
     def _summary(self, listed: FailureList, named: dict) -> dict:
+        from ._view_summary import placement_excused, timed_excused
         from .views import json_value
 
         view: dict[str, Any] = {}
@@ -1516,11 +1517,42 @@ class Failures:
         )
         timed = [one.timed for one in listed.rows if one.timed is not None]
         lasted = {one.convergence.value for one in timed}
-        excused = max(
-            (one for one in listed.rows if one.after is not None and one.after.excused),
-            key=lambda one: one.after.excused if one.after is not None else Fraction(0),
-            default=None,
-        )
+        excused = None
+        excused_amount = Fraction(0)
+        excused_bound = "exact"
+        excused_volume = None
+        if listed.type in {"placement", "replay"}:
+            study = self.run[listed.question].static_studies[listed.study]
+            if (found := placement_excused(study)) is not None:
+                case, excused_amount = found
+                excused = listed.at(case.index)
+                if any(one.weight > 0 and one.failure for one in study.judged_cases):
+                    excused_bound = "at_least"
+        elif listed.type == "loss_over_time":
+            runs = self.run[listed.question].time_studies[listed.study].runs
+            if (found_volume := timed_excused(runs)) is not None:
+                run, volume, bound = found_volume
+                excused_volume = {
+                    "value": json_value(volume),
+                    "bound": bound,
+                    "at_case": self._case_name(listed, listed.at(runs.index(run)), named),
+                }
+            excused = max(
+                (
+                    one
+                    for one in listed.rows
+                    if one.timed is not None
+                    and one.timed.run.weight > 0
+                    and one.after is not None
+                    and one.after.excused
+                ),
+                key=lambda one: (one.after.excused if one.after else 0, -one.position),
+                default=None,
+            )
+            if excused is not None and excused.after is not None:
+                excused_amount = excused.after.excused
+                if any(run.weight > 0 and not run.complete for run in runs):
+                    excused_bound = "at_least"
         # In the order of the rows, so that the first of equal shares is the page's first.
         filled = named["fullest"] or {}
         fullest = [found for one in listed.rows if (found := filled.get(one.position))]
@@ -1548,9 +1580,9 @@ class Failures:
             }
             if timed
             else None,
-            "excused": 0
-            if excused is None or excused.after is None
-            else _number(excused.after.excused),
+            "excused": _number(excused_amount),
+            "excused_bound": excused_bound,
+            "excused_volume": excused_volume,
             "excused_case": self._case_name(listed, excused, named)
             if excused
             else None,

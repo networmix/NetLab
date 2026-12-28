@@ -332,7 +332,7 @@ export function mount(host, app) {
     await visit(whileReading(visit, async () => {
       try {
         ({ visit: networkVisit } = await visit.request(interest, {}));
-        let revision = state.versus_revision, shown = null;
+        let revision = state.versus_revision, shown = null, read = false;
         const otherQuestion = readQuestionKey(state.other_question);
         while (!gone) {
           const began = performance.now();
@@ -362,7 +362,9 @@ export function mount(host, app) {
             draw({ ...drawn, key: keyOf(state), answer, waiting });
           }
           if (!waiting && !network_comparison?.pending) break;
-          const delay = Math.min(Math.max(pause[0], 2 * (performance.now() - began)), pause[1]);
+          // The networks of the last records are compared soon after these are read.
+          const delay = read || waiting ? Math.min(Math.max(pause[0], 2 * (performance.now() - began)), pause[1]) : pause[0];
+          read = !waiting;
           await visit(new Promise(done => { setTimeout(done, delay); }));
         }
       } finally {
@@ -677,12 +679,14 @@ export function mount(host, app) {
       const timed = currentQuestion?.panel === "time" && (answer.timed_overview ?? []).length;
       const reading = stopped ? new Set(variants.flatMap(one => one.rows.filter(row =>
         row.issues.some(issue => issue.rule === "record-reading")).map(row => row.row))) : null;
-      const body = [...timed ? [
-        metricsButton(),
-        ...overTime(every),
-      ] : !own ? [
-        ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings, reading, answer.axis),
-      ] : [], comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
+      const descriptions = current?.descriptions ?? [];
+      const readings = own || timed ? descriptions.map(variant => ({ ...variant,
+        rows: variant.rows.map(row => ({ ...row, readings: row.readings.filter(entry => entry.basis === "most_excused") }))
+          .filter(row => row.readings.length),
+      })).filter(variant => variant.rows.length) : descriptions;
+      const body = [...timed ? [metricsButton(), ...overTime(every)] : [],
+        ...readingTable(readings, text.netlabQuestionReadings, reading, answer.axis),
+        comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
       const plot = curve(answer.availability, variants, split ? room - table - 32 : room,
         { axis: answer.axis, chosen, choose: selectDesign, overlaid: other?.availability, otherAxis: other?.axis,
           other: other?.question ? text.studyQuestion(named(state.versus), other) : named(state.versus) });

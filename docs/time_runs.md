@@ -2,13 +2,11 @@
 
 A `loss_over_time` question follows the network through failures, repairs and planned
 work and gives the traffic lost over a period. NetLab answers it with NetLab-Sim, while
-static questions go to NetGraph. [Install](../README.md#install) `'netlab[sim]'` to run
-time questions. A saved run opens without it.
+static questions go to NetGraph.
 
-If NetLab-Sim is missing, or its version does not fit this NetLab, a run that includes a
-time question is refused before any question is solved. The message gives the place of
-the question and the install command. `pip install -U netlab` alone does not update
-NetLab-Sim. You can still run the static questions of the same model by selecting them.
+If the version of NetLab-Sim does not fit this NetLab, a run that includes a time
+question is refused before any question is solved. The message gives the place of the
+question and the install command.
 
 The [outage example](../tests/data/models/timed_outage.yaml) sends 2 Gb/s over a link
 that is down from 1 s to 3 s. Run it from the root of the repository:
@@ -66,8 +64,9 @@ text and `approx` a number for display.
 | Line | Meaning |
 | --- | --- |
 | `lost 250 Mb, stable from 50 ms` | The final stable interval starts at 50 ms. Stable forwarding can still lose traffic. |
-| `no loss` | Every run reached its horizon without loss. Traffic is excused and not lost while its own source or destination is down. |
-| `no loss, all traffic excused`, `no traffic offered` | No run had traffic that it could lose. The run needs its recorded delivery to say so. |
+| `no loss` | Every run reached its horizon without loss. |
+| `no loss · 1000 Mb excused (all traffic)` | The run recorded 1000 Mb of traffic whose own source or destination was down. It had no offer left to lose. |
+| `no traffic offered` | Recorded delivery shows that there was neither an offer nor excused traffic. |
 | `lost 200 Mb by 40 ms, no stable interval` | The run reached its horizon of 40 ms with status `deadline_exceeded`. The loss is complete, but forwarding was still changing or had not been stable for `quiet_time`. |
 | `no answer: lost 250 Mb by 50 of 100 ms, then budget_exceeded` | The run stopped early. The volume covers only the first 50 ms. |
 | `no answer: nothing covered, gate_refused` | The run stopped before it covered any time. |
@@ -80,6 +79,13 @@ are incomplete and describes the first of them. If another run is known to have 
 a line such as `the worst run lost at least 775 Mb (case 3, link bc down)` follows. It
 counts what each stopped run lost until it stopped. The average over the runs is not
 printed, but Python has it as `TimeStudy.weighted_loss`.
+
+When delivery was recorded and some traffic was excused, the line also gives its
+volume over the measured time. For several runs it names the first positive-weight
+run with the greatest measured excused volume. This can be a different run from
+the one with the largest loss. If a positive-weight run stopped early or did not
+record delivery, that maximum is a lower bound. Python gives the measured volume
+of a run as `TimeRun.excused_volume`.
 
 The next line says how long traffic was lost:
 
@@ -874,6 +880,10 @@ list several phases itself.
 
 ## Static questions on BGP domains
 
-Only `loss_over_time` computes BGP. A placement or maximum-scale question about the
-domain is refused, and a maintenance `gate` that asks one stops the run. A `max_flow`
-question does not use the routes and is answered.
+A placement or maximum-scale question about the domain gives the state in which such a run
+settles, for each failure and maintenance state, and needs no timers. A maintenance `gate`
+can ask one, and its work does not start if the outcome can depend on earlier failures. Use `loss_over_time` for what is lost on the way there. NetLab-Model
+[describes](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#settled-bgp)
+how the routes settle and which static questions are refused. [Two sites over parallel
+backbone planes](patterns.md#two-sites-over-parallel-backbone-planes) is a complete
+example. A `max_flow` question does not use the routes.

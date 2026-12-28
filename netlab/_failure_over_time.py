@@ -756,18 +756,8 @@ def check_failure_over_time(
     a published answer requires that record's input revisions and the source
     bytes and input revisions chosen for the proposed run.
     """
-    from netlab_model import Refusal, Refused, ask, build_model, model_document
-
-    try:
-        from netlab_sim.frontend import check_request
-    except ImportError as error:
-        raise Refused(
-            (
-                Refusal(
-                    "missing-sim", "Install NetLab-Sim with `pip install 'netlab[sim]'`"
-                ),
-            )
-        ) from error
+    from netlab_model import ask, build_model, model_document
+    from netlab_sim.frontend import check_request
 
     document: dict = model_document(model)
     for edit in proposal.changes:

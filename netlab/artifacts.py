@@ -260,6 +260,30 @@ class _AtomicTarget:
                 raise OSError(f"Output changed: {self.path}")
 
     @contextmanager
+    def _output_directory(self) -> Iterator[int]:
+        from .inputs import _parent
+
+        relative = self.path.relative_to(self.anchor)
+        with _parent(self.anchor / self.path.name, output=True) as (directory, _, tail):
+            if len(tail) != 1 or _inode(directory) != self.directory_id:
+                raise OSError(f"Output directory changed: {self.anchor}")
+            with _open_directories(directory, relative.parts[:-1]) as output:
+                yield output
+
+    @contextmanager
+    def spool(self) -> Iterator[tuple[Path, _OutputParent]]:
+        """Keep staged records on the target volume and clean through its handle."""
+        name = f".netlab-spool-{uuid4().hex}"
+        with self._output_directory() as directory:
+            os.mkdir(name, 0o700, dir_fd=directory)
+            try:
+                status = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                yield self.path.parent / name, (status.st_dev, status.st_ino)
+            finally:
+                with suppress(FileNotFoundError):
+                    rmtree(name, dir_fd=directory)
+
+    @contextmanager
     def open(
         self,
         *,
@@ -267,19 +291,9 @@ class _AtomicTarget:
         before_replace: Callable[[], None] | None = None,
         expected_digest: str | None = None,
     ) -> Iterator[BinaryIO]:
-        from .inputs import _parent
-
         with ExitStack() as opened:
             with _publication_errors():
-                relative = self.path.relative_to(self.anchor)
-                directory, _, tail = opened.enter_context(
-                    _parent(self.anchor / self.path.name, output=True)
-                )
-                if len(tail) != 1 or _inode(directory) != self.directory_id:
-                    raise OSError(f"Output directory changed: {self.anchor}")
-                directory = opened.enter_context(
-                    _open_directories(directory, relative.parts[:-1])
-                )
+                directory = opened.enter_context(self._output_directory())
                 name = self.path.name
                 if (
                     _destination_identity(directory, name, overwrite=self.overwrite)

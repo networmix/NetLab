@@ -122,7 +122,8 @@ not have is left out or replaced by the reason.
 | `violated in 1 of 2 cases: max_loss 0 Gb/s` | The verdict of NetLab-Model, for a question with a bound, and each bound that some case breaks. |
 | `healthy 100 Gb/s` | The delivery with nothing failed, or `healthy 90 of 100 Gb/s` if it is less than the offer. If a question replays a table from a network with failures, only `worst` is shown. |
 | `worst 70 (lost 30%), case 1` | The case with the greatest total loss among those with a positive weight, and the first one in a tie. Open it with `netlab inspect RECORD --question NAME --case 1`. |
-| `no case loses traffic` | Every case with a positive weight delivers its whole offer. Traffic from or to a failed site is excused from the offer but can lower `BW@90` and `BAC` ([why](../metrics.md#loss-of-a-failed-site)). |
+| `no case loses traffic` | Every case with a positive weight delivers its whole offer. |
+| `most excused 80 Gb/s, case 1` | Of the answered cases with positive weight, case 1 has the greatest excused rate. The first case with that rate is named in a tie. If any case with positive weight lacks an answer, the largest rate is a lower bound. |
 | `BW@90 0.700` | In 90% of the cases, by weight, at least this share of the healthy delivery arrives. It is 90% of the failures that the question asks about and [not of the time](../metrics.md#shares-of-events-and-shares-of-time). |
 | `BAC 0.700` | The [average share](../metrics.md#bandwidth-at-an-availability-level) over all cases, by weight. |
 | `traffic lost in 68.8% of draws` | For a study with draws, how often and how much they lose. See [what the lines say](uncertain_demand.md#what-the-lines-say). |
@@ -422,6 +423,12 @@ a larger link is also picked more often. Look at the law, the seed and the numbe
 draws, which the report gives for each run. Repeat the comparison with other seeds under
 equal demand and failures before you attribute a difference to the design.
 
+Traffic from or to a failed site can be [excused from the offer](../metrics.md#loss-of-a-failed-site)
+and still lower `BW@90` and `BAC`. For example, a network with two planes initially
+delivers 160 Gb/s. When one plane fails, the other still delivers its full offer of
+80 Gb/s, and the line says
+`healthy 160 Gb/s · no case loses traffic · most excused 80 Gb/s, case 1 · BW@90 0.500 · BAC 0.500`.
+
 ## Inspect and compare saved results
 
 `netlab inspect RECORD` prints the summary of a saved run again. It needs only the
@@ -539,14 +546,22 @@ netlab screens table $out/*.run.json --request $out/request.json
 ```
 
 ```text
-variant,seed,kind,case,affected,weight,delivery,p99,p99 complete,p99 reason,loss (Gb/s),scale,lost (Gb/s),path (Gb/s)
-placement_diamond,,No failure,0,[],0,1,,false,The record does not contain healthy reference path costs.,0,,0,0
-placement_diamond,,cut-bd,1,"[""bd""]",1,0.5,,false,The record does not contain healthy reference path costs.,5,,5,5
+variant,seed,kind,case,affected,weight,delivery,p99,p99 complete,p99 reason,loss (Gb/s),scale,lost (Gb/s),path (Gb/s),excused (Gb/s)
+placement_diamond,,No failure,0,[],0,1,,false,The record does not contain healthy reference path costs.,0,,0,0,0
+placement_diamond,,cut-bd,1,"[""bd""]",1,0.5,,false,The record does not contain healthy reference path costs.,5,,5,5,0
 ```
 
 The `p99 complete` column is `false` when path stretch p99 is missing or incomplete.
 The `p99 reason` column explains why. A reading that does not apply, such as `scale`
 for this question, stays empty.
+
+The tables `case_summary` and `demand_summary` have one row for a failure or a demand of a
+variant, over all its runs. The largest loss is that of one run, which the last column
+names by the coordinates in which the runs differ: `loss_share point` or `most point`, with
+a text such as `load high · seed 2`. It is empty if the variant has one run. In
+`equipment_summary` each row is of one run, and the columns that begin with `coordinate:`
+have its coordinates. If a study has both the number `1` and the text `"1"` for a
+coordinate, these columns say which one it is: `1 (number)` or `1 (text)`.
 
 Names are written to CSV unchanged. A spreadsheet can take a name that starts with `=`
 for a formula, so import such columns as text.
@@ -595,8 +610,9 @@ names the field.
 | `table` | `selection` (required), `table`, `filters`, `sort`, `group_by`, `pivot`, `value`, `limit`, `cursor`, `format` | `tables` lists the tables and `available_columns` the columns for filters and grouping. `rows` has one page of up to `limit` rows, and `next` is the `cursor` of the next page. |
 | `case` | `ref` (required), `demand`, `map`, `loads` | `statement` says what was lost and `losses` by which demands. `cases` lists the other cases, `timeline` the intervals of a time run, and `map` and `loads` the drawing and the link loads. With `"loads": true` the case is solved again if the record has no loads. |
 
-A `selection` can have `question`, `study`, `state`, `variants`, `variant_keys` and
-`seeds`. A variant key is the `variant_key` of an answer, a text that keeps the types:
+A `selection` can have `question`, `study`, `state`, `variants`, `variant_keys`, `seeds`
+and `records`, the content digests of runs that a row gives as `record_revision` in its
+`case_ref`. A variant key is the `variant_key` of an answer, a text that keeps the types:
 `20`, `20.0` and `"20"` are three variants. If the selection is `{}`, a table covers all
 questions, and a study opens the first one. Each entry of `variants[].values` has a
 `table_query`, a complete table request for the rows behind the number. A number has

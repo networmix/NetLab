@@ -382,16 +382,20 @@ export function leftOut(answer) {
     if (lines.has(key)) lines.get(key).runs.push(one.run);
     else lines.set(key, { ...one, runs: [one.run] });
   }
+  // A run without a label is one that the answer names only by its row.
+  const called = new Map(answer.variants.flatMap(one => one.rows.map(row =>
+    [row.row, one.label == null ? row.row : [variantHeading(answer.axis, one), row.point].filter(Boolean).join(" · ")])));
   const names = list => list.includes(null) || list.length === answer.metrics.length ? words.all : element("ul", {}, ...list.map(one => element("li", {}, nameOf(one, answer))));
   return element("section", { class: "left" }, element("h2", {}, words.title), element("div", { class: "scroll" }, element("table", { class: "rows" },
     element("thead", {}, element("tr", {}, ...[words.run, words.reason, words.metrics].map(one => element("th", { scope: "col" }, one)))),
-    element("tbody", {}, ...[...lines.values()].map(one => element("tr", {}, element("th", { scope: "row" }, one.runs.length === total ? words.all : one.runs.join(", ")), element("td", {}, reasonOf(one)), element("td", {}, names(one.metrics))))))));
+    element("tbody", {}, ...[...lines.values()].map(one => element("tr", {}, element("th", { scope: "row", title: one.runs.join(", ") }, one.runs.length === total ? words.all : one.runs.map(run => called.get(run) ?? run).join(", ")), element("td", {}, reasonOf(one)), element("td", {}, names(one.metrics))))))));
 }
 
 // The quantities of a question, with the run and coverage they refer to.
 const quantities = {
   offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Largest scale",
   lost_volume: "Lost volume", worst_loss: "Worst loss rate", time_with_loss: "Time with loss", convergence: "Convergence time", stable_from: "Stable from",
+  excused: "Most traffic excused", excused_volume: "Most volume excused",
 };
 /** The name of a quantity. An answer with one that the page does not know is an error, not a line called "undefined". */
 export function quantityName(key) {
@@ -416,12 +420,12 @@ function coverageOf({ covered, horizon }) {
   return tip(element("span", {}, ` · ${text.readingCoverage(...values.map(clock))}`),
     text.timed.covered(...values.map(momentText)));
 }
-const seedName = seed => seed && text.seedName(seed.value);
 function subject(item, row) {
   const name = [item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`),
     basis[item.basis]].filter(Boolean).join(" · ");
   const exact = [row, item.case == null ? null : text.timed.caseRecord(item.case)].filter(Boolean).join(" · ");
-  return tip(element("span", {}, name || text.run), [exact, item.note].filter(Boolean).join("\n"));
+  const excusedCase = item.basis === "most_excused" && item.case != null ? text.timed.caseRecord(item.case) : null;
+  return tip(element("span", {}, [name, excusedCase].filter(Boolean).join(" · ") || text.run), [exact, item.note].filter(Boolean).join("\n"));
 }
 
 function readingCoverage(reading) {
@@ -468,7 +472,7 @@ export function readingTable(variants, explanation, reading = null, axis = null)
   return variants.map(variant =>
     element("section", { class: "answer-variant" }, element("h3", {}, tip(element("span", {}, variantHeading(axis, variant)), explanation)),
       ...variant.rows.map(row => element("div", {},
-        row.seed ? element("h4", {}, seedName(row.seed)) : "",
+        row.point ? element("h4", {}, row.point) : "",
         ...row.readings.length ? row.readings.map(reading =>
           element("div", {},
             element("p", { class: "note" }, subject(reading, row.row), readingCoverage(reading)),
@@ -487,13 +491,13 @@ export function pairedReadings(paired, title, other, axis) {
     element("h2", {}, text.questionComparison),
     ...paired.map(pair => {
       const readings = [pair.own, pair.other];
-      const name = variantHeading(axis, { label: pair.variant });
+      const name = [variantHeading(axis, { label: pair.variant }), pair.point].filter(Boolean).join(" · ");
       return element("table", { "aria-label": name },
         element("caption", {}, tip(element("span", {}, name), pair.rounding && roundingText(pair.rounding))),
         element("thead", {}, element("tr", {}, element("td", {}),
-          element("th", { scope: "col" }, title, pair.seed ? element("small", {}, seedName(pair.seed)) : "",
+          element("th", { scope: "col" }, title,
             element("small", {}, subject(pair.own, pair.row))),
-          element("th", { scope: "col" }, other, pair.other_seed ? element("small", {}, seedName(pair.other_seed)) : "",
+          element("th", { scope: "col" }, other,
             element("small", {}, subject(pair.other, pair.other_row))))),
         element("tbody", {}, ...pair.keys.map(key => element("tr", {},
           element("th", { scope: "row" }, quantityName(key)),

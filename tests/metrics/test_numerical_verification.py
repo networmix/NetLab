@@ -149,6 +149,23 @@ def test_latency_weighted_tails_against_explicit_volume_replication():
         )
 
 
+def test_stretch_tells_apart_costs_that_numpy_rounds_to_one():
+    reference = 2**120
+    paths = [
+        PathObservation("pair", np.float64(reference), 1),
+        PathObservation("pair", reference + 2**61 - 1, 99),
+    ]
+    assert paths[0].cost == paths[1].cost
+    for order in (paths, paths[::-1]):
+        result = latency_stretch(
+            [PathObservation("pair", reference, 1)],
+            [PathDraw(order)],
+            shortest={"pair": reference},
+        ).failures
+        assert result is not None
+        assert result["best_path_share"] == 0.01
+
+
 def test_stretch_is_exact_for_numpy_costs_and_references():
     primes = (101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167)
     # (d+1)/d - 1 is 1/d. The sum's denominator exceeds fixed-width int64.

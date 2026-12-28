@@ -65,7 +65,7 @@ python -m pip wheel --no-deps --wheel-dir "$run_dir/wheels" \
 wheels=("$run_dir"/wheels/netgraph_core-*.whl)
 [[ ${#wheels[@]} -eq 1 && -f "${wheels[0]}" ]] || { echo 'Expected one Core wheel.' >&2; exit 1; }
 # Resolve the test extras against the selected checkouts and Core wheel.
-python -m pip install -e '.[dev,sim]' -e "$ngraph_path" -e "${topogen_path}[geography]" "${wheels[0]}"
+python -m pip install -e '.[dev]' -e "$ngraph_path" -e "${topogen_path}[geography]" "${wheels[0]}"
 python -m pip check
 python - "$ngraph_path" "$core_path" "$topogen_path" "${wheels[0]}" <<'PY' | tee "$run_dir/provenance.txt"
 import hashlib

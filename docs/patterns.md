@@ -1,8 +1,8 @@
 # Modelling patterns
 
 The language has no field for some questions about a network, but an additional node or
-demand can express them. This page shows three such questions. Each section has a
-complete model, its answer worked out by hand and what the model leaves out.
+demand can express them, and others need several features together. This page shows four
+such questions. Each section has a complete model, its answer worked out by hand and what the model leaves out.
 
 The first two patterns add a node that stands for no equipment, `Service` or `Records`,
 with links to it. In such models, name the real elements in `failures`, because a
@@ -42,7 +42,7 @@ netlab run sites.yaml --output-dir build/patterns
 
 ```text
 sites
-  no-site   violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
+  no-site   violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 0 (lost 100%), case 1 · most excused 80 Gb/s, case 1 · BW@90 0.000 · BAC 0.000
             traffic lost with chance 100%, 100% of the offered volume · cases with positive demand deliver at least 0% of it with chance 90%
             max_loss 0 Gb/s broken with chance 100%
   one-site  violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 100 (lost 9%), case 1 · BW@90 0.909 · BAC 0.909
@@ -172,3 +172,92 @@ A session also needs the way back, which takes a second demand from B to A. If B
 fails, its demand is excused and the bound holds, although nobody can reach B. The
 answer does not affect how long the outage lasts. If the repair has to wait for the
 tools, set the end of the outage yourself.
+
+## Two sites over parallel backbone planes
+
+*One of the planes goes down. How much traffic do the others carry, and what is lost?*
+
+Give each site and each plane an AS number of its own, let BGP divide the traffic of a
+site over the planes, and write one demand from site to site. A `centralized_te` mesh on
+the same domain lays LSPs inside each plane.
+
+```bash
+cat > planes.yaml <<'YAML'
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes:
+    S: {asn: 65101}
+    T: {asn: 65102}
+    plane: {expand: {vars: [{as: [65001, 65002]}, {at: [S, T]}]}, asn: $as}
+  links:
+    enter: {expand: {vars: [{as: [65001, 65002]}, {at: [S, T]}]}, ends: ['$at', 'plane[$as][$at]'], capacity: 400}
+    long: {expand: {vars: [{as: [65001, 65002]}]}, ends: ['plane[$as][S]', 'plane[$as][T]'], capacity: 100}
+domains:
+  one-plane: {expand: {vars: [{as: [65001, 65002]}]}, nodes: 'plane[$as][*]', failure: {}}
+  wan:
+    nodes: '**'
+    forwarding: {routing: bgp, igp: open_r, admission: none}
+    drain: {soft: {metric: 1000, as_path_prepend: 2}}
+    meshes: {te: {demands: '**', count: 16, routing: centralized_te, admission: none}}
+demands:
+  S-T: {source: S, destination: T, rate: 160}
+failures:
+  plane-down: {domains: 'one-plane[65001]'}
+  site-down: {nodes: T}
+maintenance:
+  work: {select: {domains: 'one-plane[65001]'}, phases: [{drain: soft}], duration: 60000}
+questions:
+  drained: {type: placement, demands: '**', maintenance: {work: {any: 1}}}
+  plane: {type: placement, demands: '**', failures: plane-down}
+  site: {type: placement, demands: '**', failures: site-down}
+YAML
+netlab run planes.yaml --output-dir build/patterns
+python - <<'PY'
+from netlab_model import read_model
+
+from netlab import StaticSelection, run
+
+result = run(read_model("planes.yaml"), outputs=StaticSelection(loads=True))
+for name in ("plane", "drained"):
+    for case in result[name].cases:
+        loads = case.loads["mesh", "wan/te"]
+        sent = {link: int(rate.amount) for (link, at, _), rate in loads.items() if at == "S"}
+        print(name, case.index, sent)
+PY
+```
+
+```text
+planes
+  drained  healthy 100 of 160 Gb/s
+  plane    healthy 160 Gb/s · worst 100 (lost 38%), case 1 · BW@90 0.625 · BAC 0.625
+           traffic lost with chance 100%, 37.5% of the offered volume · cases with positive demand deliver at least 62.5% of it with chance 90%
+  site     healthy 160 Gb/s · no case loses traffic (that of failed sites is excused) · BW@90 0.000 · BAC 0.000
+  build/patterns/planes.run.json
+plane 0 {'enter[65001][S]': 80, 'enter[65002][S]': 80}
+plane 1 {'enter[65001][S]': 0, 'enter[65002][S]': 160}
+drained 0 {'enter[65001][S]': 0, 'enter[65002][S]': 160}
+```
+
+The two planes share the demand equally. With plane 65001 down, BGP sends all 160 Gb/s
+into the other one, which carries 100, so 60 Gb/s is lost. Planned work on the plane does
+the same without a failure. The longer AS path of `as_path_prepend` moves the traffic to
+the other plane, and the controller there lays its LSPs for all of it. With site T down
+nothing counts as lost, because the traffic to it is excused. The last lines give what S
+sends into each plane, in case 0 without a failure and in case 1 with it.
+
+An equal split counts in whole units of `resolution`. Of 161 Gb/s one plane gets 81, the
+one whose router comes first by address, so a plane with another name can get the odd unit.
+See [settled BGP](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#settled-bgp).
+
+A backbone can also be written without the sites, with a demand of 80 Gb/s inside each
+plane. The question then asks something else. The failure of a plane takes the ends of its
+demand down, so 80 Gb/s is excused, nothing counts as lost and no traffic moves to the
+other plane. Write the demand between the sites if the planes are to stand in for each
+other.
+
+The planes have one controller for all, with one period and phase in a time question, but
+each AS has a placement of its own. BGP has no policy here, so a site also carries traffic
+from one plane to the other if no plane alone connects two sites. The
+[limits](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/limits.md#routing-and-demands)
+say how to see that. If two demands of the same priority cross two planes in opposite
+order, a case can have no result, because it could then settle in more than one state.

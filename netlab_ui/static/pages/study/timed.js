@@ -56,13 +56,13 @@ function caseLink({ case_ref: ref, several_events }, link, variant, axis, label 
   const caption = label ?? (several_events ? words.run : words.case);
   if (!ref) return tip(element("span", { title: exact }, caption), exact);
   const run = variant?.rows.find(one => one.revision === ref.record_revision);
-  const seed = run?.seed && text.seedName(run.seed.value);
+  const name = run?.point;
   const href = link(ref, several_events ? { several_events } : null);
   const index = (several_events ? words.runRecord : words.caseRecord)(ref.run_index);
-  const title = [exact, variant && variantHeading(axis, variant), seed, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
+  const title = [exact, variant && variantHeading(axis, variant), name, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
   const target = element(href ? "a" : "span", { href, title }, caption);
   if (exact) tip(target, title, { tapFirst: true });
-  return exact && seed ? element("span", {}, target, element("small", {}, seed)) : target;
+  return name ? element("span", {}, target, element("small", {}, name)) : target;
 }
 
 function stoppedRuns(rows, variants, link, axis) {
@@ -99,7 +99,7 @@ function maximumText(reading, value, largest = true) {
   return largest ? greatest(value, reading.value.approx) : value;
 }
 
-function referenceReading(key, own, peer, value, other) {
+function referenceReading(key, own, peer, value, other, runs) {
   const words = text.timed;
   if (!peer?.value) {
     if (key !== "convergence" || !peer) return "";
@@ -111,7 +111,9 @@ function referenceReading(key, own, peer, value, other) {
   }
 
   const phase = isPhase(key);
-  const target = element("span", { class: "beside" }, text.vs(maximumText(peer, value, !phase)));
+  // The number of the other study is of one of its runs as well.
+  const point = runs?.find(run => run.revision === peer.case_ref?.record_revision)?.point;
+  const target = element("span", { class: "beside" }, text.vs(maximumText(peer, value, !phase)), point ? element("small", {}, ` ${point}`) : "");
   if (phase) return tip(target, null, { lines: exactShares([text.thisRun, own], [text.otherRun, peer], false) });
 
   const lines = [[text.otherRun, tooltipQuantityText(peer.value)]];
@@ -214,7 +216,7 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
       const peer = beside[i], absent = volume && other && !peer?.value;
       return element("td", { class: column(variant) },
         ...reading(key, compared[i], link, values[i], variant, axis, absent ? [text.noOtherReading, other.scope_reason].filter(Boolean).join(" ") : ""),
-        referenceReading(key, compared[i]?.metrics[key], peer, theirValues[i], other));
+        referenceReading(key, compared[i]?.metrics[key], peer, theirValues[i], other, references[i]?.rows));
     });
     const name = key === "loss_simulated" || key === "loss_at_end" ? metricName(key) : words[key];
     return element("tr", {}, element("th", { scope: "row" }, name), ...cells);

@@ -204,6 +204,43 @@ def test_study_cases_exports_multiple_exact_elements_in_stable_order(checked):
         ]
 
 
+def test_study_cases_names_the_excused_case_independently_of_the_loss(checked):
+    *_, study, selection = checked
+    (original,) = study.rows
+    loss = original.observations[-1]
+
+    def draw(index, excused, weight=1):
+        return replace(
+            loss,
+            ref=replace(loss.ref, index=index),
+            weight=Fraction(weight),
+            cause_weights=(((0,), Fraction(weight)),),
+            readings={
+                **loss.readings,
+                "delivery": Reading(Fraction(1)),
+                "excused": Reading(Fraction(excused), "Gb/s"),
+            },
+        )
+
+    witness = draw(19, 40)
+    row = replace(
+        original, observations=(loss, witness, draw(20, 40), draw(21, 100, 0))
+    )
+    study = ScreenStudy.from_rows([row])
+    query = {"selection": selection, "table": "case_summary"}
+    result = table_view(study, **query)
+    (joined,) = result["rows"]
+    assert result["has_excused"]
+    assert joined["case_ref"] == loss.ref.view()
+    assert joined["loss_share"]["exact"] == "1/1"
+    assert joined["excused_case_ref"] == witness.ref.view()
+    assert joined["excused"]["exact"] == "40/1"
+    (line,) = csv.DictReader(StringIO(table_view(study, **query, format="csv")))
+    assert line["excused_in_one_case (Gb/s)"] == "40"
+    assert line["excused_case"] == "19"
+    assert line["excused_row"] == original.row
+
+
 def test_study_demand_probability_counts_healthy_traffic(checked):
     _, _, study, selection = checked
     (row,) = study.rows

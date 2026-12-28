@@ -8,7 +8,7 @@ answers three kinds of questions that 0.11.0 could not: how often a network lose
 traffic when the demand forecast is wrong, what happens while work, automation and
 staged releases change the network, and what differs between two saved runs.
 
-Update with `python -m pip install -U 'netlab[sim]'`. Some models need edits, and records,
+Update with `python -m pip install -U netlab`. Some models need edits, and records,
 plans and saved models of 0.11.0 do not open. Without `--output-dir` each run is saved to a
 new directory. The same file can give other numbers, above all with `centralized_te` meshes,
 with `random_failures` over time and with a recipe that uses `sizing`.
@@ -18,10 +18,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 #### Installation, files and models
 
 - **Installation**: **BREAKING** Require `ngraph>=0.30.0,<0.31`,
-  `netlab-model>=0.5.0,<0.6` and `netlab-topogen>=0.11.0,<0.12`. The `sim` extra
-  requires `netlab-sim[model]>=0.4.0,<0.5`. `pip install -U netlab` without the
-  extra keeps an installed NetLab-Sim 0.3.0. Time questions are then refused with
-  the command that updates it. The new extra `geography` adds what maps from Census data
+  `netlab-model>=0.5.0,<0.6`, `netlab-topogen>=0.11.0,<0.12` and
+  `netlab-sim>=0.4.0,<0.5`. NetLab-Sim now comes with every installation, because
+  static questions use its BGP rules, and the extra `sim` is gone. Write `netlab`
+  where you had `netlab[sim]`. The new extra `geography` adds what maps from Census data
   and traffic by gravity or random hose need, in place of `netlab-topogen[geography]`.
 - **Saved records and plans**: **BREAKING** Records, plans and answers of 0.11.0 do not
   open. Only the new formats do: `netlab-run/10`, `netlab-plan/4` and
@@ -86,9 +86,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Meshes in placements**: what a demand loses after a failure can change by a unit of
   `resolution` for each LSP, also with `admission: controlled`, and so can a verdict. See
   [how demands share the LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps).
-- **Meshes over BGP**: a placement or maximum scale whose demands all belong to meshes is
-  refused in a domain with `routing: bgp`. Before, it was answered with LSPs across all AS
-  numbers and could show loss where there is none. Ask a `loss_over_time` question.
+- **Meshes over BGP**: a placement or maximum scale whose demands all belong to meshes in a
+  domain with `routing: bgp` can give another answer. Before, the LSPs ran from the source
+  to the destination across all AS numbers. They now stay inside each AS and follow the
+  exits that BGP chooses. Run such questions again.
 - **Meshes in time questions**: **BREAKING** Before and after a failure, a run now settles
   at the rates that a placement question gives. In 0.11.0 the two could differ, mostly
   by a unit of `resolution` for a demand and by more in two cases: demands of a mesh with
@@ -155,6 +156,13 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   `--jobs 1` took 3.7 s of CPU time instead of 6.7 s.
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by
   what failed, and links to the source rows. The loss overview says when it combines all runs.
+- **Excused traffic** appears in `run` and `inspect` even when every
+  case delivers its offer. They name the positive-weight case with the greatest
+  excused rate, or the run with the greatest recorded excused volume over time.
+  Study and Python give the same reading. When Study Cases joins several cases
+  into one row, it names the case with the most excused traffic in that row.
+  The table and its CSV give that case's amount. Excused traffic is taken out of
+  the offer before loss is calculated.
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
 - **`BW@90` and `BAC`** are described as shares of the failures that a question asks
@@ -217,8 +225,12 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   build in a draft or a run. In 0.11.0, the build limits were 10 seconds in a draft
   and 30 seconds in a run.
   `--solve-seconds` raises the first up to 3600 and `--build-seconds` the second up to 600.
-  Rows run one at a time, or up to six together with `--rows-at-once`, each with a memory
-  budget of 3 GiB.
+  Rows run one at a time, or up to six together with `--rows-at-once`. Their memory
+  budget follows available memory when you press Run, with at least 3 GiB per row
+  and at least 12 GiB for rows that build maps from Census data. Use
+  `--row-memory-mib` (or Python’s `row_memory_mib`) to set the budget per row.
+  Study and Tables keep reading during the run. Like Results and Case, they can
+  use up to 12 GiB to read a large record.
 - **Run options** selects the questions of a single model. The file of a study says itself
   which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.
@@ -248,6 +260,7 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 - **`overwrite`**: **BREAKING** `run_jobs` and `write_plan` no longer
   replace existing files. Pass `overwrite=True` to replace them.
+- A row that runs out of memory with `MemoryError` is published as `refused`, and the remaining rows continue.
 - **Settings of a run**: **BREAKING** `run` and `ModelJob` take
   `StaticSelection` and `TimeSelection`, no longer the `Outputs` of NetGraph and
   NetLab-Sim.
@@ -321,9 +334,18 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   leave out names that a row does not have. The run record lists them in `unused_names`
   of the step, and `netlab check` warns about a name that was left out in every row. See
   [Check a source before running](docs/cli.md#check-a-source-before-running).
+- **BGP in placements**: `placement` and `max_scale` questions, and gates of planned work, are
+  answered for domains with `routing: bgp`, with the routes on which the network settles
+  after each failure, and need no timers. 0.11.0 refused them. If the outcome can depend
+  on earlier failures, the case has no result, and a work whose gate needs it does not
+  start. Backbone planes can thus be AS numbers that share one demand between two sites
+  and stand in for each other. See [Two sites over parallel backbone
+  planes](docs/patterns.md#two-sites-over-parallel-backbone-planes).
+- **Drains by a longer AS path**: `as_path_prepend` also moves the traffic of
+  `centralized_te` meshes, in placements and over time.
 - **Modelling patterns**: a [page](docs/patterns.md) with complete models for a service
-  at two sites, a service that needs a data centre, and the operators' access during
-  an outage.
+  at two sites, a service that needs a data centre, the operators' access during an outage,
+  and parallel backbone planes.
 
 #### Studies and comparisons
 
@@ -455,10 +477,20 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   cases at or below each volume when runs stop early or some volumes are missing.
   Each variant has its own area on a common scale. Numeric bounds round down for
   a proven minimum and up for a possible maximum.
+- **Studies with several axes**: if you compare the variants of one axis and the study also
+  varies another, such as the traffic, each number of a single run names the run by the
+  coordinates that differ, such as `cut one · load high · seed 2`. This holds for the
+  readings in Overview, the largest losses, the equipment, the runs that are left out and
+  the CSV of Cases, Demands and Equipment. A case or a run opened from Study or Tables also
+  names its variant under the title. A draw count says how many runs of the variant it has,
+  such as `3 of 4 runs`, until all of them have answered. See [Compare variants in a
+  study](ui/README.md#compare-variants-in-a-study).
 - **Two studies side by side**: **Compare with** sets a second study beside the first. It
   says what differs between the networks and gives a difference where the questions, the
-  seeds and the traffic are the same, or else the reason why there is none. See [See what a
-  change of the network gives](ui/README.md#see-what-a-change-of-the-network-gives).
+  seeds and the traffic are the same, or else the reason why there is none. In a large study
+  the readings of the first come before those of the second, and what differs between the
+  networks fills in as the records are read. See [See what a change of the network
+  gives](ui/README.md#see-what-a-change-of-the-network-gives).
 - **Results and their model**: the pages of a result name the model that was run and can
   run it again.
 - **Tables** pages through large studies, sets any axis of the study as columns and says
@@ -566,6 +598,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 - NetLab saves large placement runs faster. NetLab-Model now indexes addresses
   when it checks the answer before the run is saved.
+- **Failure domain for one wire**. A domain can name a single wire with
+  `links: {link: ab, from: a, to: b}`. When the domain fails, both directions
+  of that wire go down. Rebuild affected prepared models from source and rerun
+  their studies, since earlier answers could have omitted the failure case.
 - **Maximum scale**: an unbounded case explains why it has no finite factor.
   It sets no numeric growth limit, and the CSV scale cell stays empty. Case
   opens that failure by its study and case number.

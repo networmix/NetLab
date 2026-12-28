@@ -102,7 +102,7 @@ without errors runs.
 ## Follow a failure over time
 
 The answer above describes the network when all routers have adapted. To see what happens
-until then, install `'netlab[sim]'` and choose **Simulate** on the page of the failure.
+until then, choose **Simulate** on the page of the failure.
 **Simulate** above the list of failures does the same for all 22 at once, and the list then
 has the loss during convergence beside the loss after it.
 
@@ -166,8 +166,21 @@ by seed. The other tabs depend on what the study asks. The last three are links 
 | **Loss** | The failed elements by the traffic that was lost with them | A question with failures |
 | **Growth** | How far the traffic can grow, and which links limit it | A question **Traffic growth limit** and its metric |
 
-Follow a number to the rows behind it. On **Cases**, the draw count names its seed scope,
-and timed loss shares name the run period. **Tables** beside **CSV** opens the source rows
+A study can vary more than the axis that **Compare** names. If it varies the design and
+the traffic, and you compare the designs, each design has a run for every traffic. A
+number of one run then has the traffic beside its variant, such as `design Small · load
+high`: the readings in **Overview**, the largest loss in **Cases**, **Demands** and
+**Loss**, the cost of a run in **Equipment**, and the page of a case or a run that you
+open from the study or from **Tables**. Only the axes in which the runs differ are named,
+and the seed is one of them: `design Small · load high · seed 2`.
+If you choose one value of the traffic beside **Compare**, all the runs have it, and it is
+not repeated.
+
+Follow a number to the rows behind it. On **Cases**, the draw count says whether it has
+all seeds of the variant or, while some runs have no answer, how many of its runs, and
+timed loss shares name the run period. **Most traffic excused in one case** links to the
+case that supplies that amount. Its case number and source run are also in the CSV.
+**Tables** beside **CSV** opens the source rows
 for the selected question, variant and seed.
 **Tables** has all cases, demands, runs and link loads. You can filter and sort a column,
 group the rows, set one dimension as columns with **Pivot by**, and download the result as CSV. In the Shared duct example, group **Cases**
@@ -268,15 +281,32 @@ The screens show rounded numbers. JSON and Python have the exact fractions.
 
 | Operation | Limit |
 | --- | --- |
-| Solving a row | 60 seconds unless you change it, 3 GiB and one thread |
-| Building a row from a recipe in a draft or a run | 60 seconds unless you change it. A map from Census data has 600 seconds and 12 GiB |
+| Solving a row | 60 seconds unless you change it, one thread and the run memory budget described below |
+| Building a row from a recipe | 60 seconds by default, or 600 seconds when building a map from Census data. Builds in a run use its memory budget. A Census draft build gets 12 GiB |
 | Text in the editor | 2 MiB. A larger file can still be checked and run as it is |
-| Opening a record | 60 seconds and 3 GiB |
-| Reading a study or its tables | 300 seconds and 12 GiB |
+| Opening a record in Results or Case | 60 seconds and 3 GiB. Large records can use up to 12 GiB when memory is available |
+| Reading a study or its tables | 300 seconds and 12 GiB. Reading an individual record for these views uses the same estimate by file size as Results and Case |
 
-Set higher limits when you start the workspace, for example with `netlab ui
---solve-seconds 3600 --build-seconds 600 --rows-at-once 6`. These are also the highest
-values that it accepts. `--build-seconds` applies to drafts as well.
+Set higher time limits when you start the workspace. The largest settings are
+`--solve-seconds 3600` and `--build-seconds 600`. The latter also applies to drafts.
+Use `--rows-at-once` to run up to six rows together.
+
+When you press Run, NetLab sets aside 2 GiB for foreground work and divides half
+of the remaining available memory among the rows that can run together. The
+default is at least 3 GiB per row, or 12 GiB for a row that builds a map from
+Census data. These minima also apply when the system has no memory reading.
+Set a budget per row in MiB with `netlab ui --row-memory-mib 8192` or
+`open_workspace(..., row_memory_mib=8192)` in Python. If the requested total
+exceeds available memory, NetLab refuses the explicit budget before starting.
+
+Each process in a run is capped at one row budget. The coordinator and workers
+share the sum of the budgets for the rows that can run at the same time. Run
+releases the open record readers. At least one Study or Tables reader keeps working,
+and additional Study readers wait until memory is available. A record reader gets
+at least 3 GiB, up to the estimate from the file size and the available memory, and
+stops if it reaches its limit. The sealed result is staged beside the output and
+removed after publication or a stop. A `.netlab-spool-…` folder may remain after
+`kill -9`.
 
 If the browser loses its connection while it saves or runs, reload the page and look at
 the files before you repeat the action.

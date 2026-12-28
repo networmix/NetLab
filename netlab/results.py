@@ -828,12 +828,25 @@ class Case:
         return self._live is not None or "fullest" in self._case
 
     @property
-    def _uses_meshes(self) -> bool:
-        """Whether a demand of the question is forwarded by a mesh."""
+    def _has_lsp_plans(self) -> bool:
+        """Whether a mesh forwards a demand of the question, and `plan` can describe it.
+
+        Over BGP a demand takes LSPs in several AS, and no plan is its own.
+        """
         if self._live is not None:
-            return any(kind == "mesh" for kind, _ in self._live.study.scopes)
-        scopes = (row["scope"] for row in self._case.get("scopes", ()))
-        return any(scope["kind"] == "mesh" for scope in scopes)
+            meshes = [name for kind, name in self._live.study.scopes if kind == "mesh"]
+        else:
+            scopes = (row["scope"] for row in self._case.get("scopes", ()))
+            meshes = [row["address"] for row in scopes if row["kind"] == "mesh"]
+        domains = self.model.domains
+        forwarding = (
+            domains.value("forwarding", domains.row(mesh.rpartition("/")[0]))
+            for mesh in meshes
+        )
+        return any(
+            not isinstance(value, Mapping) or value.get("routing") != "bgp"
+            for value in forwarding
+        )
 
     @property
     def has_delay_bounds(self) -> bool:
@@ -1033,6 +1046,12 @@ class Case:
     @property
     def excused(self) -> dict[str, Quantity]:
         return self._demand_rates("excused", "placement", "replay")
+
+    def _excused_rate(self) -> Fraction:
+        """Sum the saved units before converting to the model's rate."""
+        if self._live is None:
+            return sum(row["excused_units"] for row in self._case["demands"]) * self._q
+        return sum((rate.amount for rate in self.excused.values()), Fraction(0))
 
     @property
     def lost_capacity(self) -> dict[str, Quantity]:
@@ -2033,6 +2052,28 @@ class TimeRun:
                 for row in self._row["loss"]
             )
         )
+
+    @property
+    def excused_volume(self) -> Quantity | None:
+        """Traffic excused while the run was measured. None without measured delivery."""
+        return self._keep("excused_volume", TimeRun._excused_volume)
+
+    def _excused_volume(self) -> Quantity | None:
+        from netlab_model import read_fraction
+
+        rows = self._row.get("delivery")
+        start, end = (quantity.amount for quantity in self.covered)
+        if rows is None or start >= end:
+            return None
+        amount = Fraction(0)
+        for row in rows:
+            if not (rate := read_fraction(row["excused"])):
+                continue
+            left, right = map(read_fraction, row["interval"])
+            duration = min(right, end) - max(left, start)
+            if duration > 0:
+                amount += rate * duration
+        return Quantity(amount, (self.rate_unit, self.time_unit))
 
     @property
     def delivery(self) -> tuple[TimeDelivery, ...] | None:
