@@ -102,10 +102,15 @@ def explained(part: PartReading, run: TimeRun) -> PartReading:
 
 def convergence_reason(gaps: Iterable[ReadingGap]) -> str | None:
     """Why convergence times are unknown or only bounds, in one line, if they are."""
-    found = tuple(gaps)
-    if any(gap.reason == NEEDS_RECOVERY for gap in found):
-        return NEEDS_RECOVERY
-    return "; ".join(map(str, found)) or None
+    said = {
+        NEEDS_RECOVERY
+        if gap.reason == NEEDS_RECOVERY
+        else "routes still changed at the end of the run"
+        if gap.kind == "not_reached"
+        else str(gap): None
+        for gap in gaps
+    }
+    return "; ".join(said) or None
 
 
 @dataclass(frozen=True, slots=True)

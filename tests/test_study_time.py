@@ -96,7 +96,10 @@ def test_time_reading_explains_missing_convergence_and_keeps_full_loss():
             "weighted_loss": loss,
             "largest_convergence": None,
         },
-        "reasons": {"largest_convergence": "Case 0 did not converge: not reached"},
+        "reasons": {
+            "largest_convergence": "Case 0 did not converge: "
+            "routes still changed at the end of the run"
+        },
         "horizon": Quantity(Fraction(4), "s"),
     }
 
@@ -147,7 +150,11 @@ def test_convergence_counts_from_the_event_or_says_what_it_needs(tmp_path, recov
         (answer,) = [one for one in pair["answers"] if one["question"] == "timed"]
         compared = answer["metrics"]["largest.convergence"]
         assert compared == dict(
-            before=None, after=None, delta=None, reason=NEEDS_RECOVERY
+            before=None,
+            after=None,
+            delta=None,
+            reason=NEEDS_RECOVERY,
+            incomplete={"before": NEEDS_RECOVERY, "after": NEEDS_RECOVERY},
         )
         assert NEEDS_RECOVERY in diff_text(report)
 

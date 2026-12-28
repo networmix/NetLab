@@ -10,7 +10,7 @@ import { jobMessage } from "../../frame/jobs.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
-import { leftOut, lacking, numberOf, readingText, readingTexts } from "../../metrics/reading.js";
+import { leftOut, lacking, needed, numberOf, readingText, readingTexts } from "../../metrics/reading.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { percent, ticks, time } from "../../metrics/values.js";
 import { isStudy } from "../study/running.js";
@@ -336,7 +336,7 @@ export function mount(host, app) {
     const most = (id, found, phase) => loss(id, part ? { ...found, gaps: found.gaps.filter(({ kind }) => kind !== "not_run") } : found, phase, { counts: !part });
     const before = () => run && !part ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : most("loss_before", during, "during");
     const timed = [before(), simulated.differs && differs(simulated, list.summary.after) ? most("loss_simulated", simulated, "after") : "",
-      ...convergence ? [metric("convergence", settled(convergence, units.time), { below: unknown(part ? { ...convergence, gaps: convergence.gaps.filter(({ kind }) => kind !== "not_run") } : convergence, "during", text.restIn).join(" · ") || null })] : []];
+      ...convergence ? [metric("convergence", settled(convergence, units.time), { below: [...unknown(part ? { ...convergence, gaps: convergence.gaps.filter(({ kind }) => kind !== "not_run") } : convergence, "during", text.restIn), needed(convergence)].filter(Boolean).join(" · ") || null })] : []];
     return element("div", { class: "figures" },
       // Without a failure, the list answers for the network as it is.
       list.failures || !list.healthy ? loss("loss_after", list.summary.after, "after") : loss("loss_after", list.healthy.readings.after, "after", { counts: false }),

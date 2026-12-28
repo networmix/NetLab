@@ -355,8 +355,11 @@ answer lists up to three cases, those with the largest change in loss or flow, a
 
 If a run stopped early, or a case has no answer, the largest loss is known only among the
 others. The report then writes `at least 275 Mb`, and `unavailable` if all that is known
-is 0. `reason` says how many runs stopped, and at what time. Of the worst case only the
-bound is given: what else the worst answered case delivered can differ from it.
+is 0. After the reason why there is no difference, the line gives for `before`, `after`
+or `both` what makes the number a bound: how many runs stopped, and at what time, that
+routes still changed at the end of the run, or that the run did not record its routing
+changes. Of the worst case only the bound is given: what else the worst answered case
+delivered can differ from it.
 
 ### When there is no difference
 

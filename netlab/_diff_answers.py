@@ -10,7 +10,7 @@ from functools import cached_property
 from hashlib import sha256
 from typing import Any
 
-from ._combined import PartReading, ReadingGap, combine_readings
+from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._draws import (
     demand_difference,
     demand_draws,
@@ -30,7 +30,7 @@ from ._failure_laws import (
     value_failure_difference,
     value_failure_rows,
 )
-from ._failure_list import Failure, Followed, Loss, _time_lists
+from ._failure_list import _NONE, Failure, Followed, Loss, _time_lists
 from ._planned import _UnavailableDemand
 from ._run_course import convergence_reason
 from ._screen_data import _p99 as path_stretch
@@ -68,20 +68,40 @@ def _digest(value: object) -> str:
     return sha256(_key(value).encode()).hexdigest()
 
 
+def _partial(found: CombinedReading, why: str | None = None) -> Object | None:
+    """A reading as `bounded` gives it, with ``why`` it is only a bound.
+
+    If the reason is given, a reading without a value is the reason alone.
+    """
+    value = bounded(found)
+    if value is None:
+        return None if why is None else {"why": why}
+    return value | {"why": why or found.reason} if "bound" in value else value
+
+
+def _quantity_of(side: Object | None) -> Object | None:
+    """The quantity of a side without its reason, or None if it has only that."""
+    return {k: v for k, v in (side or {}).items() if k != "why"} or None
+
+
 def reading(
     before: Object | None, after: Object | None, reason: str | None = None
 ) -> Object:
     """Pair two readings, with their difference or the reason why there is none.
 
-    A reading can be ``{"unknown": reason}`` in place of a quantity.
+    A side of `_partial` keeps why it is unknown or only a bound under ``incomplete``.
     """
     delta = None
-    for one in (before, after):
-        if one is not None and "unknown" in one:
-            reason = one["unknown"]
-    before, after = (
-        None if one is not None and "unknown" in one else one for one in (before, after)
-    )
+    sides = {"before": before, "after": after}
+    incomplete = {
+        side: one["why"] for side, one in sides.items() if one and "why" in one
+    }
+    before, after = map(_quantity_of, sides.values())
+    if before is None or after is None:
+        unknown = [
+            why for side, why in incomplete.items() if not _quantity_of(sides[side])
+        ]
+        reason = "; ".join(dict.fromkeys(unknown)) or reason
     if before is None or after is None:
         reason = reason or "reading unavailable"
     elif before["unit"] != after["unit"]:
@@ -90,7 +110,8 @@ def reading(
         reason = reason or "a lower bound has no difference"
     elif not reason:
         delta = _exact(_amount(after) - _amount(before), after["unit"])
-    return dict(before=before, after=after, delta=delta, reason=reason)
+    pair = dict(before=before, after=after, delta=delta, reason=reason)
+    return pair | {"incomplete": incomplete} if incomplete else pair
 
 
 def _cause(cause):
@@ -248,7 +269,7 @@ def _delivery_metrics(result: Object, prefix: str, values: Object | None) -> Non
 
 
 def _largest(metrics: Object, name: str, parts: Iterable[PartReading]) -> None:
-    value = bounded(combine_readings("largest", parts))
+    value = _partial(combine_readings("largest", parts))
     if value is not None:
         metrics[f"largest.{name}"] = value
 
@@ -353,13 +374,13 @@ def timed_largest(rows: Iterable[Failure]) -> Object:
 def _convergence(name: str, runs: Iterable[Followed]) -> Object:
     """The longest time from an event until the routes were at rest.
 
-    It has the reason if no run knows it, and is left out if no run took any time.
+    It has the reason if some run does not know it, and is left out if none took time.
     """
     found = combine_readings("largest", (one.convergence for one in runs))
     if not found.total:
         return {}
-    reason = convergence_reason(gap for gap, _ in found.gaps)
-    return {name: bounded(found) or {"unknown": reason}}
+    unknown = (gap for gap, _ in found.gaps if gap.kind not in _NONE)
+    return {name: _partial(found, convergence_reason(unknown))}
 
 
 def _timed_cases(
@@ -384,7 +405,7 @@ def _timed_cases(
                 ("lost", Quantity(loss.lost, unit)),
                 ("lost_share", loss.share),
             ):
-                values[key] = bounded(
+                values[key] = _partial(
                     combine_readings("largest", [PartReading(value, gap)])
                 )
         return {f"{moment}.{key}": value for key, value in values.items()}
@@ -464,7 +485,7 @@ def _placement(
         # The rest describes the worst answered case, which need not be the worst one.
         for name in ("offered", "delivered", "lost_share"):
             metrics.pop(f"worst.{name}", None)
-        metrics["worst.lost"] = bounded(combine_readings("largest", parts))
+        metrics["worst.lost"] = _partial(combine_readings("largest", parts))
     references = (outcome._observation or {}).get("reference_cost")
     failures = _failure_metrics(item, failed, references, cases[0].rate_unit)
     healthy = metrics.get("healthy.delivered")
@@ -791,7 +812,7 @@ def _question(
             rows = [] if listed is None else list(listed.failures)
             followed = [one.timed for one in rows if one.timed and one.timed.run.weight]
             entry["metrics"] = {
-                "worst.loss": bounded(loss),
+                "worst.loss": _partial(loss),
                 "mean.loss": json_value(timed.weighted_loss),
                 **_convergence("largest.convergence", followed),
             }

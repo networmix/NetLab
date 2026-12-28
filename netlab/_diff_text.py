@@ -57,13 +57,21 @@ def _edits(changes):
         yield f"{edit['change']} {path}  {_show(edit['before'])} → {_show(edit['after'])}"
 
 
+def _incomplete(item):
+    """Say why a side is unknown or only a bound, unless the reason says it."""
+    sides = item.get("incomplete", {})
+    if len(sides) == 2 and len(set(sides.values())) == 1:
+        sides = {"both": sides["before"]}
+    return [f"{side}: {why}" for side, why in sides.items() if why != item["reason"]]
+
+
 def _readings(metrics):
     for name, item in metrics.items():
         first, second = item["before"], item["after"]
         values = " → ".join(_quantities(first, second))
         delta = item["delta"]
         if delta is None:
-            result = f"no delta, {item['reason']}"
+            result = "; ".join([f"no delta, {item['reason']}", *_incomplete(item)])
         else:
             result = ("+" if read_fraction(delta["exact"]) > 0 else "") + _quantity(
                 delta

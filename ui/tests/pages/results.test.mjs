@@ -721,6 +721,9 @@ test("a loss of which a part is unknown is a lower bound, and no loss in a part 
   assert.deepEqual(await figures({ after: part(null), during: part(0.5), convergence: { ...part(50), same: false } }), {
     loss_after: ["–", "no loss in 1 of 5, 4 not reached"], loss_before: ["at least 50.0%", "2 of 5 failures · 4 runs ended earlier"], convergence: ["at least 50 ms", "4 runs ended earlier"],
   });
+  const reason = "Routing changes are not recorded: set recovery: true under study.time_outputs";
+  const unrecorded = { ...part(50), gaps: [{ kind: "not_recorded", reason, count: 4 }], same: false };
+  assert.deepEqual((await figures({ convergence: unrecorded })).convergence, ["at least 50 ms", `4 not recorded · ${reason}`]);
   assert.deepEqual((await figures({ after: part(0.455) })).loss_after, ["at least 45.5%", "2 of 5 failures · 4 not reached"]);
   // Where nothing is known, the word for the reason stands in place of the number, another one for each reason.
   const none = kind => read(null, 0, { total: kind.startsWith("no_") ? 0 : 5, gaps: [{ kind, count: 5 }] });
