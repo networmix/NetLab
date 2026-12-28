@@ -364,7 +364,9 @@ def test_an_answer_can_leave_out_the_fullest_link(tmp_path):
     rows = RunExplorer(left).failures()["list"]["rows"]
     assert [row["fullest"] for row in rows] == [None]
     (answer,) = diff(path, path)["groups"][0]["pairs"][0]["answers"]
-    assert "largest.utilization" not in answer["metrics"]
+    missing = answer["metrics"]["largest.utilization"]
+    assert (missing["before"], missing["after"]) == (None, None)
+    assert missing["reason"] == "1 not recorded"
 
 
 def test_another_link_with_the_same_share_is_no_difference(tmp_path):

@@ -2373,8 +2373,9 @@ def compared_failures(before: Run, after: Run) -> dict:
     reading has no such failure in ``after``, or it is a run with several events.
     ``added`` counts the failures that only ``after`` has.
 
-    ``theirs`` has the largest readings of ``after`` itself, and ``their_after`` of a row
-    its loss there, both with their gaps as in `RunExplorer.failures`. If a time window
+    ``theirs`` has the largest readings of ``after`` itself. A row has its loss there as
+    ``their_after`` and the share of its fullest link as ``their_fullest``, also if other
+    failures lost traffic. All have their gaps as in `RunExplorer.failures`. If a time window
     is incomplete, ``stopped`` counts the runs of each side that ended early.
     """
     from ._failure_compare import compared_failures

@@ -919,6 +919,21 @@ test("a second run that ended early says so at its number, and the line above sa
   assert.deepEqual(classed(classed(host, "losses")[0], "other").slice(1).map(one => one.textContent), ["Not reached before the end of the run", "–"]);
 });
 
+test("the fullest links of a second run stand in the column, or why there are none", async () => {
+  const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25)], full = { link: "x-y", from: "x", to: "y", load: 1, capacity: 1, share: 0.5, ties: 0, over_limit: null };
+  const links = list("lost", "link", 2), calm = { ...links, summary: { ...links.summary, after: read(0, 2), fullest: full, utilization: read(0.5, 2) } };
+  const answer = { questions: [question("lost")], lists: [calm], list: { ...calm, rows: [{ ...lost("a-b", 0), fullest: full }, { ...lost("b-c", 0), case: 2, fullest: full }], found: 2, rest: null } };
+  const shown = async (fullest, ...rows) => {
+    const compared = () => ({ other_revision: "two", warnings: [], changes: [], lists: [{ question: "lost", study: 0, reason: null, unanswered: [], warnings: [], added: 0, theirs: { fullest }, metrics: {}, rows: rows.map((their_fullest, i) => ({ case: i + 1, their_fullest })) }] });
+    const { host } = await results(answer, { files, state: { versus: "b.run.json", versus_revision: "two" }, compared });
+    return [classed(host, "vs").map(one => one.textContent), classed(classed(host, "losses")[0], "other").slice(1).map(one => one.textContent)];
+  };
+  assert.deepEqual(await shown(read(0.973, 2), exact(0.973), exact(0.25)), [["other run: up to 97.3%"], ["97.3%", "25.0%"]]);
+  const gap = { kind: "not_recorded", count: 1 }, none = { value: null, bound: null, gap };
+  assert.deepEqual(await shown(read(null, 0, { total: 2, gaps: [{ ...gap, count: 2 }] }), none, none), [["other run: Not recorded"], ["Not recorded", "Not recorded"]]);
+  assert.deepEqual(await shown(read(0.25, 1, { bound: "at_least", total: 2, gaps: [gap] }), exact(0.25), none), [["other run: at least 25.0% · 1 not recorded"], ["25.0%", "Not recorded"]]);
+});
+
 test("results that cannot be compared leave this record on the screen", async () => {
   const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25)];
   const fail = error => () => { throw Object.assign(new Error("The record is damaged."), error); };

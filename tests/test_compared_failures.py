@@ -71,6 +71,33 @@ def _rows(run, found):
     return {names[row["case"]]: row for row in listed["rows"] if row["case"] in names}
 
 
+def test_the_fullest_link_of_the_other_run_stands_also_where_it_lost_traffic(answered):
+    light = _MODEL.replace("rate: 8", "rate: 6")
+    first, other = answered(light), answered(_MODEL)
+    listed = {
+        name: RunExplorer(run).failures() for name, run in (("6", first), ("8", other))
+    }
+    summary = {name: one["lists"][0]["summary"] for name, one in listed.items()}
+    assert not summary["6"]["after"]["losing"] and summary["8"]["after"]["losing"]
+    (found,) = [
+        one
+        for one in compared_failures(first, other)["lists"]
+        if one["question"] == "static"
+    ]
+    cases = {case.index: case for case in other["static"].cases}
+    rows = {row["case"]: row for row in found["rows"]}
+    for index in range(1, len(cases)):
+        share = cases[index].fullest.share
+        assert (
+            rows[index]["fullest"]["after"]["exact"]
+            == f"{share.numerator}/{share.denominator}"
+        )
+        assert rows[index]["their_fullest"]["value"] == float(share)
+    most = max(case.fullest.share for index, case in cases.items() if index)
+    assert found["theirs"]["fullest"]["value"]["approx"] == float(most)
+    assert found["metrics"]["fullest"]["after"]["approx"] == float(most)
+
+
 def test_a_failure_stands_beside_the_same_failure_of_the_other_run(runs):
     first, other = runs["first"], runs["wider"]
     found = compared_failures(first, other)

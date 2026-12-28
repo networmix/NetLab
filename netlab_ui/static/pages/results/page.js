@@ -315,10 +315,10 @@ export function mount(host, app) {
 
   function figures(list, units, view, other) {
     const second = besideOf(list, other);
-    const written = { convergence: (time, more) => [settled(time, units.time), more], ...Object.fromEntries(["after", "during", "simulated"].map(name => [name, (loss, more) => [lossText(loss), more]])) };
+    const written = { convergence: (time, more) => [settled(time, units.time), more], ...Object.fromEntries(["after", "during", "simulated", "fullest"].map(name => [name, (share, more) => [lossText(share), more]])) };
     /** What the second record says of itself. Its reasons stand at its number, because this record can have others. */
     function theirs(name, said) {
-      const more = unknown(said, name === "during" || name === "convergence" ? "during" : "after", name === "convergence" ? text.restIn : undefined);
+      const more = unknown(said, name === "during" || name === "convergence" ? "during" : "after", { convergence: text.restIn, fullest: text.idleIn }[name]);
       return element("span", {}, ...written[name](said, more.length ? ` · ${more.join(" · ")}` : ""));
     }
     const metric = (id, value, options) => {
@@ -386,11 +386,17 @@ export function mount(host, app) {
   function table(list, view, other) {
     const { rows } = list, base = Math.max(0, ...rows.map(row => row.base)), apiece = view.summary.after.base === null && base > 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
     const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), apart = whyApart(second, other?.name);
-    const said = second && new Map(second.rows.map(row => [row.case, row.their_after]));
+    const said = second && new Map(second.rows.map(row => [row.case, full ? row.their_fullest : row.their_after]));
     const readings = full ? [] : rows.flatMap(row => [row.readings.after, ...timed ? [row.readings.during] : [],
       ...row.simulated && differs(row.readings.simulated, row.readings.after) ? [row.readings.simulated] : [], said?.get(row.case)]).filter(Boolean);
     const labels = new Map(readingTexts(readings, lostShare).map((label, i) => [readings[i], label]));
-    const theirs = row => second ? [element("td", { class: `number other${!full && said.get(row.case) && numberOf(said.get(row.case)) === null ? " why" : ""}` }, !full && said.get(row.case) ? tip(element("span", {}, labels.get(said.get(row.case))), apart ?? "") : matched.get(row.case) ? reading(matched.get(row.case), ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")] : [];
+    /** What the second record says itself of a failure, with the reason why the two have no difference. */
+    function theirs(row) {
+      if (!second) return [];
+      const own = said.get(row.case), pair = matched.get(row.case), unlike = full && pair?.reason && pair.before && pair.after ? text.noDifference(pair.reason) : "";
+      return [element("td", { class: `number other${own && numberOf(own) === null ? " why" : ""}` },
+        own ? tip(element("span", {}, full ? readingText(own, percent) : labels.get(own)), apart ?? unlike) : pair ? reading(pair, ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")];
+    }
     const theirName = second ? [element("th", { class: "number other" }, tip(element("span", {}, other.name), other.about))] : [];
     // No scale stands where nothing was recorded, because it would look like no loss.
     const bars = full || rows.some(row => [row.readings.after, row.readings.during].some(one => numberOf(one) !== null));

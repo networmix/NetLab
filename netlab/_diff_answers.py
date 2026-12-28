@@ -30,7 +30,14 @@ from ._failure_laws import (
     value_failure_difference,
     value_failure_rows,
 )
-from ._failure_list import _NONE, Failure, Followed, Loss, _time_lists
+from ._failure_list import (
+    _NONE,
+    Failure,
+    Followed,
+    Loss,
+    _time_lists,
+    utilization,
+)
 from ._planned import _UnavailableDemand
 from ._run_course import convergence_reason
 from ._screen_data import _p99 as path_stretch
@@ -320,25 +327,22 @@ def _failure_metrics(
         "path_stretch",
         [*(PartReading(one) for one in stretches if one is not None), *unknown],
     )
-    shares: dict[int, Fraction] = {}
-    # The fullest link says something only where nothing is lost.
-    if not any(loss is not None and loss.lost for loss in losses):
-        shares = {
-            id(case): full.share
-            for case, loss in zip(cases, losses, strict=True)
-            if loss is not None
-            and case.has_fullest
-            and (full := case.fullest) is not None
-        }
-    _largest(metrics, "utilization", [*map(PartReading, shares.values()), *unknown])
+    filled = {
+        id(case): part for case in cases if (part := utilization(case)) is not None
+    }
+    if answered and filled:
+        full = combine_readings("largest", filled.values())
+        metrics["largest.utilization"] = _partial(full, full.reason)
     for case, loss, stretch in zip(cases, losses, stretches, strict=True):
         values: Object = {}
         if loss is not None:
             values["excused"] = _exact(loss.excused, unit)
         if stretch is not None:
             values["path_stretch"] = _exact(stretch)
-        if id(case) in shares:
-            values["utilization"] = _exact(shares[id(case)])
+        if loss is not None and (part := filled.get(id(case))) is not None:
+            values["utilization"] = _partial(
+                combine_readings("largest", [part]), part.gap and str(part.gap)
+            )
         found[id(case)] = values
     return found
 
