@@ -36,6 +36,20 @@ export function tipRow(row) {
   return row;
 }
 
+/**
+ * A row that does the same as the first link or button in it, wherever it is pressed. A touch has no other way to an
+ * explanation in the row, so there it opens the explanation, while the mouse opens the row.
+ */
+export function opensRow(row) {
+  let touched = false;
+  row.addEventListener("pointerdown", event => { touched = event.pointerType === "touch"; });
+  row.addEventListener("click", event => {
+    if (event.target.closest(own) || touched && held(event)) return;
+    row.querySelector("a, button")?.click();
+  });
+  return row;
+}
+
 /** Shows `code` between backticks as code. */
 export const rich = said => String(said).split(/(`[^`]+`)/).map(part => part[0] === "`" ? element("code", {}, part.slice(1, -1)) : part);
 

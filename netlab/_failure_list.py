@@ -199,6 +199,27 @@ class Followed:
         start = max(self.traffic[first][0], self.settled)
         return loss.within(start, self.traffic[-1][1])
 
+    def offers_as_first(self, when: Fraction | None = None) -> bool | None:
+        """Whether every demand offers at the end, or then, what it does at the start.
+
+        None if the run did not record what they offer.
+        """
+        rows = self.run.delivery
+        if not rows:
+            return None
+        if when is None:
+            when = max(row.interval[0].amount for row in rows)
+
+        def offered(at: Fraction) -> dict[tuple[str, int], Fraction]:
+            return {
+                (row.demand, row.expansion): row.offered.amount
+                for row in rows
+                if row.interval[0].amount <= at < row.interval[1].amount
+                and row.offered.amount
+            }
+
+        return offered(when) == offered(self.run.covered[0].amount)
+
     @property
     def unsettled(self) -> ReadingGap | None:
         """Why the run does not say when its routes came to rest, or None if it does."""
@@ -245,30 +266,6 @@ class Followed:
         if (loss := self.after) is None:
             return PartReading(None, ReadingGap("not_recorded"))
         return loss.reading
-
-    @property
-    def fullest(self) -> Fullest | None:
-        """The fullest link direction once routes have stopped changing, as of a case."""
-        rows, settled = self.run.fullest, self.settled
-        if rows is None or settled is None or not self.has_after:
-            return None
-        return next(
-            row.fullest
-            for row in rows
-            if row.interval[0].amount <= settled < row.interval[1].amount
-        )
-
-    @property
-    def utilization(self) -> PartReading | None:
-        """The share of its capacity that this direction has in use.
-
-        It is None if the failure leaves no link any capacity.
-        """
-        if not self.has_after:
-            return PartReading(None, self.unsettled or ReadingGap("no_time"))
-        if self.run.fullest is None:
-            return PartReading(None, ReadingGap("not_recorded"))
-        return None if self.fullest is None else PartReading(self.fullest.share)
 
     @property
     def volume(self) -> PartReading:
@@ -857,8 +854,14 @@ def fullest_view(found: Fullest | None, topology: Topology) -> dict | None:
     """The link direction with the greatest share of its remaining capacity in use."""
     if found is None:
         return None
+    direction, names = direction_view(found.direction, topology), topology._link_labels
+    ends = direction["from"], direction["to"]
     return {
-        **direction_view(found.direction, topology),
+        **direction,
+        # Two nodes do not name one of several links between them.
+        "label": names.label(direction["link"], ends)
+        if names.parallel(*ends)
+        else None,
         "load": float(found.load.amount),
         "capacity": float(found.capacity.amount),
         "share": float(found.share),

@@ -46,7 +46,7 @@ from ._failure_list import (
 )
 from ._losses import _identity, losses
 from ._place_names import PlaceNames
-from ._question_traffic import stated, traffic_share
+from ._question_traffic import stated, traffic_of, traffic_share
 from ._recovery import _Walks
 from ._run_course import ConvergencePeriod, ConvergenceSpan
 from ._screen_groups import FailureGroups, caption
@@ -67,7 +67,7 @@ from ._view_summary import (
     scale_quantity,
 )
 from ._view_work import member_text
-from .results import Quantity, _cause_weights
+from .results import Fullest, Quantity, _cause_weights
 
 if TYPE_CHECKING:
     from netlab_model import Model
@@ -213,6 +213,34 @@ def _parts(followed: Followed) -> list[_Part]:
     ]
 
 
+def _changed(run: TimeRun) -> set[Fraction]:
+    """Every instant at which a recorded rate changes.
+
+    Demands or links can change while the traffic of the whole network stays the same.
+    """
+    from netlab_model import read_fraction
+
+    found = {
+        bound.amount
+        for row in (*(run.delivery or ()), *(run.fullest or ()))
+        for bound in row.interval
+    }
+    loads = run.loads
+    if loads.status != "observed":
+        return found
+    # Many directions share their few instants, so each is read once.
+    written = {
+        bound
+        for place in loads._source.positions.values()
+        for start, end, *_ in loads._series(place)
+        for bound in (start, end)
+    }
+    found |= {read_fraction(bound) for bound in written}
+    for row in loads.loss or ():
+        found |= {bound.amount for interval, _ in row.intervals for bound in interval}
+    return found
+
+
 class Course:
     """A followed run, or its part around one event, kept while a person looks at it."""
 
@@ -235,7 +263,7 @@ class Course:
         self.start, self.end = followed.start, followed.end
         self.changes = () if self.recovery is None else self.recovery.changes
         first, last = (bound.amount for bound in self.timed.covered)
-        found = {row.start.amount for row in self.timed.traffic or ()}
+        found = _changed(self.timed)
         found |= {step.start for step in followed.steps}
         found |= {change.instant.amount for change in self.changes}
         # An event can change nothing, as the end of an outage of what failed for good.
@@ -743,6 +771,51 @@ class Course:
             and reading.capacity is not None
         }
 
+    def fullest_at(self, at: Fraction) -> tuple[Fullest | None, PartReading | None]:
+        """The fullest link direction at an instant, and the share it has in use.
+
+        The share is None if no link has any capacity then. A run that recorded only the
+        loads of all directions has it in them.
+        """
+        if self.timed.fullest is not None:
+            # The end of the run belongs to its last interval.
+            found = next(
+                row.fullest
+                for row in reversed(self.timed.fullest)
+                if row.interval[0].amount <= at
+            )
+        else:
+            loads = self.loads(at)
+            if loads is None or not self._far.keys() <= {key[:2] for key in loads}:
+                return None, PartReading(None, ReadingGap("not_recorded"))
+            found = self._fullest_of(loads)
+        return found, None if found is None else PartReading(found.share)
+
+    def _fullest_of(
+        self, loads: Mapping[tuple[str, str, str], tuple]
+    ) -> Fullest | None:
+        from netlab_model import address_order
+
+        shares = {
+            key: Fraction(load) / capacity
+            for key, (load, capacity) in loads.items()
+            if capacity
+        }
+        if not shares:
+            return None
+        most = max(shares.values())
+        tied = [key for key, share in shares.items() if share == most]
+        first = min(tied, key=lambda key: tuple(map(address_order, key)))
+        load, capacity = (Quantity(one, self.timed.rate_unit) for one in loads[first])
+        return Fullest(first, load, capacity, most, len(tied) - 1)
+
+    def fullest_after(self) -> tuple[Fullest | None, PartReading | None]:
+        """The same at the end, after routes have stopped changing."""
+        if self.has_after:
+            return self.fullest_at(self.instants[-1])
+        gap = self.followed.unsettled or ReadingGap("no_time")
+        return None, PartReading(None, gap)
+
     def places(self, at: Fraction) -> list[dict] | None:
         """Where traffic is lost at an instant, and why, the greatest loss first."""
         rows = self.timed.loads.loss
@@ -931,6 +1004,8 @@ class Failures:
         self.run, self.topology = run, topology
         self.lists = gather(run)
         self._ordered: dict[tuple[str, int], dict] = {}
+        self._steady: dict[str, bool] = {}
+        """Whether no demand of a question over time changes with time."""
         self._courses: dict[tuple, Course] = {}
         self._loads: tuple[Case, dict] | None = None
         self._answers: dict[str, dict] = {}
@@ -1225,9 +1300,26 @@ class Failures:
         more = f" or {len(sets) - 1} more" if sets else ""
         return f"{draw}{found or 'no failure'}{more}".casefold()
 
+    def _offers_as_placed(
+        self, one: Failure, when: Fraction | None = None
+    ) -> bool | None:
+        """Whether the run of a failure offers what its placement does, at its end or then.
+
+        A placement has the traffic of the moment at which the failure begins. None if
+        only one of them answers, or if the run did not record what the demands offer.
+        """
+        if one.case is None or one.timed is None:
+            return None
+        question = one.timed.question
+        if question not in self._steady:
+            assert self.run.model is not None
+            found = traffic_of(self.run.model, question)
+            self._steady[question] = found is not None and found.at is None
+        return self._steady[question] or one.timed.offers_as_first(when)
+
     def _row(self, listed: FailureList, one: Failure, named: dict) -> dict:
         after, during, simulated = one.after, one.during, one.simulated
-        timed = one.timed
+        timed, alike = one.timed, self._offers_as_placed(one)
         fullest = named["fullest"]
         return {
             "case": one.position,
@@ -1247,6 +1339,11 @@ class Failures:
             "base": _number(self._base(listed, one, "after")),
             "held": self._held_without(one) if one.healthy else None,
             "loss_recorded": one.loss_recorded,
+            # Whether the loss of a placement stands beside a run that ends with other
+            # traffic. None if the run did not record what the demands offer.
+            "traffic_changes": None
+            if alike is None and one.case is not None and timed is not None
+            else alike is False,
             "stretch": None if one.stretch is None else _number(one.stretch),
             # Each of its `cause_sets` is a run of its own, and all have to be there.
             "timed": one.simulated_whole,
@@ -1723,6 +1820,13 @@ class Failures:
             else self._to_follow(listed, one)
         )
         course = self._course(one, at)
+        # The fullest link of a case, of its placement or else after convergence.
+        if one.case is not None:
+            filled = self._filled(case_fullest(one.case), utilization(one.case))
+        elif course is not None:
+            filled = self._filled(*course.fullest_after())
+        else:
+            filled = self._filled(None, None)
         view = {
             **self._address(listed, one),
             "list": {"question": listed.question, "study": listed.study},
@@ -1735,7 +1839,7 @@ class Failures:
             else {"question": listed.question, "causes": followed[1]},
             # Which of the `cause_sets` that is, if the case has several.
             "asked_set": None if followed is None else followed[0],
-            "row": row | self._filled(one, course),
+            "row": row | filled,
             "healthy": None
             if listed.healthy is None
             else self._row(listed, listed.healthy, named),
@@ -1800,14 +1904,8 @@ class Failures:
             view["row"]["readings"]["convergence"] = reading_view(part.convergence)
         return view
 
-    def _filled(self, one: Failure, course: Course | None) -> dict:
-        """The fullest link of a case, of its placement or else after convergence."""
-        if one.case is not None:
-            found, part = case_fullest(one.case), utilization(one.case)
-        elif course is not None:
-            found, part = course.followed.fullest, course.followed.utilization
-        else:
-            return {"fullest": None, "utilization": None}
+    def _filled(self, found: Fullest | None, part: PartReading | None) -> dict:
+        """The fullest link, and the share of its capacity in use or why it has none."""
         return {
             "fullest": fullest_view(found, self.topology),
             "utilization": None if part is None else reading_view(part),
@@ -2318,6 +2416,7 @@ class Failures:
         }
         loads = self._case_loads(case) if case.has_loads or recompute else None
         return view | {
+            **self._filled(case_fullest(case), utilization(case)),
             "loads": loads,
             "loads_recorded": case.has_loads,
             "can_compute_loads": loads is None,
@@ -2671,17 +2770,21 @@ class Failures:
             if requested is not None and settled is not None and requested >= settled:
                 phase = "after"
             if (
-                view["loads"] is None
-                and shown is course
-                and one.case is not None
+                shown is course
                 and settled is not None
                 and phase == "after"
+                and self._offers_as_placed(one, when)
             ):
                 # The same network by another answer, which the view names.
-                view["placement_loads"] = {
-                    "question": listed.question,
-                    "loads": self._case_loads(one.case) if loads else None,
-                }
+                assert one.case is not None
+                share = shown.fullest_at(when)[1]
+                if share is not None and share.gap is not None:
+                    view |= self._filled(case_fullest(one.case), utilization(one.case))
+                if view["loads"] is None:
+                    view["placement_loads"] = {
+                        "question": listed.question,
+                        "loads": self._case_loads(one.case) if loads else None,
+                    }
         else:
             view = self._static(static, loads, demands)
         view |= {
@@ -2740,6 +2843,7 @@ class Failures:
             "demands": demands(rows) if recorded else None,
             "places": course.places(when),
             "reasons": None,
+            **self._filled(*course.fullest_at(when)),
             "loads": loads,
             "loads_recorded": loads is not None,
             "can_compute_loads": False,

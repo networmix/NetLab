@@ -22,6 +22,7 @@ import { createMap } from "../../map/map.js";
 import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
+import { placedTraffic } from "../../metrics/text.js";
 import { needed, numberOf, readingText } from "../../metrics/reading.js";
 import { amount, exactNumber, percent, ticks, time, volume, volumeExactly } from "../../metrics/values.js";
 import { quantityText, readableQuantityFormatter, runClock } from "../../quantity.js";
@@ -304,20 +305,19 @@ export function mount(host, app) {
 
   /** The value of a figure. Words that stand where there is no number are small. */
   const figure = (reading, write, options) => numberOf(reading) === null ? element("small", {}, readingText(reading, write, options)) : readingText(reading, write, options);
-  function figures() {
-    const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, fullest, readings } = row, last = simulated ?? after;
-    // The placement answers for the network after convergence, whatever time is shown.
-    const placed = full(fullest, course), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
+  function figures(now) {
+    const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, readings } = row, last = simulated ?? after;
+    const placed = highest(now), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
     if (whole) return element("div", { class: "figures" }, metric(least, figure(readings.after, percent)), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
       readingText(course.volume, one => volume(one, units.rate, units.time), { display: "number", unit: [units.rate, units.time] }))) : "";
-    const settled = metric("loss_after", figure(readings.after, percent)), during = stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : figure(readings.during, percent));
+    const settled = metric("loss_after", row.traffic_changes === false ? figure(readings.after, percent) : tip(element("span", {}, figure(readings.after, percent)), placedTraffic(row.traffic_changes))), during = stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : figure(readings.during, percent));
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", figure(readings.simulated, percent)) : "",
-      course ? metric("convergence", figure(readings.convergence, one => time(one, units.time), { display: "number", unit: units.time }), { below: needed(readings.convergence) }) : "", placed, base > 0 ? metric(least, percent(base)) : "",
-      course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", app.state.case_walk ? frequency(known.walk?.often) : "");
+      course ? metric("convergence", figure(readings.convergence, one => time(one, units.time), { display: "number", unit: units.time }), { below: needed(readings.convergence) }) : "", base > 0 ? metric(least, percent(base)) : "",
+      course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk ? frequency(known.walk?.often) : "");
   }
   /** Up to where a run that was stopped has the numbers above. */
   function stopped() {
@@ -383,10 +383,23 @@ export function mount(host, app) {
     const { kind, at } = reference?.until ?? {}, name = withoutName(reference?.kind);
     return kind ? text.withoutUntil[kind === "changed" && at <= origin() ? "at_once" : kind](name, at == null ? "" : known.axis.text(at)) : null;
   }
-  const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: fullestName(one, course) }) : "";
-  function fullestName({ from, to, share, ties }, course) {
-    if (!share) return null;
-    const { node } = known.names ?? addresses, tied = flow => ties ? text.tied(flow, ties) : flow, said = tied(text.flow(node(from), node(to))), below = course ? text.at(said, text.when.after.toLowerCase()) : said, title = tipOf(tied(text.flow(from, to)), said);
+  /** The highest link utilization in the network that is shown. Until the server has answered a time, nobody knows it. */
+  function highest(now) {
+    const { row, time: course, is_healthy: whole } = known.failure, one = whole || !course && now === "after" ? row : now === known.seen ? known.moment : null;
+    // Without a run the case itself is the network after convergence.
+    const when = whole || !course && now !== "before" ? null : inWords(now);
+    if (!one) return metric("utilization", "…", { below: when });
+    return one.utilization ? metric("utilization", figure(one.utilization, percent), { below: fullestName(one.fullest, when) }) : "";
+  }
+  /** The moment that is shown, as it stands after a name. */
+  function inWords(now) {
+    const { time: course, before_mean_demand: mean } = known.failure;
+    const said = now === "before" ? mean ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before : now === "after" ? stands() ? text.when.draw : text.when.after : text.when.now(known.axis.text(onAxis(now)));
+    return said[0].toLowerCase() + said.slice(1);
+  }
+  function fullestName(found, when) {
+    if (!found?.share) return when;
+    const { from, to, ties, label } = found, { node } = known.names ?? addresses, named = flow => label ? `${flow} · ${label}` : flow, tied = flow => ties ? text.tied(named(flow), ties) : named(flow), said = tied(text.flow(node(from), node(to))), below = when ? text.at(said, when) : said, title = tipOf(tied(text.flow(from, to)), said);
     return title ? element("span", { title }, below) : below;
   }
 
@@ -496,7 +509,7 @@ export function mount(host, app) {
   /** What needs only the failure and the address. It follows a choice at once, so that the next one starts from there. */
   function drawChoice(now) {
     known.now = now;
-    scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures(), stopped(), more());
+    scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures(now), stopped(), more());
     scene.phases.replaceChildren(phases(now));
     scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts }));
     timeline?.show(onAxis(now), known.update);

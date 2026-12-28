@@ -96,6 +96,9 @@ const list = {
     "The finished tasks of each run are counted, and the runs are averaged."],
 };
 
+/** Of a reading of a placement whose failure also has a simulation. `changes` is null if nobody knows whether that one ends with other traffic. */
+export const placedTraffic = changes => `This is the placement with the traffic that is offered when the failure begins.${changes ? " In the simulation the traffic changes later." : ""}`;
+
 /** The texts of one metric: { id, name, shows, computed }. Some need the share that the report has chosen. */
 export function metricText(id, share) {
   if (!Object.hasOwn(list, id)) throw new Error(`No text for the metric ${id}`);

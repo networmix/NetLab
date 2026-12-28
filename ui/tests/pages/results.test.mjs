@@ -672,6 +672,10 @@ test("without any loss the fullest link stands for each failure, and what was no
   assert.deepEqual(await shown([full(0.95)], full(0.95), true), { figure: ["up to 95.0%", "x – y"], rows: [["x – y", "95.0%"]], over: 0, key: [] });
   assert.deepEqual((await shown([full(0)], full(0), true)).figure, ["0%"]);
   assert.deepEqual((await shown([full(0.5), null], full(0.5), "some")).figure, ["at least 50.0%", "x – y"]);
+  // Two nodes do not name one of several links between them.
+  const second = { ...full(0.6), label: "x-y-2" };
+  assert.deepEqual(await shown([second, { ...second, ties: 1 }], second, true),
+    { figure: ["up to 60.0%", "x – y · x-y-2"], rows: [["x – y · x-y-2", "60.0%"], ["x → y · x-y-2 and 1 more", "60.0%"]], over: 0, key: [] });
   const missing = await shown([null], null, "some");
   assert.deepEqual([missing.figure, missing.rows], [["Not recorded"], [["0", ""]]]);
   assert.equal((await shown([null], null, null)).figure, null);

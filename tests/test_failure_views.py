@@ -60,6 +60,10 @@ _ALL = {
 }
 
 
+# Without the fullest link of each moment, as in the records of an earlier version.
+_LOADS = {"time_outputs": TimeSelection(delivery=True, loads=True)}
+
+
 def _publish(folder, model, **selection):
     path = folder / "failures.run.json"
     job = ModelJob("failures", model, path, workers=1, **selection)
@@ -645,6 +649,21 @@ def test_without_loss_the_fullest_link_orders_the_list(tmp_path):
     assert shares == [0.5, 0.5, 0.3, 0.3]
 
 
+def test_the_list_names_the_fullest_of_two_parallel_links(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    del model["questions"]["timed"]
+    model["demands"]["big"]["rate"] = 3
+    links = model["network"]["links"]
+    links["ab2"] = dict(links["ab"])
+    shown = _publish(tmp_path, model).failures()
+    found = [row["fullest"] for row in shown["list"]["rows"]]
+    for one in (*found, shown["lists"][0]["summary"]["fullest"]):
+        several = {one["from"], one["to"]} == {"A", "B"}
+        assert one["label"] == (one["link"] if several else None)
+    # Without one of the two, the other carries its traffic.
+    assert {"ab", "ab2"} <= {one["label"] for one in found}
+
+
 def test_a_link_beside_another_is_told_by_its_own_name(tmp_path):
     model = yaml.safe_load(_MODEL)
     del model["questions"]["timed"]
@@ -848,9 +867,165 @@ def test_a_run_that_only_time_answers_has_no_loss_after_convergence(tmp_path):
     assert found["utilization"]["gap"]["kind"] == "not_recorded"
 
 
+@pytest.mark.parametrize("recorded", [{}, _ALL, _LOADS], ids=["usual", "all", "loads"])
+@pytest.mark.parametrize(("size", "then"), [(5, ("EF", 0.8, 0)), (10, ("EF", 0.4, 1))])
+def test_a_moment_begins_when_only_the_links_change(tmp_path, recorded, size, then):
+    """Demands take turns, so the traffic of the whole network stays the same."""
+    turns = {"CD": [1, 0], "EF": [0, 1]}
+    model = {
+        "units": {"resolution": 1, "time": "ms"},
+        "network": {
+            "nodes": dict.fromkeys(
+                "ABCDEF",
+                {"detection_time": 0, "fib_update_time": 0.05, "local_repair": False},
+            ),
+            "links": {
+                name: {"ends": list(ends), "capacity": size, "metric": 1}
+                for name, ends, size in (
+                    ("CD", "CD", 10),
+                    ("EF", "EF", size),
+                    ("Z", "AB", 10),
+                )
+            },
+        },
+        "domains": {
+            "all": {
+                "nodes": "**",
+                "spf_delay": 0,
+                "forwarding": {"routing": "shortest_paths", "admission": "none"},
+            }
+        },
+        "demands": {"steady": {"source": "A", "destination": "B", "rate": 4}}
+        | {
+            name: {
+                "source": name[0],
+                "destination": name[1],
+                "rate": 4,
+                "scale": {"values": values, "every": 50},
+            }
+            for name, values in turns.items()
+        },
+        "questions": {
+            "timed": {"type": "loss_over_time", "demands": "**", "horizon": 100}
+        },
+    }
+    explorer = _publish(tmp_path, model, **recorded)
+    times = [at["exact"] for at in explorer.failure("timed", run=0)["time"]["instants"]]
+    assert times == ["0", "50"]
+    first = "CD", 0.4, 1
+    for at, expected in (("49", first), ("50", then), ("51", then), ("after", then)):
+        moment = explorer.failure_moment("timed", run=0, at=at)
+        found = moment["fullest"]
+        assert (found["link"], found["share"], found["ties"]) == expected
+        if recorded:
+            used = {row["wire"][0]: row["directions"][0][0] for row in moment["loads"]}
+            quiet = "EF" if expected is first else "CD"
+            assert used == {"CD": 4, "EF": 4, "Z": 4} | {quiet: 0}
+
+
+def _changing(rates):
+    """A placement and a run of one failure, with a demand that changes after 50 ms."""
+    link = {"capacity": 10, "metric": 1}
+    late = {"detection_time": 0, "fib_update_time": 5, "local_repair": False}
+    forwarding = {"routing": "shortest_paths", "admission": "none"}
+    asked = {"demands": "**", "failures": ["cut"]}
+    return {
+        "units": {"resolution": 1, "time": "ms"},
+        "network": {
+            "nodes": dict.fromkeys("ABC", late),
+            "links": {
+                "AB1": {"ends": ["A", "B"], **link},
+                "AB2": {"ends": ["A", "B"], **link},
+                "BC": {"ends": ["B", "C"], **link},
+            },
+        },
+        "domains": {"net": {"nodes": "**", "spf_delay": 0, "forwarding": forwarding}},
+        "demands": {
+            "x": {
+                "source": "A",
+                "destination": "B",
+                "rate": 1,
+                "scale": {"every": 50, "values": rates},
+            },
+            "y": {"source": "B", "destination": "C", "rate": 1},
+        },
+        "failures": {"cut": {"links": "AB1"}},
+        "questions": {
+            "fit": {"type": "placement", "at": 0, **asked},
+            "time": {"type": "loss_over_time", "horizon": 100, **asked},
+        },
+    }
+
+
+@pytest.mark.parametrize("recorded", [{}, _ALL, _LOADS], ids=["usual", "all", "loads"])
+@pytest.mark.parametrize(
+    ("rates", "placed", "last"),
+    [([16, 4], (6 / 17, 1), (0, 0.4)), ([4, 16], (0, 0.4), (6 / 17, 1))],
+    ids=["fall", "rise"],
+)
+def test_after_convergence_every_number_of_the_state_is_of_its_last_moment(
+    tmp_path, recorded, rates, placed, last
+):
+    """The placement has the traffic at the failure, and the demand changes later."""
+    explorer = _publish(tmp_path, _changing(rates), **recorded)
+    row = explorer.failure("time", run=1)["row"]
+    # The loss and the link of the case come from its placement.
+    assert (row["after"]["share"], row["fullest"]["share"]) == placed
+    assert row["simulated"]["share"] == last[0]
+    assert row["traffic_changes"] is True
+    shares = {}
+    for at in ("10", "49", "50", "after"):
+        moment = explorer.failure_moment("time", run=1, at=at, loads=True)
+        shares[at] = moment["fullest"]["share"]
+        loads = moment["loads"] or (moment["placement_loads"] or {}).get("loads")
+        if loads is None:
+            # The placement has other traffic than this moment.
+            assert not recorded and at in ("50", "after")
+            continue
+        used = [
+            load / capacity
+            for wire in loads
+            for load, capacity in filter(None, wire["directions"])
+            if capacity
+        ]
+        assert max(used) == shares[at]
+    assert shares == dict.fromkeys(("10", "49"), placed[1]) | dict.fromkeys(
+        ("50", "after"), last[1]
+    )
+
+
+@pytest.mark.parametrize(
+    ("rates", "recorded", "changes"),
+    [([16, 4], False, None), ([16, 4], True, True), ([16, 16], True, False)],
+)
+def test_a_row_tells_whether_its_run_ends_with_other_traffic_than_its_placement(
+    tmp_path, rates, recorded, changes
+):
+    outputs = TimeSelection(fullest=True, recovery=True, delivery=recorded)
+    explorer = _publish(tmp_path, _changing(rates), time_outputs=outputs)
+    assert explorer.failure("time", run=1)["row"]["traffic_changes"] is changes
+    assert [row["traffic_changes"] for row in explorer.failures()["list"]["rows"]] == [
+        changes
+    ]
+
+
+def test_the_fullest_of_several_links_between_two_nodes_has_its_name(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["network"]["links"]["ab2"] = model["network"]["links"]["ab"]
+    explorer = _publish(tmp_path, model)
+    names = set()
+    for one in explorer.failures()["list"]["rows"]:
+        found = explorer.failure("timed", run=one["case"])["row"]["fullest"]
+        several = {found["from"], found["to"]} == {"A", "B"}
+        assert found["label"] == (found["link"] if several else None)
+        names.add(found["label"])
+    assert len(names) > 1
+
+
 def test_an_ordinary_run_over_time_names_the_fullest_link(tmp_path):
     model = yaml.safe_load(_MODEL)
     explorer = _publish(tmp_path, model)
+    full, seen = _publish(tmp_path / "all", model, **_ALL), set()
     for one in explorer.failures()["list"]["rows"]:
         placed = explorer.failure("static", case=one["case"])["row"]
         timed = explorer.failure("timed", run=one["case"])
@@ -858,6 +1033,24 @@ def test_an_ordinary_run_over_time_names_the_fullest_link(tmp_path):
         assert timed["row"]["fullest"] == placed["fullest"]
         assert timed["row"]["utilization"] == placed["utilization"]
         assert placed["utilization"]["value"] == placed["fullest"]["share"]
+        # Each moment has the fullest of its own loads, also in a record without them.
+        times = [now["exact"] for now in timed["time"]["instants"]]
+        for at in ("before", *times, "after"):
+            ask = {"run": one["case"], "at": at}
+            moment = explorer.failure_moment("timed", **ask)
+            loads = full.failure_moment("timed", **ask)["loads"]
+            # The network before is that of the placement without failures.
+            assert (moment["loads"] is None) is (at != "before")
+            assert moment["utilization"]["value"] == moment["fullest"]["share"]
+            assert moment["fullest"]["share"] == max(
+                load / capacity
+                for wire in loads
+                for load, capacity in filter(None, wire["directions"])
+                if capacity
+            )
+            seen.add(moment["fullest"]["share"])
+        assert moment["fullest"] == timed["row"]["fullest"]
+    assert len(seen) > 1
     # Before a stopped run came to rest nobody knows its fullest link.
     del model["questions"]["static"], model["questions"]["growth"]
     model["questions"]["timed"]["horizon"] = 2
