@@ -728,10 +728,8 @@ def test_source_and_exact_table_links_survive_summary_transport(checked):
     assert answer["source"] == expected_source
     (series,) = answer["distribution"]["series"]
     assert series["points"][0]["value"]["exact"] == "0/1"
-    assert series["points"][0]["curve_share"]["exact"] == "1/1"
-    assert all(
-        point.keys() == {"value", "weight", "curve_share"} for point in series["points"]
-    )
+    assert all(point.keys() == {"value", "weight"} for point in series["points"])
+    assert series["steps"] == [[0.999, 0.0]]
     assert series["past"]["share"]["exact"] == "1/1"
     failures = answer["failure_kinds"]
     assert [(entry["kinds"], entry["share"]["exact"]) for entry in failures] == [

@@ -21,10 +21,12 @@ from netlab import (
     readings,
     run_jobs,
 )
-from netlab._comparison import _effect
+from netlab._comparison import _effect, curve_facts
 from netlab._screen_data import CaseRef, Observation, Reading
-from netlab._screen_study import ScreenStudy, study_view
-from netlab._screen_variants import _thin, _time_overview
+from netlab._screen_study import ScreenStudy, _steps, study_view
+from netlab._screen_variants import _band, _ending, _thin, _time_overview
+from netlab.metrics.bandwidth import _availability
+from netlab.metrics.distributions import curve_edge
 from netlab.views import (
     screen_report,
     screen_summary,
@@ -410,10 +412,13 @@ def test_a_curve_steps_where_the_delivery_does(solved):
         [0.5, 1, 1, 1],
         [0.6, 0.6, 0.675, 0.75],
         [0.9, 0.4, 0.45, 0.5],
-        [1, 0, 0, 0],
+        [0.999, 0, 0, 0],
     ]
     assert thin["steps"] == [pytest.approx(step) for step in expected]
-    assert wide["steps"] == [pytest.approx([0.9, 1, 1, 1]), pytest.approx([1, 0, 0, 0])]
+    assert wide["steps"] == [
+        pytest.approx([0.9, 1, 1, 1]),
+        pytest.approx([0.999, 0, 0, 0]),
+    ]
 
 
 def test_a_curve_and_the_table_agree_at_every_level(solved):
@@ -424,8 +429,46 @@ def test_a_curve_and_the_table_agree_at_every_level(solved):
         cells = _metric(view, f"bac.bw_at_{100 * level:g}")["variants"]
         for line, cell in zip(view["availability"], cells, strict=True):
             assert line["variant"] == cell["variant"]
-            held = next(step for step in line["steps"] if step[0] >= level - 1e-12)
+            held = next(step for step in line["steps"] if step[0] >= level)
             assert held[2] == pytest.approx(cell["median"]["approx"])
+
+
+@pytest.mark.parametrize("level", [0.999, 0.99, 0.9999])
+@pytest.mark.parametrize("tiny", [0, F(1, 10**12), F(1, 10**17), F(1, 10**40)])
+@pytest.mark.parametrize("side", [-1, 1])
+def test_a_curve_ends_with_the_reading_of_the_table(level, tiny, side):
+    """The share of the cases that deliver 80% lies on the level or next to it."""
+    share = F(str(level)) + side * tiny
+    rest = share.denominator - share.numerator
+    curve = _availability([(F(8, 10), share.numerator), (F(1, 10), rest)])
+    facts = curve_facts({"bac": {"value": {"curve": curve}}})
+    table = float(curve.bw_at(level))
+    assert table == (0.1 if side * tiny < 0 else 0.8)
+    assert next(low for low, cases in reversed(facts) if cases >= level) == table
+    (*_, last) = _band([_ending(facts, curve_edge([level]))])
+    if level >= 0.999:
+        assert last == [level, table, table, table]
+
+
+def test_a_curve_beside_another_run_ends_where_its_curves_do(solved):
+    *_, study = solved
+    finer = replace(study, report={**study.report, "bw_levels": [0.5, 0.9, 0.9999]})
+    for own, other, edge in ((study, finer, 0.999), (finer, study, 0.9999)):
+        view = variants_view(own, other=other)
+        lines = [*view["availability"], *view["other"]["availability"]]
+        assert len(lines) == 4
+        assert {line["steps"][-1][0] for line in lines} == {edge}
+
+
+def test_a_distribution_goes_from_the_best_case_to_the_edge():
+    # Of ten cases one has 2, three have 5 and six have 9.
+    weights = {F(2): F(1), F(5): F(3), F(9): F(6)}
+    assert _steps(weights, True) == [[0.6, 9], [0.9, 5], [0.999, 2]]
+    assert _steps(weights, False) == [[0.1, 2], [0.4, 5], [0.999, 9]]
+    # A case beyond the edge has no step, however close to the edge it begins.
+    tiny = F(1, 10**30)
+    for before, last in ((F(999, 1000), 9), (F(999, 1000) - tiny, 2)):
+        assert _steps({F(9): before, F(2): 1 - before}, True)[-1] == [0.999, last]
 
 
 @pytest.mark.parametrize("seed", range(5))

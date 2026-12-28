@@ -25,7 +25,7 @@ from ._screen_groups import (
     object_key,
 )
 from ._screen_questions import QuestionScope, scope_facts
-from .metrics.distributions import common_points, middle_value
+from .metrics.distributions import common_points, curve_edge, middle_value
 from .results import Quantity
 from .run_record import STATUSES
 
@@ -94,6 +94,13 @@ def _delivered(curve: _Curve, cases: float) -> float:
     return curve[low][0]
 
 
+def _ending(curve: _Curve, edge: float) -> list[Sequence[float]]:
+    """The steps of a curve up to ``edge``, where it has the value of that level."""
+    # The first step is that of all cases, so some step reaches the edge.
+    last = max(at for at, step in enumerate(curve) if step[1] >= edge)
+    return [[curve[last][0], edge], *curve[last + 1 :]]
+
+
 def _band(curves: Sequence[_Curve]) -> list[list[float]]:
     """The median of several curves and their range, wherever one of them steps.
 
@@ -140,7 +147,11 @@ def _availability(
     levels: Sequence[float],
     limit: int,
 ) -> list[Object] | None:
-    """The curve of each variant over the points that every variant measured."""
+    """The curve of each variant over the points that every variant measured.
+
+    It ends at the edge of the drawing with the value that the table has there.
+    """
+    edge = curve_edge(levels)
     curves = {
         key: {
             points[row.row]: row.row
@@ -157,7 +168,9 @@ def _availability(
     for key, found in curves.items():
         used = [row for point, row in found.items() if point in shared]
         series = [
-            curve for row in used if (curve := ready[row].availability) is not None
+            _ending(curve, edge)
+            for row in used
+            if (curve := ready[row].availability) is not None
         ]
         steps, error = _thin(_band(series), limit, levels) if series else ([], 0.0)
         result.append(
@@ -1389,14 +1402,19 @@ def _other_run(
                         },
                     }
                 )
-    curves = _question_curves(chosen, theirs, other_keys, others, levels, steps)
+    # Beside the curves of this run a curve ends where they do, and alone at its own level.
+    own_levels, their_levels = tuple(study.report.get("bw_levels", ())), tuple(levels)
+    curves = {
+        each: _question_curves(chosen, theirs, other_keys, others, each, steps)
+        for each in {own_levels, their_levels}
+    }
     own_curves = {
         _cell_key(item["variant"]): item
         for item in current["availability"] or ()
         if item["steps"]
     }
     overlaid, separate = [], []
-    for line in curves:
+    for line, alone in zip(curves[own_levels], curves[their_levels], strict=True):
         address = _cell_key(line["variant"])
         if address not in selected:
             continue
@@ -1420,7 +1438,7 @@ def _other_run(
                 }
             )
         else:
-            separate.append(line)
+            separate.append(alone)
     differences: dict[str, Object] = {}
     compared: dict[tuple[str, str], Object | None] = {}
     network_status = {"pairs": 0, "pending": 0, "unavailable": 0, "missing": 0}
@@ -1739,7 +1757,8 @@ def variants_view(
     the answer has it. An effect on another baseline than the plan's is post hoc.
 
     ``availability`` has the share of the healthy delivery that at least each share
-    of the cases delivers, in up to about ``steps`` steps. ``sources`` divides the
+    of the cases delivers, in up to about ``steps`` steps. It ends at the highest level
+    of the plan below 1, or at 0.999 if that is higher. ``sources`` divides the
     lost traffic of each variant among the failed elements, and names the ``sources``
     elements with the largest shares.
 

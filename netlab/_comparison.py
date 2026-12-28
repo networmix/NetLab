@@ -10,7 +10,7 @@ from math import isfinite
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .metrics.catalog import metric as metric_facts
-from .metrics.distributions import common_points, middle_value
+from .metrics.distributions import common_points, middle_value, reached_level
 
 if TYPE_CHECKING:
     from .metrics.paired import Normalization, SeedValue
@@ -320,12 +320,18 @@ def scalar_facts(
 
 
 def curve_facts(measured: Mapping[str, dict]) -> list[list[float]] | None:
-    """The steps ``[delivered, cases]`` of the availability curve of a row."""
+    """The steps ``[delivered, cases]`` of the availability curve of a row.
+
+    ``cases`` is the highest level at which the row still delivers so much.
+    """
     value = measured.get("bac", {}).get("value")
     if value is None:
         return None
     curve = value["curve"]
-    return [
-        [delivered, share]
-        for delivered, share in zip(curve.thresholds, curve.event_shares, strict=True)
-    ]
+    total, steps = curve.draw_count, []
+    worse = (0, *curve._cumulative_counts[:-1])
+    for share, below in zip(curve._rank_thresholds, worse, strict=True):
+        delivered = float(share)
+        if not steps or steps[-1][0] != delivered:
+            steps.append([delivered, reached_level(total - below, total)])
+    return steps

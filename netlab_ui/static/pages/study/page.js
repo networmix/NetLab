@@ -582,7 +582,7 @@ export function mount(host, app) {
       ] : !own ? [
         ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings),
       ] : [], comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
-      const plot = curve(answer.availability, variants, answer.bw_levels, split ? room - table - 32 : room,
+      const plot = curve(answer.availability, variants, split ? room - table - 32 : room,
         { chosen, choose: selectDesign, overlaid: other?.availability, other: other?.question ? text.studyQuestion(named(state.versus), other) : named(state.versus) });
       const parts = element("div", { class: "overview" }, element("div", {}, ...body), plot);
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
@@ -608,13 +608,13 @@ export function mount(host, app) {
         ? otherMetrics.length ? comparison({ ...other, other: null, metrics: otherMetrics, variants: selected },
           { wide: least(selected) <= room, every, chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }) }) : ""
         : readingTable(other.descriptions, other.declared_metrics.length ? text.netlabQuestionReadings : text.netlabReadings);
-      const plot = curve(other.separate_availability, selected, other.bw_levels, room, { chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }), dashedOnly: true });
+      const plot = curve(other.separate_availability, selected, room, { chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }), dashedOnly: true });
       return (Array.isArray(body) ? body.length : body) || plot
         ? element("section", { class: "other-study" },
           element("h2", {}, text.questionScope(other)), ...Array.isArray(body) ? body : [body], plot) : "";
     }
 
-    function curve(found, variants, levels, room, { chosen, choose, overlaid, other, dashedOnly = false }) {
+    function curve(found, variants, room, { chosen, choose, overlaid, other, dashedOnly = false }) {
       const lines = (values, other) => (values ?? []).map(one => ({ ...one, other, at: variants.findIndex(each => same(each.variant, one.variant)) })).filter(one => one.at >= 0)
         .map(one => ({ ...one, name: one.label ?? variants[one.at].label, baseline: variants[one.at].baseline, chosen: variants[one.at] === chosen }));
       const own = lines(found, dashedOnly), beside = lines(overlaid, true).map(one => ({ ...one, shared: one.own_variants.length > 1 }));
@@ -633,7 +633,7 @@ export function mount(host, app) {
             class: "quiet", "aria-pressed": String(one.chosen), "data-action": `curve-${dashedOnly ? "other-" : ""}${written(one.variant)}`,
           }), over(one.runs))),
           reference),
-        curves(all, levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(percent(off))) : "");
+        curves(all, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(percent(off))) : "");
     }
 
     function choiceOf(list, one, label = text.variant, go = variant => app.move({ variant, snapshot: null, cursor: null })) {

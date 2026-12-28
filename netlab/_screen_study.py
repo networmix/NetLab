@@ -42,7 +42,13 @@ from ._screen_groups import (
     population_stats,
     size_note,
 )
-from .metrics.distributions import common_points, middle_value, weighted_median
+from .metrics.distributions import (
+    common_points,
+    curve_edge,
+    middle_value,
+    reached_level,
+    weighted_median,
+)
 from .results import Quantity, Run
 
 OPERATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
@@ -870,6 +876,25 @@ def _loss_bounds(
     return points
 
 
+def _steps(
+    weights: Mapping[Fraction, Fraction], higher_is_better: bool
+) -> list[list[float]]:
+    """The curve ``[cases, value]`` from the best case to the edge of the drawing.
+
+    A value holds from the step before to ``cases``.
+    """
+    edge, total = curve_edge(), sum(weights.values(), Fraction())
+    seen, steps = Fraction(), []
+    for value in sorted(weights, reverse=higher_is_better):
+        seen += weights[value]
+        share = seen / total
+        cases = min(edge, reached_level(share.numerator, share.denominator))
+        steps.append([cases, float(value)])
+        if cases == edge:
+            break
+    return steps
+
+
 def _series(
     snapshot: str,
     selection: Object,
@@ -915,20 +940,14 @@ def _series(
     unit = next(iter(units), None)
     weights = points[unit]
     measured = sum(weights.values(), Fraction())
-    descending = metric in _HIGHER_IS_BETTER
     result = []
-    remaining = Fraction(measured)
     for value, weight in sorted(weights.items()) if not timed_loss else ():
         result.append(
             dict(
                 value=_quantity(value, unit),
                 weight=_quantity(weight),
-                curve_share=_share(
-                    remaining if descending else measured - remaining + weight, measured
-                ),
             )
         )
-        remaining -= weight
     if timed_loss and units:
         result = _loss_bounds(weights, minima[unit], total, unit, limits)
     judgments: dict[bool | None, Fraction] = defaultdict(Fraction)
@@ -953,6 +972,7 @@ def _series(
         unmeasured_weight=_quantity(total - measured),
         unmeasured_share=_share(total - measured, total),
         points=result,
+        steps=[] if timed_loss else _steps(weights, metric in _HIGHER_IS_BETTER),
         **(
             {"runs": runs_view(len(measured_runs), planned)}
             if planned is not None
