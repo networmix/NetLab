@@ -1146,7 +1146,8 @@ class Case:
                 (row["demand"], row["expansion"], pair)
                 for row in self._case.get("rows", ())
                 if (plan := row["result"].get("plan")) is not None
-                for pair in plan["pairs"]
+                # A demand outside the meshes has a reason in place of its pairs.
+                for pair in plan.get("pairs", ())
             ]
             return tuple(
                 LspPlan(

@@ -667,3 +667,15 @@ def test_the_least_share_in_time_of_the_answered_cases_is_a_bound(
     assert here["bound"] is None
     assert "(worst answered: case 5, " in line["text"]
     assert "40 of 80 Gb/s for ny-chi within 10 ms" in line["text"]
+
+
+def test_a_record_keeps_the_plans_beside_a_demand_without_lsps(tmp_path):
+    path, plans = tmp_path / "part.run.json", StaticSelection(plan=True)
+    live = netlab.run(build_model(_unsettled()), workers=1, outputs=plans)
+    run_jobs([ModelJob("part", _unsettled(), path, workers=1, outputs=plans)])
+    record = read_run(path)
+    for result in (live, record):
+        _, short = answer_text(result["fit"], REPORT)["studies"][0]["text"]
+        assert short["text"].startswith("plan below demand: one, ")
+        reference = result["fit"].static_studies[0].judged_cases[0]
+        assert [plan.demand for plan in reference.lsp_plans] == ["one", "two"]
