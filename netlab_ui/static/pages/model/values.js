@@ -108,14 +108,16 @@ const special = {
   cards: (value, set, names) => table(value, set, names, (one, change) => line(one, change, { read: said => Number.isInteger(amount(said)) ? amount(said) : undefined, bad: words.needWhole, inputmode: "numeric" })),
 };
 /** The equipment of every role or pair of roles, with a choice for all visible rows when there are many. */
-function equipment(value, set, { rows, choices, installed, current, incomplete }, spec) {
-  if (!rows.length && value === undefined) return element("small", {}, incomplete ? "" : words.noneHere);
+function equipment(value, set, { rows, choices, installed, current, variant, waits }, spec) {
+  if (!rows.length && value === undefined) return element("small", {}, waits || variant ? "" : words.noneHere);
   const options = choices.map(each => [each, each]);
   const parts = table(value, set, rows, (one, change, pair) => choice(one, change, options,
     installed && one === undefined ? words.designed(installed[pair] ?? []) : words.unset), pair => {
-    if (!current || !Object.hasOwn(installed, pair)) return "";
+    // What the row says is that of all variants. The one on the page is named where it differs from them.
+    if (!current || !Object.keys(current).length || !Object.hasOwn(installed, pair)) return "";
     const names = Object.hasOwn(current, pair) ? current[pair] : [];
-    return element("small", { class: "variant-optic" }, names.length ? text.optics.inVariant(names.join(", ")) : text.optics.otherVariants);
+    if (names.length === installed[pair].length) return "";
+    return element("small", { class: "variant-optic" }, names.length ? text.optics.inVariant(variant, names.join(", ")) : text.optics.otherVariants);
   });
   const between = spec.types[0] === "pairs";
   const every = between ? [...new Set([...rows, ...Object.keys(value ?? {})])] : rows;

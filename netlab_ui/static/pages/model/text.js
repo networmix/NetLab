@@ -109,8 +109,9 @@ export const text = {
   optics: {
     prices: "Price and power", hint: "Change copies the optics to Equipment, where you can edit their price and power.",
     change: "Change", changePart: name => `Change ${name}`,
-    checked: (done, total) => `Optics available for ${done} of ${count(total, "variant")}`,
-    inVariant: names => `In this variant: ${names}`, otherVariants: "Other variants",
+    from: variant => `The links inside the PoPs of ${variant} have these optics.`, noneIn: variant => `${variant} has no optics inside a PoP.`,
+    checked: (done, total) => `Variants checked: ${done} of ${total}.`,
+    inVariant: (variant, names) => `In ${variant}: ${names}`, otherVariants: "Other variants",
   },
   record: {
     deleted: name => `${name} deleted.`, undoDeletion: "Undo deletion", alsoChanged: "Also changed: ",

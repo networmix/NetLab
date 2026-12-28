@@ -35,7 +35,7 @@ A large network is made in steps. Each step takes the network of the step before
 4. Traffic matrix: demands between the data centres from their power. Gravity and random hose need the packages of `netlab[geography]` too.
 5. Capacity from traffic: raises the capacity of the links until the traffic fits with headroom.
 6. Design inside sites: replaces each PoP by its routers, for example one router, a Clos fabric or a Dragonfly.
-7. Platforms and optics: equipment with a price and power for the routers. Add the components under Equipment first. The design of a PoP brings the optics of the links inside it. Under Optics inside a PoP you can choose others. Price and power lists the optics of the design that are not under Equipment yet. Change copies one there and opens it, so that you can edit its price and power.
+7. Platforms and optics: equipment with a price and power for the routers. Add the components under Equipment first. The design of a PoP brings the optics of the links inside it. Under Optics inside a PoP you can choose others. In a comparison, the note below them names the variant on the page and says how many variants are checked. The optics of the others are added as NetLab checks them. Price and power lists the optics of the design that are not under Equipment yet. Change copies one there and opens it, so that you can edit its price and power.
 8. Ports and line cards: checks that the ports are enough.
 Routing, failures and questions come after the steps. NetLab writes them to the last part of the recipe.
 ## Moving steps

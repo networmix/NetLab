@@ -57,7 +57,7 @@ export function createRecord(desk) {
       if (type !== "inside") return { rows: rest[type], choices: equipment };
       const fabric = desk.fabricChoices();
       return { rows: Object.keys(fabric.pairs).sort(), choices: equipment, installed: fabric.pairs,
-        current: fabric.total > 1 ? fabric.current : null, incomplete: fabric.checked < fabric.total };
+        variant: fabric.variant, current: fabric.variant === null ? null : fabric.current, waits: fabric.checked < fabric.total };
     }
     return (made ?? all)?.() ?? [];
   }
@@ -188,11 +188,12 @@ export function createRecord(desk) {
     const spec = stepOf(entry), inner = [...path, spec.name], value = entry[spec.name] ?? {};
     const move = to => desk.edit(draft => draft.shift(["recipe"], at, to), { after: () => desk.follow({ kind: "record", address: `recipe/${to}` }) });
     const fabric = spec.name === "equipment" ? desk.fabricChoices() : null;
-    const incomplete = fabric && fabric.checked < fabric.total;
+    const incomplete = fabric && fabric.checked < fabric.total, none = fabric?.current && !Object.keys(fabric.current).length;
     const showFabric = fabric && (incomplete || Object.keys(fabric.pairs).length > 0);
+    const about = !fabric || fabric.variant === null ? [] : [none ? text.optics.noneIn(fabric.variant) : fabric.current ? text.optics.from(fabric.variant) : "", incomplete ? text.optics.checked(fabric.checked, fabric.total) : ""].filter(Boolean);
     const specs = fieldsFor(spec, value).map(one => showFabric && one.name === "fabric_optics" ? { ...one, common: true } : one);
     const after = fabric ? { fabric_optics: element("div", {},
-      incomplete ? element("small", { class: "note", role: "status" }, text.optics.checked(fabric.checked, fabric.total)) : "",
+      about.length ? element("small", { class: "note", role: "status" }, about.join(" ")) : "",
       prices(fabric) ?? "") } : {};
     return [actions(spec.label, [
       [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))],

@@ -272,6 +272,7 @@ export function createWork(host, app) {
     return Array.isArray(recipe) && Number(at) < recipe.length ? Number(at) + 1 : null;
   }
   const fabricStep = upto => upto != null && stepOf(source.draft.value(["recipe", upto - 1])).name === "equipment";
+  const nameOfRow = ({ coordinates, name }) => Object.values(coordinates).join(", ") || name;
   const fabricRows = new Map();
   let fabricKey = null;
   /** Tells whether an issue of NetLab is about the part of the text at a path. */
@@ -283,7 +284,7 @@ export function createWork(host, app) {
     get editable() { return !readOnly(); },
     /** Installed optics from the variants whose full models NetLab has checked. */
     fabricChoices() {
-      const { rows, row } = this.view, pairs = new Map(), components = Object.create(null);
+      const { row } = this.view, rows = this.view.rows.length ? this.view.rows : shownRows(), variant = rows.length > 1 ? nameOfRow(rows[row]) : null, pairs = new Map(), components = Object.create(null);
       const fabric = this.checked ? fabricRows.get(row) : null;
       const designs = this.checked ? [...fabricRows].sort(([a], [b]) => a - b).flatMap(([at, optics]) => at !== row ? [optics] : []) : [];
       if (fabric) designs.push(fabric);
@@ -295,7 +296,7 @@ export function createWork(host, app) {
         Object.assign(components, design.components);
       }
       return { pairs: Object.fromEntries([...pairs].map(([pair, names]) => [pair, [...names].sort()])), components,
-        checked: designs.length, total: rows.length || 1, current: fabric?.pairs ?? {} };
+        checked: designs.length, total: rows.length || 1, variant, current: fabric?.pairs ?? null };
     },
     get checked() { return drawingKey === keyOf(question()); },
     get drawingStatus() { return valid ? text.status.drawingPending : text.status.drawingUnavailable; },
@@ -524,7 +525,7 @@ export function createWork(host, app) {
     hasVariants: () => Boolean(source.draft.pair(["study"]) || source.draft.pair(["recipe"])),
     onVariants(rows, key) {
       roster = { key, rows };
-      if (onModel()) { paintBar(); app.refresh(); }
+      if (onModel()) { if (fabricStep(upto())) paint(); else paintBar(); app.refresh(); }
     },
     onStale() {
       drawingKey = null; checkedMetrics = null; fabricRows.clear(); roster = null; queuedRun = null; ways.forget(); forms.close(); seen.drop();
@@ -593,7 +594,8 @@ export function createWork(host, app) {
         const next = held && held.row === row ? rowLike(answer.rows ?? [], held.coordinates, row) : answer.row ?? 0;
         roster = { key: variantsKey(asked), rows: answer.rows ?? [] };
         desk.view = modelView(answer, source.draft);
-        if (asked.upto == null) fabricRows.set(desk.view.row, desk.view.fabric);
+        // The step of the equipment installs the optics, so the drawing after it has them before the rest is built.
+        if (asked.upto == null || fabricStep(asked.upto)) fabricRows.set(desk.view.row, desk.view.fabric);
         held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
         const scope = JSON.stringify([asked.opening, asked.upto, held?.coordinates ?? null, asked.chosen]);
         const unit = desk.view.units.rate, { totals } = answer;
@@ -948,7 +950,7 @@ export function createWork(host, app) {
   };
   const onSave = keep((mine, visit) => save(app, mine, visit)), onCopy = keep((mine, visit) => saveCopy(app, mine, visit));
 
-  const rowName = at => { const { coordinates, name } = desk.view.rows[at]; return Object.values(coordinates).join(", ") || name; };
+  const rowName = at => nameOfRow(desk.view.rows[at]);
   /** The state of the runs that are not on the screen. */
   function variants() {
     const all = desk.view.rows.length;

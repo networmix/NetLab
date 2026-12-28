@@ -26,6 +26,15 @@ test("All changes every authored and detected pair between sites", () => {
   assert.equal(saved, undefined);
 });
 
+test("the optics inside a PoP name the variant on the page only where it differs from the others", () => {
+  const optic = { types: ["inside"], label: "Optics inside a PoP" }, installed = { "leaf->leaf": ["C"], "leaf->spine": ["A", "B"], "spine->leaf": ["A"] };
+  const said = names => { const table = control(optic, undefined, () => {}, { rows: Object.keys(installed), choices: [], installed, variant: "11, clos", ...names }); return table.children.slice(1).map(row => row.children[0].textContent); };
+  assert.deepEqual(said({ current: { "leaf->spine": ["A"], "spine->leaf": ["A"] } }), ["leaf → leafOther variants", "leaf → spineIn 11, clos: A", "spine → leaf"]);
+  assert.deepEqual(said({ current: {} }), ["leaf → leaf", "leaf → spine", "spine → leaf"], "a variant without any is said once, below the table");
+  const none = names => control(optic, undefined, () => {}, { rows: [], choices: [], installed: {}, current: null, ...names }).textContent;
+  assert.deepEqual([none({ variant: null, waits: false }), none({ variant: null, waits: true }), none({ variant: "11, clos", waits: false })], ["None in this run", "", ""]);
+});
+
 const map = `units: {rate: Gb/s, length: km}
 components: {Router: {capex: 1, power: 1, attrs: {capacity: 102400, ports: 128}}, Optic: {capex: 1, power: 1, attrs: {capacity: 800, ports: 1}}}
 physical:
