@@ -84,7 +84,7 @@ export const text = {
   path: { choose: "Choose a demand", none: "Paths are not recorded", ways: "Paths at this time", changes: "Path over time", step: "Step", node: "Node", share: "Share", ends: { delivered: "", no_route: "no route", blackhole: "blackhole", loop: "loop" }, more: n => `+ ${many(n, "path")}` },
   nodes: { title: "Traffic to each node", node: "Node", received: "Delivered", offered: "Offered", all: "All nodes", updates: "FIB updates", none: "No FIB updates", unknown: "FIBs are not recorded", notRecorded: "Received traffic is not recorded", several: "No demand ends at a single node", more: n => many(n, "more node"), of: name => `Links of ${name}`, routes: n => many(n, "destination") },
   fib: {
-    title: "Forwarding table", destination: "Destination", next: "Next hop", protocol: "Protocol", update: "Next update", was: hops => `was ${hops}`, noRoute: "No route", tunnel: "Tunnel",
+    title: "Forwarding table", destination: "Destination", next: "Next hop", protocol: "Protocol", update: "Next update", was: hops => `was ${hops}`, noRoute: "No route", local: "Local", tunnel: "Tunnel",
     protocols: { igp: "IGP", open_r: "Open/R", bgp: "BGP" }, changed: (n, all) => `${n} of ${many(all, "route")} changed`, first: n => `First ${n}`, more: n => `${many(n, "more demand")} for this destination`,
   },
   links: { failed: n => `Failed links (${n})`, link: "Link", from: "From", to: "To", inventory: n => `Network links (${n.toLocaleString("en-US")})`, previous: "Previous links", next: "Next links",

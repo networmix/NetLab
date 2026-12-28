@@ -197,8 +197,9 @@ export function nodesPanel({ clock, fib: tables = false, moment, units, link, no
   if (!fib) return [back, element("h3", {}, called.show(node)), note(text.nodes.unknown), ...links];
   const hop = one => element("a", { href: link({ node: one.to }) }, called.show(one.to));
   const plain = hops => hopsOf(hops, called);
-  const ways = row => row.tunnels.length ? row.tunnels.map(one => element("div", {}, `${text.fib.tunnel} `, element("small", {}, list(one.links)))) : row.hops.length ? join(row.hops.map(hop)) : [element("strong", {}, text.fib.noRoute)];
-  const path = moment.path;
+  const ways = row => row.tunnels.length ? row.tunnels.map(one => element("div", {}, `${text.fib.tunnel} `, element("small", {}, list(one.links)))) : row.hops.length ? join(row.hops.map(hop)) : row.local ? [text.fib.local] : [element("strong", {}, text.fib.noRoute)];
+  // The node itself is in the table and is not one of the destinations that are counted.
+  const path = moment.path, others = fib.rows.filter(row => row.to !== node).length;
   const toDemand = (leaf, label) => element("a", { href: link({ ...demandAddress(leaf), tab: "path" }), title: leaf[0] }, label);
   function destination(to) {
     if (path?.from === node && path.to === to) return [toDemand(path.leaf, called.show(to))];
@@ -214,14 +215,14 @@ export function nodesPanel({ clock, fib: tables = false, moment, units, link, no
   return [back, element("h3", {}, called.show(node)), note(fib.changed ? text.fib.changed(fib.changed, fib.total) : text.nodes.routes(fib.total)),
     table(text.fib.title, heads(text.fib.destination, text.fib.next, text.fib.protocol, number("th", text.fib.update)), fib.rows.map(row => {
       return element("tr", { class: row.was ? "changed" : null }, element("td", {}, ...destination(row.to), row.mesh ? element("small", {}, ` ${row.mesh}`) : ""),
-        element("td", {}, ...ways(row), row.was ? element("small", { class: "was" }, text.fib.was(plain(row.was))) : ""), element("td", {}, text.fib.protocols[row.protocol] ?? row.protocol ?? ""),
+        element("td", {}, ...ways(row), row.was ? element("small", { class: "was" }, text.fib.was(plain(row.was))) : ""), element("td", {}, row.local ? "" : text.fib.protocols[row.protocol] ?? row.protocol ?? ""),
         number("td", row.next ? element("a", { href: link({ at: row.next }) }, clock(row.next)) : ""));
     })),
-    fib.total > fib.rows.length ? note(text.fib.first(fib.rows.length)) : "", ...updated(updates, link, clock, false, called), ...links];
+    fib.total > others ? note(text.fib.first(others)) : "", ...updated(updates, link, clock, false, called), ...links];
 }
 
 /** The next hops of a route in one line. */
-const hopsOf = ({ hops, tunnels }, names) => list([...hops.map(one => names.node(one.to)), ...tunnels.map(one => `${text.fib.tunnel} ${list(one.links)}`)]) || text.fib.noRoute;
+const hopsOf = ({ local, hops, tunnels }, names) => list([...hops.map(one => names.node(one.to)), ...tunnels.map(one => `${text.fib.tunnel} ${list(one.links)}`)]) || (local ? text.fib.local : text.fib.noRoute);
 
 function updated(updates, link, clock, all, names) {
   if (!updates?.total) return [note(text.nodes.none)];

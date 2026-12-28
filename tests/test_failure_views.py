@@ -574,6 +574,10 @@ def test_the_network_before_during_and_after(small):
     (row,) = [one for one in after["fib"]["rows"] if one["to"] == "D"]
     assert row["hops"] == [{"to": "C", "link": "ac"}]
     assert row["was"]["hops"] == [{"to": "B", "link": "ab"}]
+    # A node has a route to itself, which is not one of its destinations.
+    (own,) = [one for one in after["fib"]["rows"] if one["to"] == "A"]
+    assert (own["local"], own["hops"], row["local"]) == (True, [], False)
+    assert after["fib"]["total"] == len(after["fib"]["rows"]) - 1
     # An update tells the next hops that it took away and those that it wrote.
     updates = [one for one in after["updates"]["rows"] if one["node"] == "A"]
     moved = [

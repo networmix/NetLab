@@ -601,8 +601,9 @@ class Course:
 
     def _hops(self, node: str, route: Route | None) -> dict:
         if route is None:
-            return {"hops": [], "tunnels": []}
+            return {"local": False, "hops": [], "tunnels": []}
         return {
+            "local": route.protocol == "local",
             "hops": [
                 {"to": self._to(hop.link, node, hop.to), "link": hop.link}
                 for hop in route.next_hops
@@ -617,7 +618,7 @@ class Course:
         """The routes of a node at an instant, each with what it was and its next change.
 
         What a route was is that before the event, and at the start of the run if the
-        run begins with it.
+        run begins with it. ``total`` and ``changed`` count the routes to other nodes.
         """
         assert self.recovery is not None
         known = self.recovery
@@ -665,11 +666,12 @@ class Course:
             choices["total"] += 1
             if len(choices["leaves"]) < _LOSING:
                 choices["leaves"].append(list(leaf))
+        others = [row for row in rows if row["to"] != node]
         return {
             "node": node,
             "rows": visible,
-            "total": len(rows),
-            "changed": sum(row["was"] is not None for row in rows),
+            "total": len(others),
+            "changed": sum(row["was"] is not None for row in others),
             "demands": demands,
         }
 
