@@ -3916,14 +3916,23 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             assert source == hashlib.sha256(text.encode()).hexdigest(), source
 
         # The form reads the file that has changed meanwhile, and Run in the header runs the text that it has now.
-        texts = [RESULTS_MODEL.replace("rate: 8", f"rate: {n}") for n in (7, 6, 5)]
+        texts = [RESULTS_MODEL.replace("rate: 8", f"rate: {n}") for n in (7, 6, 5, 4)]
         file.write_text(texts[0], encoding="utf-8")
         simulate.click()
         expect(save).to_be_enabled(timeout=JOB_WAIT)
         runs(texts[0])
         # It changes once more under the form that is ready: a run is refused once, with the reason, and then goes on.
-        for text, again in ((texts[1], False), (texts[2], True)):
-            simulate.click()
+        # The pages of all failures and of one have the same form.
+        for text, place, width, again in (
+            (texts[1], "results", 1280, False),
+            (texts[2], "results", 390, True),
+            (texts[3], "case", 1280, True),
+        ):
+            page.set_viewport_size({"width": width, "height": 844})
+            if place == "case":
+                record = opened_record(page)
+                screen(page, f"case?record={record}&question=by-link&study=0&case=1")
+            button(page.get_by_role("main"), "Simulate").first.click(timeout=JOB_WAIT)
             expect(save).to_be_enabled(timeout=JOB_WAIT)
             expect(header_run).to_be_enabled(timeout=JOB_WAIT)
             file.write_text(text, encoding="utf-8")
