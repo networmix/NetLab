@@ -994,6 +994,11 @@ the first changed router in that order gets the demand. When the old tables
 already deliver all traffic, no router gets it. If `time["last_updates_overlap"]`
 is true, some demands needed several updates and appear in more than one row.
 
+`time["last_change"]` is the update that ended the convergence, which need not have
+helped any demand: its `node`, the destination `to` if it changed only one route, and in
+`others` how many more nodes changed at the same time. A run records the routes to nodes
+with traffic. If the last change was of another route, `last_change` is `None`.
+
 `text` of a question, and of a study of a placement, is a list of lines. Each has its
 words in `text` and, if it begins with a name from the model, that name in `name`.
 `capitalize` says whether a page can begin the line with a capital letter, which would
@@ -1064,10 +1069,11 @@ recorded rate changes, also if the traffic of the whole network stays the same.
 `failure_demands()` finds demands of a failure by words, also those that lose nothing.
 Give the `leaf` of a row to `failure_moment()`, and `demands` has this demand as
 `chosen`. `list_nodes=True` adds `node_list` with the nodes that match `query` and the
-number of all nodes. Without a simulation, `loss` of a demand has `lost_path` and
-`lost_capacity`, and `reasons` their sums over all demands. The record splits a loss for
-a whole demand only, so both amounts are `None` if several of its parts lose traffic for
-both reasons.
+number of all nodes. If several demands of the question have the same ends, the `label`
+of each tells it apart. It is `None` for the others. Without a simulation, `loss` of a
+demand has `lost_path` and `lost_capacity`, and `reasons` their sums over all demands.
+The record splits a loss for a whole demand only, so both amounts are `None` if several
+of its parts lose traffic for both reasons.
 
 #### Draws of the demand
 

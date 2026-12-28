@@ -8692,9 +8692,15 @@ questions:
             fits(page)
             link(parts, "FIB").click()
             changes = table(page, "FIB updates")
+            # The list has the updates of the whole failure, not those of the time shown.
+            expect(case.locator(".side-body .moment")).to_have_count(0)
             link(changes, "a").first.click()
             routes = table(page, "Forwarding table")
             expect(routes).to_contain_text("was b")
+            rows = routes.locator("tbody tr").count()
+            expect(case.locator(".side-body .note").first).to_have_text(
+                re.compile(rf"^\S+ m?s, \d+ of {rows} routes changed$")
+            )
             # The node itself has a local route, and the path stays on the map.
             expect(routes.locator("tbody tr").first).to_have_text("aLocal")
             for name in ("FIB", "Nodes", "Loss", "Links"):

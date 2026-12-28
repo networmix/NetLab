@@ -14,7 +14,7 @@ from itertools import pairwise, zip_longest
 from math import ceil, floor
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from netlab_model import Index, fraction_text, model_number, read_fraction
+from netlab_model import Index, State, fraction_text, model_number, read_fraction
 
 from ._case_limits import limits_view
 from ._case_time import static_case
@@ -45,7 +45,7 @@ from ._failure_list import (
     utilization,
 )
 from ._losses import _identity, losses
-from ._place_names import PlaceNames
+from ._place_names import PlaceNames, demand_labels
 from ._question_traffic import stated, traffic_of, traffic_share
 from ._recovery import _Walks
 from ._run_course import ConvergencePeriod, ConvergenceSpan
@@ -277,6 +277,11 @@ class Course:
             (link, b): a for link, a, b in topology.wires
         }
 
+    @cached_property
+    def labels(self) -> dict[_Leaf, str]:
+        """What tells demands with the same ends apart."""
+        return demand_labels(self.ends)
+
     @property
     def has_after(self) -> bool:
         """Whether any time is left after convergence."""
@@ -372,6 +377,7 @@ class Course:
                     "leaf": list(leaf),
                     "from": list(sources),
                     "to": list(destinations),
+                    "label": self.labels.get(leaf),
                     "recovered": instant(last)
                     if self.start < last < self.end
                     else None,
@@ -489,6 +495,33 @@ class Course:
             for key in ordered
         ], overlap
 
+    def last_change(self) -> dict | None:
+        """The FIB update that ended the convergence, the first by name of several.
+
+        ``to`` is its destination, or None if it wrote several routes, and ``others``
+        counts the other nodes that ended at the same time. The record has only the
+        routes to nodes with traffic. It is None if a route to another came last.
+        """
+        settled = self.followed.settled
+        ending = sorted(
+            (one for one in self.changes if one.instant.amount == settled),
+            key=lambda one: one.node,
+        )
+        if not ending or settled == self.start:
+            return None
+        last = [one for one in ending if one.node == ending[0].node]
+        to = {
+            to
+            for one in last
+            for to in (*one.routes, *(to for _, to in dict(one.mesh_routes)))
+        }
+        return {
+            "at": instant(last[0].instant.amount),
+            "node": last[0].node,
+            "to": next(iter(to)) if len(to) == 1 else None,
+            "others": len({one.node for one in ending}) - 1,
+        }
+
     def steps(self, change: RoutingChange) -> list[dict]:
         assert self.recovery is not None
         if change.controller is not None:
@@ -579,6 +612,7 @@ class Course:
             "leaf": list(leaf),
             "from": self.ends[leaf][0][0],
             "to": self.ends[leaf][1][0],
+            "label": self.labels.get(leaf),
             "steps": steps,
             "ways": [
                 {
@@ -650,7 +684,8 @@ class Course:
         """The routes of a node at an instant, each with what it was and its next change.
 
         What a route was is that before the event, and at the start of the run if the
-        run begins with it. ``total`` and ``changed`` count the routes to other nodes.
+        run begins with it. ``total`` and ``changed`` count the routes, also that of the
+        node to itself. It needs no tunnel there, so its meshes have none.
         """
         assert self.recovery is not None
         known = self.recovery
@@ -675,6 +710,8 @@ class Course:
         for mesh, to in sorted(
             {*held, *following}, key=lambda key: (key[1], key[0] or "")
         ):
+            if mesh is not None and to == node:
+                continue
             key = mesh, to
             now, was = held.get(key), first.get(key)
             shown, old = self._hops(node, now), self._hops(node, was)
@@ -698,14 +735,26 @@ class Course:
             choices["total"] += 1
             if len(choices["leaves"]) < _LOSING:
                 choices["leaves"].append(list(leaf))
-        others = [row for row in rows if row["to"] != node]
         return {
             "node": node,
+            "asn": self._asn(node),
             "rows": visible,
-            "total": len(others),
-            "changed": sum(row["was"] is not None for row in others),
+            "total": len(rows),
+            "changed": sum(row["was"] is not None for row in rows),
             "demands": demands,
         }
+
+    def _asn(self, node: str) -> int | None:
+        """The AS of a node, or None if the model does not state it."""
+        model = self.run.model
+        assert model is not None
+        table = model.nodes
+        effective = table.get_effective("asn")
+        asn = effective.value if effective else table.get_column("asn")
+        if asn is None:
+            return None
+        row = table.addresses.index(node)
+        return asn.value_at(row) if asn.state[row] == State.STATED else None
 
     def updates(self, node: str | None = None) -> dict:
         """The FIB updates of one node, or of all, in the order of time.
@@ -2321,6 +2370,7 @@ class Failures:
             "flows": course.flows(),
             "last_updates": updates,
             "last_updates_overlap": overlap,
+            "last_change": course.last_change(),
         }
 
     @staticmethod
@@ -2654,6 +2704,7 @@ class Failures:
     ) -> dict:
         """The demands that lose traffic, the greatest loss first, and the chosen one."""
         leaves = list(leaves)
+        labels = demand_labels({one[:2]: one[2:4] for one in leaves})
         losing = [one for one in leaves if one[4] > one[5]]
         losing.sort(key=lambda one: (one[5] - one[4], one[0], one[1]))
         found = [one for one in losing if _named_by(query, one, self.called)]
@@ -2665,6 +2716,7 @@ class Failures:
                 "leaf": [demand, expansion],
                 "from": list(sources),
                 "to": list(destinations),
+                "label": labels.get((demand, expansion)),
                 "offered": _number(offered),
                 "delivered": _number(delivered),
                 "lost": _number(offered - delivered),
@@ -2694,6 +2746,7 @@ class Failures:
             delivered = sum(one[5] for one in parts)
             view["whole"] = {
                 "name": demand,
+                "count": len(parts),
                 "offered": _number(offered),
                 "delivered": _number(delivered),
                 "lost": _number(offered - delivered),
@@ -2725,6 +2778,7 @@ class Failures:
                 if course is None
                 else [(*key, *ends) for key, ends in course.ends.items()]
             )
+        labels = demand_labels({row[:2]: row[2:4] for row in leaves})
         found = [row for row in leaves if _named_by(query, row, self.called)]
         return {
             "rows": [
@@ -2732,6 +2786,7 @@ class Failures:
                     "leaf": [demand, expansion],
                     "from": list(sources),
                     "to": list(destinations),
+                    "label": labels.get((demand, expansion)),
                 }
                 for demand, expansion, sources, destinations in found[:limit]
             ],

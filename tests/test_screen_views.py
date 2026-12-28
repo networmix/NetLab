@@ -181,6 +181,22 @@ def test_study_demand_probability_counts_healthy_traffic(checked):
     assert demand["loss"]["exact"] == "5/2"
     assert demand["most_case_ref"] == failed.ref.view()
     assert table_view(study, **demand["table_query"])["total"] == 2
+    assert demand["label"] is None
+
+
+def test_study_tells_demands_with_the_same_ends_apart(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+    readings = {
+        key: (unit, quantum, [*rows, *(["more", *one[1:]] for one in rows)])
+        for key, (unit, quantum, rows) in row.demand_readings.items()
+    }
+    study = ScreenStudy.from_rows([replace(row, demand_readings=readings)])
+    page = table_view(study, selection=selection, table="demand_summary")
+    assert {(one["demand"], one["label"]) for one in page["rows"]} == {
+        ("d", "d"),
+        ("more", "more"),
+    }
 
 
 def test_study_summaries_keep_typed_designs_separate(tmp_path):

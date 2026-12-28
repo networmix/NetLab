@@ -30,7 +30,7 @@ import { apart, exactEnd, needed, numberOf, readingText } from "../../metrics/re
 import { amount, exactNumber, ticks, time, volumeExactly } from "../../metrics/values.js";
 import { momentText, percent, quantityText, readableReadingFormatter, runClock } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
-import { demandsPanel, flowName, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
+import { demandsPanel, flowName, flowOf, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
 import { addresses, namesOf, tipOf } from "./names.js";
 import { isCable, nodesAt, readNodeGroup, readWireGroup, sharedName, wireAddress } from "./objects.js";
@@ -112,7 +112,7 @@ export function drawn(moment, demand, names = addresses) {
   const picked = moment.demands?.chosen;
   const flow = !moment.path && demand && (sameDemand(picked?.leaf, demand) ? picked : moment.demands?.rows.find(one => sameDemand(one.leaf, demand)));
   const way = flow ? { steps: [], ends: [...flow.from, ...flow.to], title: flowName(flow, names) }
-    : moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to], title: flowName({ from: [moment.path.from], to: [moment.path.to] }, names) } : null;
+    : moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to], title: flowName(flowOf(moment.path), names) } : null;
   return { down: moment.down, ...moment.nodes ? { nodes: moment.nodes } : {}, ...moment.loads ? { loads: moment.loads } : {}, ...way ? { path: way } : {} };
 }
 
@@ -348,22 +348,27 @@ export function mount(host, app) {
   function figures(now) {
     const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, readings } = row, last = simulated ?? after;
     if (row.failure && !course) return element("p", { class: "note", role: "status" }, row.failure);
-    const placed = highest(now), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
+    const placed = highest(now), least = calmName(whole ? healthy?.held : reference?.kind);
     const calm = base > 0 ? [reference.reading] : [], share = reading => figure(reading, readingText(reading));
     const placedLoss = row.failure ? element("small", { class: "placement-reason" }, row.failure) : share(readings.after);
     if (whole && !row.failure) return element("div", { class: "figures" }, metric(least, placedLoss), placed);
-    // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
-    const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
-      readingText(course.volume, { format: volumes(), unit: [units.rate, units.time] }))) : "";
+    // While traffic is still lost at the end, the volume grows with the time of the simulation, which stands below it. An event of
+    // a run begins with it, and so does a simulated case of a study, which had this volume in its list.
+    const amiss = numberOf(course?.volume), first = course?.whole_run || ofStudyOverTime(), lost = (ofStudyOverTime() ? amiss !== null : amiss > 0 && !(last?.lost > 0)) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
+      readingText(course.volume, { format: volumes(), unit: [units.rate, units.time] })), { below: course.whole_run ? null : text.volumeIn(lasts(course.duration)) }) : "";
     const settled = metric("loss_after", row.failure ? placedLoss : tip(element("span", {}, placedLoss),
       row.traffic_changes === false ? null : placedTraffic(row.traffic_changes), { lines: exactEnd(readings.after, readings.simulated) }));
     const during = stands() && !course ? "" : metric("loss_before", known.failure.ask && (!row.failure || !course) ? known.follow = followButton() : share(readings.during));
     // An event of a run is told in the order of time, and a failure by what it leaves.
-    return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
+    return element("div", { class: "figures" }, ...first ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", share(readings.simulated)) : "",
-      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) }) : "", ...calm.map(one => metric(least, share(one))),
-      course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk ? frequency(known.walk?.often) : "");
+      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) ?? lastChange(course.last_change) }) : "", ...ofStudyOverTime() ? [] : calm.map(one => metric(least, share(one))),
+      first ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk && !ofStudyOverTime() ? frequency(known.walk?.often) : "");
   }
+  /** Whether this is a simulated case out of the list of a study, not an event of a run. */
+  const ofStudyOverTime = () => Boolean(app.state.case_walk && known.failure.time && !known.failure.time.whole_run);
+  /** What the loss is called that this case is compared with. */
+  const calmName = kind => references[kind] ?? (known.failure.row.draw ? "loss_mean_demand" : "loss_healthy");
   /** Up to where a run that was stopped has the numbers above. */
   function stopped() {
     const { time: course } = known.failure;
@@ -374,17 +379,21 @@ export function mount(host, app) {
   /** How often the variant has this case, over all its runs, as the list of the study counts it. */
   const frequency = often => often ? element("div", { class: "metric", role: "group", "aria-label": text.often.title },
     element("div", { class: "metric-name" }, tip(element("span", { class: "metric-label" }, text.often.title), text.often.tip)),
-    element("output", { class: "metric-value" }, often.total ? text.often.of(often.times, often.total) : percent(often.share))) : "";
+    element("output", { class: "metric-value" }, oftenText(often))) : "";
+  const oftenText = often => often.total ? text.often.of(often.times, often.total) : percent(often.share);
   /** Whether the simulation ended with another loss than the placement has, as far as a page writes that. */
   const differs = ({ simulated, after, readings }) => Boolean(simulated) && (!after || apart(readings.simulated, readings.after));
 
   /** What else is known of this case. It opens on demand and stays open. */
   function more() {
-    const { row, time: course, units, weight, same_loss: same, demand_factors: factors, kind, stretch_share: share } = known.failure, one = caseWord(kind);
+    const { row, reference, time: course, units, weight, same_loss: same, demand_factors: factors, kind, stretch_share: share } = known.failure, one = caseWord(kind);
     if (row.failure && !course) return "";
     const to = found => app.href("case", { record: app.state.record, ...place(found), ...pick(app.state, kept) });
     const span = ({ start, end }) => text.span(known.axis.text(start), known.axis.text(end));
+    const often = ofStudyOverTime() ? known.walk?.often : null;
     const facts = [
+      ...ofStudyOverTime() && reference?.loss?.share > 0 ? [[metricName(calmName(reference.kind)), readingText(reference.reading)]] : [],
+      ...often ? [[tip(element("span", {}, text.often.title), text.often.tip), oftenText(often)]] : [],
       ...weight ? [[tip(element("span", {}, text.weight.title), text.weight.tip), [weight.kind === "occurrences" ? text.weight.draws(weight.amount, weight.total) : percent(weight.share), weight.study].filter(Boolean).join(" ")]] : [],
       ...row.stretch ? [[metricName("case_stretch", { share }), text.times(row.stretch)]] : [],
       ...row.during?.interval ? [[metricName("loss_before"), span(row.during.interval)]] : [],
@@ -444,6 +453,12 @@ export function mount(host, app) {
     const said = now === "before" ? mean ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before : now === "after" ? stands() ? text.when.draw : text.when.after : text.when.now(known.axis.text(onAxis(now)));
     return said[0].toLowerCase() + said.slice(1);
   }
+  /** The FIB update that ended the convergence. It opens the FIB of its node at that time. */
+  function lastChange(found) {
+    if (!found) return null;
+    const { node } = known.names ?? addresses, { at, to, others } = found, said = one => { const name = to === null ? one(found.node) : text.flow(one(found.node), one(to)); return others ? text.tied(name, others) : name; };
+    return element("a", { href: link({ tab: "fib", node: found.node, at }), title: [text.lastChange, tipOf(said(one => one), said(node))].filter(Boolean).join("\n") }, said(node));
+  }
   function fullestName(found, when) {
     if (!found?.share) return when;
     const { from, to, ties, label } = found, { node } = known.names ?? addresses, named = flow => label ? `${flow} · ${label}` : flow, tied = flow => ties ? text.tied(named(flow), ties) : named(flow), said = tied(text.flow(node(from), node(to))), below = when ? text.at(said, when) : said, title = tipOf(tied(text.flow(from, to)), said);
@@ -490,7 +505,7 @@ export function mount(host, app) {
         ...!state.node && state.place && !collection ? [element("p", { class: "note", role: "status" }, text.placeNeedsMap(state.place))] : [],
         ...nodesPanel({ ...all, collection }),
       ],
-      fib: () => nodesPanel({ ...all, collection, fib: true }),
+      fib: () => nodesPanel({ ...all, collection, fib: true, when: !moment ? null : moment.phase === "before" ? inWords(now) : known.axis.text(onAxis(now)) }),
       links: () => linksPanel({ ...all, network: details, chosen, wire, wireGroup: readWireGroup(state.wire_group), cable: state.cable, inventory: known.inventory, detailError: address || state.cable ? known.detailError ?? known.detailTooLarge : null, either: failure.row.cause_sets && failureName(withNames(failure.row, known.names ?? addresses)), compute: () => app.move({ loads: 1, layer: "utilization" }) }),
     };
     return panels[tab]();
@@ -545,8 +560,9 @@ export function mount(host, app) {
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
 
-  /** The time that the part below the tabs is of. The recovery of all demands is of the whole failure. */
-  const said = now => known.failure.time && chosenTab(partsOf(known.failure), app.state) !== "demands" && known.moment && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(known.axis.text(onAxis(now))))] : [];
+  /** The time that the part below the tabs is of. The recovery of all demands and the updates of all FIBs are of the whole
+   * failure, and the FIB of a node has the time in its head. */
+  const said = now => known.failure.time && !["demands", "fib"].includes(chosenTab(partsOf(known.failure), app.state)) && known.moment && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(known.axis.text(onAxis(now))))] : [];
 
   function drawPanel(state, now) {
     scene.panel.replaceChildren(...said(now), ...panel(state, now));

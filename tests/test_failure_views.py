@@ -17,6 +17,7 @@ from netlab import (
     read_run,
     run_jobs,
 )
+from netlab._place_names import demand_labels
 from netlab._question_traffic import traffic_of
 from netlab._screen_data import pack_summary, summarize, unpack_summary
 from netlab._screen_groups import FailureGroups
@@ -245,6 +246,8 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
     )
     (update,) = time["last_updates"]
     assert (update["node"], update["at"]) == ("A", "3")
+    # B, which now reaches D over A, writes its FIB at the same time.
+    assert time["last_change"] == {"at": "3", "node": "A", "to": "D", "others": 1}
     assert [step["kind"] for step in update["steps"]][-1] == "fib_update"
     assert update["steps"][-1]["duration"] == 1
     run = small.failure("timed", run=time["run"])
@@ -339,6 +342,19 @@ def _tunnel_model(phase, delay, fib):
     model["failures"]["one-link"] = {"links": "ab"}
     model["questions"]["timed"].update(controller_phase=phase, horizon=40)
     return model
+
+
+def test_a_node_has_no_tunnel_to_itself_in_its_fib(tmp_path):
+    explorer = _publish(tmp_path, _tunnel_model(5, 6, 1), **_ALL)
+    (row,) = explorer.failures()["list"]["rows"]
+    # The tunnel goes from A to D, and the record has the mesh of both for themselves.
+    for node, meshes in (("A", ["all/gold"]), ("D", [])):
+        fib = explorer.failure_moment("static", case=row["case"], at="after", node=node)
+        rows = fib["fib"]["rows"]
+        assert [one["mesh"] for one in rows if one["mesh"]] == meshes
+        (own,) = [one for one in rows if one["to"] == node]
+        assert (own["mesh"], own["local"]) == (None, True)
+        assert fib["fib"]["total"] == len(rows)
 
 
 @pytest.mark.parametrize(
@@ -658,10 +674,11 @@ def test_the_network_before_during_and_after(small):
     (row,) = [one for one in after["fib"]["rows"] if one["to"] == "D"]
     assert row["hops"] == [{"to": "C", "link": "ac"}]
     assert row["was"]["hops"] == [{"to": "B", "link": "ab"}]
-    # A node has a route to itself, which is not one of its destinations.
+    # A node has a route to itself, which counts as every row of the table does.
     (own,) = [one for one in after["fib"]["rows"] if one["to"] == "A"]
     assert (own["local"], own["hops"], row["local"]) == (True, [], False)
-    assert after["fib"]["total"] == len(after["fib"]["rows"]) - 1
+    assert after["fib"]["total"] == len(after["fib"]["rows"])
+    assert after["fib"]["asn"] is None
     # An update tells the next hops that it took away and those that it wrote.
     updates = [one for one in after["updates"]["rows"] if one["node"] == "A"]
     moved = [
@@ -1193,7 +1210,7 @@ def test_every_demand_of_a_failure_can_be_found_and_chosen(tmp_path, small):
     where = {"question": "static", "case": row["case"]}
     found = explorer.failure_demands(**where, query="BIG d")
     assert found == {
-        "rows": [{"leaf": ["big", 1], "from": ["A"], "to": ["D"]}],
+        "rows": [{"leaf": ["big", 1], "from": ["A"], "to": ["D"], "label": None}],
         "found": 1,
     }
     assert explorer.failure_demands(**where, limit=1)["found"] == 2
@@ -1204,6 +1221,63 @@ def test_every_demand_of_a_failure_can_be_found_and_chosen(tmp_path, small):
         explorer.failure_moment(**where, at="after", leaf=["big", 7])
     timed = small.failure_demands("timed", run=0)
     assert [one["leaf"] for one in timed["rows"]] == [["big", 0]]
+
+
+def test_demands_with_the_same_ends_are_told_apart_in_every_answer(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    del model["questions"]["growth"]
+    model["demands"] = {
+        "gold": {"source": "A", "destination": "D", "rate": 7},
+        # One of its parts goes to D beside `gold`, and one to B, where nothing else goes.
+        "rest": {
+            "source": ["A"],
+            "destination": ["B", "D"],
+            "rate": 2,
+            "mode": "pairwise",
+        },
+    }
+    for question in model["questions"].values():
+        question["demands"] = "**"
+    model["network"]["nodes"]["A"] = {"asn": 65020}
+    explorer = _publish(tmp_path, model, **_ALL)
+    labels = {("gold", 0): "gold", ("rest", 0): None, ("rest", 1): "rest"}
+
+    def told(rows):
+        return {tuple(row["leaf"]): row["label"] for row in rows}
+
+    (row, *_) = explorer.failures()["list"]["rows"]
+    static, timed = {"case": row["case"]}, {"run": row["case"]}
+    assert told(explorer.failure_demands("static", **static)["rows"]) == labels
+    flows = explorer.failure("timed", **timed)["time"]["flows"]
+    assert told(flows["rows"]) == labels
+    for question, where in (("static", static), ("timed", timed)):
+        view = explorer.failure_moment(question, **where, at="after", leaf=["gold", 0])
+        assert view["demands"]["chosen"]["label"] == "gold"
+        # The other demand has the label also when no row is about the first.
+        for one in view["demands"]["rows"]:
+            assert one["label"] == labels[tuple(one["leaf"])]
+    assert view["path"]["label"] == "gold"
+    whole = explorer.failure_moment(
+        "timed", **timed, at="after", demand="rest", node="A"
+    )
+    assert whole["demands"]["whole"]["count"] == 2
+    assert whole["fib"]["asn"] == 65020
+
+
+def test_parts_of_one_demand_with_the_same_ends_have_their_numbers():
+    ends = ("A",), ("B",)
+    assert demand_labels(
+        {
+            ("gold", 0): ends,
+            ("rest", 0): ends,
+            ("rest", 4): ends,
+            ("rest", 5): (ends[1], ends[0]),
+        }
+    ) == {
+        ("gold", 0): "gold",
+        ("rest", 0): "rest, expansion 0",
+        ("rest", 4): "rest, expansion 4",
+    }
 
 
 def test_failures_of_several_links_are_not_named_as_one(tmp_path):

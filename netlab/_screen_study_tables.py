@@ -239,8 +239,20 @@ def _demands(
             group.weight += 1
 
     runs = Counter(run_variants.values())
+    # Demands of a variant with the same ends are told apart by their names.
+    pairs = Counter(
+        (key, pair)
+        for (key, _), group in grouped.items()
+        for pair in group.references
+        if len(group.references) == 1
+    )
     return [
         _demand_view(name, variants[key], group, runs[key], study.snapshot, selection)
+        | {
+            "label": name
+            if any(pairs[key, pair] > 1 for pair in group.references)
+            else None
+        }
         for (key, name), group in grouped.items()
     ]
 
