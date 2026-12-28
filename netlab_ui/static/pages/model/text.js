@@ -96,7 +96,7 @@ export const text = {
   },
   settings: { standard: "default", idle: "Steps not used", every: "All", none: "None", values: "Values", runs: "Runs", baseline: "Compare with", empty: "No settings", attribute: name => `${name} (attribute)` },
   times: {
-    title: "Times for the simulation", open: "Times…", example: "Example", exampleTip: "An example for what the model does not state, so enter your own value.", stated: expression => expression ? `From the model: ${expression}` : "From the model", entered: "Entered here", has: value => value === true ? "on" : value === false ? "off" : value, changed: had => `Entered here, ${had} in the model`,
+    title: "Times for the simulation", open: "Times…", example: "Example", exampleTip: "An example for what the model does not state, so enter your own value.", stated: (expression, fresh) => `${fresh ? "Not saved" : "From the model"}${expression ? `: ${expression}` : ""}`, entered: "Entered here", has: value => value === true ? "on" : value === false ? "off" : value, changed: (had, fresh) => `Entered here, ${had} in the ${fresh ? "draft" : "model"}`,
     replaces: (expression, runs) => `Replaces ${expression}${runs > 1 ? ` in ${runs} runs` : ""}`, fixed: file => file ? `From ${file}` : "From the model", fixedTip: file => file ? `Change it in ${file}.` : "Change it in YAML.",
     /** The settings behind the fields of the form. */
     fields: { notice: "detection_time", compute: "spf_delay", decide: "decision_delay", period: "controller_period", apply: "controller_delay", install: "fib_update_time", repair: "local_repair", follow: "horizon" },
@@ -106,8 +106,8 @@ export const text = {
       switchover: "Tunnel heads do not switch over by themselves in a simulation.", admission: "Traffic that does not fit is dropped at the full link, so answers without time can change too.",
       '["units","time"]': "The times in the file have this unit.", '["units","resolution"]': "A simulation counts rates in steps of this size, and rounds capacity down and offered traffic up.", time_outputs: "The pages of a failure show these readings.",
     },
-    newDomain: "Traffic needs a domain that routes it, so the model gets its first one.", unsaved: "You changed this before, and it is not saved yet.", other: "changed", notice: "Failure detection", compute: "SPF delay", decide: "BGP decision process", period: "Controller period", apply: "Controller delay", install: "FIB update",
-    follow: "Simulated time", repair: "Local repair", on: "on", off: "off", missing: n => `Link delay, ${count(n, "link")} without it`, own: (n, one) => `${count(n, one)} with another value`, from: (before, after) => `${before} → ${after}`.trim(), go: "Use", preview: "Changes to the model",
+    newDomain: "Traffic needs a domain that routes it, so the model gets its first one.", unsaved: "The draft has this change, and it is not saved yet.", unknown: "Another rule or file can state the value before, so it is not shown.", withRouting: "NetLab asks for the routing beside it, which stays as it is.", sharing: "These questions get this time: ", other: "changed", more: n => `+ ${n} more`, notice: "Failure detection", compute: "SPF delay", decide: "BGP decision process", period: "Controller period", apply: "Controller delay", install: "FIB update",
+    follow: "Simulated time", repair: "Local repair", on: "on", off: "off", missing: n => `Link delay, ${count(n, "link")} without it`, own: (n, one) => `${count(n, one)} with another value`, from: (before, after) => `${before} → ${after}`.trim(), go: "Use", preview: "Changes to the draft",
     need: (label, above) => `${label}: enter a number${above ? " above zero" : " of zero or more"}.`,
   },
   warnings: { title: "To check", count: n => `To check: ${n}`, tip: "Settings that NetLab takes but that look like a slip.", show: "Show", position: (line, column) => `Line ${line}, column ${column}` },

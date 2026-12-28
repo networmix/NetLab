@@ -190,6 +190,10 @@ def drawing(
     names = names or {}
     network = topology(model)
     view = topology_view(network)
+    resolution = getattr(model.units.resolution, "value", None)
+    view["units"]["resolution"] = {
+        "stated": None if resolution is None else str(resolution)
+    }
     if view["omitted"]["nodes"]:
         # A link in the editor needs both ends, even when the topology view is capped.
         visible = {node["address"] for node in view["nodes"]}

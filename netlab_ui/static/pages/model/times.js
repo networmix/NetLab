@@ -1,10 +1,10 @@
 // Asks for the times that a question about lost traffic during convergence needs, and writes them into the model.
 import { tupleKey } from "../../identity.js";
 import { button, changePreview, element, form, input } from "../../frame/controls.js";
-import { changes, common, domainAt, needDomain } from "../../editing/changes.js";
+import { changes, common, domainAt, needDomain, sharesTime } from "../../editing/changes.js";
 import { addedLines, Draft } from "../../editing/draft.js";
 import { tip } from "../../frame/tips.js";
-import { changeRows } from "./besides.js";
+import { changeRows, firstOf } from "./besides.js";
 import { amount, unused } from "./parts.js";
 import { text } from "./text.js";
 
@@ -28,7 +28,7 @@ export function timesOf(draft, view) {
   const meshes = ({ name }) => Object.values(draft.value([...domainAt(name), "meshes"]) ?? {}), controlled = routed.filter(one => meshes(one).length).map(one => one.name);
   // Links that say nothing about their delay, by their record in the file.
   const undelayed = [...new Map(view.links.filter(link => link.delay === null && link.path).map(link => [tupleKey(link.path), link.path])).values()];
-  const timed = Object.values(draft.section("questions")).filter(one => one?.type === "loss_over_time"), horizon = timed.find(one => Number(one.horizon))?.horizon;
+  const questions = Object.entries(draft.section("questions")), timed = questions.map(([, one]) => one).filter(one => one?.type === "loss_over_time"), horizon = timed.find(one => Number(one.horizon))?.horizon;
   const uses = name => name === "delay" ? overBgp && undelayed.length : name === "decide" ? overBgp : ["period", "apply"].includes(name) ? controlled.length : true;
   const start = Object.fromEntries(Object.entries(overBgp ? bgp : plain).filter(([name]) => uses(name))
     .map(([name, seconds]) => [name, String((name === "follow" ? horizon : stated[name] && now(stated[name]).value) ?? Number((seconds * perSecond[unit]).toPrecision(6)))]));
@@ -44,10 +44,15 @@ export function timesOf(draft, view) {
     };
   }
   return {
-    unit, start, about, repair: now(stated.repair).value === true,
+    unit, start, about,
+    /** The questions that get the simulated time of the form: those that have the same one or none. */
+    sharing: questions.filter(([, one]) => sharesTime(one, horizon)).map(([name]) => name),
+    /** Whether this is a place whose value a field shows and changes. */
+    shows: (name, at) => now(name).paths.some(path => key(path) === at),
+    repair: now(stated.repair).value === true,
     setAdmission: routed.some(one => one.admission !== "none" || meshes(one).some(mesh => mesh.admission !== "none")),
     facts: {
-      unit, undelayed, controlled, times: view.times, horizon, domains: routed.map(one => one.name), empty: !view.domains.length,
+      unit, undelayed, controlled, stated: view.stated, times: view.times, horizon, domains: routed.map(one => one.name), empty: !view.domains.length,
       admitted: routed.filter(one => one.admission === "none").map(one => one.name), routings: Object.fromEntries(routed.map(one => [one.name, one.routing])),
     },
   };
@@ -55,21 +60,23 @@ export function timesOf(draft, view) {
 
 /**
  * The fields for these times. Model shows them in a card of their own, and Case in Simulate. `before` is what a person has
- * typed in the same form for another text: a field that is still here keeps it, and `dropped` names the others.
+ * typed in the same form for another text: a field that is still here keeps it, and `dropped` names the others. With
+ * `whole` the form is about all questions of the model and names those that get its simulated time. `fresh(field, value)`
+ * tells whether a value is in the draft only.
  */
-export function timesForm(draft, view, before = null) {
-  const { unit, start, about, repair, setAdmission, facts } = timesOf(draft, view), above = ["follow", "delay"];
+export function timesForm(draft, view, before = null, { whole = false, fresh = () => false } = {}) {
+  const { unit, start, about, repair, setAdmission, facts, sharing, shows } = timesOf(draft, view), above = ["follow", "delay"];
   const known = holds(view), kind = name => name === "follow" ? "question" : ["compute", "decide", "period", "apply"].includes(name) ? "domain" : "node";
   const title = name => name === "delay" ? words.missing(facts.undelayed.length) : words[name];
   function control(name, node, was, value) {
-    const { known, others, expression, file, fixed } = about(name), had = words.has(was);
+    const { known, others, expression, file, fixed } = about(name), had = words.has(was), unsaved = known && fresh(words.fields[name] ?? name, was);
     node.disabled = fixed;
     const source = () => {
-      if (value(node) !== value({ value: was, checked: was })) return expression ? words.replaces(expression, view.rows.length) : known ? words.changed(had) : words.entered;
+      if (value(node) !== value({ value: was, checked: was })) return expression ? words.replaces(expression, view.rows.length) : known ? words.changed(had, unsaved) : words.entered;
       if (fixed) return tip(element("span", {}, words.fixed(file)), words.fixedTip(file));
-      return known ? words.stated(expression) : tip(element("span", {}, words.example), words.exampleTip);
+      return known ? words.stated(expression, unsaved) : tip(element("span", {}, words.example), words.exampleTip);
     };
-    const say = () => [source(), ...others ? [" · ", words.own(others, kind(name))] : []], note = element("small", {}, ...say());
+    const say = () => [source(), ...whole && name === "follow" && sharing.length ? [" · ", firstOf(sharing, words.sharing)] : [], ...others ? [" · ", words.own(others, kind(name))] : []], note = element("small", {}, ...say());
     node.addEventListener("input", () => { note.replaceChildren(...say()); });
     return note;
   }
@@ -91,8 +98,20 @@ export function timesForm(draft, view, before = null) {
       ...Object.values(lines),
       element("label", { class: "time-row" }, element("span", {}, words.repair, control("repair", local, repair, one => one.checked)), local, element("span", {}), element("code", {}, stated.repair)),
     ],
-    /** What the list of changes has to know: the fields that a person sees here, and what holds where this text says nothing. */
-    changes: { asked: [...Object.keys(fields).map(name => words.fields[name] ?? name), stated.repair], known },
+    /**
+     * What the list of changes has to know. `asked` tells of a place that a field shows it: where its present value stands,
+     * and where its value goes to objects that have none. `known` tells what holds where this text says nothing.
+     */
+    changes: {
+      asked(setting, { path, at, before, after }) {
+        const name = setting === stated.repair ? "repair" : Object.keys(fields).find(one => (words.fields[one] ?? one) === setting);
+        if (!name) return false;
+        if (name === "follow") return whole && path[0] === "questions" && sharing.includes(path[1]);
+        if (before !== undefined) return shows(setting, at);
+        return name === "repair" ? after === String(local.checked) : Number(after) === amount(fields[name].value);
+      },
+      known,
+    },
     /** The fields of the model that have a line here. */
     fields: Object.keys(fields).map(name => stated[name] ?? name),
     /** What the person has changed, for the same form about another text. */
@@ -116,18 +135,27 @@ export function timesForm(draft, view, before = null) {
   };
 }
 
-/** What holds in the network where the text says nothing: the values, null for none, or undefined when it is not known. */
-const holds = view => (name, path) => {
-  if (name === "switchover") { const { stated: all = [], without = [] } = view.times.switchover ?? {}; return [...all.map(one => String(one.value)), ...without.length || !all.length ? [null] : []]; }
+/**
+ * What the very objects of a place have in the network where the text does not state it there: the values, null for none,
+ * or undefined when that is not known.
+ */
+const holds = view => (name, { path, who }) => {
+  if (path[0] === "units") return path[1] in view.stated ? [view.stated[path[1]] ?? null] : undefined;
+  if (name === "switchover") {
+    const { stated: all = [], without = [] } = view.times.switchover ?? {}, nodes = [who?.nodes ?? []].flat();
+    if (!all.length) return [null];
+    if (who?.nodes === "**") return [...all.map(one => String(one.value)), ...without.length ? [null] : []];
+    return nodes.length && nodes.every(one => without.includes(one)) ? [null] : undefined;
+  }
   if (name === "admission" && path.includes("meshes")) return [null];
   // A domain states its own values, and one of another file gets them by a rule.
-  const domain = view.domains.find(one => key([...domainAt(one.name), "forwarding", name]) === key(path) || key(["rules", one.name, "forwarding", name]) === key(path));
+  const domain = view.domains.find(one => key([...domainAt(one.name), "forwarding", name]) === key(path) || who?.domains === one.name && key(path.slice(2)) === key(["forwarding", name]));
   return domain && ["routing", "admission"].includes(name) ? [domain[name] ?? null] : undefined;
 };
 
 /** Opens the form. Each of `failures` gets a question, if it has none yet. */
 export function askTimes(desk, failures) {
-  const times = timesForm(desk.source.draft, desk.view), asked = desk.source.text;
+  const times = timesForm(desk.source.draft, desk.view, null, { whole: true }), asked = desk.source.text;
   const preview = element("div", { class: "times-preview" }), write = (target, values) => times.write(target, values, failures);
   function showChanges() {
     const values = times.values;

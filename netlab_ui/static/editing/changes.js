@@ -110,10 +110,13 @@ function unlist(draft, view, ids) {
 // over time agree.
 export const newDomain = { nodes: "**", forwarding: { routing: "shortest_paths", admission: "none" } };
 
-/** Demands need a domain that carries them. The first one takes all nodes. */
+/** Whether a question gets the simulated time of the form: it has the same as the others, or none. */
+export const sharesTime = (one, horizon) => one?.type === "loss_over_time" && (one.horizon == null || horizon !== undefined && Number(one.horizon) === Number(horizon));
+
 /** Where the file has a domain. A group of domains has them in a section of its own. */
 export const domainAt = address => address.split("/").flatMap(one => ["domains", one]);
 
+/** Demands need a domain that carries them. The first one takes all nodes. */
 export function needDomain(draft) {
   if (!Object.keys(draft.section("domains")).length) draft.add(["domains"], "net", flow(newDomain));
 }
@@ -244,9 +247,10 @@ export const changes = {
    */
   times(draft, options) {
     const { unit = "s", notice, compute, decide, period, apply, install, delay, undelayed = [], follow } = options;
-    const { repair, failures, domains, controlled = [], setAdmission, times, admitted = [], routings = {}, horizon } = options;
-    if (!draft.pair(["units", "time"])) changes.measure(draft, "time", unit);
-    if (!draft.pair(["units", "resolution"])) draft.set(["units", "resolution"], "0.0009765625");
+    const { repair, failures, domains, controlled = [], setAdmission, times, admitted = [], routings = {}, horizon, stated = {} } = options;
+    // Another file of the model can state the units too.
+    if (stated.time == null && !draft.pair(["units", "time"])) changes.measure(draft, "time", unit);
+    if (stated.resolution == null && !draft.pair(["units", "resolution"])) changes.measure(draft, "resolution", "0.0009765625");
     // The delay is a property of a link, so each link gets its own.
     if (delay != null) for (const path of undelayed) draft.set([...path, "delay"], number(delay));
     const tunnels = domains.some(domain => draft.value([...domainAt(domain), "meshes"]));
@@ -272,6 +276,7 @@ export const changes = {
         say("controller_delay", apply);
       }
       if (setAdmission && !admitted.includes(domain)) {
+        // NetLab takes no admission in a rule without the routing beside it.
         if (own) draft.set([...at, "forwarding", "admission"], "none"); else rule.push(`forwarding: {routing: ${routings[domain]}, admission: none}`);
       }
       if (rule.length) draft.addLastRule(`{domains: ${written(domain)}, set: {${rule.join(", ")}}}`);
@@ -286,7 +291,7 @@ export const changes = {
     const timed = questions.filter(([, one]) => one?.type === "loss_over_time");
     const followed = new Set(timed.map(([, one]) => one.failures ?? null));
     for (const [name, one] of timed) {
-      if (one.horizon == null || horizon !== undefined && Number(one.horizon) === Number(horizon) && Number(follow) !== Number(horizon)) draft.set(["questions", name, "horizon"], number(follow));
+      if (sharesTime(one, horizon) && (one.horizon == null || Number(follow) !== Number(horizon))) draft.set(["questions", name, "horizon"], number(follow));
     }
     for (const name of failures?.length === 0 ? [null] : failures ?? []) {
       if (followed.has(name)) continue;

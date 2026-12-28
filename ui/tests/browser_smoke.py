@@ -2623,7 +2623,7 @@ def check_model_short_texts(
             switchover = page.locator("[data-change=switchover]")
             admission = page.locator("[data-change=admission]")
             expect(switchover).to_have_text(
-                re.compile("^Tunnel head switchover.*on, not set → off$")
+                [re.compile("a.*on → off$"), re.compile("b, c.*not set → off$")]
             )
             expect(admission).to_have_text(
                 re.compile("^Admission.*net, net / gold.*not set → none$")
@@ -2635,7 +2635,7 @@ def check_model_short_texts(
                 re.compile("^Question.*added$")
             )
             heads = "Tunnel heads do not switch over by themselves in a simulation."
-            explains(switchover.locator("[data-tip]"), heads, phone)
+            explains(switchover.first.locator("[data-tip]"), heads, phone)
             explains(
                 admission.locator("[data-tip]"),
                 "Traffic that does not fit is dropped at the full link, "
@@ -2656,7 +2656,7 @@ def check_model_short_texts(
             detection.fill("x")
             expect(rows).to_have_count(0)
             detection.fill("2")
-            expect(switchover).to_be_visible()
+            expect(switchover).to_have_count(2)
             button(card, "Use").click()
             expect(page.locator("footer")).to_contain_text("No errors")
             expect(page.locator("[data-section=questions]")).to_contain_text(
@@ -2812,6 +2812,9 @@ def check_model_tooltips(
             expect(status).to_contain_text("Not saved")
             expect(status).to_contain_text("No errors")
             show("file=variants.yaml&row=2")
+            if not phone:
+                changed = button(status, "Changes")
+                explains(changed, "What differs from the saved file.", touch=False)
             button(status, "Changes").click()
             explains(
                 sheet.get_by_text("Not in the saved file"),
@@ -2924,6 +2927,21 @@ def check_simulate_rows(
     assert lost not in model and "rules" not in unset
     bare = re.sub(r"domains:\n(  .*\n)+", "", unset)
     bare = re.sub(r"questions: .*\n", "", bare)
+    question = "{type: loss_over_time, demands: d, failures: one, horizon: 60}"
+    shared = unset.replace(
+        "questions: {", f"questions: {{time-a: {question}, time-b: {question}, "
+    )
+    # Another file has the network and the switchover of one node, and in `whole` also the domain.
+    whole_part = "units: {time: s}\n" + re.sub(r"questions: .*\n", "", model)
+    domain = re.search(r"domains:\n(  .*\n)+", model)
+    assert domain is not None
+    part = whole_part.replace(domain[0], "")
+    asked = "questions: {lost: {type: placement, demands: d, failures: one}}\n"
+    whole = f"recipe:\n  - add: {{file: whole-part.yaml}}\n  - add:\n      {asked}"
+    main = f"recipe:\n  - add: {{file: part.yaml}}\n  - add:\n      {asked}"
+    main += (
+        domain[0].replace("domains:", "      domains:").replace("\n  ", "\n        ")
+    )
     heads, admission = "[data-change=switchover]", "[data-change=admission]"
 
     def add_times(page: Page) -> None:
@@ -2934,7 +2952,16 @@ def check_simulate_rows(
     for width in WIDTHS:
         project = root / f"simulate-rows-{width}"
         project.mkdir()
-        for name, text in (("draft", model), ("unset", unset), ("bare", bare)):
+        for name, text in (
+            ("draft", model),
+            ("unset", unset),
+            ("bare", bare),
+            ("shared", shared),
+            ("part", part),
+            ("main", main),
+            ("whole-part", whole_part),
+            ("whole", whole),
+        ):
             (project / f"{name}.yaml").write_text(text, encoding="utf-8")
         with workspace(
             browser,
@@ -2965,14 +2992,75 @@ def check_simulate_rows(
             )
             button(card, "Cancel").click()
 
+            # The field names every question that gets its simulated time.
+            model_file(page, "shared.yaml")
+            expect(footer).to_contain_text("No errors")
+            page.goto(page.url.split("#")[0] + "#/model?select=record:questions/time-b")
+            button(page.locator(".model .side"), "Times…").click()
+            horizon = card.locator(".time-row").filter(has_text="Simulated time")
+            expect(horizon).to_contain_text("From the model · time-a, time-b")
+            explains(
+                horizon.locator("small [data-tip]"),
+                "These questions get this time: time-a, time-b",
+                width == 390,
+            )
+            horizon.locator("input").fill("90")
+            expect(horizon).to_contain_text("60 in the model · time-a, time-b")
+            expect(card.locator(".yaml-changes")).to_contain_text("horizon: 90")
+            expect(card.locator("h3").last).to_have_text("Changes to the draft")
+            button(card, "Cancel").click()
+
+            # What the file of another node says is not told of these.
+            model_file(page, "main.yaml")
+            expect(footer).to_contain_text("No errors")
+            add_times(page)
+            expect(card.locator(heads)).to_have_text(
+                re.compile("^Tunnel head switchover.*b, c.*not set → off$")
+            )
+            button(card, "Cancel").click()
+
+            # Nothing is written that the other file states, and the routing in the rule is explained.
+            model_file(page, "whole.yaml")
+            expect(footer).to_contain_text("No errors")
+            add_times(page)
+            changed = card.locator(".yaml-changes")
+            expect(changed).to_contain_text("resolution: 0.0009765625")
+            expect(changed).not_to_contain_text("time: s")
+            explains(
+                card.locator(admission).first.locator("[data-tip]").first,
+                re.compile(
+                    "NetLab asks for the routing beside it, which stays as it is"
+                ),
+                width == 390,
+            )
+            button(card, "Cancel").click()
+
             # No node states the switchover.
             run_model(page, "unset.yaml")
             expect(simulate).to_be_enabled(timeout=JOB_WAIT)
             simulate.click()
             expect(dialog.locator(heads)).to_contain_text("not set → off")
             expect(dialog.locator(admission)).to_contain_text("not set → none")
+            expect(dialog.locator("h3").last).to_have_text("Changes to the saved file")
             fits(page)
-            button(dialog, "Cancel").click()
+            # The first Escape closes an open tooltip, and the panel stays. Without one it closes the panel.
+            tooltip = page.get_by_role("tooltip")
+            page.mouse.move(0, 0)
+            dialog.locator(heads).locator("[data-tip]").first.focus()
+            page.keyboard.press("Shift+Tab")
+            page.keyboard.press("Tab")
+            expect(tooltip).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(tooltip).to_have_count(0)
+            expect(dialog).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
+            simulate.click()
+            expect(dialog).to_be_visible()
+            expect(dialog.locator("input").first).to_be_focused()
+            page.mouse.move(0, 0)
+            expect(tooltip).to_have_count(0)
+            page.keyboard.press("Escape")
             expect(dialog).to_have_count(0)
             add_times(page)
             expect(card.locator(heads)).to_contain_text("not set → off")
@@ -2992,13 +3080,29 @@ def check_simulate_rows(
             expect(dialog.locator(heads)).to_have_text(
                 [re.compile("a.*on → off$"), re.compile("b, c.*→ off$")]
             )
+            # The end of the check draws the rows again, so a tooltip is opened after it.
+            expect(save).to_be_enabled(timeout=JOB_WAIT)
             expect(dialog.locator(admission)).to_contain_text("→ none")
             expect(dialog.locator("[data-change=detection_time]")).to_contain_text("1")
             explains(
-                dialog.locator(heads).first.locator("[data-tip]"),
+                dialog.locator(heads).first.locator("[data-tip]").first,
                 "Tunnel heads do not switch over by themselves in a simulation.",
                 width == 390,
             )
+            explains(
+                dialog.locator(heads).last.locator("[data-tip]").first,
+                re.compile("Another rule or file can state the value before"),
+                width == 390,
+            )
+            spf = dialog.locator("[data-change=spf_delay]")
+            explains(
+                spf.locator("[data-tip]").first,
+                "The draft has this change, and it is not saved yet.",
+                width == 390,
+            )
+            times = dialog.get_by_role("group", name="Times of the simulation")
+            expect(times.get_by_text("Not saved")).to_have_count(6)
+            expect(times).not_to_contain_text("From the model")
             assert file.read_text(encoding="utf-8") == model
             expect(save).to_be_enabled(timeout=JOB_WAIT)
             expect(dialog.locator("[data-change=questions]")).to_contain_text("added")
@@ -4168,7 +4272,8 @@ def explains(name: Locator, reason: str | re.Pattern[str], touch: bool) -> None:
         name.page.keyboard.press("Escape")
         expect(tooltip).to_have_count(0)
     if touch:
-        name.scroll_into_view_if_needed()
+        # The buttons at the end of a panel stay in view and may lie over its last visible row.
+        name.evaluate("node => node.scrollIntoView({ block: 'center' })")
         # Playwright takes a name in the label of a field that cannot change for disabled.
         name.tap(force=True)
     else:

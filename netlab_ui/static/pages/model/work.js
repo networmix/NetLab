@@ -1151,7 +1151,7 @@ export function createWork(host, app) {
       return [summary,
       group(
         ...said.filter(([, value]) => value).map(([name, value]) => tip(element("span", { class: name === "error" && !needsMap ? "problem" : null }, value), name === "before" ? beforeTip : "")),
-        besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
+        besides.length && !readOnly() ? tip(button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet" }), text.inputs.title) : "",
         ...variants(),
         lines.length ? tip(button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet model-status-warnings" }), text.warnings.tip) : "",
         draft.id && draft.changed && valid ? tip(button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet" }), text.changes.tip) : "",

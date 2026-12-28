@@ -370,6 +370,36 @@ test("what the draft has changed before is named too when Simulate saves it", as
   assert.match(one.disk.a.text, /switchover: false/);
 });
 
+test("a time that only the draft has is not called one of the model", async () => {
+  const row = (field, label, value, targets) => ({ field, label, value, unit: "s", stated: true, targets, count: targets.length });
+  const one = await page(filled, { times: [row("detection_time", "Failure detection", 3, ["a"]), row("spf_delay", "SPF delay", 1, ["net"]), row("horizon", "Simulated time", 6, ["static"])] });
+  one.app.draft.edit(`${filled}rules: [{nodes: a, set: {detection_time: 3}}]\n`);
+  await one.follow();
+  await turn();
+  const origins = one.sheet().querySelectorAll("div").filter(node => node.attributes.class === "time-row").map(node => node.children[0].textContent);
+  assert.deepEqual(origins, ["Failure detectionNot saved · a", "SPF delayFrom the model · net", "Simulated timeFrom the model · static"]);
+  assert.equal(one.sheet().querySelectorAll("h3").at(-1).textContent, "Changes to the saved file");
+});
+
+test("a field of the form says of a value that only the draft has that it is not saved", async () => {
+  const [before, was] = [drawn.times, "rules: [{nodes: a, set: {detection_time: 3}}]\n"];
+  drawn.times = { ...before, detection_time: { stated: [{ value: 3, count: 1, places: [{ source: drawn.source, key_path: ["rules", { position: 0 }, "set", "detection_time"] }] }], without: [] } };
+  try {
+    const one = await page(plain, {}), note = () => one.sheet().querySelector("label").querySelector("small").textContent;
+    one.app.draft.edit(plain + was);
+    await one.follow();
+    await turn();
+    assert.equal(note(), "Not saved");
+    one.type("4");
+    assert.equal(note(), "Entered here, 3 in the draft");
+    one.sheet().close();
+    const saved = await page(plain + was, {});
+    await saved.follow();
+    await turn();
+    assert.equal(saved.sheet().querySelector("label").querySelector("small").textContent, "From the model");
+  } finally { drawn.times = before; }
+});
+
 test("a time that the draft has changed before has a row beside its field", async () => {
   const one = await page(plain, {});
   one.app.draft.edit(`${plain}rules: [{nodes: a, set: {detection_time: 3}}]\n`);
