@@ -4463,7 +4463,7 @@ def check_study_tips(page: Page, *, width: int) -> None:
           offered: { approx: 600, exact: '600/1', unit: 'Gb/s' }, traffic_ratio: share(1) }];
       const represented = { used: 1, planned: 1 };
       const past = { runs: represented, share: share(0.75), unmeasured_weight: share(0), table_query: 'all' };
-      const series = [{ variant: study.variant, variant_key: 'plan', weight_kind: 'chance', runs: represented,
+      const series = [{ variant: study.variant, variant_key: 'plan', seed: null, weight_kind: 'chance', runs: represented,
         points: [], steps: [], measured_weight: share(1), unmeasured_share: share(0), past }];
       const noFailure = { variant: study.variant, variant_key: 'plan', kinds: [], label: 'No failure',
         weight_kind: 'chance', share: share(0.75), table_query: 'none' };
