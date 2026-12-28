@@ -3520,10 +3520,12 @@ def moments_with_cables(page: Page, record: str) -> None:
             expect(run.locator(".mark.bend")).to_have_count(failed)
             expect(run.locator(".mark:not(.bend)")).to_have_count(3)
         # A tooltip has the exact time where the clock and rounded seconds read alike.
-        times = page.locator(".run-event-time").evaluate_all(
-            "rows => rows.map(row => [row.textContent, row.title])"
+        page.locator(".run-event-time").get_by_text(
+            "0:11:40.0000001", exact=True
+        ).first.hover()
+        expect(page.get_by_role("tooltip")).to_contain_text(
+            "700.0000001 s – 700.0000002 s"
         )
-        assert ["0:11:40.0000001", "700.0000001 s – 700.0000002 s"] in times, times
 
 
 def check_record_with_cables(
@@ -5972,7 +5974,8 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         assert abs(plot["x"] - bar["x"]) < 1 and abs(plot["width"] - bar["width"]) < 1
         window = link(interval, "0:00:01")
         expect(interval.locator("tbody tr").first).to_contain_text("A – B · wire down")
-        expect(window).to_have_attribute("title", "1 s – 3 s")
+        window.hover()
+        expect(page.get_by_role("tooltip")).to_contain_text("1 s – 3 s")
         window.click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         expect(loss.get_by_role("status")).to_have_text("2 Gb")
