@@ -58,8 +58,12 @@ function effectOf(effect, metric, baseline, compact, cell, showSupport, format) 
   const { baseline_ratio: ratio, baseline_ratio_pairs: ratioPairs, baseline_ratio_zeros: ratioZeros } = cell;
   const display = effect.normalization === "difference" ? ratio : effect.estimate;
   const support = compact && ratioPairs ? ratioPairs : pairs;
-  if (compact && ratioPairs) lines.unshift([words.ratio(baseline), words.of(support.usable, support.planned)]);
+  if (compact && ratioPairs) lines.unshift([words.ratioPairs, words.of(support.usable, support.planned)]);
   if (display?.exact) lines.unshift([words.ratio(baseline), tooltipQuantityText(display)]);
+  if (display?.approx != null && (effect.normalization === "ratio" || compact && ratioPairs)) {
+    const sameSeed = metric.axis !== "seed" && cell.points.some(point => point.coordinates.some(one => one.name === "seed"));
+    lines.unshift([words.estimate, words.averageRatio(baseline, sameSeed)]);
+  }
   const value = tip(element("span", { class: `effect ${compact || good == null ? "unclear" : good ? "better" : "worse"}` },
     compact ? display?.approx == null ? "–" : factor(display.approx) : changeText(effect, metric, format, cell.median?.unit ?? effect.estimate?.unit),
     showSupport && compact ? "" : support.usable ? over({ used: support.usable, planned: support.planned }, words.few) : ""), null, { lines });

@@ -78,6 +78,8 @@ export const text = {
   offeredTip: "The traffic offered without failures: losses compare only between variants that carry the same.",
   groups: { bandwidth: "Bandwidth under failures", loss: "Loss", growth: "Growth", latency: "Latency", price: "Cost and power", time: "Over time", other: "Other" },
   effect: { ratio: name => `Ratio to ${name}`, difference: name => `Difference from ${name}`, interval: level => `${level} interval`, none: "none, the effect was chosen after the run", pairs: "Pairs", of: (used, all) => `${used} of ${all}`, few: (used, all) => `${used} of ${all} pairs`,
+    estimate: "Estimate", ratioPairs: "Pairs in the mean",
+    averageRatio: (baseline, seeded) => `Mean of the ratios to ${baseline} across paired runs${seeded ? " with the same seed" : ""}.`,
     better: "Better", worse: "Worse", unclear: "The interval has room for no difference", result: "Result" },
   vs: value => `vs ${value}`, thisRun: "This run", otherRun: "Other run", noOtherReading: "The other run has no matching reading.", noSeed: (seed, run) => `No seed ${seed} in ${run}`, difference: "Difference", median: "Median", taken: { together: points => `${points} together`, median: points => `median of ${points}` }, few: (used, all) => `${used} of ${all} runs`,
   left: { title: "Left out of the comparison", records: { "record-foreign": "The record is not the one that the study saved", "record-missing": "Record not found", "record-not-published": "Not finished" }, damaged: "The record cannot be read", run: "Run", metrics: "Metrics", reason: "Reason", all: "All" },
