@@ -123,6 +123,18 @@ def test_a_stopped_run_bounds_its_readings_from_below(solve):
     # Routes changed last at 50 ms, not at the end of the run.
     times = [_said(one) for one in _parts(run, "convergence").values()]
     assert max(value or 0 for value, *_ in times) == 50
+    explorer = RunExplorer(run)
+    position = next(
+        one.position for one in listed.rows if one.timed.convergence.value is not None
+    )
+    screen = explorer.time_screen(question="timed", run=position)
+    latest = screen["events"]["rows"][-1]
+    at = latest["start"]["exact"].removesuffix("/1")
+    case = explorer.failure("timed", run=position, at=at)["row"]["readings"]
+    reading = latest["duration_reading"]
+    assert case["convergence"]["value"] == reading["value"]["approx"] == 50
+    assert case["convergence"]["bound"] == reading["bound"] == "at_least"
+    assert case["convergence"]["gap"]["kind"] == reading["gaps"][0]["kind"] == "stopped"
 
 
 def test_a_run_whose_window_is_too_short_says_so(solve):
@@ -420,6 +432,32 @@ def test_a_run_without_recovery_counts_only_from_its_one_event(solve):
     run = solve(kept=bare, demands={"bronze": bronze}, timed=alone)
     said = _parts(run, "convergence")
     assert _said(said["ab"]) == (None, None, "not_recorded")
+
+
+def test_a_failure_of_what_is_down_neither_ends_nor_begins_a_period(solve):
+    twice = _timed(300) | {"outages": [{"failures": "hub", "start": 30, "end": 200}]}
+    run = solve(timed=twice)
+    (listed,) = gather(run)
+    starts = {
+        " ".join(cause["element"]["link"] for cause in one.causes): [
+            (period.start.amount, period.settled.amount, period.events)
+            for period in one.timed.run.convergence_periods
+        ]
+        for one in listed.rows
+    }
+    # The link has its rows at 30 and 200 ms, but it has been down since 0.
+    assert starts["bc"] == [(0, 50, (0,))]
+    # In another run the same outage begins within the first period, and its end is new.
+    assert [start for start, *_ in starts["ab"]] == [0, 200]
+    index = next(
+        index
+        for index, one in enumerate(run["timed"].time_studies[0].runs)
+        if len(one.convergence_periods) == 1
+    )
+    row = RunExplorer(run).failure("timed", run=index)["row"]["readings"]
+    # Both demands go over D – A, which takes 6 of their 11.
+    assert row["convergence"]["value"] == 50
+    assert row["after"]["value"] == pytest.approx(5 / 11)
 
 
 def test_work_that_changes_no_route_does_not_lengthen_the_convergence(solve):

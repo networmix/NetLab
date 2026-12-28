@@ -1210,6 +1210,27 @@ def test_a_study_in_time_names_its_question(tmp_path):
     (worst,) = _metric(view, "time_metrics.worst_loss")["variants"]
     assert worst["median"]["approx"] == 4 and view["sources"] == []
 
+    # The plan still asks the same timed question when a whole seed is absent.
+    report = {
+        **settings,
+        "coordinates": {"time": {"seed": 1}, "absent": {"seed": 2}},
+    }
+    summary = screen_summary(read_run(job.output), report=report)
+    missing = ScreenStudy.from_summaries(
+        [summary], report=report, expected=("time", "absent")
+    )
+    scope = {"question": "timed", "use_study_question": True}
+    unavailable = variants_view(missing, **scope, seed_keys=["2"])
+    assert unavailable["missing_selection"] == 1
+    assert unavailable["study_questions"][0]["status"] == "unavailable"
+    assert "loss" not in unavailable["study_questions"][0]
+    assert unavailable["timed_overview"] == []
+    with pytest.raises(ValueError, match="no such question under these failures"):
+        variants_view(missing, **scope, failures="unknown", seed_keys=["2"])
+    recovered = variants_view(missing, **scope, seed_keys=["1"])
+    assert recovered["missing_selection"] == 0
+    assert recovered["timed_overview"]
+
 
 def test_another_run_differs_only_where_its_numbers_compare(solved, tmp_path):
     *_, study = solved

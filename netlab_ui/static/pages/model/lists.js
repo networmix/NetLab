@@ -32,6 +32,8 @@ export const matching = (all, typed) => { const query = plain(typed.trim()); ret
 export function createLists(desk) {
   /** The panel for "places", "nodes", "links", "cables", or a set of demands as "demands/default". */
   return what => {
+    const title = element("h3", {}, words.counted[what] ?? what.slice("demands/".length));
+    if (!desk.checked) return [title, element("p", { class: "note" }, desk.drawingStatus)];
     const { view } = desk, all = objectsOf(view, what), left = { places: view.omitted.physical, cables: view.omitted.physical, nodes: view.omitted.nodes, links: view.omitted.wires }[what] ?? view.omitted.demands;
     const box = input({ placeholder: text.find.any, "aria-label": text.find.any }), rows = element("div", { class: "menu-list tall" });
     const fill = () => {
@@ -44,6 +46,6 @@ export function createLists(desk) {
     };
     box.addEventListener("input", fill);
     fill();
-    return [element("h3", {}, words.counted[what] ?? what.slice("demands/".length)), left ? element("p", { class: "note" }, text.notListed(left)) : "", box, rows];
+    return [title, left ? element("p", { class: "note" }, text.notListed(left)) : "", box, rows];
   };
 }

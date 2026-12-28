@@ -359,7 +359,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const action = layer && !locked ? edit?.legendAction?.(layer.id) : null;
     const rows = [...layer ? [element("strong", {}, text.layers[layer.id]), ...parts.map(row), action ?? ""] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...gridHint ? [element("span", { class: "note" }, text.gridHint)] : [],
-      ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note" }, text.omitted(network.omitted))] : []];
+      ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note omitted" }, text.omitted(network.omitted))] : []];
     legend.hidden = !rows.length;
     keepFocus(legend, () => legend.replaceChildren(...rows));
   }

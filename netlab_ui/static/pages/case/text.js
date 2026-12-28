@@ -16,7 +16,7 @@ export const text = {
   workReadings: "Works in this period",
   whole: "The whole run", nth: (at, all, one) => at === null ? many(all, one) : `${at} of ${many(all, one)}`, event: "event", period: "convergence period", changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers", task_start: "starts", task_end: "ends" },
   from: { tables: "Tables", study: "Study", run: "Run" },
-  title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`,
+  title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`, tied: (flow, n) => `${flow} and ${n} more`,
   runName: n => `Run ${n}`,
   simulate: {
     run: "Simulate", going: "Simulating…", save: "Save and simulate", cancel: "Cancel", times: "Times of the simulation", time: "Time", value: "Value", from: "From", file: "Model", standard: "Default", of: "Of", many: n => `${n} places`, missing: "Not stated",
@@ -31,7 +31,7 @@ export const text = {
   rank: (at, all) => `${at} of ${all}`, previous: one => `Previous ${one}`, next: one => `Next ${one}`,
   studyList: "Study cases", seed: value => `seed ${value}`,
   when: { title: "Time", before: "Before failure", beforeEvent: "Before the event", beforePeriod: "Before this period", mean: "Mean demand", draw: "This draw", during: "During convergence", now: time => `At ${time}`, after: "After convergence" },
-  earlier: "Earlier", later: "Later", unfinished: "Not reached before the end of the run", notRecorded: "Not recorded", ofTime: (some, all) => `${some} of ${all}`, stopped: (at, all) => `The run stopped at ${at} of ${all}.`, span: (from, to) => `${from} to ${to}`,
+  earlier: "Earlier", later: "Later", notRecorded: "Not recorded", ofTime: (some, all) => `${some} of ${all}`, stopped: (at, all) => `The run stopped at ${at} of ${all}.`, span: (from, to) => `${from} to ${to}`,
   times: value => `${Number(Number(value).toPrecision(3))}×`, at: (name, when) => `${name}, ${when}`,
   find: "Find", found: n => many(n, "row"), nothing: "Nothing found", all: "Show all",
   history: { title: n => `Events (${n})`, name: "Events", first: n => `First ${n}` },
@@ -54,12 +54,16 @@ export const text = {
   steps: {
     detection: "Failure detection", link_down: "Link-down delay", member_up: "LAG member recovery", hold: "Hold timer", discovery: "Neighbor discovery", hello: "Hello propagation", adjacency: "Adjacency announcement",
     session: "BGP session establishment", flooding: "IGP flooding", spf: "SPF delay", route_delete: "Route delete delay", bgp_decision: "BGP decision process", bgp_update: "BGP UPDATE propagation",
-    controller_read: "Controller period", controller: "Controller delay", fib_update: "FIB update",
+    controller_read: "Wait for the controller", controller: "Controller computation", tunnel_installation: "Tunnel installation", fib_update: "FIB update",
   },
+  stepHelp: { tunnel_installation: [
+    "Can include waiting for a node further along the tunnel.",
+    "Can be shorter than fib_update_time when tunnels enter a table already being written.",
+  ] },
   // The settings of the model that these times come from.
   parameters: {
     detection: "detection_time", flooding: "delay", bgp_update: "delay", spf: "spf_delay", bgp_decision: "decision_delay", route_delete: "route_delete_delay",
-    controller_read: "controller_period", controller: "controller_delay", fib_update: "fib_update_time",
+    controller: "controller_delay", fib_update: "fib_update_time",
   },
   looks: { detection: "Detection", session: "Session setup", propagation: "Propagation", computation: "Route computation", deletion: "Delete delay", controller: "Controller", install: "FIB update" },
   finder: { label: "Find a link, node or demand", node: "Node", place: "Place", cable: "Cable", demand: name => `Demand ${name}`, asking: "Looking for demands…", more: n => `+ ${many(n, "demand")}` },

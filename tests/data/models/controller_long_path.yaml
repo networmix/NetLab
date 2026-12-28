@@ -1,0 +1,51 @@
+units: {resolution: 1, time: ms, rate: Gb/s}
+network:
+  nodes:
+    N0: {detection_time: 12, fib_update_time: 8, local_repair: true, switchover: false}
+    N1: {detection_time: 2, fib_update_time: 3, local_repair: true, switchover: false}
+    N2: {detection_time: 1, fib_update_time: 15, local_repair: true, switchover: false}
+    N3: {detection_time: 0, fib_update_time: 10, local_repair: true, switchover: false}
+    N4: {detection_time: 2, fib_update_time: 3, local_repair: false, switchover: false}
+    N5: {detection_time: 0, fib_update_time: 3, local_repair: true, switchover: false}
+    N6: {detection_time: 2, fib_update_time: 3, local_repair: true, switchover: false}
+    N7: {detection_time: 1, fib_update_time: 15, local_repair: true, switchover: false}
+    N8: {detection_time: 1, fib_update_time: 3, local_repair: true, switchover: false}
+    N9: {detection_time: 12, fib_update_time: 8, local_repair: false, switchover: false}
+  links:
+    l0: {ends: [N0, N1], capacity: 40, metric: 1, delay: 0}
+    l1: {ends: [N1, N2], capacity: 40, metric: 1, delay: 1}
+    l2: {ends: [N2, N3], capacity: 40, metric: 1, delay: 0}
+    l3: {ends: [N3, N4], capacity: 40, metric: 1, delay: 0}
+    l4: {ends: [N4, N5], capacity: 40, metric: 1, delay: 1}
+    l5: {ends: [N5, N6], capacity: 40, metric: 1, delay: 1}
+    l6: {ends: [N6, N7], capacity: 40, metric: 1, delay: 0}
+    l7: {ends: [N7, N8], capacity: 40, metric: 1, delay: 1}
+    l8: {ends: [N8, N9], capacity: 40, metric: 1, delay: 0}
+    l9: {ends: [N9, N0], capacity: 40, metric: 1, delay: 0}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    controller_period: 10
+    controller_delay: 13
+    forwarding: {routing: shortest_paths, admission: none}
+    meshes:
+      gold: {demands: '**', count: 1, routing: centralized_te, admission: none}
+demands:
+  d0: {source: N0, destination: N9, rate: 4}
+  d1: {source: N9, destination: N0, rate: 4}
+  d2: {source: N1, destination: N8, rate: 3}
+failures:
+  f0: {links: l4, effect: down}
+  f1: {links: l9, effect: down}
+  f2: {links: l4, effect: down}
+questions:
+  timed:
+    type: loss_over_time
+    demands: '**'
+    horizon: 120
+    controller_phase: 4
+    outages:
+    - {failures: f0, start: 0}
+    - {failures: f1, start: 1}
+    - {failures: f2, start: 21, end: 23}

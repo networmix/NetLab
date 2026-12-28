@@ -514,14 +514,14 @@ netlab screens table $out/*.run.json --request $out/request.json
 ```
 
 ```text
-variant,seed,kind,case,affected,weight,delivery,p99,p99 reason,loss (Gb/s),scale,lost (Gb/s),path (Gb/s)
-placement_diamond,,No failure,0,[],0,1,,The record does not contain healthy reference path costs.,0,,0,0
-placement_diamond,,cut-bd,1,"[""bd""]",1,0.5,,The record does not contain healthy reference path costs.,5,,5,5
+variant,seed,kind,case,affected,weight,delivery,p99,p99 complete,p99 reason,loss (Gb/s),scale,lost (Gb/s),path (Gb/s)
+placement_diamond,,No failure,0,[],0,1,,false,The record does not contain healthy reference path costs.,0,,0,0
+placement_diamond,,cut-bd,1,"[""bd""]",1,0.5,,false,The record does not contain healthy reference path costs.,5,,5,5
 ```
 
-A column such as `p99 reason` appears when a reading that applies to a row is missing,
-and says why. A reading that does not apply, such as `scale` for this question, stays
-empty.
+The `p99 complete` column is `false` when path stretch p99 is missing or incomplete.
+The `p99 reason` column explains why. A reading that does not apply, such as `scale`
+for this question, stays empty.
 
 Names are written to CSV unchanged. A spreadsheet can take a name that starts with `=`
 for a formula, so import such columns as text.

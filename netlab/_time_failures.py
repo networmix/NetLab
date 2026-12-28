@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from itertools import groupby
 from json import dumps
-from typing import Any
+from operator import itemgetter
+from typing import TYPE_CHECKING, Any
 
 from ._time_work import element_name
+
+if TYPE_CHECKING:
+    from netlab_model import Model
 
 Object = dict[str, Any]
 _Changes = dict[tuple[str, int], Object]
@@ -70,6 +77,12 @@ class FailureSpan:
     stop_changed: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class UnmaskedStart:
+    at: Fraction | None
+    same_element: bool = False
+
+
 def failure_spans(row: Object) -> list[FailureSpan]:
     """Each outage and failure of a run with its start and end, or None if it lasts."""
     from netlab_model import read_fraction
@@ -97,6 +110,113 @@ def failure_spans(row: Object) -> list[FailureSpan]:
             active[key] = len(found)
             found.append(FailureSpan(cause, at, changed))
     return found
+
+
+def _same_element_starts(
+    spans: Sequence[FailureSpan],
+    work_down: Sequence[tuple[Mapping[str, object], Fraction, Fraction]],
+    covered: Fraction,
+) -> dict[int, UnmaskedStart]:
+    """Find when earlier outages and work release the element of a new failure."""
+    intervals: list[tuple[Fraction, Fraction, str, str, int | None]] = [
+        (start, stop, dumps(element, sort_keys=True), "down", None)
+        for element, start, stop in work_down
+        if start < stop
+    ]
+    intervals.extend(
+        (
+            span.start,
+            covered if span.stop is None else span.stop,
+            dumps(span.cause["element"], sort_keys=True),
+            span.cause["effect"],
+            index,
+        )
+        for index, span in enumerate(spans)
+        if span.cause is not None
+    )
+    until: dict[tuple[str, str], Fraction] = defaultdict(Fraction)
+    starts: dict[int, UnmaskedStart] = {}
+    for at, batch in groupby(sorted(intervals, key=itemgetter(0)), key=itemgetter(0)):
+        simultaneous = list(batch)
+        for _, stop, element, effect, index in simultaneous:
+            release = max(until[element, effect], until[element, "down"])
+            if index is not None and release > at:
+                starts[index] = UnmaskedStart(
+                    release if release < stop else None, same_element=True
+                )
+        for _, stop, element, effect, _ in simultaneous:
+            until[element, effect] = max(until[element, effect], stop)
+    return starts
+
+
+def unmasked_starts(
+    row: Object,
+    model: Model,
+    spans: Sequence[FailureSpan],
+    work_down: Sequence[tuple[Mapping[str, object], Fraction, Fraction]],
+    covered: Fraction,
+) -> dict[int, UnmaskedStart]:
+    """Find when a failure starts acting after an element or endpoint is released."""
+    from netlab_model import read_fraction
+
+    starts = _same_element_starts(spans, work_down, covered)
+    if not any(span.cause and "link" in span.cause["element"] for span in spans):
+        return starts
+    down, drop = row["case"]["down"], row["case"]["drop"]
+    states = {Fraction(0): (down, drop)}
+    for event in row["events"]:
+        change = event.get("change", {})
+        if "down" in change or "drop" in change:
+            down, drop = change.get("down", down), change.get("drop", drop)
+            states[read_fraction(event["instant"])] = down, drop
+    instants = sorted(states)
+    nodes = [set(states[at][0]["nodes"]) for at in instants]
+    if not any(nodes):
+        return starts
+
+    links = model.links
+    for index, span in enumerate(spans):
+        if span.cause is None or "link" not in (element := span.cause["element"]):
+            continue
+        unmasked = starts.get(index)
+        start = span.start if unmasked is None else unmasked.at
+        if start is None:
+            continue
+        if start == span.start:
+            after = bisect_left(instants, start)
+            if not after:
+                continue
+            previous = after - 1
+        else:
+            previous = bisect_right(instants, start) - 1
+            after = previous + 1
+        if not nodes[previous]:
+            continue
+        ends = element.get("ends")
+        if "to" in element:
+            ends = element["from"], element["to"]
+        name = element["link"]
+        link = (
+            links.row(name)
+            if ends is None
+            else int(links.link_rows([(name, *ends)])[0])
+        )
+        endpoints = {links.column(end).value_at(link) for end in ("end_a", "end_b")}
+        if not endpoints & nodes[previous] or not links.column("forwards").value_at(
+            link
+        ):
+            continue
+        starts[index] = UnmaskedStart(None)
+        targets = "edges" if "from" in element else "links"
+        effect = 0 if span.cause["effect"] == "down" else 1
+        for later in range(after, len(instants)):
+            at = instants[later]
+            if span.stop is not None and at >= span.stop:
+                break
+            if not endpoints & nodes[later] and element in states[at][effect][targets]:
+                starts[index] = UnmaskedStart(at)
+                break
+    return starts
 
 
 def time_causes(row: Object) -> tuple[Object, ...]:

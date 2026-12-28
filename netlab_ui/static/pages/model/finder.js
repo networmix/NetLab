@@ -9,7 +9,7 @@ const plain = name => name.toLowerCase().replace(/-/g, " ");
 
 export function createFinder(desk) {
   const box = input({ class: "find" }), listed = element("ul", { class: "found", hidden: "" }), add = button(text.add, addNode), node = element("div", { class: "finder" }, box, add, listed);
-  let nodes = null;  // Whether the field adds nodes, which it is told before it is first seen.
+  let nodes = null, checked = false;  // Whether the field adds nodes, and whether its drawing matches the draft.
 
   function addNode() {
     const said = desk.forms.newNode(box.value, desk.map.level.at);
@@ -36,7 +36,7 @@ export function createFinder(desk) {
 
   function suggest() {
     box.setCustomValidity("");
-    if (nodes) return;
+    if (nodes || !desk.checked) return;
     const all = found(box.value);
     listed.hidden = !box.value.trim();
     listed.replaceChildren(...all.length ? all.map(([label, about, run]) => {
@@ -65,6 +65,15 @@ export function createFinder(desk) {
       const label = on ? text.find.node : text.find.place;
       box.placeholder = label;
       box.setAttribute("aria-label", label);
+    },
+    refresh() {
+      if (checked === desk.checked) return;
+      checked = desk.checked;
+      if (checked) suggest();
+      else {
+        listed.hidden = true;
+        listed.replaceChildren();
+      }
     },
     focus: () => box.focus(),
   };
