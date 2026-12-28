@@ -118,5 +118,8 @@ export const text = {
     totalPower: "Total power", pricePerDelivery: "Price per delivered unit", powerPerDelivery: "Power per delivered unit",
     parts: design => `Parts · ${design}`, at: point => `Parts at ${point}`, details: "Grouped costs", optics: (name, kind) => kind ? `Optics, ${kind} links: ${name}` : `Optics, ${name}`,
     unavailable: "This variant has no recorded equipment prices.",
+    billSeed: (kind, runs, lower) => runs === 1 ? "The only run used for this bill." : lower
+      ? `The lower of the two middle runs by total ${kind} among ${runs} comparable runs.`
+      : `The run with the median total ${kind} among ${runs} comparable runs.`,
     partsTip: "The total of the run whose parts are shown, which can differ from the median of an even number of runs." },
 };

@@ -294,8 +294,10 @@ test("the optics of each kind of link have their own row and price", () => {
   const value = approx => ({ exact: `${approx}/1`, approx }), part = (kind, link_kind, name, price) => ({ kind, link_kind, name, count: value(1), value: value(price) });
   const inventory = [part("optics", "metro", "wide", 11), part("optics", null, "optic", 6), part("optics", "fabric", "wide", 5), part("platforms", null, "box", 7), part("platforms", null, "small", 1)];
   const capex = { status: "ready", variants: [{ variant: "a", variant_key: "a", runs: { used: 1, planned: 1 }, bounds: [{ row: "r" }] }], runs: [{ row: "r", total: value(30), inventory }] };
-  const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a", rows: [{ row: "r", record: "r.run.json" }] }] }, { choose() {} });
+  const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a", rows: [{ row: "r", record: "r.run.json", seed: { value: 13 } }] }] }, { choose() {} });
   assert.match(page.find("td").at(-1).attributes.title, /r\.run\.json/);
+  assert.equal(page.find("thead")[0].find("th")[1].textContent, "aSeed 13");
+  assert.equal(page.find("thead")[0].find("small")[0].dataset.tip, "");
   const lines = page.find("tr").slice(1).map(row => [row.find("th")[0].textContent, row.find("td")[0].textContent]);
   assert.deepEqual(lines, [["box", "7"], ["small", "1"], ["Optics, optic", "6"], ["Optics, fabric links: wide", "5"], ["Optics, metro links: wide", "11"], ["Total", "30"]]);
 });
