@@ -8,7 +8,7 @@ from time import monotonic, sleep
 import pytest
 import yaml
 
-from netlab import ModelJob, _screen_cache, read_run, readings, run_jobs, write_plan
+from netlab import ModelJob, read_run, readings, run_jobs, write_plan
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.views import screen_summary
@@ -38,7 +38,9 @@ questions:
 
 @pytest.fixture(autouse=True)
 def cache_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: tmp_path / "cache")
+    """Start each Study test with a cold cache, including in spawned readers."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / ".cache"))
 
 
 def make_project(root):
