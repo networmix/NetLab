@@ -353,7 +353,7 @@ def _time_overview(
     planned: int,
     unavailable: Sequence[ReadingGap] = (),
 ) -> Object:
-    """Read maxima with their coverage and rank cases that reached the horizon."""
+    """Read maxima with their coverage, and rank the cases by each loss that is known."""
     complete = []
     stopped: Object = {}
     for row in rows:
@@ -425,7 +425,7 @@ def _time_overview(
             # Keep the largest value in each group of adjacent ranks for the plot.
             stride = max(1, (len(ordered) + 511) // 512)
             series[key] = [
-                [min(i + stride, len(ordered)) / total, float(ordered[i])]
+                [min(i + stride, len(ordered)) / len(rows), float(ordered[i])]
                 for i in range(0, len(ordered), stride)
             ]
     return {

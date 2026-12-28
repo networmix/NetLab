@@ -91,7 +91,8 @@ function reading(key, row, link, value, variant) {
   const said = reason => reason === "routes-not-recorded" ? measured.needs : words.reasons[reason];
   const notes = Object.entries(reasons).map(([reason, count]) => element("small", {},
     known || Object.keys(reasons).length > 1 ? `${said(reason)} (${count})` : said(reason)));
-  const stopped = measured.gaps.filter(gap => gap.kind === "stopped").reduce((n, gap) => n + gap.count, 0);
+  // A placement gives the loss after convergence of a run that stopped too, and the mark of the stop stays beside it.
+  const stopped = (key === "loss_after" ? row.stopped : measured.gaps.filter(gap => gap.kind === "stopped")).reduce((n, group) => n + group.count, 0);
   if (stopped) notes.push(element("small", {}, `${stopped} ${words.stoppedReading.toLowerCase()}`));
   if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
   if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));

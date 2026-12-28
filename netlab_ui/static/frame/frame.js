@@ -52,7 +52,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" }, inputVersions.root);
   const runSeconds = element("span", { role: "timer" });
   let ticker = null;
-  const narrow = matchMedia("(max-width: 839px)");
+  const narrow = matchMedia("(max-width: 839px)"), phone = matchMedia("(max-width: 599px)");
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))], {
     changed: blockCovered, fallback: () => header.querySelector("[data-action=help]")?.focus(),
   });
@@ -97,7 +97,6 @@ export async function openFrame(root, { transport, files, pages }) {
     open: go,
     say, refresh, leaving, help: help.open,
     /** Opens the menu with the files of the project. */
-    choose: () => fileMenu(),
     /**
      * Saves or runs what was checked and is shown, see `send.js`. The frame then follows the run. Its results open in the
      * end, or the page that `then` names: { page, state, row }, with the record of that row of a study.
@@ -351,17 +350,23 @@ export async function openFrame(root, { transport, files, pages }) {
     const usable = stage.usable && !switching, state = stage.shown?.state ?? {}, local = current.actions?.() ?? [];
     const result = resultAction(), run = result ?? local.find(one => one.id === "run");
     const actions = local.filter(one => one.id !== "run");
-    const buttons = actions.map(one => action(usable ? one : { ...one, disabled: true }));
+    const modelHeader = page === "model";
+    const commonAction = one => modelHeader && phone.matches && one.id === "options";
+    const drawAction = one => action(usable ? one : { ...one, disabled: true });
+    const buttons = actions.filter(one => !commonAction(one)).map(drawAction);
+    const besideHelp = actions.find(commonAction);
     const stop = app.running ? stopButton() : null;
     if (!stop && run) buttons.push(action(usable ? run : { ...run, disabled: true }));
     const file = fileButton(state, stage.shown?.record);
     const openedFile = stage.shown?.record?.source?.name ?? state.file;
     header.classList.toggle("running", Boolean(stop));
+    header.classList.toggle("model-header", modelHeader);
+    header.classList.toggle("has-edits", modelHeader && draft.changed);
     keepFocus(header, () => header.replaceChildren(logo(), file,
       sections(known.get(page).section), element("div", { class: "right" },
       element("div", { class: "actions controls" }, element("div", { class: "actions page-actions" }, ...buttons),
         stop ? element("div", { class: "actions run-controls" }, progress(openedFile), stop) : ""),
-      element("div", { class: "actions common" }, iconButton(text.theme.title, "◐", themeMenu),
+      element("div", { class: "actions common" }, besideHelp ? drawAction(besideHelp) : "", iconButton(text.theme.title, "◐", themeMenu),
         button("?", event => help.toggle(page, event.currentTarget), { class: "icon", title: text.help.title, "aria-label": text.help.title, "data-action": "help" })))));
     if (stop && focusStop && !stop.disabled) { focusStop = null; focusOn(stop); }
     // Whether the model is saved is not told below the name of a record.
@@ -440,7 +445,7 @@ export async function openFrame(root, { transport, files, pages }) {
     const source = record?.source?.name;
     const name = record ? source?.split("/").at(-1) ?? text.file.unknownModel : state.record ?? state.file ?? draft.file ?? text.file.none;
     const title = record ? [source, state.record].filter(Boolean).join("\n") : name;
-    const node = button(name, fileMenu, { class: "file", "data-action": "file", "aria-haspopup": "menu", title });
+    const node = button(name, () => fileMenu(), { class: "file", "data-action": "file", "aria-haspopup": "menu", title });
     node.append(element("span", { class: "caret", "aria-hidden": "true" }, "▾"));
     return node;
   }
@@ -485,36 +490,63 @@ export async function openFrame(root, { transport, files, pages }) {
 
   let closeFiles = null;
   /** The header may have been drawn again since the menu was opened, so the button is looked up each time. */
-  function fileMenu() {
+  function fileMenu(browse = false) {
     if (switching) return;
     const anchor = header.querySelector("[data-action=file]");
     const { files: list, examples } = files.project, open = createVisit(request);  // Until the menu closes.
     const item = (label, run, off = false, title = null) => button(label, run, { role: "menuitem", disabled: off ? "" : null, title });
     const heading = label => element("p", { class: "note" }, label);
     const record = stage.shown?.state.record, opened = stage.shown?.record;
-    const hasRecord = record && list.some(one => files.pathOf(one) === record);
-    const other = record && !hasRecord ? [{ name: record, model: opened?.source?.name, changed: opened?.changed }] : [];
-    const labels = savedFileLabels([...list, ...other]);
+    const models = element("div", { class: "file-menu-rows", role: "group", "aria-label": text.sections.model });
+    const results = element("div", { class: "file-menu-rows", role: "group", "aria-label": text.sections.results, hidden: "" });
+    const knownRecord = record && { name: record, model: opened?.source?.name, changed: opened?.changed };
     const close = closeFiles = openMenu(anchor, text.file.menu, [
       item(text.file.fresh, () => { close(); leaving(() => { draft.start(); go("model", {}, { again: true }); }); }),
       ...(stage.usable && current?.menu?.() || []).map(({ label, run, disabled }) => item(label, () => { close(); attempt(() => run(stage.visit)); }, disabled)),
       ...(stage.usable ? inputVersions.restoring() : []).map(([label, run]) => item(label, () => { close(); run(); })),
-      element("hr"),
-      ...list.filter(one => one.kind !== "input").map(one => item(labels.get(one.name) ?? (one.kind === "folder" ? `${one.name}/` : one.name), () => {
-        if (one.kind === "folder") attempt(async () => { await files.open(one.id, open); fileMenu(); });
-        else { close(); openFile(one); }
-      }, false, labels.has(one.name) ? files.pathOf(one) : null)),
-      ...list.length ? [] : [heading(text.file.empty)],
-      element("hr"),
-      ...other.map(one => item(labels.get(one.name) ?? one.name, () => { close(); go("results", { record }); }, false, one.name)),
-      item(text.file.refresh, () => attempt(async () => { await files.refresh(open); fileMenu(); })),
+      element("hr"), models, results,
+      ...files.project.launch_file ? [] : [element("hr"), item(browse ? text.file.models : text.file.browse, () => fileMenu(!browse))],
+      item(text.file.refresh, () => attempt(async () => { await files.refresh(open); fileMenu(browse); })),
       element("hr"), heading(text.file.examples),
       ...examples.map(one => item(one.name, () => { close(); leaving(() => attempt(() => openExample(one.id))); })),
     ], { onClose: () => { closeFiles = null; open.end(); } });
+
+    function fileRow(one, label = null) {
+      return item(label ?? (one.kind === "folder" ? `${one.name}/` : one.name), () => {
+        if (one.kind === "folder") attempt(async () => { await files.open(one.id, open); fileMenu(browse); });
+        else { close(); openFile(one); }
+      }, false, label === null ? null : one.path ?? files.pathOf(one));
+    }
+    function draw(modelFiles, saved, truncated = false) {
+      const folderOf = path => path.slice(0, path.lastIndexOf("/") + 1);
+      const listed = one => one.name === record ||
+        (one.kind === "plan" && record.endsWith(".run.json") && folderOf(one.name) === folderOf(record));
+      const current = knownRecord && !saved.some(listed) && !modelFiles.some(one => files.pathOf(one) === record) ? knownRecord : null;
+      const labels = savedFileLabels(current ? [...saved, current] : saved);
+      const modelLabels = savedFileLabels(modelFiles);
+      models.replaceChildren(...modelFiles.map(one => fileRow(one, modelLabels.get(one.name) ?? null)));
+      if (!modelFiles.length && !saved.length && !current) models.append(heading(text.file.empty));
+      results.hidden = !saved.length && !current && !truncated;
+      results.replaceChildren(element("hr"), heading(text.sections.results),
+        ...saved.map(one => fileRow(one, labels.get(one.name) ?? one.name)),
+        ...current ? [item(labels.get(record) ?? record, () => { close(); go("results", { record }); }, false, record)] : [],
+        ...truncated ? [heading(text.file.truncated)] : []);
+    }
+
+    const visible = list.filter(one => one.kind !== "input");
+    if (browse || files.project.launch_file) draw(visible, []);
+    else {
+      models.append(heading(text.loading));
+      open.request("/results", { menu: true }).then(answer => {
+        if (!open.signal.aborted) draw(answer.models, answer.files, answer.truncated);
+      }).catch(error => {
+        if (!open.signal.aborted) { draw(visible, []); say(error.message); }
+      });
+    }
   }
 
   function openFile(file) {
-    const target = fileAddress(file.kind, files.pathOf(file));
+    const target = fileAddress(file.kind, file.path ?? files.pathOf(file));
     // The open file is read again, as after another program has changed it.
     if (target.page === "model" && target.state.file === draft.file && stage.shown?.page === "model") leaving(() => go(target.page, target.state, { again: true, discard: true }));
     else if (target.state.record) go(target.page, { ...target.state, revision: null }, { again: true });
@@ -627,6 +659,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   // Keys -----------------------------------------------------------------------------------------------------
   narrow.addEventListener("change", refresh);
+  phone.addEventListener("change", refresh);
 
   const writes = node => node.closest?.("input:not([type=checkbox]), select, textarea, .cm-editor");
   document.addEventListener("keydown", event => {

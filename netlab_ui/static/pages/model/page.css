@@ -1,7 +1,7 @@
 /* The model page: the text, the drawing and the panel of what is selected, side by side. */
 @import url("../../editor.css");
 .model .room { height: 100%; }
-.model .work { display: grid; grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr) auto; height: 100%; }
+.model .work { position: relative; display: grid; grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr) auto; height: 100%; }
 .model .work.with-text { grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr) auto; }
 .model .work.with-outline { grid-template-columns: 290px minmax(0, 1fr) auto; }
 .model .left-column { display: grid; grid-area: 1 / 1; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
@@ -114,6 +114,12 @@
 .popup { position: absolute; z-index: 5; width: min(320px, 100% - 16px); max-height: calc(100% - 16px); overflow: auto; padding: var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--round-panel); box-shadow: var(--shadow); }
 .popup.wide { width: min(380px, 100% - 16px); }
 .popup .segmented { margin-bottom: var(--space-3); }
+.model .map-card { grid-area: 2 / 1 / -1 / 3; inset: var(--space-3) var(--space-3) auto auto; max-height: calc(100% - 2 * var(--space-3)); overflow-wrap: anywhere; }
+.model .map-card.at-left { grid-column-start: 2; inset-inline: var(--space-3) auto; }
+.model .map-card-title { display: flex; justify-content: space-between; align-items: start; gap: var(--space-2); margin-bottom: var(--space-3); }
+.model .map-card-title h3 { margin: 0; align-self: center; }
+.model .times-card { grid-area: 1 / 1 / -1 / -1; inset: 0 0 0 auto; max-height: 100%; width: min(520px, 100%); border-radius: 0; }
+.model .times-card .time-row { grid-template-columns: minmax(0, 1fr) 80px 24px minmax(0, 132px); }
 
 .paste > button { margin-bottom: var(--space-3); }
 
@@ -137,13 +143,21 @@
   .model .work:not(.with-text, .with-outline):has(> .side:not([hidden])) {
     grid-template-rows: auto minmax(0, 2fr) minmax(0, 1fr);
   }
+  .model .work:not(.with-text, .with-outline):has(> .side .start) {
+    grid-template-rows: auto minmax(0, 1fr) min(17rem, 47%);
+  }
   .popup.new-place { position: fixed; top: 50% !important; left: 50% !important; transform: translate(-50%, -50%); max-height: calc(100dvh - var(--header) - var(--space-6)); }
+  .model .map-card, .model .map-card.at-left { grid-column: 1 / -1; inset-inline: auto var(--space-2); }
+  .model .times-card { inset-inline-end: 0; width: 100%; }
   .model .prop { grid-template-columns: minmax(0, 1fr) var(--control-small); }
   .model .prop > :is(.name, .found-count) { grid-column: 1 / -1; }
   .model .prop > .with-unit { grid-column: 1; }
   .model .prop > .more { grid-column: 2; }
   .model .prop:has(> .with-unit > :is(textarea, .several, .pairs, .stack, .varied)) > .name { grid-column: 1; }
   .model .prop.plain > .with-unit { grid-column: 1 / -1; }
+}
+@media (max-width: 599px) {
+  .model .times-card .time-row { grid-template-columns: minmax(0, 1fr) 88px 24px; }
 }
 
 .model .varied { display: grid; flex: 1; gap: var(--space-2); min-width: 0; }
@@ -160,7 +174,7 @@
 .model .views > select { max-width: 180px; }
 .model .variant + .variant { margin-top: var(--space-1); }
 .model .start { display: grid; gap: var(--space-2); }
-.model .start button { text-align: start; }
+.model .start button { text-align: center; }
 .change-list { max-height: 50vh; margin: 0 0 var(--space-3); padding-left: var(--space-4); overflow: auto; overflow-wrap: anywhere; }
 .model .variant-row .problem { grid-column: 2 / -1; margin: 0; }
 .model .menu-list.tall { max-height: none; margin-top: var(--space-2); }

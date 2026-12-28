@@ -94,26 +94,30 @@ test("the form says what a change means, and names the field that has no time", 
   }
 });
 
-test("the times dialog previews the exact edits and keeps the model until Use", async () => {
+test("the times card previews the exact edits and keeps the model until Use", async () => {
   const text = model("bgp"), draft = new Draft(text), view = modelView(await drawing(text), draft);
-  let written = null;
-  askTimes({ source: { text, draft }, view, change: edit => {
+  let written = null, form;
+  const forms = { card(title, body, options) {
+    assert.equal(title, "Times for the simulation");
+    assert.deepEqual(options, { times: true });
+    form = body;
+  }, changeCard: edit => {
     const next = new Draft(text);
     edit(next);
     written = next.file;
     return null;
-  } }, ["one"]);
-  const sheet = document.body.querySelector("dialog"), form = sheet.querySelector("form");
-  assert.match(sheet.querySelector("pre").textContent, /decision_delay: 0\.1/);
-  const link = sheet.querySelector("pre").children.find(one => one.textContent.includes("ab: {ends:"));
+  } };
+  askTimes({ source: { text, draft }, view, forms }, ["one"]);
+  assert.match(form.querySelector("pre").textContent, /decision_delay: 0\.1/);
+  const link = form.querySelector("pre").children.find(one => one.textContent.includes("ab: {ends:"));
   assert.deepEqual(link.querySelectorAll("mark").map(one => one.textContent), [", delay: 0.01"]);
   const horizon = form.querySelectorAll("input").find(node => node.value === "5");
   horizon.value = "0";
   await horizon.send("input");
-  assert.equal(sheet.querySelector("pre"), null);
+  assert.equal(form.querySelector("pre"), null);
   horizon.value = "8";
   await horizon.send("input");
-  const lines = sheet.querySelector("pre").children.map(one => one.textContent);
+  const lines = form.querySelector("pre").children.map(one => one.textContent);
   assert.ok(lines.some(one => /horizon: 8/.test(one)));
   assert.equal(written, null);
   await form.send("submit");
@@ -122,13 +126,13 @@ test("the times dialog previews the exact edits and keeps the model until Use", 
 
 test("Times marks the new value when it is a prefix of the old one", async () => {
   const text = spf(10), draft = new Draft(text), view = modelView(await drawing(text), draft);
-  askTimes({ source: { text, draft }, view }, ["one"]);
-  const sheet = document.body.querySelector("dialog");
-  const compute = sheet.querySelector("form").querySelectorAll("input").find(node => node.value === "10");
+  let form;
+  askTimes({ source: { text, draft }, view, forms: { card(title, body) { form = body; } } }, ["one"]);
+  const compute = form.querySelectorAll("input").find(node => node.value === "10");
   for (const [value, marked] of [["12", "2"], ["1", "1"]]) {
     compute.value = value;
     await compute.send("input");
-    const line = sheet.querySelector("pre").children.find(one => one.textContent.includes(`spf_delay: ${value},`));
+    const line = form.querySelector("pre").children.find(one => one.textContent.includes(`spf_delay: ${value},`));
     assert.ok(line, "the preview shows the replaced SPF delay");
     assert.deepEqual(line.querySelectorAll("mark").map(one => one.textContent), [marked]);
   }
