@@ -119,7 +119,11 @@ def screen_snapshot(
     expected: Sequence[str], revisions: Sequence[str], report: Mapping[str, Any]
 ) -> str:
     """Name a state of the study by its planned rows, ready records and settings."""
-    return sha256(_key([list(expected), list(revisions), report]).encode()).hexdigest()
+    from .jobs import _plain
+
+    return sha256(
+        _key([list(expected), list(revisions), _plain(report)]).encode()
+    ).hexdigest()
 
 
 def check_snapshot(requested: str | None, current: str) -> None:

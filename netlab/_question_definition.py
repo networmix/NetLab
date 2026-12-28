@@ -118,6 +118,7 @@ def _definition(
         options["time_unit"] = model.units.effective_time
     selected: Object = {}
     expanded_groups = []
+    link_failure_units: dict[str, str] = {}
 
     def inventory(section: str) -> None:
         if section not in inventories:
@@ -149,8 +150,12 @@ def _definition(
         groups: Object = {}
         sources: list[tuple[str, int]] = []
 
-        def pool(label, section, rows):
+        def pool(label, section, rows, selector):
             add(label, section, _members(model, section, rows))
+            if section == "links" and selector in ("*", "**"):
+                link_failure_units[label] = (
+                    "whole links" if selector == "*" else "one wire"
+                )
             if expand:
                 sources.extend((section, int(row)) for row in rows)
 
@@ -160,7 +165,7 @@ def _definition(
                 for section in _FAILURE_KINDS
                 if (relation := failures.relation(section)).state[at] == State.STATED
             ]
-            pool(slot, section, rows)
+            pool(slot, section, rows, failures.value(section, at))
             law = {
                 key: _key(failures.value(key, at))
                 for key in ("any", "probability", "weight_by", "from", "effect")
@@ -178,7 +183,12 @@ def _definition(
                     zip(mode.failures, then.get("failures", ()), strict=True)
                 ):
                     section, rows = item.members.kind, item.members.rows
-                    pool(f"{slot}:{i}:{j}", section, rows)
+                    selector = (
+                        failures.value(section, failures.row(item.name))
+                        if item.name is not None
+                        else written.get(section)
+                    )
+                    pool(f"{slot}:{i}:{j}", section, rows, selector)
                     inputs = (
                         {
                             field: failures.value(field, failures.row(item.name))
@@ -425,7 +435,12 @@ def _definition(
                 "demands",
                 _members(model, "demands", relation.targets_at(row)),
             )
-    return {"options": options, "selected": selected, "groups": expanded_groups}
+    return {
+        "options": options,
+        "selected": selected,
+        "groups": expanded_groups,
+        "link_failure_units": link_failure_units,
+    }
 
 
 def same_definition(left: Object, right: Object, first: Object, second: Object) -> bool:
