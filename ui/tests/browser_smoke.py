@@ -6062,10 +6062,18 @@ def check_held_run(
         expect(page.locator(".tables-missing li")).to_have_count(1)
         screen(page, f"study?record={opened_record(page)}")
         progress(page, "3 of 3 runs finished · 1 timed out")
-        page.locator("section.left").get_by_text("Run timed out", exact=True).hover()
-        expect(page.get_by_role("tooltip")).to_contain_text(
-            "Row exceeded its 20 s limit"
-        )
+        reason = page.locator("section.left").get_by_text("Run timed out", exact=True)
+        tooltip = page.get_by_role("tooltip")
+
+        def explained() -> bool:
+            # Readings above it can still arrive and move the row from under the mouse.
+            page.mouse.move(0, 0)
+            reason.hover()
+            page.wait_for_timeout(500)
+            return tooltip.count() == 1
+
+        wait_until(page, explained)
+        expect(tooltip).to_contain_text("Row exceeded its 20 s limit")
     print("PASS Tables and Case follow a running study and keep its filter", flush=True)
 
 
