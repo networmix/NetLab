@@ -522,8 +522,10 @@ export function mount(host, app) {
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))
             : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${clock(deadline)}`), momentText(deadline)) : "" })
           : "", data.scheduled ? "" : convergence()] : [
-        metric("run_loss", reading(share, percent(share), gapText(data.chart.share_status)), { label: shareLabel }),
-        metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0])),
+        metric("run_loss", reading(share, percent(share), gapText(data.chart.share_status)),
+          { label: shareLabel, description: zoomed ? text.intervalShareHelp : undefined }),
+        metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0]),
+          { description: zoomed ? text.intervalLossTime : undefined }),
         convergence()]),
       element("div", { class: "run-choices" }, ...choices),
       element("div", { class: `run-layout ${isSchedule ? "run-schedule-layout" : ""}` },

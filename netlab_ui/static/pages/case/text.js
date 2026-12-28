@@ -49,7 +49,7 @@ export const text = {
   expansion: (name, part) => `${name} (expansion ${part})`,
   tabs: { nodes: "Nodes", demands: "Demands", path: "Path", fib: "FIB", loss: "Loss", links: "Links" },
   causes: { down: "Blackhole", loop: "Micro-loop", no_route: "No route", capacity: "Congestion", lost_path: "No path", lost_capacity: "Not enough capacity", drop: "Dropped", hard_drain: "Drained" },
-  chart: { lost: "Lost traffic", time: unit => ["Time", unit].filter(Boolean).join(", "), unknown: "Lost traffic over time is not recorded", last: "Last FIB updates for the demands", overlap: "A demand can appear in several rows for updates it needed or could have used to recover.", down: "Down", demands: n => many(n, "demand"), fewer: "Show fewer", more: n => `and ${n} more` },
+  chart: { lost: "Lost traffic", time: unit => ["Time", unit].filter(Boolean).join(", "), unknown: "Lost traffic over time is not recorded", last: "FIB updates that restored demands", overlap: "A demand can appear in several rows for updates it needed or could have used to recover.", down: "Down", demands: n => many(n, "demand"), fewer: "Show fewer", more: n => `and ${n} more` },
   steps: {
     detection: "Failure detection", link_down: "Link-down delay", member_up: "LAG member recovery", hold: "Hold timer", discovery: "Neighbor discovery", hello: "Hello propagation", adjacency: "Adjacency announcement",
     session: "BGP session establishment", flooding: "IGP flooding", spf: "SPF delay", route_delete: "Route delete delay", bgp_decision: "BGP decision process", bgp_update: "BGP UPDATE propagation",
