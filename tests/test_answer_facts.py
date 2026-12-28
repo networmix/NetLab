@@ -2,6 +2,7 @@
 
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -10,6 +11,7 @@ from netlab_model import build_model
 import netlab
 from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run_jobs
 from netlab._view_summary import answer_text, broken_limits
+from netlab.results import Case
 from netlab.views import RunExplorer
 
 from .answer_facts import answer_line_items, numbers_left_out
@@ -203,6 +205,37 @@ def test_a_share_of_draws_has_their_number_and_its_interval():
     assert {(one["count"], one["interval"]) for one in exact} == {(None, None)}
 
 
+def _unsettled(**question):
+    """The two heads beside routes whose losses do not settle without a duct.
+
+    Of the cases with one failure, those of ``short`` and ``e1`` have an answer, and
+    those of the two ducts have none.
+    """
+    model, beside = _model("crossing_tunnels"), _two_heads()
+    model["domains"]["net"]["nodes"] = [f"n{i}" for i in range(6)]
+    model["domains"]["heads"] = beside["domains"]["net"] | {
+        "nodes": list(beside["network"]["nodes"])
+    }
+    model["domains"]["heads"]["meshes"]["gold"]["demands"] = ["one", "two"]
+    for part in ("nodes", "links"):
+        model["network"][part] |= beside["network"][part]
+    model["demands"]["d"]["priority"] = 0
+    for name, demand in beside["demands"].items():
+        model["demands"][name] = {**demand, "priority": 1}
+    failed = [{"physical": "first"}, {"links": "short"}, {"links": "e1"}]
+    model["failures"] = {
+        "some": {
+            "modes": [
+                {"weight": 1, "failures": [one]}
+                for one in (*failed, {"physical": "second"})
+            ]
+        }
+    }
+    asked = {"type": "placement", "demands": "**", "failures": "some"}
+    model["questions"] = {"fit": {**asked, **question}}
+    return model
+
+
 _PLACED = {"type": "placement", "failures": "one-link"}
 _TIMED = {"type": "loss_over_time", "failures": "one-link", "horizon": 20}
 _VOLUME = ["Gb/s", "s"]
@@ -298,7 +331,7 @@ EXAMPLES = [
                 ("Limits: count", "1 of 2", "cases", None),
                 ("max_delay", "10", "ms", None),
                 ("Needed in time", "19/20", None, "at_least"),
-                ("Least in time", "1/2", None, None),
+                ("Least in time", "1/2", None, "exact"),
                 ("Least in time: case", "1", None, None),
                 ("In time in this case", "40", "Gb/s", None),
                 ("In time in this case: of", "80", "Gb/s", None),
@@ -329,6 +362,33 @@ EXAMPLES = [
             [
                 ("LSP plans below demand", "2", None, None),
                 ("LSP plans below demand: case", "1", None, None),
+                ("Planned in this case for one", "7", "Gb/s", None),
+                ("Planned in this case for one: of", "12", "Gb/s", None),
+                ("Up in this case: count", "4 of 8", "LSPs", None),
+            ],
+        ],
+    ),
+    (
+        "placement",
+        _unsettled,
+        "fit",
+        [
+            [
+                ("Delivered without failures", "22", "Gb/s", None),
+                ("Delivered without failures: of", "23", "Gb/s", None),
+                ("loss_healthy", "1/23", None, None),
+                ("Largest loss", "11", "Gb/s", "at_least"),
+                ("Largest loss: share", "11/23", None, None),
+                ("Largest loss: count", "3 of 5", "cases answered", None),
+                ("Largest loss: case", "4", None, None),
+                ("Delivered in this case", "12", "Gb/s", None),
+                ("Delivered in this case: of", "23", "Gb/s", None),
+                ("BAC", "Not calculated", None, None),
+            ],
+            [
+                ("LSP plans below demand", "2", None, None),
+                ("LSP plans below demand: count", "3 of 5", "cases answered", None),
+                ("LSP plans below demand: case", "4", None, None),
                 ("Planned in this case for one", "7", "Gb/s", None),
                 ("Planned in this case for one: of", "12", "Gb/s", None),
                 ("Up in this case: count", "4 of 8", "LSPs", None),
@@ -472,7 +532,7 @@ def _pairs(line):
 @pytest.mark.parametrize(
     ("kind", "model", "question", "expected"),
     EXAMPLES,
-    ids=[f"{kind}-{question}" for kind, _, question, _ in EXAMPLES],
+    ids=[f"{kind}-{question}-{n}" for n, (kind, _, question, _) in enumerate(EXAMPLES)],
 )
 def test_each_name_has_its_value_unit_and_bound(kind, model, question, expected):
     options = {}
@@ -538,3 +598,72 @@ def test_the_number_of_a_case_opens_the_case_with_the_value(tmp_path):
         "timed": {(0, None, 1, "ab")},
         "grown": {(0, 1, None, "ab")},
     }
+
+
+def test_a_record_with_cases_without_an_answer_bounds_the_largest_loss(tmp_path):
+    path = tmp_path / "part.run.json"
+    run_jobs([ModelJob("part", _unsettled(), path, workers=1)])
+    record = read_run(path)
+    cases = record["fit"].static_studies[0].judged_cases
+    assert [case.failure is None for case in cases] == [True, False, False, True, True]
+    (question,) = RunExplorer(record).failures()["questions"]
+    placed = question["studies"][0]["text"][0]
+    assert "worst answered 12 (lost 48%), case 4" in placed["text"]
+    (largest,) = [one for one in placed["facts"] if one["label"] == "Largest loss"]
+    assert (largest["value"]["exact"], largest["bound"]) == ("11/1", "at_least")
+    assert largest["count"] == {"count": 3, "total": 5, "kind": "cases answered"}
+    # What the case with this loss delivered is no bound.
+    (here,) = [
+        one for one in placed["facts"] if one["label"] == "Delivered in this case"
+    ]
+    assert (here["value"]["exact"], here["bound"]) == ("12/1", None)
+    assert numbers_left_out(placed) == []
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        {"max_loss": 23},
+        {"max_delay": 1},
+        {"type": "max_scale", "resolution": 0.25},
+    ],
+    ids=["max_loss", "max_delay", "max_scale"],
+)
+def test_a_limit_or_a_scale_needs_an_answer_in_every_case(question):
+    model = _unsettled(**question)
+    model["units"]["time"] = "ms"
+    for link in model["network"]["links"].values():
+        link["delay"] = 1
+    outcome = netlab.run(build_model(model), workers=1)["fit"]
+    assert outcome.status == "refused"
+    assert "did not settle" in outcome.issues[0]["message"]
+
+
+def test_the_least_share_in_time_of_the_answered_cases_is_a_bound(
+    tmp_path, monkeypatch
+):
+    """NetLab refuses such an answer today, so two cases of a record lose theirs here."""
+    name, path = "ny-chi-10ms", tmp_path / "delay.run.json"
+    run_jobs([ModelJob("delay", _model("delay_bound"), path, names=name, workers=1)])
+
+    def placed():
+        outcome = read_run(path)[name]
+        line = answer_text(outcome, REPORT)["studies"][0]["text"][0]
+        facts = {fact["label"]: fact for fact in line["facts"]}
+        return line, facts["Least in time for ny-chi"], facts["In time in this case"]
+
+    line, least, _ = placed()
+    assert (least["value"]["exact"], least["bound"]) == ("0/1", "exact")
+    assert least["count"] is None and "(worst: case 3, " in line["text"]
+
+    failure = SimpleNamespace(message="no route")
+    lost = property(lambda case: failure if case.index in (3, 6) else None)
+    monkeypatch.setattr(Case, "failure", lost)
+    line, least, here = placed()
+    assert (least["value"]["exact"], least["bound"]) == ("1/2", "at_most")
+    assert least["count"] == {"count": 6, "total": 8, "kind": "cases answered"}
+    assert least["case"]["number"] == 5
+    assert (here["value"]["exact"], here["of"]["exact"]) == ("40/1", "80/1")
+    assert here["bound"] is None
+    assert "(worst answered: case 5, " in line["text"]
+    assert "40 of 80 Gb/s for ny-chi within 10 ms" in line["text"]

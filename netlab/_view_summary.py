@@ -56,7 +56,7 @@ if TYPE_CHECKING:
     from .jobs import ModelJob
     from .metrics.losses import ClassLosses, EventShare, LimitLosses, PlacementLosses
     from .metrics.model import StaticStudy
-    from .results import Case, Delay, LspPlan, Outcome, Run, TimeRun, _StateTask
+    from .results import Case, LspPlan, Outcome, Run, TimeRun, _StateTask
     from .study import StudyReport
 
 _LEVEL = 0.9
@@ -378,11 +378,11 @@ def _limits_text(outcome: Outcome, study: StaticStudy) -> str:
     return f"{text}: {', '.join(map(limit_text, _broken_views(outcome, study)))}"
 
 
-def _delay_text(
-    case: Case, view: Mapping, delay: Delay, several: bool, held: bool
-) -> str:
+def _delay_text(study: StaticStudy, view: Mapping, held: bool) -> str:
     from netlab_model import fraction_text
 
+    case, delay = study.worst_delay_case, study.worst_delay
+    assert case is not None and delay is not None
     assert delay.within is not None and delay.offered is not None
     group = "" if delay.demands is None else f" for {delay.demands}"
     said = (
@@ -394,10 +394,11 @@ def _delay_text(
     percent = delay_percentile(case.model, case.question)
     if held and percent != 100:
         said += f", at least {_number(percent)}% needed"
-    if not several:
+    if len(study.judged_cases) == 1:
         return f" · {said}"
     causes = _case_causes(case, view)
-    return f" (worst: case {view['ref']['offset']}, {causes}; {said})"
+    known = "worst" if _answered(study) is None else "worst answered"
+    return f" ({known}: case {view['ref']['offset']}, {causes}; {said})"
 
 
 def _fact(
@@ -440,6 +441,18 @@ def _fact(
 def _count(count: int | None, total: int | None, kind: str) -> dict:
     """So many of a ``total``, or only one of the two. ``kind`` is what is counted."""
     return {"count": json_value(count), "total": json_value(total), "kind": kind}
+
+
+def _answered(study: StaticStudy) -> dict | None:
+    """How many cases of a study have an answer, if some have none.
+
+    A largest or least value over the others is only a bound then.
+    """
+    judged = study.judged_cases
+    answered = sum(case.failure is None for case in judged)
+    if answered == len(judged):
+        return None
+    return _count(answered, len(judged), "cases answered")
 
 
 def _written(value: Fraction, text: str, unit: str | None = None) -> dict:
@@ -637,7 +650,7 @@ def _placement_facts(
     def whole(reading: Mapping) -> Mapping | None:
         return reading["offered"] if _amount(reading["lost"]) else None
 
-    facts = []
+    facts, some = [], _answered(study)
     if view["verdict"] is not None:
         facts += _verdict_facts(study, "Limits")
         for limit in _broken_views(outcome, study):
@@ -654,7 +667,14 @@ def _placement_facts(
         if len(study.judged_cases) > 1:
             share = _exact(_amount(within) / _amount(offered))
             facts += [
-                _fact(f"Least in time{chosen}", share, case=case(delay["ref"])),
+                # A case without an answer can have less in time.
+                _fact(
+                    f"Least in time{chosen}",
+                    share,
+                    bound="at_most" if some else "exact",
+                    count=some,
+                    case=case(delay["ref"]),
+                ),
                 _fact("In time in this case", within, of=offered),
             ]
         else:
@@ -678,6 +698,7 @@ def _placement_facts(
                     worst["lost"],
                     share=worst["lost_share"],
                     bound="exact" if known else "at_least",
+                    count=None if known else some,
                     case=case(worst["ref"]),
                 ),
                 _fact(
@@ -685,7 +706,8 @@ def _placement_facts(
                 ),
             ]
         else:
-            facts.append(_fact(largest, worst["lost"] if known else "Not calculated"))
+            value = worst["lost"] if known else "Not calculated"
+            facts.append(_fact(largest, value, count=None if known else some))
     draws = study.iterations
     return [
         *facts,
@@ -762,9 +784,7 @@ def _placement_study(
                 "causes_omitted": omitted,
                 **_fields(delay, "key", "demands", "limit", "within", "offered"),
             }
-            text += _delay_text(
-                delayed, worst_delay, delay, len(judged) > 1, not broken
-            )
+            text += _delay_text(study, worst_delay, not broken)
         parts.append(text)
     named = study.name is not None
     # A replayed table can come from a network with failures.
@@ -1106,6 +1126,8 @@ def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
     offset = offsets[id(case)]
     if len(judged) > 1:
         text += f", case {offset}"
+    if (some := _answered(study)) is not None:
+        text += f", {some['count']} of {some['total']} cases answered"
     if len(short) > 1:
         text += f" (largest gap of {len(short)})"
     return {
@@ -1126,15 +1148,20 @@ def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
     }
 
 
-def _plan_facts(short: Mapping, several: bool, place: int) -> list[dict]:
+def _plan_facts(study: StaticStudy, short: Mapping, place: int) -> list[dict]:
+    """The plans of the case with the largest gap among those with an answer."""
     if not short["recorded"]:
         return [_fact("LSP plans", "Not recorded")]
     plan, ref = short["largest"][0], short["ref"]
     found = {"number": ref["offset"], "study": place, "case": ref["index"], "run": None}
+    several = len(study.judged_cases) > 1
     here = " in this case" if several else ""
     return [
         _fact(
-            "LSP plans below demand", short["count"], case=found if several else None
+            "LSP plans below demand",
+            short["count"],
+            count=_answered(study),
+            case=found if several else None,
         ),
         _fact(
             f"Planned{here} for {plan['demand']}",
@@ -1160,7 +1187,7 @@ def _placement_studies(
             _AnswerLine(line, facts=_placement_facts(outcome, study, view, place))
         ]
         if short["text"]:
-            facts = _plan_facts(short, len(study.judged_cases) > 1, place)
+            facts = _plan_facts(study, short, place)
             answer.append(_AnswerLine(short["text"], facts=facts))
         yield view, label, [*answer, *lines]
 
@@ -1574,6 +1601,7 @@ def _flow_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
                     f"{flow} in the worst case",
                     view["worst"]["flow"],
                     bound="exact" if complete else "at_most",
+                    count=None if complete else _answered(study),
                     case=_case_place(case, ref["offset"], None),
                 )
             )

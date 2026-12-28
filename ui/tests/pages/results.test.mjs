@@ -679,6 +679,11 @@ test("a value of an answer stands with its whole, the draws behind it, its inter
   assert.equal(shown([fact("Delivered in time", rate(14), { of: rate(38) }), fact("max_delay", { exact: "2/1", approx: 2, unit: "ms", text: "2 ms" }), fact("Needed in time", { ...share(0.3), text: "30%" }, { bound: "at_least" })])[0],
     "Delivered in time 14 of 38 Gb/s · max_delay 2 ms · Needed in time at least 30%");
   assert.equal(shown([fact("Capacity", { ...rate(16), text: "16 Gb/s" }), fact("Scale across the boundary", { exact: "2/1", approx: 2, unit: null, text: "2" }, { bound: "at_most" }), fact("Needed at scale 1.25", { ...rate(10), text: "10 Gb/s" })])[0], "Capacity 16 Gb/s · Scale across the boundary up to 2 · Needed at scale 1.25: 10 Gb/s");
+  // Over cases of which some have no answer, a largest or least value is a bound, and the numbers of its case are not.
+  const answered = { count: 6, total: 8, kind: "cases answered" };
+  assert.equal(shown([fact("Least in time for ny-chi", share(0.5), { bound: "at_most", count: answered, case: { ...place, number: 5 } }), fact("In time in this case", rate(40), { of: rate(80) }),
+    fact("Largest loss", rate(11), { bound: "at_least", share: share(11 / 23), count: answered, case: place })])[0],
+  "Least in time for ny-chi up to 50.0% (6 of 8 cases answered), case 5 · In time in this case 40 of 80 Gb/s · Largest loss at least 11 Gb/s (47.8%, 6 of 8 cases answered), case 3");
   assert.equal(shown([fact("Late", null, { count: { count: 3, total: 5, kind: "runs" } }), fact("Met", null, { interval: { low: share(0.2), high: share(0.6), level: null } }), fact("Scale", "No limit", { count: { count: 1, total: null, kind: "cases" } })])[0],
     "Late 3 of 5 runs · Met 20.0% to 60.0% · Scale No limit (1 case)");
 });

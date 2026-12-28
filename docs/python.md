@@ -844,7 +844,8 @@ cases have no answer, so that the worst case is known only among the others.
 `short_plans` names the demands whose LSPs are planned with less than was asked for.
 This is not itself a loss. It is about the case with the largest gap, `ref`, and has up
 to five demands with the largest gaps in `largest` and their number in `count`.
-`case_count` is the number of cases with such a demand. A run keeps the plans of meshes
+`case_count` is the number of cases with such a demand. If some cases have no answer,
+the line says how many have one. A run keeps the plans of meshes
 only with `outputs=StaticSelection(plan=True)`. Without them `recorded` is false, and
 the summary says so. `case.lsp_plans` has an `LspPlan` for each
 demand, head and tail. The plan and the summary both use `pair_requested` and
@@ -1013,6 +1014,8 @@ has these fields, and `None` in those that do not apply:
 - `share`: that part of the whole, beside the amount in `value`.
 - `count`: the cases, draws or runs behind the value, as `count` of a `total` and their
   `kind`. One of the two numbers can be `None`. An exact chance has no `count`.
+  Beside what is the largest or the least over all cases, of which some have no answer,
+  it tells how many have one.
 - `interval`: `low` and `high` of a probability from draws and the `level`, or the range
   of a value that is not known exactly, without a `level`.
 - `at`: a number that the label names, such as the scale of `Needed at scale 1.25`.
