@@ -221,6 +221,29 @@ test("a file that cannot be read is compared as one that states nothing", () => 
   }
 });
 
+test("every row besides the entries of a section gives its reason", () => {
+  const base = "domains: {old: {nodes: a}}\nstudy: {vars: {}}\n", rows = besides({
+    disk: base, draft: base.replace("nodes: a", "nodes: a, spf_delay: 2"), asked: ["spf_delay"],
+    next: `${base.replace("nodes: a", "nodes: a, spf_delay: 2, forwarding: {admission: none}").replace("vars: {}", "vars: {}, time_outputs: {lost: [rate]}")}units: {time: s, resolution: 0.5}\nrules: [{nodes: a, set: {switchover: false}}]\n`,
+  });
+  assert.deepEqual(Object.fromEntries(rows.map(({ name, reason }) => [name, reason])), {
+    switchover: "Tunnel heads do not switch over by themselves in a simulation.",
+    admission: "Traffic that does not fit is dropped at the full link, so answers without time can change too.",
+    spf_delay: "You changed this before, and it is not saved yet.",
+    time_outputs: "The pages of a failure show these readings.",
+    '["units","time"]': "The times in the file have this unit.",
+    '["units","resolution"]': "A simulation counts rates in steps of this size, and rounds capacity down and offered traffic up.",
+  });
+  const [first] = besides({ disk: "", next: "domains: {net: {nodes: a}}\n" });
+  assert.equal(first.reason, "Traffic needs a domain that routes it, so the model gets its first one.");
+});
+
+test("a place whose value before is not known does not share the row of one that is", () => {
+  const rule = (nodes, on) => `{nodes: ${nodes}, set: {switchover: ${on}}}`;
+  const rows = besides({ disk: `rules: [${rule("a", true)}]\n`, next: `rules: [${rule("a", false)}, ${rule("[b, c]", false)}]\n` });
+  assert.deepEqual(rows.map(({ before, after, where }) => [before, after, where]), [[["true"], ["false"], ["a"]], [[], ["false"], ["b, c"]]]);
+});
+
 /** Every key of a text with its value, as often as it is there, without regard to its place. */
 function keys(text) {
   const found = [], walk = value => { for (const [name, one] of Object.entries(value ?? {})) if (one && typeof one === "object") walk(one); else if (!/^\d+$/.test(name)) found.push(`${name}=${one}`); };

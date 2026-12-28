@@ -98,9 +98,10 @@ export function besides({ disk, draft = disk, next, asked = [], known = () => un
     if (effective?.every(value => value === after)) continue;
     // A rule, a blueprint or another file can state for the same object what this place does not.
     const unknown = old.external || names.has(name), first = path[0] === "domains" && !has(old, path.slice(0, 2));
-    add(name, { name, label: labelOf(name, path), reason: words.reasons[name] ?? (mine ? words.unsaved : first ? words.newDomain : ""), fields: [] }, {
-      before: before !== undefined ? [before] : effective?.filter(value => value !== after).map(value => value ?? text.changes.unset) ?? (unknown ? [] : [text.changes.unset]),
-      after: after ?? text.changes.unset, where: placeOf(path),
+    const earlier = before !== undefined ? [before] : effective?.filter(value => value !== after).map(value => value ?? text.changes.unset) ?? (unknown ? [] : [text.changes.unset]);
+    // A place whose value before is not known stands apart, so that it does not seem to have that of another.
+    add(earlier.length ? name : `${name} unknown`, { name, label: labelOf(name, path), reason: words.reasons[name] ?? (mine ? words.unsaved : first ? words.newDomain : ""), fields: [] }, {
+      before: earlier, after: after ?? text.changes.unset, where: placeOf(path),
     });
   }
   // What can change the answers without time stands first.

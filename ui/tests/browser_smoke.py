@@ -2972,7 +2972,7 @@ def check_simulate_rows(
             expect(dialog.locator(heads)).to_contain_text("not set → off")
             expect(dialog.locator(admission)).to_contain_text("not set → none")
             fits(page)
-            page.keyboard.press("Escape")
+            button(dialog, "Cancel").click()
             expect(dialog).to_have_count(0)
             add_times(page)
             expect(card.locator(heads)).to_contain_text("not set → off")
@@ -2989,16 +2989,19 @@ def check_simulate_rows(
             expect(footer).to_contain_text("No errors")
             page.evaluate("to => { location.hash = to; }", results)
             simulate.click()
-            expect(dialog.locator(heads)).to_contain_text("→ off")
+            expect(dialog.locator(heads)).to_have_text(
+                [re.compile("a.*on → off$"), re.compile("b, c.*→ off$")]
+            )
             expect(dialog.locator(admission)).to_contain_text("→ none")
             expect(dialog.locator("[data-change=detection_time]")).to_contain_text("1")
             explains(
-                dialog.locator(heads).locator("[data-tip]"),
+                dialog.locator(heads).first.locator("[data-tip]"),
                 "Tunnel heads do not switch over by themselves in a simulation.",
                 width == 390,
             )
             assert file.read_text(encoding="utf-8") == model
             expect(save).to_be_enabled(timeout=JOB_WAIT)
+            expect(dialog.locator("[data-change=questions]")).to_contain_text("added")
             with page.expect_response("**/api/v1/save") as saved:
                 save.click()
             assert saved.value.ok
