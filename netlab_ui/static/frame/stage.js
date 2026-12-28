@@ -33,7 +33,7 @@ export function createStage(request, changed) {
      * the moment when `visit.opened()` says that its file has been read, or when it is drawn. Resolves to false when
      * the person has gone on before the end.
      */
-    async show(target, draw) {
+    async show(target, draw, opened) {
       visit.end();
       if (target.covers) { place.abort(); place = new AbortController(); }
       // A step inside a record stays in that record, also while the page reads what the step asks for.
@@ -47,6 +47,7 @@ export function createStage(request, changed) {
         usable = !target.blocked;
         opening = false;
         shown = target;
+        if (usable) opened?.();
         changed();
       }
       if (target.covers || !usable) {

@@ -67,7 +67,7 @@ export async function openFrame(root, { transport, files, pages }) {
     draftCheck.abort();
     draftCheck = new AbortController();
   }
-  let followed = null, loading = false;
+  let followed = null, loading = false, forgetPending = null;
   const asked = new Map();  // The state that each page was asked for last.
   const settleFocus = watchFocus(document.body, { shown: () => [...host.children].find(node => !node.hidden) ?? null, whole: () => !loading && !host.inert });
   // The first control of the page, seen only while it has the focus.
@@ -172,10 +172,10 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** With `again` the file is read again, and with `discard` the changes of the open one are lost once the other is there. */
   function go(id, next = {}, { replace = false, again = false, discard = false } = {}) {
-    const address = app.href(id, next);
-    if (address !== location.hash) history[replace ? "replaceState" : "pushState"](pageEntry, "", address);
+    const address = app.href(id, next), changed = address !== location.hash;
+    if (changed) history[replace ? "replaceState" : "pushState"](pageEntry, "", address);
     else if (!again) return undefined;
-    return follow({ again, discard });
+    return follow({ again, discard, replace: replace && changed });
   }
 
   /** Tells something and returns a way to close that notice. Buttons can stand beside it. */
@@ -215,17 +215,15 @@ export async function openFrame(root, { transport, files, pages }) {
   }
 
   /** Results return to their address only for the models they are about. A study of several files is about each of them. */
-  function remember({ page, state, record, address }) {
-    const { section } = known.get(page), sources = record?.study?.sources ?? [record?.source];
+  function returnAddress({ state, record, address }) {
+    const sources = record?.study?.sources ?? [record?.source];
     const named = sources.filter(one => one?.id).map(one => one.name);
-    last[section] = { address, models: !record ? [state.file ?? null] : named.length ? named : [files.project.record_model ?? null] };
+    return { address, models: !record ? [state.file ?? null] : named.length ? named : [files.project.record_model ?? null] };
   }
 
   /** What the page shows has changed: another file is being read, has been read, or could not be. */
   function staged() {
-    const { shown, opening } = stage;
-    if (shown && !opening && known.get(shown.page).section !== "results") remember(shown);
-    host.classList.toggle("opening", opening);
+    host.classList.toggle("opening", stage.opening);
     blockCovered();
     refresh();
   }
@@ -237,7 +235,7 @@ export async function openFrame(root, { transport, files, pages }) {
   }
 
   /** Shows what the address says. With `back` it is the file before, after another one could not be read. */
-  async function follow({ again = false, discard = false, back = false } = {}) {
+  async function follow({ again = false, discard = false, back = false, replace = false } = {}) {
     if (switching) return;
     const said = readAddress(location.hash);
     followed = location.hash;
@@ -257,6 +255,8 @@ export async function openFrame(root, { transport, files, pages }) {
       leaving(() => go(said.page, said.state, { discard: true }));
       return;
     }
+    // An address replaced during its read cannot be the way back from its replacement.
+    if (replace) forgetPending?.();
     hideTip();
     if (next.section === "model" && (again || other)) endDraftCheck();
     const covers = stage.place.aborted || again || other || next.id !== shown?.page || said.state.revision !== shown?.state.revision;
@@ -267,7 +267,23 @@ export async function openFrame(root, { transport, files, pages }) {
     loading = true;
     replacement.hidden = true;
     if (!showsVersions.has(next.id) || !sameRecords(shown?.state ?? {}, said.state)) inputVersions.clear();
-    let read = false;
+    const { section } = next, previous = last[section];
+    let remembered, refused = false;
+    function remember() {
+      if (!refused) remembered = last[section] = returnAddress(target);
+    }
+    function forget() {
+      if (last[section] !== (remembered ?? previous)) return;
+      if (previous && previous.address !== target.address) last[section] = previous;
+      else delete last[section];
+    }
+    function refuse() {
+      if (refused) return;
+      refused = true;
+      forget();
+      refresh();
+    }
+    forgetPending = forget;
     try {
       const done = await stage.show(target, async visit => {
         const made = await visit(open.get(next.id));
@@ -279,12 +295,9 @@ export async function openFrame(root, { transport, files, pages }) {
           Object.assign(state, change);
           followed = target.address = writeAddress(next.id, state);
           history.replaceState(pageEntry, "", target.address);
-          if (stage.shown === target && next.section !== "results") remember(target);
+          if (stage.shown === target) remember();
         };
-        visit.answered = () => {
-          visit.signal.throwIfAborted();
-          if (visit.record && stage.shown === target && !visit.refused) remember(target);
-        };
+        visit.refuse = refuse;
         visit.waits = () => {
           visit.signal.throwIfAborted();
           if (loading) { loading = false; refresh(); }
@@ -298,6 +311,7 @@ export async function openFrame(root, { transport, files, pages }) {
           styled = made.style;
         };
         const problem = (...parts) => {
+          refuse();
           target.blocked = true;
           recordProblem.replaceChildren(element("div", { role: "alert" }, ...parts));
           showOnly(recordProblem);
@@ -316,8 +330,11 @@ export async function openFrame(root, { transport, files, pages }) {
           // Also what the page has just drawn, because it has no new answer yet.
           if (before) leaveNumbers(made.node, numbers, before, state);
           if (visit.record || !state.record && !state.file) visit.opened();
-          const refused = await visit(showing);
-          if (refused && shown && !back) throw new Error(refused);
+          const reason = await visit(showing);
+          if (reason) {
+            refuse();
+            if (shown && !back) throw new Error(reason);
+          }
           if (finishedJob?.status === "completed" && target.record && (finishedJob.rows.some(({ record }) =>
             record?.path === state.record && record.content_sha256 === target.record.revision)
             || target.record.kind === "plan" && tellsHowMuch(finishedJob, { page: "study", state }))) {
@@ -326,8 +343,8 @@ export async function openFrame(root, { transport, files, pages }) {
           if (numbers.length) settle(made.node);
           if (showsVersions.has(next.id)) await visit(inputVersions.read(visit));
           else if (visit.record) inputVersions.offer(visit);
-          read = !refused && !visit.refused;
         } catch (error) {
+          if (!visit.signal.aborted && error.name !== "AbortError") refuse();
           if (!isRecordChange(error)) throw error;
           const current = currentRecord(next.id, state, error.code === "comparison_changed");
           target.blocked = true;
@@ -337,7 +354,7 @@ export async function openFrame(root, { transport, files, pages }) {
             button(text.record.current, () => go(current.page, current.state, { replace: true, again: true })));
           replacement.hidden = false;
         }
-      });
+      }, remember);
       if (!done) return;
     } catch (error) {
       if (error.name !== "AbortError") say(error.message);
@@ -346,15 +363,12 @@ export async function openFrame(root, { transport, files, pages }) {
         follow({ back: true });
         return;
       }
+    } finally {
+      if (forgetPending === forget) forgetPending = null;
     }
     loading = false;
     settleFocus();
     if (stage.shown === target) {
-      // Some pages have already drawn an answer, and some first show one when the visit is done.
-      if (next.section === "results") {
-        if (read) remember(target);
-        else if (last.results?.address === target.address) delete last.results;
-      }
       if (draftRun(target)) model.watchRun(stage.place);
       else recordRun.check(sourceOf(target.record), stage.place);
     }
