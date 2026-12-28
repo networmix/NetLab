@@ -43,7 +43,8 @@ test("near medians are rounded, and a small effect does not read as none", () =>
   assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { exact: "10009/10000", approx: 1.0009, text: "1.0009" } }), "1.0009×");
   assert.equal(medianOf(share, { median: null, text: "none (0 of 5)" }), "none (0 of 5)");
   const effect = (normalization, approx) => ({ normalization, estimate: { approx }, text: "exact" });
-  assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10].map(one => effectText(effect("difference", one), true)), ["+8.95 pp", "−8.95 pp", "0.00 pp", "+0.000000053 pp"]);
+  assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10, -2e-10, 0.000001].map(one => effectText(effect("difference", one), true)),
+    ["+8.95 pp", "−8.95 pp", "0.00 pp", "+5.3e−8 pp", "−2.0e−8 pp", "+0.0001 pp"]);
   assert.equal(effectText(effect("log_ratio", 1.77812), false), "×1.778");
   assert.equal(effectText({ normalization: "ratio", estimate: null, text: "none" }, false), "none");
 });

@@ -192,14 +192,19 @@ def test_two_runs_of_a_project_stand_side_by_side(project, monkeypatch):
     assert len(calls) == 2
     workspace.open_file({"id": files["first/study.plan.json"]})
 
-    # A standalone record has readings, but its variant does not match the plan's axis.
+    # The sole variant supplies its own median for each plan variant, without pairing cases.
     single = ready(workspace, {"other": files["alone/copy.run.json"]})["other"]
     assert single["progress"]["total"] == 1
     first, second = area(single)
     assert first["median"] == second["median"] is not None
-    assert all(
-        not one["comparable"] and "difference" not in one for one in (first, second)
-    )
+    assert not single["paired"]
+    assert all(one["beside"] and one["comparable"] for one in (first, second))
+    expected = [
+        one["median"]["approx"] - first["median"]["approx"] for one in area(alone)
+    ]
+    assert [
+        one["difference"]["estimate"]["approx"] for one in (first, second)
+    ] == pytest.approx(expected)
 
 
 def test_failed_network_comparison_leaves_other_pairs_and_retries_on_reopen(

@@ -90,17 +90,16 @@ def question_facts(
         except _UnavailableDemand as error:
             facts.update(demand=None, demand_reason=str(error))
         sampled = [
-            study
+            (iterations, study.seed)
             for study in (*outcome.static_studies, *outcome.time_studies)
-            if study.iterations and (study_filter is None or study.name in study_filter)
+            if (iterations := study.iterations)
+            and (study_filter is None or study.name in study_filter)
         ]
         return {
             **facts,
             "sampled": bool(sampled),
-            "sample_sizes": sorted({study.iterations for study in sampled}),
-            "seeds": sorted(
-                {study.seed for study in sampled if study.seed is not None}
-            ),
+            "sample_sizes": sorted({iterations for iterations, _ in sampled}),
+            "seeds": sorted({seed for _, seed in sampled if seed is not None}),
         }
 
     for name in run:
@@ -180,7 +179,8 @@ def question_facts(
                         )
             if "draw_losses" not in report.get("metrics", ()):
                 for study in named:
-                    if counts[study.name] != 1:
+                    name_of_study = study.name
+                    if name_of_study is None or counts[name_of_study] != 1:
                         continue
                     try:
                         losses = study_losses(outcome, study)
@@ -189,7 +189,7 @@ def question_facts(
                     if losses is None:
                         continue
                     totals = losses.classes[0]
-                    target = availability_by_study.setdefault(study.name, {})
+                    target = availability_by_study.setdefault(name_of_study, {})
                     target.update(
                         loss_basis=losses.basis,
                         lost_volume_ratio=json_value(totals.lost_volume_ratio),
