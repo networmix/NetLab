@@ -123,8 +123,8 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
       others.length ? element("span", {}, ` +${others.length}`) : "");
     return element("div", { class: "run-event-group" },
       tip(link(first), null, { lines, number: true, scroll: true }),
-      others.length ? element("details", {},
-        element("summary", { "aria-label": text.omitted(others.length) }, `+${others.length}`),
+      others.length ? element("details", { "data-fold": `run-events-${first.at.exact}` },
+        element("summary", { "aria-label": text.omitted(others.length), "data-focus": `run-events-${first.at.exact}` }, `+${others.length}`),
         element("ul", { class: "run-items" }, ...others.map(event => element("li", {},
           tip(link(event), event.description, { number: true }))))) : "");
   };

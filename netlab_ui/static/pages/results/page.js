@@ -322,7 +322,7 @@ export function mount(host, app) {
     if (found?.reason) said.push(note(text.notCompared, whyApart(found, other.name)));
     else if (found) {
       const apart = [...Object.values(found.metrics), ...found.rows.flatMap(({ after, fullest }) => [after, fullest])].filter(one => one?.before && one.after && one.reason).map(one => one.reason);
-      if (apart.length) said.push(note(text.noDifferenceLabel, text.noDifference([...new Set(apart)].join(", "))));
+      if (apart.length) said.push(note(text.notCompared, text.noComparison([...new Set(apart)].join(", "))));
     }
     if (found?.rounding) said.push(note(text.rounded, roundingText(found.rounding)));
     if (found?.added) said.push(text.added(found.added, caseWord(list.kind), other.name));
@@ -330,7 +330,8 @@ export function mount(host, app) {
     const { warnings: about = [] } = found ?? {};
     if (!said.length && !changes.length && !told.length && !about.length) return "";
     return element("div", { class: "versus" }, said.length ? element("span", { class: "note", role: "status" }, ...said.flatMap((item, index) => index ? [" · ", item] : [item])) : "",
-      changes.length ? more("changes", text.changes(changes.length), element("ul", {}, ...changes.map(one => element("li", {}, note(`${one.path.join(".")} · ${value(one.after)}`, text.previousValue(value(one.before))))))) : "",
+      changes.length ? more("changes", text.changes(changes.length), element("ul", {}, ...changes.map(one =>
+        element("li", {}, text.changed(one.path.join("."), value(one.before), value(one.after)))))) : "",
       warnings([...told, ...about], "compared", other?.reply?.warning_states));
   }
 
@@ -359,7 +360,7 @@ export function mount(host, app) {
     const metric = (id, value, options) => {
       const name = figuresOf[id], node = plainMetric(id, value, options), reason = pairs[name]?.reason;
       if (told[name] || pairs[name]) {
-        const witness = told[name]?.at_case, why = whyApart(second, other.name) ?? (reason ? text.noDifference(reason) : "");
+        const witness = told[name]?.at_case, why = whyApart(second, other.name) ?? (reason ? text.noComparison(reason) : "");
         const lines = exactShares([text.ownRun, own[name]], [other.name, beside[name]], !second.reason && !reason);
         if (witness) lines.push([text.witness, atName(witness)]);
         const [explanation, { lines: causes = [], scroll }] = lackingTip(beside[name]);
@@ -436,12 +437,12 @@ export function mount(host, app) {
     const matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), whyNot = whyApart(second, other?.name);
     const said = second && new Map(second.rows.map(row => [row.case, full ? row.their_fullest : row.their_after]));
     const beside = new Map(rows.map(row => [row, said?.get(row.case) ?? measured(matched?.get(row.case)?.after)]));
-    /** What the second record says itself of a failure, with the reason why the two have no difference. */
+    /** What the second record says itself of a failure and what makes the readings incomparable. */
     function theirs(row) {
       if (!second) return [];
       const own = said.get(row.case), pair = matched.get(row.case), alike = own && !(pair?.before && pair.after);
       const reading = beside.get(row), [explanation, { lines: causes = [], scroll }] = lackingTip(reading);
-      const why = whyNot ?? (pair?.reason && !alike ? text.noDifference(pair.reason) : "");
+      const why = whyNot ?? (pair?.reason && !alike ? text.noComparison(pair.reason) : "");
       const lines = exactShares([text.ownRun, row.readings[full ? "utilization" : "after"]], [other.name, reading], !whyNot && !pair?.reason);
       return [element("td", { class: `number other${own && numberOf(own) === null ? " why" : ""}` },
         own || pair ? note(reading ? readingText(reading) : "–", [why, explanation].filter(Boolean).join(" "), { lines: [...lines, ...causes], scroll }) : "–")];

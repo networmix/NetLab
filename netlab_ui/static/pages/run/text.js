@@ -37,7 +37,7 @@ export const text = {
   unknownBgp: "The simulator recorded BGP decision waits with no trigger in these intervals.",
   unknownRecovery: "The recovery trace leaves some participants in these losses unknown.",
   unknownUnrecorded: "Recovery steps were not recorded for these losses.",
-  noParticipantLoss: "No loss", noParticipantLossHelp: "No loss attributed in this interval.",
+  noParticipantLoss: "No attributed loss", noParticipantLossHelp: "No loss attributed in this interval.",
   time: "Time", event: "Event", start: "Start", eventTable: "Events over time", atEnd: "At the end of the run",
   withUnit: (label, unit) => unit ? `${label}, ${unit}` : label,
   at: time => `Selected time ${time}`,

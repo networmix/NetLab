@@ -1096,7 +1096,7 @@ test("another run stands below each figure and in a column of the list", async (
   const [table] = classed(host, "losses");
   assert.deepEqual(table.children[0].children[0].children.map(one => one.textContent).slice(0, 3), ["Failed link", "Lost traffic after convergence", "big"]);
   assert.deepEqual(classed(table, "other").slice(1).map(one => one.textContent), ["10.0%", "–"]);
-  assert.match(classed(host, "versus")[0].textContent, /1 failure only in big1 change in the modeldemands\.d\.rate · 7/);
+  assert.match(classed(host, "versus")[0].textContent, /1 failure only in big1 change in the modeldemands\.d\.rate · 8 → 7/);
   // A warning about the comparison stands with it, and not among those of this record.
   assert.match(classed(classed(host, "versus")[0], "compared")[0].textContent, /Equal seeds/);
   assert.deepEqual(classed(host, "warnings"), []);
@@ -1132,7 +1132,7 @@ test("another tab and search read ranked rows without comparing the records agai
   ]);
 });
 
-test("two runs without a difference say why, and keep the readings that they have", async () => {
+test("incomparable runs say why and keep the readings that they have", async () => {
   const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25), saved("c.run.json", "old/net.yaml", 25)], reason = "different offered traffic";
   const reply = more => () => ({ other_revision: "two", warnings: [], changes: [], lists: [{ question: "lost", study: 0, reason: null, unanswered: [], warnings: [], theirs: {}, added: 0, ...more }] });
   const said = async (versus, more) => {
@@ -1140,9 +1140,10 @@ test("two runs without a difference say why, and keep the readings that they hav
     assert.equal(asked.at(-1)[1].other_revision, "two");
     const notices = classed(classed(host, "versus")[0], "note");
     assert.ok(notices.every(one => one.children.some(child => child.dataset && Object.hasOwn(child.dataset, "tip"))));
-    return [notices.map(one => one.textContent), classed(host, "vs").map(one => one.textContent)];
+    return [notices.map(one => one.textContent), classed(host, "vs").map(one => one.textContent), tipsIn(...notices)];
   };
-  assert.deepEqual(await said("b.run.json", { metrics: { after: reading(0.25, 0.1, reason) }, rows: [{ case: 1, after: reading(0.25, 0.1, reason) }] }), [["No difference"], ["other run: up to 10.0%"]]);
+  assert.deepEqual(await said("b.run.json", { metrics: { after: reading(0.25, 0.1, reason) }, rows: [{ case: 1, after: reading(0.25, 0.1, reason) }] }),
+    [["Not compared"], ["other run: up to 10.0%"], [["Not compared", "No comparison: different offered traffic"]]]);
   // A difference that stands beside another rounding of the traffic says so.
   const quantum = ["1/8192", "1/4096"].map(exact => ({ exact, approx: 0.0002, unit: "Gb/s" })), moved = { exact: "1/8192", approx: 0.0001220703125, unit: "Gb/s" };
   assert.deepEqual((await said("b.run.json", { rounding: { quantum, moved, text: "unused" }, metrics: { after: reading(0.25, 0.1) }, rows: [] }))[0],
