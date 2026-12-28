@@ -4701,7 +4701,7 @@ def check_old_numbers(
     timed = project / "timed.yaml"
     timed.write_text(KEYBOARD_MODEL, encoding="utf-8")
     run_jobs([ModelJob("timed", timed, project / "timed.run.json", workers=1)])
-    # The model has changed since this run, and the frame says so above the page.
+    # The model has changed since this run, and the status line says so.
     timed.write_text(KEYBOARD_MODEL.replace("rate: 6", "rate: 7"), encoding="utf-8")
     late = project / "late.yaml"
     late.write_text(TWO_EVENTS_MODEL, encoding="utf-8")
@@ -4769,13 +4769,15 @@ def check_old_numbers(
         expect(panel).to_be_visible()
         expect(map_paint).to_have_count(1)
         whole = case.locator(".figures").inner_text()
-        expect(button(page, "Input versions")).to_be_visible()
+        versions = page.get_by_role("region", name="Recorded input versions")
+        expect(versions).to_be_visible()
         page.evaluate(
             """() => {
               window.tops = [];
               const look = () => {
-                const { y } = document.querySelector("main").getBoundingClientRect();
-                if (tops.at(-1) !== y) tops.push(y);
+                const { y, bottom } = document.querySelector("main").getBoundingClientRect();
+                const place = `${y} to ${bottom}`;
+                if (tops.at(-1) !== place) tops.push(place);
                 requestAnimationFrame(look);
               };
               look();
@@ -4806,6 +4808,38 @@ def check_old_numbers(
         expect(page.locator("footer.status")).not_to_contain_text("Loading")
         assert len(page.evaluate("tops")) == 1, page.evaluate("tops")
         page.unroute(record, hold)
+
+    def the_model_of_the_run(page: Page) -> None:
+        """A changed model is said in the status line, which is as high without it."""
+        said = page.get_by_role("region", name="Recorded input versions")
+        with page.expect_response(re.compile("/screens/inputs$")):
+            screen(page, "results?record=new.run.json")
+        expect(page.locator("footer.status")).not_to_contain_text("Loading")
+        expect(said).to_be_hidden()
+        place = page.locator("main").bounding_box()
+        button(page, re.compile("net.yaml")).click()
+        use = page.get_by_role("menuitem", name="Use the model of this run")
+        expect(use).to_be_visible()
+        page.keyboard.press("Escape")
+        screen(page, "results?record=timed.run.json")
+        expect(said).to_contain_text("The model has changed since this run.")
+        assert page.locator("main").bounding_box() == place
+        assert not page.evaluate("document.body.scrollWidth > innerWidth")
+        shown = said.get_by_role("button")
+        if page.evaluate("innerWidth") < WIDTHS[0]:
+            button(said, "What to do").click()
+            shown = page.get_by_role("menuitem")
+        expect(shown).to_have_text(
+            ["Run again", "Use the model of this run", "Input versions"]
+        )
+        shown.last.click()
+        versions = page.get_by_role("dialog", name="Recorded input versions")
+        expect(versions).to_contain_text("timed.yaml")
+        button(versions, "Close").click()
+        if page.evaluate("innerWidth") < WIDTHS[0]:
+            button(said, "What to do").click()
+            screen(page, "results?record=new.run.json")
+            expect(page.get_by_role("menu")).to_have_count(0)
 
     def back_to_run(page: Page) -> None:
         """The way back is of the event that a person has chosen, also before the page has read it."""
@@ -4989,6 +5023,7 @@ def check_old_numbers(
                 page.unroute(answer, hold)
             later_then_loss(page)
             back_to_run(page)
+            the_model_of_the_run(page)
     print("PASS what a page says of a choice leaves with it", flush=True)
 
 

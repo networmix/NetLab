@@ -45,12 +45,11 @@ export async function openFrame(root, { transport, files, pages }) {
     },
     restore: restoreRunModel, say,
   });
-  const recordNotices = element("div", { class: "record-notices" }, replacement, inputVersions.root);
   const showsVersions = new Set(["results", "case", "study", "run"]);
   /** Whether two addresses are about the same record beside the same one. An address without a revision means any. */
   const sameRecords = (one, other) => ["record", "versus"].every(name => (one[name] ?? null) === (other[name] ?? null))
     && ["revision", "versus_revision"].every(name => !other[name] || other[name] === one[name]);
-  const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
+  const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" }, inputVersions.root);
   const runSeconds = element("span", { role: "timer" });
   let ticker = null;
   const narrow = matchMedia("(max-width: 839px)");
@@ -218,7 +217,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   function blockCovered() {
     host.inert = stage.opening || switching || help.shown;
-    recordNotices.inert = footer.inert = help.shown;
+    replacement.inert = footer.inert = help.shown;
     notice.inert = switching || help.shown;
   }
 
@@ -367,10 +366,15 @@ export async function openFrame(root, { transport, files, pages }) {
     if (stop && focusStop && !stop.disabled) { focusStop = null; focusOn(stop); }
     // Whether the model is saved is not told below the name of a record.
     const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
-    const status = result && usable ? result.status.map(one => element("span", {}, one)) : [];
+    const status = result && usable ? result.status.map(one => element("span", { class: "draft-status" }, one)) : [];
     const [held] = waits, fileStatus = loading || switching ? held ? "" : text.loading : kept;
     footer.classList.toggle("model-status", page === "model");
-    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : "", held ? element("span", { role: "status" }, text.waits[held.reason]) : ""));
+    const said = [...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : "", held ? element("span", { class: "waiting", role: "status" }, text.waits[held.reason]) : ""];
+    // The part about the inputs of a run is not drawn again with the rest.
+    keepFocus(footer, () => {
+      for (const node of [...footer.childNodes]) if (node !== inputVersions.root) node.remove();
+      inputVersions.root.before(...said);
+    });
     dropDetachedTips();
     if (jobs.running && ticker === null) ticker = setInterval(showSeconds, 250);
     if (!jobs.running && ticker !== null) { clearInterval(ticker); ticker = null; }
@@ -494,6 +498,7 @@ export async function openFrame(root, { transport, files, pages }) {
     const close = closeFiles = openMenu(anchor, text.file.menu, [
       item(text.file.fresh, () => { close(); leaving(() => { draft.start(); go("model", {}, { again: true }); }); }),
       ...(stage.usable && current?.menu?.() || []).map(({ label, run, disabled }) => item(label, () => { close(); attempt(() => run(stage.visit)); }, disabled)),
+      ...(stage.usable ? inputVersions.restoring() : []).map(([label, run]) => item(label, () => { close(); run(); })),
       element("hr"),
       ...list.filter(one => one.kind !== "input").map(one => item(labels.get(one.name) ?? (one.kind === "folder" ? `${one.name}/` : one.name), () => {
         if (one.kind === "folder") attempt(async () => { await files.open(one.id, open); fileMenu(); });
@@ -616,7 +621,7 @@ export async function openFrame(root, { transport, files, pages }) {
       }
       model.restoreRunText(saved.text);
       if (saved.changed_inputs.length) say(saved.changed_inputs.map(one => one.current === null
-        ? text.record.inputUnavailable(one.name) : text.record.inputChanged(one.name)).join(" · "));
+        ? `${one.name}${text.record.isUnavailable}` : `${one.name}${text.record.hasChanged(false)}`).join(" · "));
     }));
   }
 
@@ -667,7 +672,7 @@ export async function openFrame(root, { transport, files, pages }) {
   });
 
   watchTips();
-  root.append(skip, header, recordNotices, notice, host, footer);
+  root.append(skip, header, replacement, notice, host, footer);
   if (files.project.startup_notice) say(files.project.startup_notice);
   const launch = files.project.launch_file;
   if (!location.hash && launch) {

@@ -1,4 +1,4 @@
-import { button, dialog, element } from "./controls.js";
+import { button, choose, dialog, element } from "./controls.js";
 import { text } from "./text.js";
 
 // A link within the same record keeps the revision of the answer it came from.
@@ -96,7 +96,6 @@ async function askInputs(visit, file, more) {
   }
 }
 
-const unchanged = JSON.stringify([]);
 const ofModel = (file, change) => change.name === file.source?.name;
 
 /**
@@ -110,38 +109,48 @@ function modelNow(file, changes, saved) {
 }
 
 /**
- * The versions of the inputs behind the answer in the frame. A model that has changed since then is said in words, with
- * the way to the newest run of the model as it is now, `open(result)`, and to another run, `again()`.
+ * The versions of the inputs behind the answer, in the status line. Nothing is said of a run whose inputs are as they
+ * were. A model that has changed since then is said in words, with the way to the newest run of the model as it is now,
+ * `open(result)`, and to another run, `again()`.
  * Each check also tells the page of the visit, `visit.modelRead(now)`: `now(saved)` is the digest of the model on disk
  * among the results of that model, or null while nobody knows it. So the page and this notice say the same.
  */
 export function createInputVersions(replaced, { open, again, restore, say }) {
-  const status = element("span", { class: "record-notice-text", role: "status" });
+  const status = element("span", { class: "input-versions-text", role: "status" });
   const actions = element("span", { class: "version-actions" });
-  const root = element("div", { class: "input-versions record-notice", role: "region", "aria-label": "Recorded input versions", hidden: "" }, status, actions);
-  let current = null, reading = null, shown = null, details = null;
+  const root = element("div", { class: "input-versions", role: "region", "aria-label": "Recorded input versions", hidden: "" }, status, actions);
+  let current = null, reading = null, shown = null, details = null, closeWays = null;
 
-  function show(message, controls = [], expand, { beside = false } = {}) {
-    root.className = `input-versions record-notice${beside ? " notice-beside" : ""}`;
-    status.replaceChildren(expand ? button(message, expand, { class: "input-version-detail", title: message }) : message);
-    actions.replaceChildren(...controls);
-    root.hidden = !message && controls.length === 0;
+  /**
+   * What is said, in parts, and what can be done about it: [name, what it does]. A long name of a file gives way to the
+   * words around it. On a phone the actions are in one menu, and what is said besides is left to the list of versions.
+   */
+  function show({ name = "", said = "", more = "", about = null } = {}, ways = []) {
+    status.replaceChildren(...name ? [element("span", { class: "versions-name" }, name)] : [], element("span", {}, said),
+      ...more ? [element("span", { class: "versions-more" }, more)] : []);
+    if (about) status.setAttribute("title", about); else status.removeAttribute("title");
+    actions.replaceChildren(...ways.map(([label, run]) => button(label, event => run(event.currentTarget))),
+      ...ways.length ? [button("⋯", event => { closeWays = choose(event.currentTarget, text.record.ways, ways); }, {
+        class: "versions-menu", "aria-label": text.record.ways, title: text.record.ways, "aria-haspopup": "menu" })] : []);
+    root.hidden = !said;
   }
 
   function clear() {
     current = reading = shown = null;
     details?.close();
-    show("");
+    closeWays?.();
+    show();
   }
 
   const closeButton = () => button(text.close, event => event.currentTarget.closest("dialog").close());
 
   // What is said here can outlive the visit that found it, so a button asks for the visit of the moment.
-  function restoreButton(file) {
-    return button(text.record.restore, async event => {
-      const control = event.currentTarget, visit = current;
+  function restoring() {
+    const file = current?.record;
+    return restore && file && (file.source || file.kind === "plan") ? [[text.record.restore, async control => {
+      const visit = current;
       const use = async row => {
-        control.disabled = true;
+        if (control) control.disabled = true;
         try {
           const saved = await askInputs(visit, file, { restore: true, ...(row === undefined ? {} : { row }) });
           if (visit !== current) return;
@@ -155,10 +164,10 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
           if (visit !== current || error.name === "AbortError") return;
           if (isRecordChange(error)) replaced(visit);
           else say(error.message);
-        } finally { control.disabled = false; }
+        } finally { if (control) control.disabled = false; }
       };
       await use();
-    });
+    }]] : [];
   }
 
   function difference({ file, change }) {
@@ -184,12 +193,7 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
     return item.change.can_compare ? [difference(item)] : [];
   }
 
-  const restoring = file => restore && (file.source || file.kind === "plan") ? [restoreButton(file)] : [];
-
-  /**
-   * What does not wait for the comparison of the inputs. It is there with the page, so that the answer moves nothing. What
-   * has been said of the same record stands until the inputs have been compared again.
-   */
+  /** What has been said of the same record stands until its inputs have been compared again. */
   function offer(visit) {
     const was = current?.record, now = visit.record;
     if (was && now && was.id === now.id && was.revision === now.revision) {
@@ -198,10 +202,7 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
       return;
     }
     clear();
-    if (!now) return;
-    current = visit;
-    shown = unchanged;
-    show("", restoring(now), null, { beside: true });
+    if (now) current = visit;
   }
 
   async function read(visit) {
@@ -210,44 +211,42 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
     if (current !== visit) clear();
     current = visit;
     reading = mine;
-    const paired = files.length > 1;
+    const [file] = files, paired = files.length > 1;
     try {
-      const replies = await Promise.all(files.map(file => askInputs(visit, file)));
+      const replies = await Promise.all(files.map(one => askInputs(visit, one)));
       if (reading !== mine) return;
-      visit.modelRead?.(saved => modelNow(files[0], replies[0].changes, saved), replies[0].changes);
-      const changes = replies.flatMap(({ changes }, at) => changes.map(change => ({ file: files[at], change, paired })));
+      visit.modelRead?.(saved => modelNow(file, replies[0].changes, saved), replies[0].changes);
+      const changes = replies.flatMap((reply, at) => reply.changes.map(change => ({ file: files[at], change, paired })));
       const key = JSON.stringify(changes);
       if (shown === key) return;
       shown = key;
       details?.close();
-      const [file] = files, use = restoring(file);
-      if (!changes.length) { show("", use, null, { beside: true }); return; }
-      const differ = (count, more) => `${count} ${more}${count === 1 ? "input" : "inputs"} changed or unavailable`;
+      if (!changes.length) { show(); return; }
+      const words = text.record, last = name => name.split("/").at(-1);
+      const about = [...new Set(changes.flatMap(item => [item.file.name, item.change.name]))].join("\n");
       function expand() {
         details = dialog("Recorded input versions", element("div", {},
           element("ul", { class: "input-versions-list" }, ...changes.map(item => element("li", {},
             element("span", {}, versions(item)), ...action(item)))),
           closeButton()));
       }
+      const list = [words.versions, expand];
       const model = changes.find(item => item.file === file && item.change.current !== null && ofModel(file, item.change));
       if (model) {
-        // The run beside this one can be of an earlier text of the same model. The list of versions says so.
-        const others = changes.filter(item => item !== model && !(ofModel(file, item.change) && item.change.current !== null));
-        const message = [text.record.modelChanged, ...others.length ? [differ(others.length, "other ")] : []].join(" · ");
-        const ways = alternatives => show(message, [...alternatives, button(text.record.again, again), ...use, button("Input versions", expand)], null, { beside: true });
+        const others = changes.length - 1, said = { said: words.modelChanged, more: others ? ` · ${words.inputsChanged(others, "other ")}` : "", about };
+        const ways = alternatives => show(said, [...alternatives, [words.again, () => again()], ...restoring(), list]);
         ways([]);
         const { files: saved } = await visit.request("/results", { model: file.source.name });
         const same = saved.find(one => one.model_sha256 === model.change.current && one.name !== file.name);
-        if (reading === mine && shown === key && same) ways([button(text.record.sameModel, () => open(same))]);
+        if (reading === mine && shown === key && same) ways([[words.sameModel, () => open(same)]]);
         return;
       }
-      if (changes.length === 1 && !paired) {
-        show(versions(changes[0]), [...use, ...action(changes[0])], expand);
-        return;
-      }
-      const names = [...new Set(changes.map(item => item.file.name))];
-      show(`${differ(changes.length, "")}${paired ? ` · ${names.join(", ")}` : ""}`,
-        [...use, button("Input versions", expand)]);
+      // The model of this run is the one on disk if only the run beside it has changed inputs.
+      const ways = [...changes.some(item => item.file === file) ? restoring() : [], list];
+      if (changes.length > 1) { show({ said: words.inputsChanged(changes.length), about }, ways); return; }
+      const [{ file: of, change }] = changes, other = of !== file;
+      if (other && change.name === file.source?.name && change.current !== null) show({ said: words.modelChangedBeside, about }, ways);
+      else show({ name: last(change.name), said: change.current === null ? words.isUnavailable : words.hasChanged(other), about }, ways);
     } catch (error) {
       if (reading !== mine) return;
       // The next check says all of it again.
@@ -255,11 +254,11 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
       visit.modelRead?.(() => null);
       if (isRecordChange(error)) throw error;
       shown = null;
-      show("Input versions unavailable", restoring(files[0]));
+      show({ said: text.record.versionsUnavailable }, restoring());
     }
   }
 
-  return { root, clear, offer, read };
+  return { root, clear, offer, read, restoring };
 }
 
 /** The notice about the run itself, regardless of the kind of answer a page reads. */
