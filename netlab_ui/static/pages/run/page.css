@@ -163,6 +163,12 @@
   .run-events .run-after { display: none; }
 }
 
-.run-compare:not(:empty) { margin-block-end: var(--space-3); }
-.run-compare .picker { min-width: 0; }
-.run-compare select { max-inline-size: 100%; }
+.run-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4);
+  margin-block-end: var(--space-3); }
+.run-head .picker { min-inline-size: 0; }
+.run-head select { max-inline-size: min(23vw, 19rem); }
+@container (max-width: 600px) {
+  .run-head .study-versus { flex-basis: 100%; }
+  .run-head .picker { display: grid; grid-template-columns: max-content minmax(0, 1fr); flex: 1; }
+  .run-head select { inline-size: 100%; max-inline-size: 100%; min-inline-size: 0; }
+}

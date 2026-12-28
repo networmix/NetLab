@@ -440,14 +440,19 @@ export function mount(host, app) {
     const course = isSchedule ? schedule(data, choose) : null;
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
     const lossChoices = () => breakdownChoice(app, data.breakdown, data.traffic_saved ? exportLoss : null);
-    const compare = file.kind === "run" && data.runs.length === 1 ? element("div", { class: "run-compare" }) : null;
+    const failures = data.studies.find(item => item.index === data.study)?.name || null;
+    const compare = comparePicker([], null, versus => {
+      if (versus) app.open("study", { record: address.record, revision: data.revision,
+        question: address.question, failures, versus });
+    });
+    const compareSelect = compare.querySelector("select");
     const convergence = () => {
       const source = data.convergence_reading;
       const reading = source.bound === "exact" && source.complete ? { ...source, bound: "at_most" } : source;
       const [shown] = readableReadingFormatter([reading.value])([reading]);
       return metric("convergence", combinedText(reading, shown), { below: needed(source) });
     };
-    host.replaceChildren(lead, questions ? element("div", { class: "head" }, questions) : "", compare ?? "",
+    host.replaceChildren(element("div", { class: "run-head" }, lead, questions, compare),
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
       zoomed ? element("p", { class: "note" }, `${text.interval} · ${span([data.start, data.end])}`) : "",
@@ -483,27 +488,22 @@ export function mount(host, app) {
       several || state.above ? "" : toList(app, pinned));
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });
     if (activeControl) focusOn(activeControl, host);
-    if (compare) {
-      try {
-        const { files } = await visit.request("/results", { model: null });
-        if (files.some(one => one.name === address.record)) {
-          const failures = data.studies.find(item => item.index === data.study)?.name || null;
-          const nameOptions = differences => {
-            const names = savedFileLabels(files, { stem: true, differences });
-            const options = files.filter(one => one.name !== address.record)
-              .map(one => [one.name, names.get(one.name) ?? one.name]);
-            compare.replaceChildren(comparePicker(options, null, versus => {
-              if (versus) app.open("study", { record: address.record, revision: data.revision,
-                question: address.question, failures, versus });
-            }));
-          };
-          nameOptions();
-          nameSavedFiles(visit, files, nameOptions);
+    // A folder may list a study in place of its individual runs.
+    void visit.request("/results", { model: null }).then(({ files }) => {
+      if (visit.signal.aborted) return;
+      const opener = list(state);
+      const own = opener.page === "study" ? opener.state.record : address.record;
+      const others = files.filter(one => one.name !== address.record && one.name !== own);
+      const names = savedFileLabels(others, { stem: true });
+      const options = others.map(one => element("option", { value: one.name }, names.get(one.name) ?? one.name));
+      compareSelect.append(...options);
+      nameSavedFiles(visit, others, differences => {
+        const names = savedFileLabels(others, { stem: true, differences });
+        for (const option of options) {
+          option.textContent = names.get(option.value) ?? option.value;
         }
-      } catch (error) {
-        if (error.name === "AbortError" || error.code === "record_changed") throw error;
-      }
-    }
+      });
+    }).catch(() => {});
 
     const mapNotice = explanation => element("p", { class: "note", role: "status" }, explanation, " ",
       button(text.mapTable, () => {
