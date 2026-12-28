@@ -67,7 +67,7 @@ const back = state => state.above ? readAddress(state.above) : null;
 
 /** The record that stands beside this one in the list of failures. */
 const compared = ["versus", "versus_revision"];
-/** What the page says of one failure, or of one part of a run. */
+/** What belongs to one failure, or to one event of a run. */
 const ofFailure = ".case-top > :not(.up, .run-status-notice), .course, .side-body";
 const leaving = 150;  // As long as the numbers before stay in style/frame.css, so that a fast answer does not blink.
 /** What stays chosen on the way to the next failure. */
@@ -479,9 +479,9 @@ export function mount(host, app) {
   }
 
   /** Until the server has answered the choice, what it said of the one before leaves the page and the map. */
-  function leaveChoice(state, key, chosen) {
+  function leaveChoice(state, stays) {
     clearTimeout(fading);
-    const stays = known.key === key && isIn(chosen, known.failure.time), now = stays ? momentOf(state) : null;
+    const now = stays ? momentOf(state) : null;
     if (stays) keepFocus(host, () => drawChoice(now));
     else {
       keepFocus(host, () => scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts })));
@@ -580,8 +580,9 @@ export function mount(host, app) {
         (state.wire_group !== undefined && !readWireGroup(state.wire_group))) return refuse(text.address.wire);
     if (state.node_group !== undefined && !readNodeGroup(state.node_group)) return refuse(text.address.nodes);
     const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state);
-    // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
-    waits(Boolean(known.key) && known.key !== key);
+    // Until the answer comes, the page still shows another failure or another event, and nothing can be done with that one.
+    const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null, stays = known.key === key && isIn(chosen, known.failure.time);
+    waits(Boolean(known.key) && !stays);
     clearTimeout(waiting);
     const empty = notice => {
       clear();
@@ -591,8 +592,7 @@ export function mount(host, app) {
     if (!record) { empty(null); return; }
     const { id, revision } = visit.record;
     if (record !== known.record || revision !== known.revision) { clear(); host.replaceChildren(); }
-    const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
-    if (known.moment) leaveChoice(state, key, chosen);
+    if (known.moment) leaveChoice(state, stays);
     const notice = known.id === id ? known.notice : await visit(recordStatus(visit));
     if (notice?.empty || !question || Object.values(one).some(Number.isNaN)) {
       empty(notice);
