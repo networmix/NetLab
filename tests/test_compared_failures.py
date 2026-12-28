@@ -94,13 +94,24 @@ def test_the_fullest_link_of_the_other_run_stands_also_where_it_lost_traffic(ans
         )
         # The page compares it with the reading of this run, so both are exact.
         assert rows[index]["their_fullest"]["value"] == rows[index]["fullest"]["after"]
-    for row in RunExplorer(first).failures(question="static")["list"]["rows"]:
-        own = row["readings"]["utilization"]["value"]
-        assert own == rows[row["case"]]["fullest"]["before"]
-        assert own["approx"] == row["fullest"]["share"]
     most = max(case.fullest.share for index, case in cases.items() if index)
     assert found["theirs"]["fullest"]["value"]["approx"] == float(most)
     assert found["metrics"]["fullest"]["after"]["approx"] == float(most)
+
+
+def test_the_fullest_link_of_a_row_is_as_exact_as_that_of_the_other_run(answered):
+    # Without a run over time nothing is lost here, and the rows show the fullest links.
+    timed = next(row for row in _MODEL.splitlines(True) if "loss_over_time" in row)
+    calm = _MODEL.replace(timed, "")
+    first = answered(calm.replace("rate: 8", "rate: 6"))
+    (listed,) = compared_failures(first, answered(calm))["lists"]
+    compared = {row["case"]: row for row in listed["rows"]}
+    rows = RunExplorer(first).failures()["list"]["rows"]
+    assert len(rows) == 4
+    for row in rows:
+        own = row["readings"]["utilization"]["value"]
+        assert own == compared[row["case"]]["fullest"]["before"]
+        assert own["approx"] == row["fullest"]["share"] > 0
 
 
 def test_a_failure_stands_beside_the_same_failure_of_the_other_run(runs):

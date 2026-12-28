@@ -165,8 +165,8 @@ def test_a_measured_run_does_not_replace_a_failed_placement(tmp_path):
     shown = explorer.failure("static", case=case, at="2")
     assert shown["row"]["after"] is None
     assert shown["row"]["readings"]["after"]["gap"] == gap
-    assert shown["row"]["readings"]["during"]["value"] == 1
-    assert shown["row"]["readings"]["convergence"]["value"] == 3
+    assert shown["row"]["readings"]["during"]["value"]["approx"] == 1
+    assert shown["row"]["readings"]["convergence"]["value"]["approx"] == 3
     assert shown["time"]["course"][0]["share"] == 1
     moment = explorer.failure_moment("static", case=case, at="2")
     assert (moment["at"], moment["phase"], moment["demands"]["rows"][0]["lost"]) == (
