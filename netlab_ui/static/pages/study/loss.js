@@ -75,9 +75,8 @@ export function sources(answer, variant, caseLink, all) {
   const head = element("div", { class: "figures" }, metric("lost_volume_ratio", share(found.lost_share), { below: words.whole(quantityText(found.lost), quantityText(found.offered, "number", true), together) }),
     found.path && some(found.lost_share) ? metric("lost_path", share(found.path)) : "", some(found.no_failure) ? figure(tip(element("span", {}, words.noFailure), words.noFailureTip), share(found.no_failure)) : "",
     some(found.unknown) ? figure(tip(element("span", {}, words.unknown), words.noCauseTip), share(found.unknown)) : "", some(found.unanswered) ? figure(tip(element("span", {}, words.unanswered), words.unansweredTip), share(found.unanswered)) : "");
-  const runs = new Map(answer.variants.flatMap(one => one.rows).map(run => [run.revision, run]));
   const worst = row => {
-    const point = runs.get(row.worst.ref?.record_revision)?.point;
+    const point = variant.rows.find(run => run.revision === row.worst.ref?.record_revision)?.point;
     const href = caseLink(row.worst.ref), shown = share(row.worst.value);
     const value = href ? element("a", { href, "aria-label": `${shown}, ${words.open(row.label)}` }, shown) : shown;
     return point ? element("span", {}, value, element("small", {}, ` ${point}`)) : value;

@@ -546,7 +546,7 @@ test("a number of one run names each coordinate in which the runs of its variant
   const run = { row: "b", revision: "rev", record: "b.run.json", point: "load high" };
   const variant = { variant_key: "1", variant: { type: "str", value: label }, label, rows: [run] };
   const worst = { label: "a – b", share: rate(1), alone: rate(1), cases: rate(1), worst: { value: { exact: "2/7", approx: 2 / 7 }, ref: { record_revision: "rev" } } };
-  const loss = sources({ variants: [variant], sources: [{ variant: variant.variant, runs: { used: 2, planned: 2 }, lost_share: rate(1), lost: rate(1), offered: rate(1), rows: [worst], count: 1 }] }, variant, () => "#/case", () => {});
+  const loss = sources({ sources: [{ variant: variant.variant, runs: { used: 2, planned: 2 }, lost_share: rate(1), lost: rate(1), offered: rate(1), rows: [worst], count: 1 }] }, variant, () => "#/case", () => {});
   assert.equal(loss.find("tbody")[0].find("td").at(-1).textContent, "28.6% load high");
 
   const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0, record_revision: "rev" } };
