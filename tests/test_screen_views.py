@@ -1085,6 +1085,87 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         )
 
 
+@pytest.mark.parametrize(("key", "text"), [("case", "1"), ("affected", "ab")])
+def test_tables_filter_by_displayed_case_and_failed_elements(checked, key, text):
+    _, _, study, selection = checked
+    query = dict(
+        include_axes=True,
+        table="cases",
+        selection=selection,
+        filters=[{"key": key, "text": text}],
+    )
+    table = table_view(study, **query)
+    assert [row["case"] for row in table["rows"]] == [1]
+    assert [
+        row["case"]
+        for row in csv.DictReader(StringIO(table_view(study, **query, format="csv")))
+    ] == ["1"]
+
+
+def test_tables_number_filters_use_the_typed_precision_and_exact_operators(checked):
+    _, _, study, selection = checked
+    (original,) = study.rows
+    (observation, *_) = original.observations
+    rates = {
+        "lower": "0.2485",
+        "middle": "0.24933",
+        "upper": "0.2495",
+        "tiny": "0.000000001",
+        "near-all": "0.999999999",
+    }
+    volume = ("Gb/s", "ms")
+    amounts = {
+        "lower": Reading(Fraction("8.82449"), volume),
+        "middle": Reading(Fraction("1234.49"), volume),
+        "upper": Reading(Fraction("8.8245"), volume),
+        "tiny": Reading(Fraction("6.999"), volume, bound="at_least"),
+        "near-all": Reading(None, reason="not-recorded"),
+    }
+    study = ScreenStudy.from_rows(
+        [
+            replace(
+                original,
+                row=name,
+                observations=(
+                    replace(
+                        observation,
+                        readings={
+                            **observation.readings,
+                            "delivery": Reading(Fraction(rate)),
+                            "loss": amounts[name],
+                        },
+                    ),
+                ),
+            )
+            for name, rate in rates.items()
+        ]
+    )
+
+    def finds(key, text):
+        response = table_view(
+            study,
+            table="cases",
+            include_axes=True,
+            selection=selection,
+            filters=[{"key": key, "text": text}],
+        )
+        return {row["row"] for row in response["rows"]}
+
+    assert finds("delivery", "24.9%") == {"lower", "middle"}
+    assert finds("delivery", "24.933%") == {"middle"}
+    assert finds("delivery", "=24.9%") == set()
+    assert finds("delivery", "≥24.95%") == {"upper", "near-all"}
+    assert finds("delivery", "<0.000001%") == {"tiny"}
+    assert finds("delivery", ">99.999999%") == {"near-all"}
+    assert finds("loss", "8.824 Mb") == {"lower"}
+    assert finds("loss", "1,234") == {"middle"}
+    assert finds("loss", "at least 6") == finds("loss", "6") == {"tiny"}
+    assert finds("loss", "7") == set()
+    assert (
+        finds("loss", "Not recorded") == finds("loss", "not-recorded") == {"near-all"}
+    )
+
+
 def test_demand_mean_counts_only_runs_with_a_weighted_reading():
     column = Column("offered", "Offered", "metric", "mean_per_run")
     rows = [

@@ -6164,6 +6164,153 @@ def check_table_export(
     )
 
 
+def check_tables_filter_cells(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    model = (
+        GROUPED_STUDY.replace(
+            "demands: '*', failures: cut}",
+            "demands: '*', failures: cut, iterations: 17, seed: 12}\n"
+            "  exact: {type: placement, demands: '*', failures: cut}",
+        )
+        .replace("    design:\n", "    label: [Today]\n    design:\n")
+        .replace("location: /Denver", "location: /Denver, attrs: {label: $label}")
+        .replace("study:\n", "study:\n  placement: placed\n")
+        .replace("  baseline: {design: small}\n", "")
+    )
+    plan = publish_study(entrypoint, root / "table-filter-cells", model)
+
+    def is_table(response: Response, *, export: bool = False) -> bool:
+        request = response.request
+        return (
+            request.method == "POST"
+            and request.url.endswith("/screens/table")
+            and (request.post_data_json.get("format") == "csv") == export
+        )
+
+    with workspace(browser, entrypoint, root / "table-filter-ui", plan.parent) as page:
+        page.evaluate("""() => {
+          const original = URL.createObjectURL;
+          URL.createObjectURL = (blob) => {
+            if (blob.type.includes("csv")) blob.text().then(text => { window.tableCsv = text; });
+            return original.call(URL, blob);
+          };
+        }""")
+        selection = quote(json.dumps({"question": "placed"}))
+
+        def checked_columns(path: str, table_name: str) -> set[str]:
+            reads = []
+
+            def read(response: Response) -> None:
+                if is_table(response):
+                    reads.append(response)
+
+            page.on("response", read)
+            screen(page, path)
+            grid = table(page, table_name)
+            rows = grid.locator("tbody tr")
+            expect(grid).to_be_visible()
+            expect(button(page, "CSV")).to_be_enabled()
+            page.remove_listener("response", read)
+            answer = reads[-1].json()
+            assert answer["rows"], (table_name, answer["selection"], answer["status"])
+            expect(rows).to_have_count(len(answer["rows"]))
+            menu = page.get_by_role("combobox", name="Filter column")
+            expect(menu).to_be_visible()
+            offered = set(
+                menu.locator("option").evaluate_all("all => all.map(one => one.value)")
+            )
+            assert offered
+            columns = {meta["key"]: i for i, meta in enumerate(answer["columns"])}
+            assert offered <= columns.keys()
+            search = page.get_by_role("textbox", name="Filter value")
+            for key in sorted(offered):
+                index = columns[key]
+                # Prefer a failed or measured row. Omit the explanatory second line.
+                text = rows.evaluate_all(
+                    """(rows, index) => rows.map(row => {
+                  const value = row.cells[index].cloneNode(true);
+                  value.querySelectorAll("small, [aria-hidden=true]").forEach(node => node.remove());
+                  return value.textContent.trim();
+                })""",
+                    index,
+                )
+                chosen = next(
+                    (i for i, value in enumerate(text) if value and value != "–"), 0
+                )
+                shown = text[chosen]
+                assert shown, (table_name, key, text)
+                wanted = answer["rows"][chosen]["id"]
+                menu.select_option(key)
+                search.fill(shown)
+                with page.expect_response(is_table) as reply:
+                    button(page, "Apply filter").click()
+                result = reply.value.json()
+                assert wanted in {row["id"] for row in result["rows"]}, (
+                    table_name,
+                    key,
+                    shown,
+                )
+                expect(page.locator(".tables-chips")).to_be_visible()
+                expect(button(page, "CSV")).to_be_enabled()
+                page.evaluate("window.tableCsv = null")
+                with page.expect_response(
+                    lambda response: is_table(response, export=True)
+                ) as exported:
+                    button(page, "CSV").click()
+                assert (
+                    exported.value.request.post_data_json["filters"]
+                    == reply.value.request.post_data_json["filters"]
+                )
+                page.wait_for_function("() => typeof window.tableCsv === 'string'")
+                csv_rows = list(
+                    csv.DictReader(page.evaluate("window.tableCsv").splitlines())
+                )
+                assert len(csv_rows) == result["total"], (table_name, key, shown)
+                with page.expect_response(is_table):
+                    button(page, "Clear filters").click()
+                expect(page.locator(".tables-chips")).to_have_count(0)
+                expect(grid.locator("tbody tr")).to_have_count(len(answer["rows"]))
+            print(
+                f"PASS {table_name}: all {len(offered)} offered filters find their displayed row in the page and CSV",
+                flush=True,
+            )
+            return offered
+
+        path = f"tables?record={plan.name}&selection={selection}"
+        cases = checked_columns(f"{path}&table=cases", "Cases")
+        assert {
+            "case",
+            "affected",
+            "variant",
+            "coordinate:design",
+            "kind",
+            "weight",
+            "delivery",
+        } <= cases
+        demands = checked_columns(f"{path}&table=demands", "Demands")
+        assert {"demand", "from", "to", "loss", "hit", "weight", "case"} <= demands
+        runs = checked_columns(f"{path}&table=runs", "Runs")
+        assert {"row", "area", "offered", "weight"} <= runs
+        for grouped in (False, True):
+            grouping = "&group=" + quote(json.dumps(["demand"])) if grouped else ""
+            screen(page, f"{path}&table=demands{grouping}")
+            headings = table(page, "Demands").locator("thead")
+            expect(headings.get_by_text("Draws with loss", exact=True)).to_be_visible()
+            expect(headings.get_by_text("Draws", exact=True)).to_be_visible()
+        exact = quote(json.dumps({"question": "exact"}))
+        screen(page, f"tables?record={plan.name}&selection={exact}&table=demands")
+        headings = table(page, "Demands").locator("thead")
+        expect(
+            headings.get_by_text("Probability weight with loss", exact=True)
+        ).to_be_visible()
+        expect(headings.get_by_text("Probability weight", exact=True)).to_be_visible()
+    print(
+        "PASS draw counts and probability weights have their own Demands headings",
+        flush=True,
+    )
+
+
 def check_later_runs(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -12468,6 +12615,7 @@ SECTIONS = {
     "studies": check_studies,
     "short-labels": check_short_labels,
     "table-export": check_table_export,
+    "tables-filter-cells": check_tables_filter_cells,
     "later-runs": check_later_runs,
     "changed-record": check_changed_and_missing,
     "held-run": check_held_run,
