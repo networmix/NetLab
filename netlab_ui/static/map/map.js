@@ -162,7 +162,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const ends = !drawn ? [] : drawn.a ? [drawn.a, drawn.b] : [drawn];
     if (!width || !ends.length || !ends.every(end => spots.has(end.key))) return;
     if (flat()) {
-      const ys = ends.map(end => spots.get(end.key).y), [low, high] = [Math.min(...ys) - 40, Math.max(...ys) + 40];
+      const ys = ends.map(end => spots.get(end.key).y), room = drawn.a ? 40 : spots.get(drawn.key).height / 2;
+      const [low, high] = [Math.min(...ys) - room, Math.max(...ys) + room];
       if (low < viewport.scrollTop || high > viewport.scrollTop + height) viewport.scrollTop = (low + high - height) / 2;
       return;
     }
@@ -608,7 +609,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     if (scrollTop) viewport.scrollTop = scrollTop;
     return found;
   }
-  const observer = new ResizeObserver(() => {
+  function resize() {
     node.classList.toggle("low", heightWithout() < lowMap);
     const change = viewport.clientWidth - width, beside = width && change && page === innerWidth;
     [width, height, page] = [viewport.clientWidth, viewport.clientHeight, innerWidth];
@@ -621,7 +622,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     } else if (!moved) fit(); else clamp();
     seeking = sought;
     draw();
-  });
+  }
+  const observer = new ResizeObserver(resize);
   observer.observe(node);
   observer.observe(viewport);
   loadLand().then(found => { land = found; draw(); }, () => {});  // Without the outline the network is still there.
@@ -649,6 +651,14 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     clear() { rooms ??= [legend.offsetHeight, foot.offsetHeight]; state = null; look = readState(null, network, shortFailureCounts); marked = new Set(); paintState(); },
     /** Marks an object, or nothing for null, and brings it into sight unless `find` is false. */
     select(object, { find = true } = {}) { if (!same(object, chosen)) { chosen = object; sought = seeking = find && Boolean(object); paintState(); } },
+    /** Keeps a diagram node in sight when a card has changed the room available to the drawing. */
+    keepVisible(object) {
+      if (!object || !flat()) return;
+      const drawn = drawnOf(now, object);
+      if (!drawn?.nodes) return;
+      if (viewport.clientWidth !== width || viewport.clientHeight !== height) resize();
+      reveal(drawn);
+    },
     /** Marks links and cables that belong to what is selected, by the keys of `network.js`. */
     mark(keys) { marked = new Set(keys); paintState(); },
     /** Overlays a measured share and its label on a bundle or group of nodes. */

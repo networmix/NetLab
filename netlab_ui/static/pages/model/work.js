@@ -834,7 +834,7 @@ export function createWork(host, app) {
     const over = drawn?.links ? desk.view.cables.filter(cable => linksOver(desk.view, cable.id).some(({ link }) => drawn.links.includes(link))).map(cable => cable.id) : [], held = drawn?.cables?.flatMap(cable => linksOver(desk.view, cable.id).map(({ link }) => link.key)) ?? [];
     map.mark([...over, ...held]);
     const start = !drawn && !panel && valid && !readOnly() && !source.text.trim();
-    const leaves = !side.hidden && side.contains(document.activeElement);
+    const wasHidden = side.hidden, leaves = !wasHidden && side.contains(document.activeElement);
     // The object of a card is not known while NetLab refuses the text. What a person has typed there stays until then.
     const holds = !valid && !drawn && !panel && chosen !== null && (typed() || side.querySelector(":invalid") !== null) && state().select === drawnFor;
     side.hidden = !drawn && !panel && !start && !holds;
@@ -843,6 +843,7 @@ export function createWork(host, app) {
     paintSide(state().select, holds, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
     if (left() === "outline") outline.paint();
     if (!sheet.hidden && desk.schema && !source.draft.tree.errors.length) paintSettings(sheet, settingsOf(source.draft, desk.view, desk.schema, desk.checked), desk.open);
+    if (side.hidden !== wasHidden) map.keepVisible(side.hidden ? readObject(before) : object);
     if (leaves && side.hidden && !leaveCard(side)) focusOrigin(readObject(before));
     before = state().select;
     app.refresh();

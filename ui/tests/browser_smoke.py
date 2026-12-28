@@ -7248,6 +7248,111 @@ def check_model_edit_summary(
             )
 
 
+def check_model_diagram_card(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "model-diagram-card"
+    project.mkdir()
+    names = (
+        "Minneapolis-core San-Francisco-edge Philadelphia-spine Washington-border "
+        "Los-Angeles-metro Albuquerque-leaf"
+    ).split()
+    place = "New-Bedford"
+    far = [f"{name}-far" for name in names]
+    physical = {place: {"attrs": {"lat": 41.6, "lon": -70.9}}} | {
+        f"City-{name}": {"attrs": {"lat": 45 - 2 * i, "lon": -122 + 7 * i}}
+        for i, name in enumerate(far)
+    }
+    for count in (14, 30):
+        inside = [f"{names[i % len(names)]}-{i + 1}" for i in range(count)]
+        nodes = {name: {"location": f"/{place}"} for name in inside} | {
+            name: {"location": f"/City-{name}"} for name in far
+        }
+        links = {
+            f"in-{i}": {"ends": [inside[(i - 1) // 2], name], "capacity": 100}
+            for i, name in enumerate(inside[1:], 1)
+        } | {
+            f"out-{i}": {"ends": [inside[i * 5 % count], name], "capacity": 100}
+            for i, name in enumerate(far)
+        }
+        (project / f"n{count}.yaml").write_text(
+            json.dumps(
+                {
+                    "units": {"rate": "Gb/s", "resolution": 1},
+                    "physical": physical,
+                    "network": {"nodes": nodes, "links": links},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    resize = "node => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(node.clientHeight))))"
+    for width in WIDTHS:
+        for count in (14, 30):
+            with workspace(
+                browser,
+                entrypoint,
+                root / f"diagram-card-{width}-{count}",
+                project,
+                address=f"/#/model?file=n{count}.yaml",
+            ) as page:
+                page.set_viewport_size({"width": width, "height": 844})
+                page.locator('.drawing .mark[data-key*="New-Bedford"] .dot').dblclick()
+                node = page.locator(".drawing .box").filter(
+                    has_text="Albuquerque-leaf-12"
+                )
+                rect = node.locator("rect").first
+                frame = page.locator(".network .viewport")
+                card = page.locator(".model-card")
+                for keys in (False, True):
+                    rect.scroll_into_view_if_needed()
+                    expect(rect).to_be_in_viewport(ratio=0.999)
+                    if keys:
+                        node.focus()
+                        page.keyboard.press("Enter")
+                        expect(card.locator(":focus")).to_have_count(1)
+                    else:
+                        rect.click()
+                    expect(card).to_be_visible()
+                    card_height = frame.evaluate(resize)
+                    expect(rect).to_be_in_viewport(ratio=0.999)
+
+                    if count == 30:
+                        frame.evaluate("node => { node.scrollTop = 0; }")
+                        expect(rect).not_to_be_in_viewport()
+                    if keys:
+                        tab_to(page, button(card, "Close"), "Shift+Tab")
+                        page.keyboard.press("Enter")
+                        expect(node).to_be_focused()
+                    else:
+                        card.locator("button.close").click()
+                    expect(card).to_be_hidden()
+                    frame.evaluate(resize)
+                    expect(rect).to_be_in_viewport(ratio=0.999)
+
+                if width == 390 and count == 30:
+                    offset = rect.evaluate(
+                        "(box, height) => { const view = box.closest('.viewport'); "
+                        "view.scrollTop += box.getBoundingClientRect().bottom - view.getBoundingClientRect().top - height + 6; "
+                        "return view.scrollTop; }",
+                        card_height,
+                    )
+                    assert offset > 0
+                    rect.click()
+                    expect(card).to_be_visible()
+                    frame.evaluate(resize)
+                    expect(rect).to_be_in_viewport(ratio=0.999)
+                    assert frame.evaluate("node => node.scrollTop") == offset
+                    card.locator("button.close").click()
+                    expect(card).to_be_hidden()
+                    frame.evaluate(resize)
+                    assert frame.evaluate("node => node.scrollTop") == offset
+                print(
+                    f"PASS Diagram card keeps its node in sight at {width} px with {count} nodes",
+                    flush=True,
+                )
+
+
 def check_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     project = root / "map"
     project.mkdir()
@@ -8109,6 +8214,7 @@ SECTIONS = {
     "draft-recovery": check_draft_recovery,
     "capacity-directions": check_capacity_directions,
     "model-edit-summary": check_model_edit_summary,
+    "model-diagram-card": check_model_diagram_card,
     "map": check_map,
     "map-credits": check_map_credits,
     "near-links": check_near_links,
