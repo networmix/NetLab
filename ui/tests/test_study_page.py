@@ -171,49 +171,6 @@ def test_network_facts_count_what_the_changes_of_the_models_name():
         assert reported["total"] == len(named), edits
 
 
-def test_a_study_read_ahead_waits_for_the_own_one_and_ends_with_its_visit(
-    project, monkeypatch
-):
-    _, workspace = project
-    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
-    own, other = (files[f"{name}/study.plan.json"] for name in ("first", "second"))
-    release, asked = Event(), []
-    read = workspace._read_screen_row
-
-    def held(entry, report):
-        asked.append("/".join(entry.artifact.relative))
-        assert release.wait(20)
-        return read(entry, report)
-
-    monkeypatch.setattr(workspace, "_read_screen_row", held)
-    monkeypatch.setattr(workspace, "_screen_row_limit", 1)
-    interest = workspace.screen_network_interest
-    visit = interest({})["visit"]
-    try:
-        # The other study is asked for first, and still only one of its rows is read before the own ones.
-        assert interest({"visit": visit, "plan": other}) == {}
-        workspace.open_file({"id": own})
-        assert workspace.screen_variants({})["progress"]["running"]
-        interest({"leave": visit})
-        with workspace._changed:
-            (ahead,) = [
-                one
-                for one in workspace._screen_reads.values()
-                if any("second" in row.artifact.relative for row in one.active)
-            ]
-            assert not ahead.pending
-        with pytest.raises(WorkspaceError):
-            interest({"visit": visit, "plan": other})
-    finally:
-        release.set()
-    ready(workspace, {})
-    assert asked[0].startswith("second/") and len(asked) == 3
-    assert all(name.startswith("first/") for name in asked[1:])
-    # What was left is read when the comparison asks for it.
-    assert ready(workspace, {"other": other})["other"]["progress"]["ready"] == 2
-    assert len(asked) == len(set(asked)) == 4
-
-
 def test_two_runs_of_a_project_stand_side_by_side(project, monkeypatch):
     _, workspace = project
     listed = workspace.result_files({})

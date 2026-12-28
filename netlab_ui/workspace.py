@@ -79,8 +79,6 @@ _SCREEN_READERS = 3
 _SCREEN_SUMMARY_BYTES = 256 * 1024**2
 _SCREEN_STUDY_OVERHEAD = 4096
 _SCREEN_READ_GRACE = 10
-# The page asks for a study that is read ahead once its own study is complete.
-_SCREEN_AHEAD_GRACE = 120
 # Keep a second tab's record without retaining a model for every visited row.
 _OPEN_RUNS = 2
 _CASE_WAIT_POLL = 0.1
@@ -421,8 +419,6 @@ class _ScreenRead:
     size: int = _SCREEN_STUDY_OVERHEAD
     answered_at: float = 0
     requests: int = 0
-    # The visit that will compare this study, until a page asks for the study itself.
-    ahead: str | None = None
 
 
 def _screen_summary_size(row: dict) -> int:
@@ -1714,8 +1710,7 @@ class Workspace:
             if idle is None:
                 break
             key, reading = idle
-            grace = _SCREEN_READ_GRACE if reading.ahead is None else _SCREEN_AHEAD_GRACE
-            remaining = reading.answered_at + grace - now
+            remaining = reading.answered_at + _SCREEN_READ_GRACE - now
             if remaining > 0:
                 if self._screen_trim_timer is None and not self._closing.is_set():
                     timer = Timer(remaining, self._trim_screen_reads_after_grace)
@@ -1760,15 +1755,7 @@ class Workspace:
         else:
             baseline_budget = budget + STUDY_BASELINE_MEMORY_ALLOWANCE
         while self._screen_row_queue and self._screen_rows_active < limit:
-            # A study that is read ahead takes only the workers that others leave.
-            key = next(
-                (
-                    key
-                    for key in self._screen_row_queue
-                    if self._screen_reads[key].ahead is None
-                ),
-                next(iter(self._screen_row_queue)),
-            )
+            key = next(iter(self._screen_row_queue))
             reading = self._screen_reads[key]
             entry = next(iter(reading.pending))
             memory = study_row_memory(entry.artifact.stamp[2])
@@ -2458,10 +2445,7 @@ class Workspace:
         key: _ScreenReadKey,
         reading: _ScreenRead,
         entries: Iterable[_ScreenRecord],
-        ahead: str | None = None,
     ) -> None:
-        if ahead is None or reading.ahead is not None or key not in self._screen_reads:
-            reading.ahead = ahead
         if key not in self._screen_reads:
             self._screen_reads[key] = reading
             self._screen_read_bytes += reading.size
@@ -2493,7 +2477,6 @@ class Workspace:
         serving: ExitStack,
         *,
         record_report: dict | None = None,
-        ahead: str | None = None,
     ) -> tuple[_ScreenState, tuple[_ScreenReadKey, _ScreenRead]]:
         from netlab.views import (
             ScreenRecordConflict,
@@ -2617,7 +2600,7 @@ class Workspace:
             # Revalidating an answer must not revive an evicted study.
             reading.requests += 1
             serving.callback(self._finish_screen_read, key, reading)
-            self._queue_study_rows(key, reading, entries, ahead)
+            self._queue_study_rows(key, reading, entries)
         summaries = {}
         artifacts = {}
         for entry, coordinates in entries.items():
@@ -3456,37 +3439,13 @@ class Workspace:
             )
 
     def screen_network_interest(self, body: object) -> dict:
-        """Open or leave a comparison, or read a plan ahead of it, behind other studies."""
-        request = _body(body, set(), {"leave", "visit", "plan"})
-        if "visit" in request:
-            self._read_ahead(_text(request["visit"], limit=128), request.get("plan"))
-            return {}
+        request = _body(body, set(), {"leave"})
         with self._changed:
             if "leave" in request:
-                visit = _text(request["leave"], limit=128)
-                self._screen_networks.leave(visit)
-                for key, reading in self._screen_reads.items():
-                    if reading.ahead == visit:
-                        reading.ahead = None
-                        reading.pending.clear()
-                        self._screen_row_queue.pop(key, None)
+                self._screen_networks.leave(_text(request["leave"], limit=128))
                 return {}
             _check_cancelled(self._closing)
             return {"visit": self._screen_networks.open()}
-
-    def _read_ahead(self, visit: str, plan: object) -> None:
-        with self._changed:
-            project = self._project
-        target = self._screen_target(project, _text(plan), "plan", None)
-        # A visit that ended while the plan was read refuses here.
-        with (
-            self._changed,
-            self._screen_networks.serving(visit),
-            ExitStack() as serving,
-        ):
-            self._collect_screen(
-                project, None, target.plan, None, None, serving, ahead=visit
-            )
 
     def screen_variants(
         self, body: object, *, abandoned: Callable[[], bool] | None = None

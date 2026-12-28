@@ -238,32 +238,8 @@ export function mount(host, app) {
     // What this page shows of the same address already.
     const stands = drawn?.key === key && !drawn.pending ? drawn.answer : null;
     let answer = null, took = 0, waited = false;
-    const interest = "/screens/network-interest", interests = [];
-    let gone = false;
-    function leave() {
-      gone = true;
-      for (const one of interests.splice(0)) app.request(interest, { leave: one }, { keepalive: true }).catch(() => {});
-    }
-    function stopLeaving() {
-      leave();
-      visit.signal.removeEventListener("abort", leave);
-      globalThis.removeEventListener?.("pagehide", leave);
-    }
-    if (beside) {
-      visit.signal.addEventListener("abort", leave, { once: true });
-      globalThis.addEventListener?.("pagehide", leave, { once: true });
-    }
-    /** Has the records of the other run read behind those of this one. The comparison says what fails in it. */
-    async function readAhead() {
-      try {
-        const { visit: ahead } = await visit.request(interest, {});
-        interests.push(ahead);
-        await visit.request(interest, { visit: ahead, plan: beside.id });
-      } catch { /* The comparison reads them itself. */ }
-    }
     // The other run can take long to read, so the page shows this one first.
     if (!(kept && beside)) {
-      let ahead = beside?.kind !== "plan";
       const completed = await visit(whileReading(visit, async () => {
         while (!answer || answer.progress.running) {
           // An answer takes the place of a record that could be read, so a long one is asked for less often.
@@ -274,7 +250,6 @@ export function mount(host, app) {
           const began = performance.now();
           const found = await visit.request("/screens/variants", query);
           took = performance.now() - began;
-          if (!ahead && found.progress.running) { ahead = true; readAhead(); }
           const last = answer ?? stands;
           answer = last && JSON.stringify(found) === JSON.stringify(last) ? last : found;
           if (!behind(before, answer)) {
@@ -287,7 +262,7 @@ export function mount(host, app) {
         }
         return true;
       }, finishRead));
-      if (!completed) { stopLeaving(); return; }
+      if (!completed) return;
     }
     let besideModel;
     try {
@@ -342,11 +317,21 @@ export function mount(host, app) {
     const extras = Promise.all([showMap(), nameRuns()]);
     extras.catch(() => {});
     if (!beside) { await visit(extras); return; }
+    const interest = "/screens/network-interest";
+    let networkVisit, gone = false;
+    function leave() {
+      gone = true;
+      if (networkVisit) {
+        app.request(interest, { leave: networkVisit }, { keepalive: true }).catch(() => {});
+        networkVisit = null;
+      }
+    }
+    visit.signal.addEventListener("abort", leave, { once: true });
+    globalThis.addEventListener?.("pagehide", leave, { once: true });
     draw({ ...drawn, waiting: true });
     await visit(whileReading(visit, async () => {
       try {
-        const { visit: networkVisit } = await visit.request(interest, {});
-        interests.push(networkVisit);
+        ({ visit: networkVisit } = await visit.request(interest, {}));
         let revision = state.versus_revision, shown = null, read = false;
         const otherQuestion = readQuestionKey(state.other_question);
         while (!gone) {
@@ -383,7 +368,9 @@ export function mount(host, app) {
           await visit(new Promise(done => { setTimeout(done, delay); }));
         }
       } finally {
-        stopLeaving();
+        leave();
+        visit.signal.removeEventListener("abort", leave);
+        globalThis.removeEventListener?.("pagehide", leave);
       }
     }, reason => {
       if (reason || drawn.waiting || drawn.answer.other?.network_comparison?.pending) {
