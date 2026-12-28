@@ -687,8 +687,11 @@ def check_tables_address(
             page.goto(page.url.split("#", 1)[0] + "#/tables?record=batch.plan.json")
             page.get_by_text("Missing results (20)", exact=True).click()
             expect(page.locator(".tables-missing li")).to_have_count(20)
-            expect(page.locator(".tables-missing li").first).to_have_text(
-                f"design-00 · Record not found at {project / 'design-00.run.json'}."
+            missing = page.locator(".tables-missing li").first
+            expect(missing).to_have_text("design-00 · Not recorded")
+            missing.get_by_text("Not recorded", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_have_text(
+                f"Record not found at {project / 'design-00.run.json'}."
             )
     print(
         "PASS direct Tables address and missing paths for twenty records at 1280 and 390 px",
@@ -706,6 +709,7 @@ def check_tables_opening(
     late.write_text(TWO_EVENTS_MODEL, encoding="utf-8")
     run_jobs([ModelJob("late", late, project / "late.run.json", workers=1)])
     order = quote('[{"key":"case","order":"asc"}]')
+    wrong_direction = quote('[{"key":"row","order":"down"}]')
     for width in (1280, 390):
         asked: list[Route] = []
         read: list[bool] = []
@@ -721,7 +725,13 @@ def check_tables_opening(
             root / f"tables-late-{width}",
             project,
             address="/#/tables?record=late.run.json",
-            allow_refusal=lambda path, status, body: "visible table column" in body,
+            allow_refusal=lambda path, status, body: (
+                path == "/api/v1/screens/table"
+                and (
+                    "visible table column" in body
+                    or "sort[0].order: expected one of asc, desc" in body
+                )
+            ),
             prepare=lambda page, answer=answer: page.route(
                 "**/api/v1/screens/table", answer
             ),
@@ -740,11 +750,134 @@ def check_tables_opening(
             runs = page.get_by_role("table", name="Runs", exact=True)
             expect(runs.locator("tbody tr")).to_have_count(3, timeout=JOB_WAIT)
             screen(page, f"tables?record=late.run.json&sort={order}")
-            expect(page.locator(".notice")).to_contain_text("does not fit this table")
             expect(page).not_to_have_url(re.compile("sort="))
             expect(runs.locator("tbody tr")).to_have_count(3)
             expect(page.locator(".tables-problem")).to_have_count(0)
+            reset = page.get_by_text("Sort reset", exact=True)
+            expect(reset).to_be_visible()
+            reset.click()
+            expect(page.get_by_role("tooltip")).to_have_text(
+                "Choose a column and sort direction in this table."
+            )
+            header = runs.get_by_role("columnheader").filter(
+                has_text=re.compile(r"^Run")
+            )
+            button(header, re.compile(r"^Run")).click()
+            expect(header).to_have_attribute("aria-sort", "ascending")
+            expect(reset).to_be_hidden()
+            button(header, re.compile(r"^Run")).click()
+            expect(header).to_have_attribute("aria-sort", "descending")
+            expect(reset).to_be_hidden()
+
+            screen(page, f"tables?record=late.run.json&sort={wrong_direction}")
+            expect(page).not_to_have_url(re.compile("sort="))
+            reset.click()
+            expect(page.get_by_role("tooltip")).to_have_text(
+                "Choose a column and sort direction in this table."
+            )
+            link(page.locator(".page.tables:visible"), "‹ Results").click()
+            expect(page).to_have_url(re.compile(r"#/results(?:\?|$)"))
+            expect(reset).to_be_hidden()
+            for view, state, guidance in (
+                (
+                    "tables",
+                    "No table chosen",
+                    "Open a run record or study plan to see its tables.",
+                ),
+                ("run", "No run chosen", "Choose a timed run in Results."),
+            ):
+                screen(page, view)
+                current = page.locator(f".page.{view}:visible")
+                current.get_by_text(state, exact=True).click()
+                expect(page.get_by_role("tooltip")).to_have_text(guidance)
+                back = current.locator("a.up")
+                expect(back).to_be_visible()
+                back.click()
+                expect(page).to_have_url(re.compile(r"#/results(?:\?|$)"))
     print("PASS Tables offer columns once the record is read", flush=True)
+
+
+def check_demands_paging(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    def hold_page(current: Locator, waiting: list):
+        def hold(route: Route) -> None:
+            try:
+                if route.request.post_data_json.get("cursor") and not waiting:
+                    waiting.append(
+                        current.evaluate("""node => new Promise(done => {
+                        requestAnimationFrame(() => requestAnimationFrame(() => done([
+                            node.scrollTop,
+                            !node.querySelector('.study-list tbody tr, .screen-table tbody:not([data-old]) tr'),
+                        ])));
+                    })""")
+                    )
+            finally:
+                route.continue_()
+
+        return hold
+
+    demands = "\n".join(
+        f"  demand{i:03}: {{source: A, destination: B, rate: 3}}" for i in range(211)
+    )
+    model = MODEL.replace("  trial: {source: A, destination: B, rate: 3}", demands)
+    model = model.replace("demands: trial", "demands: '**'").replace(
+        "capacity: 10", "capacity: $capacity"
+    )
+    plan = publish_study(
+        entrypoint,
+        root / "demands-paging",
+        model + "study:\n  vars: {capacity: [1000, 1001]}\n",
+    )
+    for width in WIDTHS:
+        for owner, params, count in (
+            ("study", "tab=demands", 50),
+            ("tables", "table=demands", 100),
+        ):
+            address = f"/#/{owner}?record={plan.name}&{params}"
+            with workspace(
+                browser,
+                entrypoint,
+                root / f"demands-{owner}-{width}",
+                plan.parent,
+                address=address,
+            ) as page:
+                page.set_viewport_size({"width": width, "height": 844})
+                current = page.locator(f".page.{owner}")
+                rows = current.locator(
+                    ".study-list tbody tr"
+                    if owner == "study"
+                    else ".screen-table tbody tr"
+                )
+                next_page = button(current, "Next")
+                previous = button(current, "Previous")
+                expect(rows).to_have_count(count)
+                expect(next_page).to_be_enabled()
+                old = rows.first.inner_text()
+                next_page.evaluate(
+                    "(el, block) => el.scrollIntoView({block})",
+                    "center" if owner == "study" else "start",
+                )
+                top = current.evaluate("el => el.scrollTop")
+                assert top > 0, (owner, width, top)
+                waiting = []
+
+                page.route("**/api/v1/screens/table", hold_page(current, waiting))
+                next_page.click()
+                expect(previous).to_be_enabled()
+                expect(rows.first).not_to_have_text(old)
+                expect(rows.first).to_be_visible()
+                expect(next_page).to_be_focused()
+                expect(next_page).to_be_in_viewport()
+                after, max_top = current.evaluate(
+                    "el => [el.scrollTop, el.scrollHeight - el.clientHeight]"
+                )
+                assert abs(after - min(top, max_top)) <= 1, (owner, width, top, after)
+                assert waiting == [[top, True]], (owner, width, top, waiting, after)
+                print(
+                    f"PASS {owner} Demands Next at {width} px: {top} → {waiting[0][0]} → {after}",
+                    flush=True,
+                )
 
 
 ACTIONS_MODEL = """\
@@ -4869,11 +5002,17 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(column).to_have_count(3)
             chooser.select_option("more.run.json")
             expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
-            expect(
-                page.get_by_text(re.compile("^No difference is given"))
-            ).to_be_visible()
+            difference = page.get_by_text("Not compared", exact=True)
+            expect(difference).to_be_visible()
+            difference.click()
+            tooltip = page.get_by_role("tooltip")
+            expect(tooltip).to_contain_text("No comparison")
+            expect(tooltip).to_contain_text("offered traffic")
+            page.keyboard.press("Escape")
             page.get_by_text("1 change in the model", exact=True).click()
-            expect(page.get_by_text("demands.wide.rate: 8 → 7")).to_be_visible()
+            expect(
+                page.get_by_text("demands.wide.rate · 8 → 7", exact=True)
+            ).to_be_visible()
             fits(page)
             wide = "one => [one.clientWidth, one.scrollWidth]"
             room, taken = page.locator(".results .scroll").evaluate(wide)
@@ -4903,6 +5042,10 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(column).to_have_text(shown)
             publish("more", "more.run.json", 5, 1600)
             page.reload()
+            page.get_by_text("Results changed", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "The results have changed since this link was made."
+            )
             button(page, "Show new results").click()
             expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
             expect(column).not_to_have_text(shown)
@@ -4924,6 +5067,52 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(column).not_to_have_text(shown)
             chooser.select_option("")
             expect(column).to_have_count(0)
+            publish("more", "more.run.json", 7, 1800)
+            model, moved = beside / "more.yaml", beside / "moved.yaml"
+            model.rename(moved)
+            try:
+                screen(page, "results?record=new.run.json&versus=more.run.json")
+                versions = page.get_by_role("region", name="Recorded input versions")
+                unavailable = versions.get_by_text("Unavailable", exact=True)
+                unavailable.click()
+                expect(page.get_by_role("tooltip")).to_contain_text(
+                    "open its results on their own to use the saved model"
+                )
+                page.keyboard.press("Escape")
+                if width == 390:
+                    button(versions, "What to do").click()
+                    actions = page.get_by_role("menuitem")
+                else:
+                    actions = versions.get_by_role("button")
+                expect(actions).to_have_text(
+                    ["Open compared results", "Input versions"]
+                )
+                actions.filter(has_text=re.compile(r"^Open compared results$")).click()
+                expect(page).to_have_url(
+                    re.compile(r"#/results\?record=more\.run\.json")
+                )
+                expect(page).not_to_have_url(re.compile(r"[?&]versus="))
+                if width == 390:
+                    button(versions, "What to do").click()
+                    restore = page.get_by_role(
+                        "menuitem", name="Use the model of this run"
+                    )
+                else:
+                    restore = button(versions, "Use the model of this run")
+                restore.click()
+                editor = page.get_by_role("textbox", name="Model", exact=True)
+                expect(editor).to_contain_text(
+                    "wide: {source: A, destination: B, rate: 7}"
+                )
+                assert "wide: {source: A, destination: B, rate: 8}" not in model_text(
+                    page
+                )
+                print(
+                    f"PASS the compared record restores wide.rate = 7 at {width} px",
+                    flush=True,
+                )
+            finally:
+                moved.rename(model)
     print("PASS Results stand beside those of another run", flush=True)
 
     changed = root / "results-changed"
@@ -5001,7 +5190,9 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             before = opened_record(page)
             expect(header_run).to_be_enabled(timeout=JOB_WAIT)
             header_run.click()
-            expect(notice).to_contain_text("Not run, because arpanet.yaml has changed")
+            expect(notice).to_contain_text(
+                "arpanet.yaml changed, so press Run again to use the current file."
+            )
             expect(form).to_contain_text("The model has changed since this form")
             expect(save).to_be_disabled()
             assert opened_record(page) == before
@@ -5481,8 +5672,14 @@ def check_changed_and_missing(
         record.unlink()
         open_study_view(page, "Tables")
         page.get_by_text("Missing results (1)", exact=True).click()
-        expect(page.locator(".tables-missing li")).to_have_count(1)
-        expect(page.locator(".tables-missing li")).to_contain_text(record.name)
+        missing = page.locator(".tables-missing li")
+        expect(missing).to_have_text(
+            f"{record.name.removesuffix('.run.json')} · Not recorded"
+        )
+        missing.get_by_text("Not recorded", exact=True).click()
+        expect(page.get_by_role("tooltip")).to_have_text(
+            f"Record not found at {record}."
+        )
         expect(table(page, "Cases").locator("tbody a").first).to_be_visible()
     print(
         "PASS changed and missing records are reported beside usable rows", flush=True
@@ -5599,7 +5796,7 @@ questions:
             for name, status, detail in (
                 ("bad", "Run refused", message),
                 ("slow", "Run timed out", "Row exceeded its 1e-05 s limit"),
-                ("empty", "The model has no questions.", "Add a question"),
+                ("empty", "No questions", "Add a question"),
             ):
                 for screen in ("results", "case", "run", "study", "tables"):
                     query = {"record": f"{name}.run.json"}
@@ -5682,9 +5879,9 @@ questions:
                 expect(
                     refused.get_by_role("link", name="bad.yaml, line 4")
                 ).to_be_visible()
-                expect(
-                    notices.filter(has_text="The model has no questions.")
-                ).to_contain_text("Add a question")
+                expect(notices.filter(has_text="No questions")).to_contain_text(
+                    "Add a question"
+                )
                 timed_out = notices.filter(has_text="Run timed out")
                 expect(timed_out).to_have_count(1)
                 expect(timed_out).to_contain_text("slow-east, slow-west")
@@ -5692,10 +5889,13 @@ questions:
                     missing = page.locator(".tables-missing")
                     missing.locator("summary").click()
                     reason = missing.locator("li").filter(
-                        has_text="Row exceeded its 1e-05 s limit"
+                        has_text="slow-east, slow-west"
                     )
                     expect(reason).to_have_count(1)
-                    expect(reason).to_contain_text("slow-east, slow-west")
+                    reason.locator("[data-tip]").click()
+                    expect(page.get_by_role("tooltip")).to_have_text(
+                        "Row exceeded its 1e-05 s limit"
+                    )
             page.goto(f"{address}#/model?file=solve.yaml")
             start = page.get_by_role("button", name="Run", exact=True)
             expect(start).to_be_enabled()
@@ -7006,7 +7206,7 @@ def check_run_scroll(
             return page.locator(".run-scroll").filter(has=table(page, name))
 
         nodes, events = box("Traffic to each node"), box("Events over time")
-        page.locator(".run-details summary").click()
+        page.locator(".run-details").get_by_text("Run details", exact=True).click()
         for one in (nodes, events):
             expect(one).to_be_visible()
             one.evaluate("el => { el.scrollLeft = 30; }")
@@ -7076,6 +7276,77 @@ def check_run_event_return(
             expect(box).to_be_visible()
             assert box.evaluate("el => el.scrollLeft") == 30
     print("PASS another order or page of events keeps the table's scroll", flush=True)
+
+    def check_sort_at_width(
+        page: Page, width: int
+    ) -> tuple[int, int, int, int, int, bool, bool]:
+        page.set_viewport_size({"width": width, "height": 844})
+        screen(page, f"study?record={own}&tab=cases")
+        page.locator('main a[href^="#/run?"]:visible').first.click()
+        run = page.locator(".page.run")
+        order = run.locator('[data-action="run-sort-time"]')
+        limits = button(run, "Time range")
+        expect(order).to_be_visible()
+        limits.click()
+        order.evaluate("el => el.scrollIntoView({block: 'center'})")
+        before = run.evaluate("el => el.scrollTop")
+        assert before > 0, (width, before)
+
+        during: list[int] = []
+        wanted = before
+
+        def hold_sort(route: Route) -> None:
+            nonlocal wanted
+            body = route.request.post_data_json
+            try:
+                if body.get("event_order") == "time" and not body.get(
+                    "map_losses_only"
+                ):
+                    # Let the pending answer's layout paint before sending the request.
+                    during.append(
+                        run.evaluate("""el => new Promise(done => {
+                        requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop)));
+                    })""")
+                    )
+                    expect(
+                        run.locator(".figures, .run-map, .run-details")
+                    ).to_have_count(0)
+                    reading = run.locator(".reading-here")
+                    expect(reading).to_have_text("Reading…")
+                    expect(reading).to_be_in_viewport()
+                    if width == 390:
+                        wanted = run.evaluate(
+                            "el => { el.scrollTop -= 120; return el.scrollTop; }"
+                        )
+                        assert wanted < before
+                        expect(reading).to_be_in_viewport()
+            finally:
+                route.fallback()
+
+        page.route("**/api/v1/screens/run", hold_sort)
+        order.click()
+        expect(order.locator("..")).to_have_attribute("aria-sort", "ascending")
+        (pending,) = during
+        after = run.evaluate("el => el.scrollTop")
+        focused = order.evaluate("el => el === document.activeElement")
+        opened = limits.get_attribute("aria-expanded") == "true"
+        expect(run.locator(".reading-here")).to_have_count(0)
+        print(
+            f"Time at {width} px: scroll {before} → {pending} → {wanted} → {after}, focus {focused}, range open {opened}",
+            flush=True,
+        )
+        return width, before, pending, wanted, after, focused, opened
+
+    positions = []
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"sort-scroll-{width}", project
+        ) as page:
+            positions.append(check_sort_at_width(page, width))
+    assert all(
+        before == pending and wanted == after and focused and opened
+        for _, before, pending, wanted, after, focused, opened in positions
+    ), positions
 
     for width in WIDTHS:
         with workspace(
@@ -7179,6 +7450,134 @@ def check_run_event_return(
             )
 
 
+def check_run_event_words(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "run-event-words"
+    project.mkdir()
+    source = Path(__file__).resolve().parents[2]
+    models = {
+        "tunnels": source / "tests/data/models/backbone_tunnels.yaml",
+        "gated": source / "netlab_ui/examples/gated_upgrade.yaml",
+    }
+    for name, model in models.items():
+        local = project / f"{name}.yaml"
+        shutil.copyfile(model, local)
+        if name == "gated":
+            local.write_text(
+                local.read_text().replace(
+                    "phases: [{drain: hard}]",
+                    "phases: [{drain: hard}, {after: 5, drain: hard}]",
+                )
+            )
+        run_jobs(
+            [
+                ModelJob(
+                    name,
+                    local,
+                    project / f"{name}.run.json",
+                    names="timed",
+                    workers=1,
+                    time_outputs=TimeSelection(delivery=True, recovery=True),
+                )
+            ]
+        )
+
+    def history(page: Page) -> Locator:
+        more = (
+            page.locator("details.more").filter(has=page.locator(".event-fields")).first
+        )
+        if not more.evaluate("node => node.open"):
+            more.locator(":scope > summary").click()
+        return more.locator(".event-fields:visible")
+
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"event-words-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            popup = page.get_by_role("tooltip")
+            screen(page, "run?record=tunnels.run.json&question=timed&run=1&order=time")
+            page.locator(".run-event-group summary").click()
+            installed = page.get_by_role("link", name=re.compile("Controller cycle 1"))
+            fields = ["wan", "Read 30 s", "Tunnels −4 +3"]
+            expect(installed.locator(".event-fields > span")).to_have_text(fields)
+            installed.hover()
+            expect(popup).to_contain_text(
+                "Controller cycle 1 installed in wan. Read at 30000 ms, "
+                "4 tunnels removed and 3 added"
+            )
+
+            screen(page, "case?record=tunnels.run.json&question=timed&run=1&tab=path")
+            facts = history(page)
+            installed = facts.filter(has_text="Controller cycle 1").first
+            expect(installed.locator(":scope > span")).to_have_text(fields)
+            broken = facts.filter(has_text="Tunnel break").first
+            expect(broken.locator(":scope > span")).to_have_text(
+                ["link P1-E1", "wan/bulk", "E1 → R"]
+            )
+            broken.click()
+            expect(popup).to_contain_text(
+                "Tunnel breaks on link P1-E1. wan/bulk E1 to R over P1-E1, R-P1 (LSP 0)"
+            )
+            fits(page)
+
+            screen(page, "run?record=gated.run.json&question=timed&run=0&tab=work")
+            waits = (
+                page.locator(".run-work [data-tip]:visible")
+                .filter(has_text="Gate operating/one-more")
+                .first
+            )
+            expect(waits).to_contain_text(
+                "0 s · loss · gold · 8 Gb/s · Limit 0 Gb/s · one-link"
+            )
+            waits.hover()
+            expect(popup).to_contain_text(
+                "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
+            )
+            screen(page, "run?record=gated.run.json&question=timed&run=0&tab=events")
+            detail = page.locator(".run-details > details").filter(
+                has=page.locator(".run-events")
+            )
+            if not detail.evaluate("node => node.open"):
+                detail.locator(":scope > summary").click()
+            waits = (
+                page.locator(".run-events .run-event-link")
+                .filter(has_text="Gate operating/one-more")
+                .first
+            )
+            fold = waits.locator("xpath=ancestor::details[@data-fold][1]")
+            if fold.count() and not fold.evaluate("node => node.open"):
+                fold.locator(":scope > summary").click()
+            expect(waits).to_contain_text(
+                "0 s · loss · gold · 8 Gb/s · Limit 0 Gb/s · one-link"
+            )
+            waits.hover()
+            expect(popup).to_contain_text(
+                "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
+            )
+            screen(page, "case?record=gated.run.json&question=timed&run=0&tab=path")
+            facts = history(page)
+            phase = facts.filter(has_text="Maintenance phase").first
+            expect(phase.locator(":scope > span")).to_have_text(
+                ["upgrade on B", "drain hard"]
+            )
+            phase.click()
+            expect(popup).to_contain_text(
+                "Maintenance phase for upgrade on B: drain: hard"
+            )
+            waits = facts.filter(has_text="Gate operating/one-more").first
+            expect(waits).to_contain_text(
+                "0 s · loss · gold · 8 Gb/s · Limit 0 Gb/s · one-link"
+            )
+            waits.click()
+            expect(popup).to_contain_text(
+                "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
+            )
+            fits(page)
+    print("PASS event fields and explanations in Run and Case", flush=True)
+
+
 def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     month = OUTAGE_STUDY.replace("horizon: 4", "horizon: 2592000").replace(
         "time_outputs: {delivery: true}",
@@ -7246,7 +7645,7 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert (plot := chart.bounding_box())
         assert (bar := lane.bounding_box())
-        assert plot["width"] > 140
+        assert plot["width"] >= 300, plot
         assert abs(plot["x"] - bar["x"]) < 1 and abs(plot["width"] - bar["width"]) < 1
         window = link(interval, "0:00:01")
         expect(interval.locator("tbody tr").first).to_contain_text("A – B · wire down")
@@ -7347,7 +7746,7 @@ def check_project_notices(
             page.set_viewport_size({"width": width, "height": 844})
             banner = page.locator("div.notice")
             results = banner.get_by_role("button", name="Open the results")
-            expect(banner).to_contain_text("The run has finished.", timeout=JOB_WAIT)
+            expect(banner).to_contain_text("Run finished", timeout=JOB_WAIT)
             expect(results).to_be_visible()
 
             events = "**/api/v1/jobs/*/events"
@@ -7368,7 +7767,7 @@ def check_project_notices(
             holding = False
             while held:
                 held.pop(0).continue_()
-            expect(banner).to_contain_text("The run has finished.", timeout=JOB_WAIT)
+            expect(banner).to_contain_text("Run finished", timeout=JOB_WAIT)
             results.click()
             expect(page).to_have_url(re.compile(rf"record={re.escape(record)}(?:&|$)"))
             # The example has one question with one run over time, which opens at once.
@@ -7441,7 +7840,12 @@ def check_study_files(
             kept = model.read_bytes()
             model.write_bytes(kept + b"# later\n")
             page.reload()
-            expect(said).to_contain_text("small.yaml has changed since this run")
+            expect(said).to_contain_text("small.yaml · Changed")
+            said.get_by_text("Changed", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "This input has changed since this run."
+            )
+            page.keyboard.press("Escape")
             expect(run).to_be_enabled(timeout=JOB_WAIT)
             phone = width != WIDTHS[0]
             named = run.get_by_text("large.yaml") if phone else status
@@ -7574,6 +7978,45 @@ def check_record_header(
                 re.compile(rf"record={re.escape(expected)}(?:&|$)"), timeout=JOB_WAIT
             )
             expect(run).to_be_enabled(timeout=JOB_WAIT)
+            moved = model.with_name("retired.yaml")
+            model.rename(moved)
+            try:
+                screen(page, f"run?record={record.name}&question=duct-timeline&run=0")
+                versions = page.get_by_role("region", name="Recorded input versions")
+                expect(versions).to_be_visible()
+                unavailable = page.locator("footer.status").get_by_text(
+                    "Unavailable", exact=True
+                )
+                expect(unavailable).to_have_count(1)
+                versions.get_by_text("Unavailable", exact=True).click()
+                expect(page.get_by_role("tooltip")).to_contain_text(
+                    "The source or its inputs are unavailable, "
+                    "so choose “Use the model of this run” to open the saved model."
+                )
+                page.keyboard.press("Escape")
+                if width == 390:
+                    button(page, "What to do").click()
+                    restore = page.get_by_role(
+                        "menuitem", name="Use the model of this run"
+                    )
+                else:
+                    restore = button(page, "Use the model of this run")
+                restore.click()
+                expect(page).to_have_url(re.compile(r"#/model(?:\?|$)"))
+                screen(page, "results?record=gone.run.json")
+                main = page.get_by_role("main")
+                expect(main).to_contain_text(
+                    "The file gone.run.json is missing from this project, "
+                    "so choose another record in Files."
+                )
+                button(main, "Files").click()
+                expect(
+                    page.get_by_role("menu", name="Files").get_by_title(
+                        record.name, exact=True
+                    )
+                ).to_be_visible()
+            finally:
+                moved.rename(model)
     print(
         "PASS the record header names and reruns the recorded model at both widths",
         flush=True,
@@ -7905,7 +8348,13 @@ def check_old_numbers(
         expect(use).to_be_visible()
         page.keyboard.press("Escape")
         screen(page, "results?record=timed.run.json")
-        expect(said).to_contain_text("The model has changed since this run.")
+        changed = said.get_by_text("Model changed", exact=True)
+        expect(changed).to_be_visible()
+        changed.click()
+        expect(page.get_by_role("tooltip")).to_contain_text(
+            "The model has changed since this run."
+        )
+        page.keyboard.press("Escape")
         assert page.locator("main").bounding_box() == place
         assert not page.evaluate("document.body.scrollWidth > innerWidth")
         shown = said.get_by_role("button")
@@ -8131,7 +8580,7 @@ def check_busy_server(
         path = project / f"{name}.run.json"
         run_jobs([ModelJob("net", model, path, workers=1)])
         os.utime(path, (at * 1000, at * 1000))
-    waiting = "Waiting for NetLab to finish an earlier reading"
+    waiting = "Waiting for NetLab"
     readers = re.compile(
         r"/api/v1/(open|related|source|screens/(inputs|run|record)|preview/)"
     )
@@ -8330,7 +8779,7 @@ def check_frame_switch(
         expect(notice).to_contain_text("The run is still going in this project.")
         page.wait_for_function("() => frameTest.following('foreign')")
         page.evaluate("frameTest.complete('foreign')")
-        expect(notice).to_contain_text("The run has finished.")
+        expect(notice).to_contain_text("Run finished")
         expect(editor).to_be_visible()
         notice.get_by_role("button", name="Open the results").click()
         expect(page).to_have_url(re.compile(r"record=foreign\.run\.json"))
@@ -8369,7 +8818,7 @@ def check_frame_switch(
         page.wait_for_function("() => frameTest.opened.includes('second')")
         expect(editor).to_have_value("second: one")
         page.evaluate("frameTest.releaseSource()")
-        expect(notice).to_contain_text("The run has finished.")
+        expect(notice).to_contain_text("Run finished")
         notice.get_by_role("button", name="Open the results").click()
         expect(page).to_have_url(re.compile(r"record=second\.run\.json"))
         assert "former" not in page.url, "The old run's destination changed the URL"
@@ -8378,8 +8827,13 @@ def check_frame_switch(
         editor.fill("unsaved text")
         page.evaluate("frameTest.external('external')")
         choose("Read the folder again")
-        prompt = page.get_by_role("dialog", name="Your last changes are not saved.")
-        expect(prompt).to_contain_text("Another tab opened a different project")
+        prompt = page.get_by_role("dialog", name="Unsaved changes")
+        changed = prompt.get_by_text("Project changed elsewhere")
+        expect(changed).to_be_visible()
+        changed.click()
+        expect(prompt.get_by_role("tooltip")).to_contain_text(
+            "Keep editing opens your draft as a new model in the project opened by another tab."
+        )
         prompt.get_by_role("button", name="Keep editing").click()
         expect(file).to_have_attribute("title", "Untitled model")
         expect(editor).to_have_value("unsaved text")
@@ -8387,7 +8841,7 @@ def check_frame_switch(
         expect(stop).to_be_visible()
         page.wait_for_function("() => frameTest.following('external')")
         page.evaluate("frameTest.complete('external')")
-        expect(notice).to_contain_text("The run has finished.")
+        expect(notice).to_contain_text("Run finished")
         page.get_by_role("button", name="Save", exact=True).click()
         save = page.get_by_role("dialog", name="Save the model")
         save.get_by_role("textbox", name="File name").fill("retained")
@@ -10361,6 +10815,34 @@ questions:
     )
     result = run_jobs((job,))
     assert result["square"].status == "completed", result["square"].reason
+    storm = project / "storm.yaml"
+    storm.write_text(
+        source.read_text(encoding="utf-8")
+        .replace(
+            "detection_time: 1, fib_update_time: 1",
+            "detection_time: 10, fib_update_time: 10",
+        )
+        .replace(
+            "{failures: late, start: 12, end: 13}",
+            "{failures: late, start: 12, end: 13}, "
+            "{failures: late, start: 14, end: 15}, "
+            "{failures: late, start: 16, end: 17}",
+        ),
+        encoding="utf-8",
+    )
+    grouped = run_jobs(
+        [
+            ModelJob(
+                "storm",
+                storm,
+                project / "storm.run.json",
+                names="both",
+                workers=1,
+                time_outputs=readings,
+            ),
+        ]
+    )["storm"]
+    assert grouped.status == "completed", grouped.reason
     # The same event without the route changes, and a run that stopped at its start.
     bare = TimeSelection(delivery=True)
     run_jobs(
@@ -10384,6 +10866,18 @@ questions:
         jobs._publish(job, jobs._run_job(job))
     finally:
         simulator.run = solve
+    no_delivery = run_jobs(
+        [
+            ModelJob(
+                "no-delivery",
+                struck,
+                project / "no-delivery.run.json",
+                workers=1,
+                time_outputs=TimeSelection(delivery=False, recovery=False),
+            )
+        ]
+    )["no-delivery"]
+    assert no_delivery.status == "completed", no_delivery.reason
 
     def box(part: Locator) -> tuple[float, float, float, float]:
         found = part.bounding_box()
@@ -10397,7 +10891,11 @@ questions:
 
     for width in WIDTHS:
         with workspace(
-            browser, entrypoint, root / f"case-arrangement-{width}", project
+            browser,
+            entrypoint,
+            root / f"case-arrangement-{width}",
+            project,
+            touch=width == 390,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             case = page.locator("section.page.case:not([hidden])")
@@ -10530,6 +11028,69 @@ questions:
                 "group", name="Convergence time", exact=True
             )
             expect(time).to_contain_text("Not reached")
+            time.get_by_text("Not reached", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "Not reached before the end of the run"
+            )
+            stopped = page.locator(".run [role=status]").get_by_text(
+                "Stopped at 0 ms of 300 ms", exact=True
+            )
+            stopped.click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "Incomplete window. Covered "
+            )
+            chart_state = page.locator(".run-chart #run-no-traffic")
+            chart_state.get_by_text("Not reached", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                re.compile(
+                    r"Incomplete window\. Covered \[0, 0\).*budget exceeded", re.I
+                )
+            )
+            screen(page, "run?record=no-delivery.run.json&question=timed&run=1")
+            chart_state.get_by_text("Not recorded", exact=True).click()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "Traffic over time was not saved."
+            )
+            screen(page, "run?record=storm.run.json&question=both&run=0&order=time")
+            summary = page.locator(".run-event-group summary").filter(has_text="+6")
+            group = summary.locator("xpath=../..")
+            first = group.locator(".run-event-link").first
+            if width == 390:
+                expect(page).to_have_url(re.compile(r"[?&]revision=[0-9a-f]{64}"))
+                before_tap = page.url
+                first.tap()
+                assert page.url == before_tap, (before_tap, page.url)
+            else:
+                first.press("Shift+Tab")
+                page.keyboard.press("Tab")
+                expect(first).to_be_focused()
+            lines = page.get_by_role("tooltip").locator(".tip-line")
+            expect(lines).to_have_count(7)
+            expect(lines).to_have_text(
+                [
+                    re.compile(rf"^{when} s .*link {wire}")
+                    for when, wire in ((10, "ab"), *((t, "cd") for t in range(12, 18)))
+                ]
+            )
+            page.keyboard.press("Escape")
+            summary.click()
+            expect(group.locator("ul .run-event-link:visible")).to_have_text(
+                ["c – d down", "c – d up"] * 3
+            )
+            credit = page.get_by_role("link", name="Cities: GeoNames, CC BY 4.0")
+            expect(credit).to_be_visible()
+            if width == 390:
+                before_tap = page.url
+                credit.tap()
+                assert page.url == before_tap and len(page.context.pages) == 1
+            else:
+                credit.press("Shift+Tab")
+                page.keyboard.press("Tab")
+                expect(credit).to_be_focused()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "GeoNames, CC BY 4.0, shortened; "
+                "airport codes: OurAirports; outlines: Natural Earth"
+            )
             fits(page)
     print("PASS an event shows its time and its map together", flush=True)
 
@@ -10629,10 +11190,12 @@ SECTIONS = {
     "results-words": check_results_words,
     "tables": check_tables_address,
     "tables-opening": check_tables_opening,
+    "demands-paging": check_demands_paging,
     "run-map": check_run_map,
     "run-return": check_run_return,
     "run-scroll": check_run_scroll,
     "run-event-return": check_run_event_return,
+    "run-event-words": check_run_event_words,
     "record-status": check_record_status,
     "cables": check_record_with_cables,
     "studies": check_studies,

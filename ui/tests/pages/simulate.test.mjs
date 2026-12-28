@@ -113,9 +113,9 @@ test("Simulate shows the effective changes and pins before starting a run", asyn
   await turn();
   const shown = one.sheet();
   assert.match(shown.textContent, /a.yaml · Recorded 01234567 · Draft abcdef01/);
-  assert.match(shown.querySelector("details").textContent, /18 nodes \/ detection_time changed from unset to 1 \(A, B, C and 15 more\)/);
-  assert.match(shown.querySelector("details").textContent, /2 links \/ capacity changed from 10 to 20 \(east, west\)/);
-  assert.match(shown.querySelector("details").textContent, /demands \/ d \/ rate changed from 2 to 8/);
+  const changed = shown.querySelector("details").querySelectorAll("span");
+  assert.deepEqual(changed.map(node => node.textContent), ["18 nodes / detection_time · 1", "2 links / capacity · 20", "demands / d / rate · 8"]);
+  assert.ok(changed.every(node => Object.hasOwn(node.dataset, "tip")));
   assert.match(shown.textContent, /Showing 21 of 22 changes/);
   assert.deepEqual(one.sent, []);
   await one.press();

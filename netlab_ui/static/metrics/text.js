@@ -3,6 +3,8 @@
 const percent = share => `${Number((share * 100).toFixed(6))}%`;
 const levels = { bw_at: 0.99, cost_reliable: 0.99, power_reliable: 0.99, stretch: 0.99, case_stretch: 0.99 };
 
+export const notRecorded = "Not recorded";
+
 const list = {
   loss_probability: () => ["Loss probability", "How likely it is that failures lead to lost traffic.",
     "The weights of the cases that lose traffic are added up and divided by the weight of all cases, also of the one in which nothing failed. The weight of a case is its probability, or the number of times it was drawn."],

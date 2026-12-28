@@ -1,5 +1,7 @@
 import { element, svgElement } from "../../dom.js";
 import { axisPercent, runClock, tooltipQuantityText } from "../../quantity.js";
+import { tip } from "../../frame/tips.js";
+
 import { ticks } from "../../metrics/values.js";
 import { causeName } from "../case/timeline.js";
 import { text } from "./text.js";
@@ -127,7 +129,8 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
   }
   return element("figure", { class: `run-chart${saved ? "" : " no-traffic"}` },
     saved ? element("span", { class: "run-axis-title", "aria-hidden": "true" }, text.share)
-      : element("p", { class: "note", id: "run-no-traffic" }, text.noTraffic),
+      : element("p", { class: "note", id: "run-no-traffic" },
+        tip(element("span", {}, chart.share_reason.state), chart.share_reason.message)),
     element("div", { class: "run-plot" }, saved ? element("div", { class: "run-y-axis", "aria-hidden": "true" },
       ...marks.map(value => mark(axisPercent(value), 1 - value / ceiling, "top"))) : "", plot),
     element("div", { class: "run-time-unit" },

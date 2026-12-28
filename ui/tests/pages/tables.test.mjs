@@ -24,7 +24,8 @@ function tables(request) {
   const page = mount(host, {
     href: writeAddress,
     move: (state, options) => moves.push([state, options]),
-    refresh() {}, say: words => moves.push(words),
+    place: new AbortController().signal,
+    refresh() {}, say(words) { moves.push(words); return () => {}; },
   });
   async function show(state, record) {
     const visit = createVisit(request);
@@ -141,7 +142,7 @@ test("no column is offered before a record tells which table opens, and a choice
   visit.end();
 });
 
-test("an order that does not fit the table leaves the address with a word, and another refusal stays", async () => {
+test("an order that does not fit the table leaves the address, and another refusal stays", async () => {
   const invalid = message => Object.assign(new Error(message), { code: "invalid" });
   let filtersFit = true;
   const { host, moves, show } = tables(async (path, body) => {
@@ -153,7 +154,10 @@ test("an order that does not fit the table leaves the address with a word, and a
   });
   const state = { record, revision: "record-revision", sort: '[{"key":"case","order":"asc"}]' }, file = { id: "record-id", revision: "record-revision", kind: "run" };
   await show(state, file);
-  assert.deepEqual(moves, [[{ sort: null, cursor: null, snapshot: null }, { replace: true }], "The order in the address does not fit this table and was left out."]);
+  const [clean, reset] = moves;
+  assert.deepEqual(clean, [{ sort: null, cursor: null, snapshot: null }, { replace: true }]);
+  assert.equal(reset.textContent, "Sort reset");
+  assert.ok(Object.hasOwn(reset.dataset, "tip"));
   assert.equal(host.textContent.includes("Unknown order"), false);
   moves.length = 0;
   filtersFit = false;

@@ -10,6 +10,7 @@
 // loads (compute them), late (find the demands that miss a limit of the delay), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study), run_above (the parent of Run when this Case shows one of its events),
 // versus with its revision (the record that Results sets beside this one).
+import { notRecorded } from "../../metrics/text.js";
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { enterCard, nameCard } from "../../frame/focus.js";
 import { leaveNow, settle } from "../../frame/stale.js";
@@ -40,7 +41,7 @@ import { text as runText } from "../run/text.js";
 import { simulate } from "./simulate.js";
 import { studyWalk } from "./study-walk.js";
 import { text } from "./text.js";
-import { createTimeline } from "./timeline.js";
+import { createTimeline, eventFields } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
 const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
@@ -238,7 +239,7 @@ export function mount(host, app) {
   }
 
   /** What the run tells of the time in the address, when it has not kept its parts. */
-  const told = ({ history: { rows } }) => rows.filter(one => app.state.at && !isWord(app.state.at) && exactNumber(one.at) === exactNumber(app.state.at)).map(one => one.text).join(", ");
+  const told = ({ history: { rows } }) => rows.filter(one => app.state.at && !isWord(app.state.at) && exactNumber(one.at) === exactNumber(app.state.at));
 
   // The parts --------------------------------------------------------------------------------------------------------
   /** The address of another part of the same run, with what is chosen here. */
@@ -258,9 +259,10 @@ export function mount(host, app) {
       : app.href("case", { record: app.state.record, ...place(one.state ?? one), ...pick(app.state, kept), ...one.state });
     const go = (href, sign, label) => href ? element("a", { class: "go", href, "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
     const walk = (label, before, said, after) => element("nav", { class: "walk", "aria-label": label }, go(...before), element("span", {}, said), go(...after));
+    const at = several() && !course.part ? told(course) : [];
     const said = names => {
       if (course?.part) return inDraw(row, eventsOf(course, names));
-      if (several()) return told(course) || text.runName(course.run);
+      if (several()) return at.map(one => one.text).join(", ") || text.runName(course.run);
       const name = caseName(withNames(row, names));
       const title = healthy || !row.causes.length ? name : text.title(name, row.cause_sets ? 1 : row.causes.length);
       return scale?.factor ? resultsText.scale(quantityText(scale.factor, "ratio"), scale.fit, healthy ? undefined : title) : title;
@@ -268,7 +270,10 @@ export function mount(host, app) {
     // The list of a study names what failed, a cable by its ends, and the page that it opens says the same.
     const listed = app.state.case_walk && known.walk?.name && row.causes.length && !(healthy || scale || several() || course?.part || row.draw);
     const shown = listed ? text.title(known.walk.name, row.cause_sets ? 1 : row.causes.length) : said(names);
-    const title = element("h1", { title: tipOf(said(addresses), shown) }, shown);
+    const title = at.some(one => one.display)
+      ? element("h1", {}, ...at.flatMap((one, index) => [index ? ", " : "",
+        one.display ? tip(eventFields(one), one.text) : one.text]))
+      : element("h1", { title: tipOf(said(addresses), shown) }, shown);
     const mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const one = kindOf(failure), whole = course?.whole_run;
     const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(text.event)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, crowded() ? text.period : text.event), [whole.next && toEvent(whole.next), "›", text.next(text.event)])
@@ -296,7 +301,7 @@ export function mount(host, app) {
     if (!works.length && !(unknown?.approx > 0)) return "";
     const format = volumes(), show = value => format([{ value }])[0];
     const amount = item => element("td", { class: "number", title: item && exactText(item) },
-      item == null ? runText.notRecorded : item.approx === 0 ? "0" : show(item));
+      item == null ? notRecorded : item.approx === 0 ? "0" : show(item));
     return element("section", { class: "event-works" },
       works.length ? element("h3", {}, text.workReadings) : "",
       works.length ? element("table", { class: "facts", "aria-label": text.workReadings },
@@ -471,7 +476,7 @@ export function mount(host, app) {
 
   /** All events of a run with several. */
   const history = ({ history: { rows, total } }) => element("section", {}, element("h3", {}, text.history.title(total)), element("table", { class: "facts", "aria-label": text.history.name },
-    element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, withExact(one.at))), element("td", {}, one.text))))),
+    element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, withExact(one.at))), element("td", {}, one.display ? tip(eventFields(one), one.text) : one.text))))),
   total > rows.length ? element("p", { class: "note" }, text.history.first(rows.length)) : "");
 
   function link(change) {
