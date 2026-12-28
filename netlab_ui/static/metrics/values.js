@@ -4,13 +4,6 @@ import { numberFormat, readableQuantities, unitText } from "../quantity.js";
 const amountText = numberFormat({ maximumSignificantDigits: 4 });
 const timeText = numberFormat({ maximumSignificantDigits: 7 });
 
-/** A share as a percentage. What is lost never reads as nothing, and what is left never as everything. */
-export function percent(share) {
-  if (share <= 0) return "0%";
-  if (share >= 1) return "100%";
-  return share < 0.001 ? "<0.1%" : share > 0.999 ? ">99.9%" : `${(share * 100).toFixed(1)}%`;
-}
-
 export const amount = (value, unit) => unit ? `${amountText(value)} ${unit}` : amountText(value);
 /** A time of a run. It keeps more digits, because close steps have to differ. */
 export const time = (value, unit) => unit ? `${timeText(value)} ${unit}` : timeText(value);

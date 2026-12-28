@@ -2,7 +2,7 @@ import { svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { greatest } from "../../metrics/reading.js";
-import { momentText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
+import { momentText, percent, quantityReadingTexts, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { swatch } from "./marks.js";
 import { over, same } from "./names.js";
@@ -152,8 +152,10 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
     .some(reason => reason === "did-not-converge" || reason === "no-time-after-convergence"));
   // A simulation is named apart where it ends with another loss than the placement has, as on Case.
   const compared = variants.map(variant => byVariant.get(variant.variant_key));
-  const [placed, simulated] = ["loss_after", "loss_simulated"].map(key => maximumTexts(key, compared));
-  const apart = compared.some((row, i) => row?.metrics.loss_after.value && row.metrics.loss_simulated.value && placed[i] !== simulated[i]);
+  const apart = compared.some(row => {
+    const [placed, simulated] = ["loss_after", "loss_simulated"].map(key => row?.metrics[key].value);
+    return placed && simulated && percent(placed) !== percent(simulated);
+  });
   const keys = [...phases, ...apart ? ["loss_simulated"] : [], ...untilEnd ? ["loss_at_end"] : [], ...metrics.slice(phases.length)];
   table.append(element("thead", {}, element("tr", {},
     element("th", { scope: "col" }, axis ?? text.variant), ...headings)));

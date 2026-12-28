@@ -26,11 +26,11 @@ test("names never cover each other or a mark", () => {
 test("a share reads 100% only if its exact fraction is one", () => {
   const share = (exact, approx) => quantityText({ exact, approx, unit: null }, "percent");
   const huge = 2n ** 54n;
-  assert.equal(share(`${huge - 1n}/${huge}`, 1), ">99.99%");
+  assert.equal(share(`${huge - 1n}/${huge}`, 1), ">99.999999%");
   assert.equal(share(`${huge + 1n}/${huge}`, 1), ">100%");
   assert.equal(share("1/1", 1), "100%");
-  assert.equal(share("0/1", 0), "0%");
-  assert.equal(share("1/100000", 1e-5), "<0.01%");
-  assert.equal(share("17/20", 0.85), "85.00%");
-  assert.equal(share(null, 0.99999), ">99.99%");
+  assert.equal(share("0/1", 0), "0");
+  assert.equal(share("1/100000", 1e-5), "0.001%");
+  assert.equal(share("17/20", 0.85), "85.0%");
+  assert.equal(share(null, 0.99999), "99.999%");
 });

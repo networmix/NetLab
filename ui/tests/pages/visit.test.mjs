@@ -308,8 +308,8 @@ test("tables: a run named summary keeps its value and links back from Case to th
   assert.equal(destination.revision, "summary");
   assert.equal(destination.case, "0");
   assert.deepEqual(readAddress(destination.above), { page: "tables", state });
-  assert.equal(body.children[1].children[1].textContent, "50.00%");
-  assert.deepEqual(footer.children[0].children.map(node => node.textContent), ["All", "25.00%mean of runs"]);
+  assert.equal(body.children[1].children[1].textContent, "50.0%");
+  assert.deepEqual(footer.children[0].children.map(node => node.textContent), ["All", "25.0%mean of runs"]);
 });
 
 test("whatever a page waits for goes through its visit", () => {

@@ -2,7 +2,7 @@
 // keeps them: a value holds up to the share where the next one begins.
 import { svgElement as svg } from "../../dom.js";
 import { element } from "../../frame/controls.js";
-import { quantityReadingText } from "../../quantity.js";
+import { quantityReadingText, quantityReadingTexts } from "../../quantity.js";
 import { hue } from "./names.js";
 import { text } from "./text.js";
 
@@ -45,7 +45,7 @@ function axisWidth(labels) {
  * names, `number` writes a value and `tick` a round one, and `limit` is a value with a line of its own. `thin` are the
  * curves { at, steps } of single seeds.
  */
-export function curves(lines, levels, width, { title = text.curve.title, number = percent, tick = percent, limit = null, thin = [] } = {}) {
+export function curves(lines, levels, width, { title = text.curve.title, number = null, tick = percent, limit = null, thin = [] } = {}) {
   const known = lines.filter(line => line.steps.length);
   // The scale begins where the first curve falls, and each nine has the same room.
   const full = Math.min(...known.map(({ steps }) => { const at = steps.findIndex(step => Math.abs(step[1] - steps[0][1]) > 1e-9); return at > 0 ? steps[at - 1][0] : at < 0 ? 0.95 : 0; }));
@@ -85,7 +85,9 @@ export function curves(lines, levels, width, { title = text.curve.title, number 
   const show = event => {
     const at = Math.max(left, Math.min(width - right, event.clientX - root.getBoundingClientRect().left)), share = 1 - 10 ** -(nines(start) + (at - left) / inner * (nines(end) - nines(start)));
     for (const [name, value] of [["x1", at], ["x2", at], ["visibility", "visible"]]) cross.setAttribute(name, value);
-    box.replaceChildren(element("strong", {}, words.at(quantityReadingText({ value: share, bound: "at_least" }, { display: "percent" }))), ...known.map(line => element("span", {}, `${line.other ? words.other(line.name) : line.name} `, element("b", {}, number(Number(stepAt(line.steps, share)[2].toPrecision(4)))))));
+    const values = known.map(line => stepAt(line.steps, share)[2]);
+    const shown = number ? values.map(value => number(Number(value.toPrecision(4)))) : quantityReadingTexts(values.map(value => ({ value })), { display: "percent" });
+    box.replaceChildren(element("strong", {}, words.at(quantityReadingText({ value: share, bound: "at_least" }, { display: "percent" }))), ...known.map((line, i) => element("span", {}, `${line.other ? words.other(line.name) : line.name} `, element("b", {}, shown[i]))));
     box.hidden = false;
     box.style.left = `${at > width / 2 ? Math.max(0, at - box.offsetWidth - 12) : at + 12}px`;
   };

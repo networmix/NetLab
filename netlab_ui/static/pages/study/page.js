@@ -8,6 +8,7 @@ import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
+import { percent } from "../../quantity.js";
 import { nameSavedFiles, savedFileLabels, watchRunLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
 import { comparison, least, leftOut, pairedReadings, readingTable, updateNetworkDifferences } from "./compare.js";
@@ -612,7 +613,7 @@ export function mount(host, app) {
             class: "quiet", "aria-pressed": String(one.chosen), "data-action": `curve-${dashedOnly ? "other-" : ""}${written(one.variant)}`,
           }), over(one.runs))),
           reference),
-        curves(all, levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(`${Number((100 * off).toPrecision(2))}%`)) : "");
+        curves(all, levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(percent(off))) : "");
     }
 
     function choiceOf(list, one, label = text.variant, go = variant => app.move({ variant, snapshot: null, cursor: null })) {

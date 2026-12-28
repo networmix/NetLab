@@ -5301,7 +5301,9 @@ def check_failure_weights(
             shares.first.get_by_role("link", name="100%", exact=True).click()
             cases = table(page, "Cases")
             expect(cases.locator('tbody a[href^="#/case?"]')).to_have_count(1)
-            expect(cases).to_contain_text("0%")
+            expect(
+                cases.get_by_role("cell", name="0", exact=True).first
+            ).to_be_visible()
             page.go_back()
     print(
         "PASS pooled probability and separate draw and probability weights open their cases",

@@ -2,8 +2,7 @@
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { element } from "../../frame/controls.js";
 import { metricName } from "../../metrics/metric.js";
-import { quantityText } from "../../quantity.js";
-import { percent } from "../../metrics/values.js";
+import { percent, quantityText } from "../../quantity.js";
 import { text } from "./text.js";
 
 // [pattern of the reading in a report, group, id of its text, shown at first]
@@ -42,19 +41,19 @@ export const number = (value, digits = 3) => Number(value).toLocaleString("en-US
 export function medianOf(metric, cell, { compact = false } = {}) {
   if (cell.median?.approx == null) return cell.text;
   const ratio = multiple.test(metric.metric);
-  if (!compact) return quantityText(cell.median, metric.share ? "percent" : ratio ? "ratio" : "number");
-  return metric.share ? percent(cell.median.approx) : `${number(cell.median.approx)}${ratio ? "×" : ""}`;
+  if (metric.share) return percent(cell.median);
+  return !compact ? quantityText(cell.median, ratio ? "ratio" : "number") : `${number(cell.median.approx)}${ratio ? "×" : ""}`;
 }
 
-/** An effect as a factor, or as a difference: in percentage points for a share. */
+/** An effect as a factor, or as a signed difference: in percentage points for a share. A small one has two digits. */
 export function effectText({ normalization, estimate, text }, share) {
   if (estimate?.approx == null) return text ?? "–";
   if (normalization !== "difference") return `×${Number(estimate.approx.toPrecision(4))}`;
-  const value = share ? 100 * estimate.approx : estimate.approx, size = Math.abs(value), unit = share ? " pp" : "";
-  const tiny = share && size > 0 && Math.abs(estimate.approx) < 0.000001;
-  const amount = tiny ? size.toExponential(1).replace("-", "−")
-    : size && size < 0.005 ? number(size, 2) : share ? size.toFixed(2) : Number(size.toPrecision(3));
-  return `${signed(value)}${amount}${unit}`;
+  const size = Math.abs(estimate.approx);
+  const said = !share ? size && size < 0.005 ? number(size, 2) : Number(size.toPrecision(3))
+    : size && size < 0.000001 ? (100 * size).toExponential(1).replace("-", "−")
+    : size && size < 0.001 ? number(100 * size, 2) : percent(size).slice(0, -1);
+  return `${signed(estimate.approx)}${said}${share ? " pp" : ""}`;
 }
 
 /** The place of the variant that a part of an answer names by its key. Two variants can have one label. */

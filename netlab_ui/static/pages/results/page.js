@@ -5,7 +5,7 @@
 // list, which shows the list also when its only run would open at once, and versus (the record beside it) with its revision.
 import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
 import { exactText, svgElement as svg } from "../../dom.js";
-import { quantityReadingText, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
+import { percent, quantityReadingText, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { opensRow, tip } from "../../frame/tips.js";
@@ -13,7 +13,7 @@ import { metric as plainMetric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
 import { greatest, leftOut, lacking, needed, numberOf, readingText, readingTexts } from "../../metrics/reading.js";
 import { roundingText } from "../../metrics/rounding.js";
-import { percent, ticks, time } from "../../metrics/values.js";
+import { ticks, time } from "../../metrics/values.js";
 import { isStudy } from "../study/running.js";
 import { text as studyText } from "../study/text.js";
 import { simulate } from "../case/simulate.js";
@@ -107,8 +107,7 @@ export function mount(host, app) {
     ...time, value: { exact: time.value?.exact, approx: numberOf(time), unit },
   }, { largest: !time.same });
   /** The largest loss of several failures. */
-  const lossText = reading => readingText(reading, percent, { largest: true });
-  const lostShare = share => share > 0 ? percent(share) : "0";
+  const lossText = reading => readingText(reading, { largest: true });
   /** What stands below a reading that rests on a part of the failures: how many say nothing, and why. */
   function unknown(reading, phase, none = text.noLossIn) {
     const left = leftOut(reading, phase);
@@ -120,7 +119,7 @@ export function mount(host, app) {
     const data = view.course_runs;
     const volumes = data.rows.map(row => ({ ...row.reading, value: row.lost }));
     const amounts = readableReadingFormatter(volumes.map(one => one.value))(volumes);
-    const shares = cases ? readingTexts(data.rows.flatMap(row => [row.readings.during, row.readings.after]), percent) : [];
+    const shares = cases ? data.rows.flatMap(row => readingTexts([row.readings.during, row.readings.after])) : [];
     const opens = row => app.href("run", { record, question: course.question, study: course.study, run: row.run });
     const share = (one, label) => element("td", { class: "number" }, one ? label : text.notRecorded);
     const stopped = row => row.reading.gap?.kind === "stopped" ? row.reading.gap : null;
@@ -161,9 +160,9 @@ export function mount(host, app) {
         const y = peak > 0 ? 98 - 96 * point.share.approx / peak : 98;
         return `${x},${y}`;
       });
-      const visible = points.slice(0, limit), labels = readingTexts(visible.map(point => point.reading), percent);
+      const visible = points.slice(0, limit), labels = visible.map(point => readingText(point.reading));
       return element("section", {}, element("h2", {}, label),
-        element("p", {}, element("strong", {}, readingText(curve, percent)), " · ", [text.runs.measured(points.length, course.count), ...unknown(curve, "during")].join(" · ")),
+        element("p", {}, element("strong", {}, readingText(curve)), " · ", [text.runs.measured(points.length, course.count), ...unknown(curve, "during")].join(" · ")),
         svg("svg", { class: "run-curve", viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img", "aria-label": label },
           svg("polyline", { points: pointsText.length === 1 ? [pointsText[0].replace(/^50/, "0"), pointsText[0].replace(/^50/, "100")].join(" ") : pointsText.join(" ") })),
         element("details", {}, element("summary", {}, text.runs.readings),
@@ -201,7 +200,7 @@ export function mount(host, app) {
     const highest = one => numberOf(one.readings.peak) ?? 0, bars = list.rows.some(one => numberOf(one.readings.peak) !== null);
     const at = one => app.href("run", { record: app.state.record, question: list.question, study: list.study || null, run: one.case });
     const marks = ticks(Math.max(0.001, ...list.rows.map(highest)), 5), end = marks.at(-1);
-    const labels = readingTexts(list.rows.map(one => one.readings.peak), lostShare);
+    const labels = list.rows.map(one => readingText(one.readings.peak));
     return [element("table", { class: "rows losses", "aria-label": text.kinds.run(chosen.failures) },
       element("thead", {}, element("tr", {}, element("th", {}, text.failed.run), element("th", { class: "number" }, text.runs.highest), bars ? element("th", { class: "bars" }) : "")),
       element("tbody", {}, ...list.rows.map((one, i) => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, runName(one))), element("td", { class: "number strong" }, labels[i]),
@@ -396,15 +395,15 @@ export function mount(host, app) {
     const { rows } = list, base = Math.max(0, ...rows.map(row => row.base)), apiece = view.summary.after.base === null && base > 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
     const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), apart = whyApart(second, other?.name);
     const said = second && new Map(second.rows.map(row => [row.case, full ? row.their_fullest : row.their_after]));
-    const readings = full ? [] : rows.flatMap(row => [row.readings.after, ...timed ? [row.readings.during] : [],
-      ...row.simulated && differs(row.readings.simulated, row.readings.after) ? [row.readings.simulated] : [], said?.get(row.case)]).filter(Boolean);
-    const labels = new Map(readingTexts(readings, lostShare).map((label, i) => [readings[i], label]));
+    const readings = full ? [] : rows.map(row => [row.readings.after, ...timed ? [row.readings.during] : [],
+      ...row.simulated && differs(row.readings.simulated, row.readings.after) ? [row.readings.simulated] : [], said?.get(row.case)].filter(Boolean));
+    const labels = new Map(readings.flatMap(own => readingTexts(own).map((label, i) => [own[i], label])));
     /** What the second record says itself of a failure, with the reason why the two have no difference. */
     function theirs(row) {
       if (!second) return [];
       const own = said.get(row.case), pair = matched.get(row.case), unlike = full && pair?.reason && pair.before && pair.after ? text.noDifference(pair.reason) : "";
       return [element("td", { class: `number other${own && numberOf(own) === null ? " why" : ""}` },
-        own ? tip(element("span", {}, full ? readingText(own, percent) : labels.get(own)), apart ?? unlike) : pair ? reading(pair, ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")];
+        own ? tip(element("span", {}, full ? readingText(own) : labels.get(own)), apart ?? unlike) : pair ? reading(pair, percent, apart) : "–")];
     }
     const theirName = second ? [element("th", { class: "number other" }, tip(element("span", {}, other.name), other.about))] : [];
     // No scale stands where nothing was recorded, because it would look like no loss.

@@ -35,21 +35,22 @@ export function lacking(reading) {
 
 /**
  * The greatest of several measured values, as its own row writes it. "Up to" is a word for the others and no bound of an
- * unknown value, so nothing is rounded up for it. A text such as "<0.1%" already says that the value is not above it.
+ * unknown value, so nothing is rounded up for it. A text such as "<0.000001%" already says that the value is not above it.
  */
 export const greatest = (shown, value) => value > 0 && !/^[<>]/.test(shown) ? `up to ${shown}` : shown;
 
 /** A value, `at least` a value if it can be larger, or why there is none. `largest` tells that it is the greatest of several. */
-export const readingText = (reading, write, options) => readingTexts([reading], write, options)[0];
+export const readingText = (reading, options) => readingTexts([reading], options)[0];
 
-export function readingTexts(readings, write, { largest = false, display = "percent", unit } = {}) {
+/** The same for the readings that a reader compares in one row: shares, or numbers of a `unit` that `write` writes. */
+export function readingTexts(readings, { largest = false, write, unit } = {}) {
   const converted = readings.map(reading => {
     if (numberOf(reading) === null) return reading;
     const { value } = reading;
     return { ...reading, value: typeof value === "number" ? { approx: value, unit } : { ...value, unit: value.unit ?? unit } };
   });
-  const shown = quantityReadingTexts(converted, { display, showUnit: display !== "percent", digits: display === "percent" ? 1 : 7,
-    writeExact: value => value?.approx == null ? quantityText(value, display, display !== "percent") : write(value.approx) });
+  const shown = quantityReadingTexts(converted, write ? { showUnit: true, digits: 7,
+    writeExact: value => value?.approx == null ? quantityText(value, "number", true) : write(value.approx) } : { display: "percent" });
   return converted.map((reading, i) => !reading ? "–" : numberOf(reading) === null ? lacking(reading)
     : reading.bound === "at_least" ? `at least ${shown[i]}` : reading.bound === "at_most" ? `up to ${shown[i]}` : largest ? greatest(shown[i], numberOf(reading)) : shown[i]);
 }

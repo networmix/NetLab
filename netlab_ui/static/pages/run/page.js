@@ -1,9 +1,8 @@
 // The checked run at the project-relative address shared with Case.
 import { chooser, exactText } from "../../dom.js";
-import { isLong, momentText, nameText, numberFormat, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, tooltipQuantityText, unitText } from "../../quantity.js";
+import { isLong, momentText, nameText, percent, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, tooltipQuantityText, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
 import { gapText, greatest, lacking, needed } from "../../metrics/reading.js";
-import { percent } from "../../metrics/values.js";
 import { button, element, focusOn, input, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { readAddress } from "../../frame/address.js";
@@ -29,7 +28,6 @@ const combinedText = (combined, shown, { largest = false } = {}) => {
   if (complete || !reason || !value && said !== "–") return reading(value, said, said);
   return element("span", {}, reading(value, said, said), " · ", reason);
 };
-const smallPercent = numberFormat({ style: "percent", maximumSignificantDigits: 3 });
 const precise = (label, ...args) => value(label, reading(...args));
 const value = (label, amount) => element("div", { role: "group", "aria-label": label },
   element("dt", {}, label), element("dd", { role: "status" }, amount));
@@ -91,8 +89,8 @@ function pages(app, state, window, field) {
 function eventTable(app, state, data, clock, showVolumeReadings) {
   const { events, instant, traffic_saved: saved, covered: [begin] } = data;
   const current = events.rows.findIndex(row => row.index === instant?.period);
-  const peaks = events.convergence && saved ? quantityReadingTexts(events.rows.flatMap(row =>
-    [row.peak_during_reading, row.peak_after_reading]), { display: "percent" }) : [];
+  const peaks = events.convergence && saved ? events.rows.map(row =>
+    quantityReadingTexts([row.peak_during_reading, row.peak_after_reading], { display: "percent" })) : [];
   const durations = events.convergence ? quantityReadingTexts(events.rows.map(row => {
     const reading = row.duration_reading;
     return reading.value?.unit === "s" ? scaleReading(reading, 3, "ms") : reading;
@@ -116,8 +114,8 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
       index === current ? element("div", { class: "run-at", title: momentText(instant.at) }, text.at(clock(instant.at))) : ""),
     ...events.convergence && saved ? [
-      element("td", { class: "number" }, combinedText(row.peak_during_reading, peaks[2 * index])),
-      element("td", { class: "number run-after" }, combinedText(row.peak_after_reading, peaks[2 * index + 1])),
+      element("td", { class: "number" }, combinedText(row.peak_during_reading, peaks[index][0])),
+      element("td", { class: "number run-after" }, combinedText(row.peak_after_reading, peaks[index][1])),
     ] : [],
     ...events.convergence ? [element("td", { class: "number" }, combinedText(row.duration_reading, durations[index]))] : [],
     ...saved ? [element("td", { class: "number" }, combinedText(row.lost_reading, volumes[index]))] : [],
@@ -259,7 +257,7 @@ function schedule(data, choose, clock) {
     [text.time, timeWithReading([instant.at], clock)],
     ...loss?.lost ? [[text.lost, volume(loss.lost)]] : [],
     ...loss?.offered ? [[text.offeredVolume, volume(loss.offered)]] : [],
-    ...loss?.peak_share ? [[text.intervalPeak, `${quantityText(loss.peak_share, "percent")} · ${timeWithReading([loss.peak_at], clock)}`]] : [],
+    ...loss?.peak_share ? [[text.intervalPeak, `${percent(loss.peak_share)} · ${timeWithReading([loss.peak_at], clock)}`]] : [],
   ] : [];
   const band = selection ? element("div", { class: "run-interval", "aria-hidden": "true" }, element("span")) : "";
   if (band) {
@@ -279,7 +277,7 @@ function schedule(data, choose, clock) {
       move(previous, "‹", text.previousTime),
       tip(element("span", { class: "run-moment-reading", role: "status" },
         element("strong", {}, span(instant.span, clock)), " ",
-        loss ? element("span", {}, `${text.share} ${loss.share == null ? gapText(loss.status) : quantityText(loss.share, "percent")}`) : ""),
+        loss ? element("span", {}, `${text.share} ${loss.share == null ? gapText(loss.status) : percent(loss.share)}`) : ""),
       "", { lines }),
       move(next, "›", text.nextTime)) : "",
   };
@@ -483,7 +481,6 @@ export function mount(host, app) {
     const share = data.chart.share;
     const zoomed = Boolean(state.from || state.to);
     const shareLabel = zoomed ? text.intervalShare : data.complete ? text.share : text.coveredShare;
-    const shareText = share?.approx > 0 && share.approx < 0.001 ? smallPercent(share.approx) : percent(share?.approx);
     const listLink = toList(app, pinned, data.list);
     const lead = several || state.above ? listLink : "";
     const { figure: chart, drawnCauses } = lossChart(data, zoom, choose, axis, visit.signal);
@@ -518,7 +515,7 @@ export function mount(host, app) {
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))
             : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${clock(deadline)}`), momentText(deadline)) : "" })
           : "", data.scheduled ? "" : convergence()] : [
-        metric("run_loss", reading(share, shareText, gapText(data.chart.share_status)), { label: shareLabel }),
+        metric("run_loss", reading(share, percent(share), gapText(data.chart.share_status)), { label: shareLabel }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0])),
         convergence()]),
       element("div", { class: "run-choices" }, ...choices),

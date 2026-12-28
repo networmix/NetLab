@@ -165,10 +165,9 @@ export function distribution(found, variants, { width, move, table, every, point
     const own = pooled.find(one => one.weight_kind === focus.weight_kind && id(one) === id(focus));
     const choice = same.length > 1 ? element("div", { class: "bar-line" }, segmented(text.variant, same.map(one => ({ id: id(one), label: variants[at(one)].label })), id(focus), next => choose(same.find(one => id(one) === next)))) : "";
     const visible = rows.slice(0, every ? rows.length : few);
-    const past = shareTexts(visible.map(row => row.shares.past)), alone = shareTexts(visible.map(row => row.shares.alone));
-    const ownShare = shareTexts(visible.map(row => row.past_share));
-    const shares = [[words.failed, null], [pastLabel, (row, i) => linked(row.shares.past, row.table_query, past[i])],
-      [metricName("sole"), (row, i) => alone[i]], [tip(element("span", { class: "metric-label" }, words.own), words.ownTip), (row, i) => ownShare[i]]];
+    const labels = visible.map(row => shareTexts([row.shares.past, row.shares.alone, row.past_share]));
+    const shares = [[words.failed, null], [pastLabel, (row, i) => linked(row.shares.past, row.table_query, labels[i][0])],
+      [metricName("sole"), (row, i) => labels[i][1]], [tip(element("span", { class: "metric-label" }, words.own), words.ownTip), (row, i) => labels[i][2]]];
     return element("section", { class: "inside" }, element("h2", {}, label ?? words.unknown), decisionCoverage(own), choice, rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.inside },
       element("thead", {}, element("tr", {}, ...shares.map(([one, value]) => element("th", { scope: "col", class: value ? "number" : null }, one)))),
       element("tbody", {}, ...visible.map((row, i) => element("tr", {}, element("th", { scope: "row" }, ...elementName(row, rows)), ...shares.slice(1).map(([, value]) => element("td", { class: "number" }, value(row, i)))))))) : element("p", {}, message ?? (focus.kinds?.length === 0 ? words.intact : words.nobody)),
@@ -177,15 +176,15 @@ export function distribution(found, variants, { width, move, table, every, point
 
   function beyond(kind, series) {
     const rows = failures.filter(one => one.weight_kind === kind), key = one => JSON.stringify(one.kinds), kinds = new Map(rows.map(one => [key(one), one.label]));
-    const shares = [...rows.map(row => row.share), ...series.map(one => one.past.share)];
-    const captions = new Map(shareTexts(shares).map((label, i) => [shares[i], label]));
+    const compared = [...[...kinds.keys()].map(id => rows.filter(row => key(row) === id).map(row => row.share)), series.map(one => one.past.share)];
+    const captions = new Map(compared.flatMap(shares => shareTexts(shares).map((label, i) => [shares[i], label])));
     const open = id => found.participants?.focus?.weight_kind === kind && key(found.participants.focus) === id;
     // A kind that a variant does not list has none of its cases, unless a value or a cause of some is not recorded.
     const share = (one, id) => {
       const own = rows.filter(row => row.variant_key === one.variant_key), cell = own.find(row => key(row) === id);
       if (one.no_traffic_share?.exact === "1/1") return words.noTraffic;
       if (cell) return linked(cell.share, cell.table_query, captions.get(cell.share));
-      return absent(one.past.share) && one.past.share.reason !== "threshold-undecided" || own.some(row => !row.kinds) ? words.unknown : "0%";
+      return absent(one.past.share) && one.past.share.reason !== "threshold-undecided" || own.some(row => !row.kinds) ? words.unknown : "0";
     };
     const name = one => [swatch(at(one)), variants[at(one)].label, decisionCoverage(one)];
     const lines = [...[...kinds].map(([id, label]) => ({

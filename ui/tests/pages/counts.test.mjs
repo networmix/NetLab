@@ -115,7 +115,7 @@ test("draw losses show why volume is unavailable and still show zero losing draw
   assert.deepEqual(volume, { value: null, text: "none", note: "nothing offered" });
   assert.equal(losing.value.count, 0);
   const shown = often(answer).find(tag("tbody"))[0].find(tag("td"));
-  assert.deepEqual(shown.map(one => one.textContent), ["0%", "none", "0%"]);
+  assert.deepEqual(shown.map(one => one.textContent), ["0", "none", "0"]);
   assert.equal(shown[1].find(tag("span"))[0].dataset.tip, "");
 });
 
