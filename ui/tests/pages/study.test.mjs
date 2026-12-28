@@ -702,21 +702,57 @@ test("missing own and peer convergence times each carry their reading reason", (
   assert.equal(line.find("span").find(one => one.textContent === "vs –" && "tip" in one.dataset)?.dataset.tip, "");
 });
 
+test("known convergence times stand beside each other, even when either is missing", () => {
+  const missing = { value: null, bound: null, known: 0, failure_total: 1, reasons: { "no-time-elapsed": 1 }, gaps: [] };
+  const duration = (approx, unit, bound = "exact") => ({
+    ...missing, value: { exact: String(approx), approx, unit }, bound, known: 1, reasons: {},
+  });
+  const value = { type: "str", value: "a" }, variant = { variant_key: "a", variant: value, label: "a", rows: [] };
+  const first = duration(12_000, "ms"), second = duration(7, "s");
+  for (const [own, peer, primary, beside] of [
+    [first, second, "up to 12 s", "vs up to 7 s"],
+    [first, missing, "up to 12 s", "vs –"],
+    [missing, second, "–No time elapsed", "vs up to 7 s"],
+    [missing, missing, "–No time elapsed", "vs –"],
+    [missing, duration(0, "s"), "–No time elapsed", "vs 0 s"],
+    [first, duration(7, "s", "at_least"), "up to 12 s", "vs at least 7 s"],
+  ]) {
+    const row = { variant_key: "a", metrics: {
+      loss_after: missing, loss_during: missing, loss_simulated: missing, loss: missing, convergence: own,
+    }, stopped: [], series: { loss_after: [], loss_during: [] } };
+    const other = { timed_series: [{ own_variants: [value], convergence: peer }] };
+    const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false, null, other);
+    const line = table.find("tr").find(one => one.textContent.startsWith("Convergence time"));
+    assert.equal(line.find("span").find(one => one.attributes.class === "timed-reading").textContent, primary);
+    assert.equal(line.find("span").find(one => one.attributes.class === "beside")?.textContent, beside);
+    assert.ok(line.find("span").some(one => one.textContent === beside && "tip" in one.dataset));
+  }
+});
+
 test("a loss at the end of the simulation has its own line 0.05 percentage points or more from the one after convergence", () => {
   const share = approx => ({ value: { exact: String(approx), approx, unit: null }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } });
   const unsettled = { ...share(0), value: null, bound: null, known: 0, positive: 0, reasons: { "did-not-converge": 1 }, case_ref: undefined };
-  const names = simulated => {
+  const lines = (simulated, peer) => {
     const metrics = { loss_after: share(0.225), loss_during: share(0.3), loss_simulated: simulated, loss_at_end: share(0.248), loss: share(5), convergence: share(4) };
-    const row = { variant_key: "a", metrics, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null }, variant = { variant_key: "a", label: "a", rows: [] };
-    const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
-    return table.find("tr").slice(1).map(one => one.find("th")[0].textContent).slice(0, -2);
+    const value = { type: "str", value: "a" }, variant = { variant_key: "a", variant: value, label: "a", rows: [] };
+    const row = { variant_key: "a", metrics, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
+    const other = peer && { timed_series: [{ own_variants: [value], phases: {
+      loss_after: share(0.225), loss_simulated: peer, loss_at_end: share(0.248),
+    } }] };
+    const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false, null, other);
+    return table.find("tr").slice(1, -2);
   };
+  const names = (...args) => lines(...args).map(one => one.find("th")[0].textContent);
   const both = ["Lost traffic after convergence", "Lost traffic during convergence"];
   assert.deepEqual(names(share(0.225)), both);
   assert.deepEqual(names(share(0.2254)), both);
   assert.deepEqual(names(share(0.2255)), [...both, "Lost traffic at the end of the simulation"]);
   assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
   assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
+  assert.deepEqual(names(share(0.225), share(0.2254)), both);
+  assert.deepEqual(names(share(0.225), share(0.2255)), [...both, "Lost traffic at the end of the simulation"]);
+  assert.match(lines(share(0.225), share(0.248)).at(-1).textContent, /simulation.*vs 24\.8%$/);
+  assert.match(lines(share(0.225), unsettled).at(-1).textContent, /converged or not.*vs 24\.8%$/);
 });
 
 test("a stopped run keeps its loss after convergence with the mark of the stop", () => {

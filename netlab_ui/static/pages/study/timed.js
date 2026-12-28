@@ -92,6 +92,33 @@ function maximumTexts(key, readings) {
   return readableReadingFormatter(readings.map(reading => reading?.value))(readings);
 }
 
+function maximumText(reading, value, largest = true) {
+  if (reading.bound === "at_least") return text.timed.atLeast(value);
+  return largest ? greatest(value, reading.value.approx) : value;
+}
+
+function referenceReading(key, own, peer, value, other) {
+  const words = text.timed;
+  if (!peer?.value) {
+    if (key !== "convergence" || !peer) return "";
+    const reasons = Object.keys(peer.reasons).map(reason => reasonText(peer, reason)).filter(Boolean);
+    if (!reasons.length) return "";
+    return element("span", { class: "beside" },
+      tip(element("span", {}, text.vs("–")), null, { lines: [[text.otherRun, reasons.join(" · ")]] }));
+  }
+
+  const phase = isPhase(key);
+  const target = element("span", { class: "beside" }, text.vs(maximumText(peer, value, !phase)));
+  if (phase) return tip(target, null, { lines: exactShares([text.thisRun, own], [text.otherRun, peer], false) });
+
+  const lines = [[text.otherRun, tooltipQuantityText(peer.value)]];
+  if (key === "convergence") {
+    if (own?.value) lines.unshift([text.thisRun, tooltipQuantityText(own.value)]);
+    return tip(target, words.convergenceDifference, { lines });
+  }
+  return tip(target, other.offered_differs ? words.differentOffer : words.volumeDifference, { lines });
+}
+
 function reading(key, row, link, value, variant, absent = "") {
   const words = text.timed, measured = row?.metrics[key];
   const marked = (...parts) => tip(element("span", { class: "timed-reading" }, ...parts), absent);
@@ -108,7 +135,7 @@ function reading(key, row, link, value, variant, absent = "") {
   if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
   if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
   if (!maximum) return [marked("–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
-  const shown = bound === "at_least" ? words.atLeast(value) : greatest(value, maximum.approx);
+  const shown = maximumText(measured, value);
   const end = key === "loss_after" ? exactEnd(measured, row.metrics.loss_simulated) : [];
   const exact = end.length ? end.map(line => line.join(" ")).join("\n") : (phase ? tooltipShareText : tooltipQuantityText)(maximum);
   return [element("span", { class: "timed-reading" },
@@ -152,35 +179,27 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
     return element("th", { scope: "col", class: column(variant) },
       element("span", { class: "variant" }, swatch(i), pick), runs ? over(runs) : "");
   });
-  const untilEnd = rows.some(({ metrics }) => Object.keys(metrics.loss_simulated.reasons)
-    .some(reason => reason === "did-not-converge" || reason === "no-time-after-convergence"));
-  // A simulation has its own line where it ends with another loss than the placement has, as on Case.
   const compared = variants.map(variant => byVariant.get(variant.variant_key));
   const references = variants.map(variant => other?.timed_series?.find(line => line.own_variants.some(value => same(value, variant.variant))));
-  const ends = compared.some(row => apart(row?.metrics.loss_simulated, row?.metrics.loss_after));
+  const theirPhases = references.map(line => line?.phases);
+  const untilEnd = [...rows.map(row => row.metrics), ...theirPhases].some(readings =>
+    Object.keys(readings?.loss_simulated?.reasons ?? {})
+      .some(reason => reason === "did-not-converge" || reason === "no-time-after-convergence"));
+  // A simulation has its own line where it ends with another loss than the placement has, as on Case.
+  const ends = [...compared.map(row => row?.metrics), ...theirPhases].some(readings =>
+    apart(readings?.loss_simulated, readings?.loss_after));
   const keys = [...phases, ...ends ? ["loss_simulated"] : [], ...untilEnd ? ["loss_at_end"] : [], ...metrics.slice(phases.length)];
   table.append(element("thead", {}, element("tr", {},
     element("th", { scope: "col" }, axis ?? text.variant), ...headings)));
   const body = keys.map(key => {
     const volume = key === "loss";
-    const beside = references.map(line => volume ? line?.lost_volume : line?.phases?.[key]);
+    const beside = references.map(line => isPhase(key) ? line?.phases?.[key] : line?.[volume ? "lost_volume" : key]);
     const texts = maximumTexts(key, [...compared.map(row => row?.metrics[key]), ...beside]), values = texts.slice(0, variants.length), theirValues = texts.slice(variants.length);
     const cells = variants.map((variant, i) => {
       const peer = beside[i], absent = volume && other && !peer?.value;
-      const convergence = key === "convergence" ? references[i]?.convergence : null;
-      const reasons = convergence && !convergence.value
-        ? Object.keys(convergence.reasons).map(reason => reasonText(convergence, reason)).filter(Boolean) : [];
-      const shown = peer?.bound === "at_least" ? words.atLeast(theirValues[i])
-        : volume && peer?.value ? greatest(theirValues[i], peer.value.approx) : theirValues[i];
-      const reference = peer?.value ? tip(element("span", { class: "beside" }, text.vs(shown)),
-        volume ? (other.offered_differs ? words.differentOffer : words.volumeDifference) : null,
-        { lines: volume ? [[text.otherRun, tooltipQuantityText(peer.value)]]
-          : isPhase(key) ? exactShares([text.thisRun, compared[i]?.metrics[key]], [text.otherRun, peer], false) : [] })
-        : reasons.length ? element("span", { class: "beside" },
-          tip(element("span", {}, text.vs("–")), null, { lines: [[text.otherRun, reasons.join(" · ")]] })) : "";
       return element("td", { class: column(variant) },
         ...reading(key, compared[i], link, values[i], variant, absent ? [text.noOtherReading, other.scope_reason].filter(Boolean).join(" ") : ""),
-        reference);
+        referenceReading(key, compared[i]?.metrics[key], peer, theirValues[i], other));
     });
     return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);
   });

@@ -6,6 +6,7 @@ export const text = {
     title: "Comparison over time", loss_after: "Lost traffic after convergence", loss_during: "Lost traffic during convergence",
     convergence: "Convergence time", loss: "Lost volume", loss_simulated: "Lost traffic at the end of the simulation",
     loss_at_end: "Lost traffic at the end, converged or not",
+    convergenceDifference: "Each time is the longest convergence time measured in that run's own cases.",
     volumeDifference: "Each volume is the largest loss measured in that run's own cases.",
     differentOffer: "Offered traffic differs.",
     peak_loss: "Peak loss rate", time_with_loss: "Time with loss", worst: "Worst case by lost volume",
