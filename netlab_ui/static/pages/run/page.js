@@ -1,6 +1,6 @@
 // The checked run at the project-relative address shared with Case.
 import { chooser, exactText } from "../../dom.js";
-import { atLeastMinute, isLong, nameText, numberFormat, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, timeTexts, unitText } from "../../quantity.js";
+import { isLong, nameText, numberFormat, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
 import { gapText, lacking, needed } from "../../metrics/reading.js";
 import { percent } from "../../metrics/values.js";
@@ -32,7 +32,7 @@ const smallPercent = numberFormat({ style: "percent", maximumSignificantDigits: 
 const precise = (label, ...args) => value(label, reading(...args));
 const value = (label, amount) => element("div", { role: "group", "aria-label": label },
   element("dt", {}, label), element("dd", { role: "status" }, amount));
-const span = (bounds, works = false) => timeTexts(bounds, { composite: works && bounds.some(atLeastMinute) }).join(" – ");
+const span = (bounds, clock) => bounds.map(clock).join(" – ");
 function duration(amount, short) {
   if (!isLong(amount)) return short;
   const minute = amount.unit === "ms" ? 60000 : 60;
@@ -103,9 +103,9 @@ function eventTable(app, state, events, instant, saved, clock, showVolumeReading
   const rows = events.rows.map((row, index) => [
     element("td", {}, row.initial_loss ? text.start : open(row.events)),
     element("td", {},
-      element("a", { class: "run-event-time", title: span([row.start, row.end]),
+      element("a", { class: "run-event-time", title: [row.start, row.end].map(amount => exactText(amount)).join(" – "),
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
-      index === current ? element("div", { class: "run-at", title: exactText(instant.at) }, text.at(timeText(instant.at))) : ""),
+      index === current ? element("div", { class: "run-at", title: exactText(instant.at) }, text.at(clock(instant.at))) : ""),
     ...events.convergence && saved ? [
       element("td", { class: "number" }, combinedText(row.peak_during_reading, peaks[2 * index])),
       element("td", { class: "number run-after" }, combinedText(row.peak_after_reading, peaks[2 * index + 1])),
@@ -132,10 +132,10 @@ function eventTable(app, state, events, instant, saved, clock, showVolumeReading
     pages(app, state, events, "offset"));
 }
 
-const bars = (bands, type, reason) => element("div", { class: "run-lane", "data-reason": reason, "aria-hidden": "true" },
+const bars = (bands, type, reason, clock) => element("div", { class: "run-lane", "data-reason": reason, "aria-hidden": "true" },
   ...bands.map(band => {
     const item = element("span", { class: "run-band", "data-kind": type ?? band.kind,
-      title: band.text ? `${band.period} · ${band.text}` : [band.start, band.end].map(amount => exactText(amount)).join(" – ") });
+      title: band.text ? `${span([band.start, band.stop], clock)} · ${band.text}` : [band.start, band.end].map(amount => exactText(amount)).join(" – ") });
     item.style.left = `${100 * band.left.approx}%`;
     item.style.width = `${100 * (band.right.approx - band.left.approx)}%`;
     return item;
@@ -196,7 +196,7 @@ function lossBreakdown(app, state, data, showVolume) {
     pages(app, state, data, "breakdown_offset"));
 }
 
-function schedule(data, choose) {
+function schedule(data, choose, clock) {
   const reason = kind => ["failed", "unhealthy"].includes(kind) ? "failed" : ["held", "drained"].includes(kind) ? "health" : "work";
   const legend = (kind, label) => element("span", {}, element("i", { "data-kind": kind, "aria-hidden": "true" }), label);
   const { instant } = data;
@@ -208,12 +208,12 @@ function schedule(data, choose) {
   });
   const tracks = data.tracks.map(({ name, bars: lanes }) => {
     const readings = lanes.map(lane => element("li", {},
-      button(`${lane.period} · ${lane.text}`, () => choose(lane.start.exact), { class: "quiet" })));
+      button(`${span([lane.start, lane.stop], clock)} · ${lane.text}`, () => choose(lane.start.exact), { class: "quiet" })));
     const lines = ["failed", "work", "health"].map(kind => [kind, lanes.filter(lane => reason(lane.kind) === kind)]);
     return element("div", { class: "run-track" },
       disclosure(name, element("ul", { class: "run-items" }, ...readings)),
       element("div", { class: "run-track-lanes" }, ...lines.filter(([, items]) => items.length)
-        .map(([kind, items]) => bars(items, undefined, kind))));
+        .map(([kind, items]) => bars(items, undefined, kind, clock))));
   });
   const selection = instant?.span_positions;
   const loss = instant?.span_loss;
@@ -228,11 +228,11 @@ function schedule(data, choose) {
     [data.chart.deadline, "deadline", text.by],
   ].filter(([present]) => present);
   const lines = instant?.span ? [
-    [text.interval, instant.span.map(exactText).join(" – ")],
+    [text.interval, instant.span.map(amount => exactText(amount)).join(" – ")],
     [text.time, exactText(instant.at)],
     ...loss?.lost ? [[text.lost, volume(loss.lost)]] : [],
     ...loss?.offered ? [[text.offeredVolume, volume(loss.offered)]] : [],
-    ...loss?.peak_share ? [[text.intervalPeak, `${quantityText(loss.peak_share, "percent")} · ${timeText(loss.peak_at)}`]] : [],
+    ...loss?.peak_share ? [[text.intervalPeak, `${quantityText(loss.peak_share, "percent")} · ${clock(loss.peak_at)}`]] : [],
   ] : [];
   const band = selection ? element("div", { class: "run-interval", "aria-hidden": "true" }, element("span")) : "";
   if (band) {
@@ -247,14 +247,14 @@ function schedule(data, choose) {
     navigation: instant?.span ? element("div", { class: "run-moment-nav" },
       move(previous, "‹", text.previousTime),
       tip(element("span", { class: "run-moment-reading", role: "status" },
-        element("strong", {}, span(instant.span, true)),
+        element("strong", {}, span(instant.span, clock)),
         loss ? element("span", {}, `${text.share} ${loss.share == null ? gapText(loss.status) : quantityText(loss.share, "percent")}`) : ""),
       "", { lines }),
       move(next, "›", text.nextTime)) : "",
   };
 }
 
-function maintenance(app, state, work, showVolume) {
+function maintenance(app, state, work, showVolume, clock) {
   const { campaigns, tasks, finish } = work;
   const items = (entries, content) => element("ul", { class: "run-items" }, ...entries.map(entry =>
     element("li", {}, content(entry))));
@@ -264,24 +264,24 @@ function maintenance(app, state, work, showVolume) {
   return element("section", { class: "run-work" },
     element("h2", {}, text.maintenanceForRun),
     element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent),
-      finish ? value(text.by, `${timeText(finish.deadline)} · ${finish.status}`) : "",
-      finish?.end ? value(text.ended, timeText(finish.end)) : "",
+      finish ? value(text.by, `${clock(finish.deadline)} · ${finish.status}`) : "",
+      finish?.end ? value(text.ended, clock(finish.end)) : "",
       finish?.late?.approx > 0 ? value(text.late, timeText(finish.late)) : ""),
     ...campaigns.map(item => element("section", {},
       element("h3", {}, `${item.campaign} · ${item.outcome}`),
-      item.end ? element("p", {}, `${text.ended} ${timeText(item.end)}`) : "",
+      item.end ? element("p", {}, `${text.ended} ${clock(item.end)}`) : "",
       item.rollback.length ? element("p", {}, text.rollback(item.rollback.join(", "))) : "",
       items(item.stages, stage => element("div", {},
-        element("strong", {}, `${text.stage(stage.index)} · ${stage.start ? timeText(stage.start) : text.pending}`),
+        element("strong", {}, `${text.stage(stage.index)} · ${stage.start ? clock(stage.start) : text.pending}`),
         element("div", { class: "note" }, stage.gate ? text.stageGate(stage.gate.done, timeText(stage.gate.hold))
-          : text.scheduled(timeText(stage.scheduled))))))),
+          : text.scheduled(clock(stage.scheduled))))))),
     tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.ended, ...amounts, text.phases, text.waits], tasks.map(task => [
       element("td", {}, element("span", { class: "run-work-name", title: task.plan }, task.plan)),
       element("td", {}, nameText(task.element)),
-      element("td", {}, text.workStatus[task.status]), element("td", {}, task.end ? timeText(task.end) : "–"),
+      element("td", {}, text.workStatus[task.status]), element("td", {}, task.end ? clock(task.end) : "–"),
       amount(task.lost), amount(task.alone),
-      element("td", {}, items(task.phases, phase => `${span([phase.start, phase.end], true)} · ${phase.label}`)),
-      element("td", {}, items(task.waits, wait => `${span([wait.start, wait.end], true)} · ${wait.label}`)),
+      element("td", {}, items(task.phases, phase => `${span([phase.start, phase.end], clock)} · ${phase.label}`)),
+      element("td", {}, items(task.waits, wait => `${span([wait.start, wait.end], clock)} · ${wait.label}`)),
     ])) : "", pages(app, state, work, "work_offset"));
 }
 
@@ -415,7 +415,8 @@ export function mount(host, app) {
         app.open("results", { record: state.record, revision: data.revision, question });
       }) : "";
     const annotations = element("div", { class: "run-moment" });
-    const axis = timeOnAxis(data.chart, isSchedule);
+    const axis = timeOnAxis(data, width < 550 ? 3 : 7);
+    const clock = axis.text;
     const showBreakdown = data.breakdown && (!isSchedule || data.traffic_saved && data.breakdown.options.includes("operation"));
     const exportLoss = async event => {
       const control = event.currentTarget;
@@ -439,18 +440,18 @@ export function mount(host, app) {
       ...(data.breakdown?.rows.flatMap(row => [row.lost, row.alone]) ?? []),
       ...data.work.tasks.flatMap(task => [task.lost, task.alone])]);
     const showVolume = value => showVolumeReadings([{ value }])[0];
-    const table = () => eventTable(app, pinned, data.events, data.instant, data.traffic_saved, axis.clock, showVolumeReadings);
+    const table = () => eventTable(app, pinned, data.events, data.instant, data.traffic_saved, clock, showVolumeReadings);
     const detail = element("div", { class: "run-details", tabindex: "-1" },
       data.scheduled ? element("details", { open: detailsOpen ? "" : null }, element("summary", {}, text.parts),
         work ? tabs(app, "run", sections, { label: text.parts }) : "",
-        shown ? maintenance(app, pinned, data.work, showVolume) : table()) : table());
+        shown ? maintenance(app, pinned, data.work, showVolume, clock) : table()) : table());
     const share = data.chart.share;
     const zoomed = Boolean(state.from || state.to);
     const shareLabel = zoomed ? text.intervalShare : data.complete ? text.share : text.coveredShare;
     const shareText = share?.approx > 0 && share.approx < 0.001 ? smallPercent(share.approx) : percent(share?.approx);
     const lead = several || state.above ? toList(app, pinned) : "";
     const { figure: chart, drawnCauses } = lossChart(data, zoom, choose, axis, visit.signal);
-    const course = isSchedule ? schedule(data, choose) : null;
+    const course = isSchedule ? schedule(data, choose, clock) : null;
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
     const lossChoices = () => breakdownChoice(app, data.breakdown, data.traffic_saved ? exportLoss : null);
     const finish = data.work.finish;
@@ -470,13 +471,14 @@ export function mount(host, app) {
     host.replaceChildren(element("div", { class: "run-head" }, lead, questions, compare),
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
-      zoomed ? element("p", { class: "note" }, `${text.interval} · ${span([data.start, data.end])}`) : "",
+      zoomed ? element("p", { class: "note", title: [data.start, data.end].map(amount => exactText(amount)).join(" – ") },
+        `${text.interval} · ${span([data.start, data.end], clock)}`) : "",
       element("div", { class: "figures" },
         metric("lost_volume", combinedText(data.lost_reading, showVolumeReadings([data.lost_reading])[0])),
         ...isSchedule ? [finish ? metric("work_finish", finish.late?.approx > 0
           ? text.lateBy(timeText(finish.late))
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))
-            : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${timeText(deadline)}`), exactText(deadline)) : "" })
+            : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${clock(deadline)}`), exactText(deadline)) : "" })
           : "", data.scheduled ? "" : convergence()] : [
         metric("run_loss", reading(share, shareText, gapText(data.chart.share_status)), { label: shareLabel }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0])),
@@ -495,9 +497,9 @@ export function mount(host, app) {
           state.from || state.to ? element("a", { href: app.href("run", without(pinned, "from", "to", "at", "offset", "breakdown_offset")) }, text.reset) : "",
           data.traffic_saved ? disclosure(text.range, element("div", {},
             range(data, zoom),
-            element("dl", { class: "run-values" }, value(text.covered, span(data.covered)),
+            element("dl", { class: "run-values" }, value(text.covered, span(data.covered, clock)),
               precise(text.peak, data.chart.peak, recordedVolume(data.chart.peak)),
-              data.stable_from == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable_from, timeText(data.stable_from))))) : ""),
+              data.stable_from == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable_from, clock(data.stable_from))))) : ""),
         mapRoom, isSchedule ? annotations : "", isSchedule && showBreakdown ? element("div", { class: "run-schedule-loss" },
           lossChoices(), lossBreakdown(app, pinned, data.breakdown, showVolume)) : "", detail),
       several || state.above ? "" : toList(app, pinned));

@@ -226,6 +226,10 @@ def _chart(
             for index in range(pixels + 1)
         ],
         "ticks": marks(),
+        "axis_breaks": [
+            {"at": Quantity(at, run.time_unit), "position": project(at)}
+            for at in starts[1:]
+        ],
         "quiet": [
             (project(begin), project(finish))
             for begin, finish, scale in segments

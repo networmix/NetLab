@@ -39,7 +39,7 @@
 .run-time-unit > .run-axis-title { position: absolute; inset: var(--space-2) auto auto 0; }
 .run-tick, .run-quiet { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .run-tick { top: var(--space-2); }
-.run-tick:first-child { transform: none; }
+.run-tick-start { transform: none; }
 .run-tick-end { transform: translateX(-100%); }
 .run-quiet { top: -.35rem; background: var(--paper); font-weight: 600; line-height: 1; }
 .run-y-axis, .run-x-axis { color: var(--muted); font-size: var(--text-small); }
