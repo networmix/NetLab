@@ -188,6 +188,48 @@ def _peaks(run: TimeRun, cuts: list[Fraction]) -> dict[int, DirectionPeak]:
     return peaks
 
 
+def _instants(run: TimeRun, without: tuple[str, ...]) -> set[Fraction]:
+    from netlab_model import read_fraction
+
+    return {
+        read_fraction(event["instant"])
+        for event in run._row["events"]
+        if event["kind"] not in without
+    }
+
+
+_TUNNELS = "tunnel_down", "tunnels_installed"
+"""Events that change paths themselves, as a consequence of others."""
+
+
+def last_change(run: TimeRun) -> Fraction | None:
+    """When the last route of a run changed, or None if its quiet time does not say.
+
+    ``run.convergence`` begins the final quiet time. An event begins it anew even if it
+    changes no route, so only a start without an event is the change of a route.
+    """
+    if run.convergence is None:
+        return None
+    quiet = run.convergence.amount
+    # The simulator does not count these two as the end of a quiet time.
+    events = _instants(run, ("demand_change", "outage_notice", *_TUNNELS))
+    return None if quiet in events else quiet
+
+
+def lasted_without_recovery(run: TimeRun) -> Fraction | None:
+    """The convergence time that a run tells without its changes of routes.
+
+    Its last change belongs to an event only if there was no other one until then.
+    """
+    if run.convergence is None:
+        return None
+    quiet = run.convergence.amount
+    causes = {at for at in _instants(run, _TUNNELS) if at <= quiet}
+    if len(causes) > 1:
+        return None
+    return quiet - min(causes, default=run.covered[0].amount)
+
+
 def routing_periods(
     run: TimeRun,
     recovery: Recovery | None,
@@ -267,9 +309,12 @@ def routing_periods(
         latest[index] = max(latest.get(index, at), at)
     if run.convergence is not None:
         # Only the routes to destinations with traffic are recorded. The run knows when
-        # the last of all routes changed.
+        # the last of all routes changed, or at least the last table.
         last = len(cuts) - 2
-        rest = max(cuts[last], run.convergence.amount)
+        if (known := last_change(run)) is None:
+            table = run._row["convergence"].get("last_fib_update")
+            known = begin if table is None else read_fraction(table)
+        rest = max(cuts[last], known)
         latest[last] = max(latest.get(last, rest), rest)
 
     return tuple(

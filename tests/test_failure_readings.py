@@ -6,9 +6,11 @@ import pytest
 import yaml
 
 from netlab import ModelJob, TimeSelection
+from netlab._combined import PartReading
 from netlab._failure_compare import compared_failures
-from netlab._failure_list import gather, reading_view
+from netlab._failure_list import Followed, gather, reading_view
 from netlab.jobs import _publish, _run_job
+from netlab.results import Quantity
 from netlab.views import RunExplorer
 
 frontend = pytest.importorskip("netlab_sim.frontend")
@@ -52,8 +54,10 @@ _KEPT = TimeSelection(delivery=True, recovery=True)
 def solve(tmp_path, monkeypatch):
     """Publish a model, with runs that stop after ``budget`` events."""
 
-    def solved(budget=None, kept=_KEPT, quiet=False, demands=None, **questions):
-        model = yaml.safe_load(_MODEL)
+    def solved(
+        budget=None, kept=_KEPT, quiet=False, demands=None, works=None, **questions
+    ):
+        model = yaml.safe_load(_MODEL) | ({"maintenance": works} if works else {})
         model["demands"] |= demands or {}
         model["questions"] = questions or model["questions"]
         if quiet:
@@ -386,6 +390,61 @@ def test_a_failure_that_changes_no_route_has_no_convergence_time(solve):
         assert screen["convergence_time"] is None
         assert screen["convergence_reading"]["gaps"][0]["kind"] == gap
     assert kinds == {"no_change": 1, "not_reached": 4}
+
+
+def test_a_run_without_recovery_counts_only_from_its_one_event(solve):
+    bare = TimeSelection(delivery=True)
+    alone = _timed()
+    known = _parts(solve(timed=alone), "convergence")
+    assert {_said(one) for one in known.values()} == {
+        (50, "exact", None),
+        (None, None, "no_change"),
+    }
+    assert _parts(solve(kept=bare, timed=alone), "convergence") == known
+    late = _outages(("one", 100))
+    for kept in (_KEPT, bare):
+        (run,) = solve(kept=kept, late=late)["late"].time_studies[0].runs
+        assert Followed("late", 0, 0, run).convergence == PartReading(
+            Quantity(Fraction(50), "ms")
+        )
+
+    # The link that has failed fails again. No route changes, but the quiet time of the
+    # run begins anew, so without its changes nobody knows when the first ones ended.
+    twice = _timed(300) | {"outages": [{"failures": "hub", "start": 150, "end": 200}]}
+    assert _said(_parts(solve(timed=twice), "convergence")["bc"])[0] == 50
+    said = _parts(solve(kept=bare, timed=twice), "convergence")
+    assert {_said(one) for one in said.values()} == {(None, None, "not_recorded")}
+    # A change of the demand can move tunnels too, so the last change has two causes.
+    steps = {"scale": {"values": [1, 0.5, 1, 0.5, 1], "every": 40}}
+    bronze = {"source": "A", "destination": "B", "rate": 1} | steps
+    run = solve(kept=bare, demands={"bronze": bronze}, timed=alone)
+    said = _parts(run, "convergence")
+    assert _said(said["ab"]) == (None, None, "not_recorded")
+
+
+def test_work_that_changes_no_route_does_not_lengthen_the_convergence(solve):
+    swap = {
+        "select": {"links": "ab"},
+        "duration": 60,
+        "phases": [{"effect": "down"}],
+        "windows": [{"start": 100, "end": 200, "period": 1000}],
+    }
+    question = _timed(400) | {"maintenance": ["swap"]}
+    run = solve(works={"swap": swap}, timed=question)
+    trials = run["timed"].time_studies[0].runs
+    index, trial = next(
+        (index, one)
+        for index, one in enumerate(trials)
+        if [cause["element"].get("link") for cause in one.causes] == ["ab"]
+    )
+    # The run is quiet from the end of the work, but its last route changed at 50 ms.
+    assert trial.convergence.amount == 160
+    explorer = RunExplorer(run)
+    case = explorer.failure("timed", run=index)
+    assert case["row"]["readings"]["convergence"]["value"] == 50
+    assert case["time"]["settled"] == 50
+    screen = explorer.time_screen(question="timed", run=index)
+    assert screen["convergence_time"]["approx"] == 50
 
 
 def test_run_and_case_have_one_convergence_time(solve):

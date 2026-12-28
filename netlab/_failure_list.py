@@ -14,7 +14,12 @@ from netlab_model import fraction_text
 
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
-from ._run_course import convergence_reading, routing_periods
+from ._run_course import (
+    convergence_reading,
+    last_change,
+    lasted_without_recovery,
+    routing_periods,
+)
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
 from .metrics.model import _published as published
@@ -109,6 +114,10 @@ class Followed:
         ]
         settled = run.convergence if period is None else period.settled
         self.settled = None if settled is None else settled.amount
+        if period is None and settled is not None and last_change(run) is None:
+            # The run was quiet from its last event, and its routes maybe before that.
+            if windows := routing_periods(run, run.recovery):
+                self.settled = windows[-1][1]
 
     @property
     def recorded(self) -> bool:
@@ -222,8 +231,8 @@ class Followed:
         if windows := routing_periods(self.run, self.run.recovery):
             longest = max(changed - start for start, changed, *_ in windows)
             return convergence_reading(Quantity(longest, unit), self.unsettled)
-        if self.settled is not None and self.one_state:
-            return convergence_reading(Quantity(self.settled - self.start, unit), None)
+        if (lasted := lasted_without_recovery(self.run)) is not None:
+            return convergence_reading(Quantity(lasted, unit), None)
         return PartReading(None, self.unsettled or ReadingGap("not_recorded"))
 
 
