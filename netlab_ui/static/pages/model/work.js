@@ -374,6 +374,10 @@ export function createWork(host, app) {
     outdated: view => outdated === view,
     write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
     whole() { whole = true; },
+    fitAfterCableDeletion(cables) {
+      const selected = readObject(state().select);
+      if (!wide.matches && selected?.kind === "physical" && cables.includes(selected.address)) whole = true;
+    },
     /** Makes a change when NetLab accepts it, else says why not. `renamed` is the path in the drawing that the object of the card has then. */
     async change(change, { renamed = null, apart = false, deleted = null } = {}) {
       // The change is made for the network on the page, which may be that of an earlier text.

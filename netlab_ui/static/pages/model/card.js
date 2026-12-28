@@ -92,7 +92,8 @@ export function createCard(desk) {
     const before = read(), view = desk.view, found = removal(before, view, paths);
     const keep = carried.filter(link => !found.links.includes(link.key)).length;
     const label = count === null ? text.record.remove : deleteLabel(kind, found, count, keep);
-    return button(label, () => forms.remove(name, before, view, found), { class: "danger" });
+    const after = kind === "cables" ? () => desk.fitAfterCableDeletion(found.cables) : undefined;
+    return button(label, () => forms.remove(name, before, view, found, after), { class: "danger" });
   }
   const unique = paths => [...new Map(paths.map(path => [tupleKey(path), path])).values()];
 
