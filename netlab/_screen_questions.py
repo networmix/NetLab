@@ -690,13 +690,14 @@ def pair_readings(
     chosen: QuestionScope,
     keys: Mapping,
     other_keys: Mapping,
-) -> tuple[list[Object], list[str]]:
+) -> tuple[list[Object], list[str], list[str]]:
     """Pair only readings of an identical question, typed point and coverage."""
     right = {
         other_keys[row["row"]]: row for variant in other for row in variant["rows"]
     }
     paired = []
     reasons: dict[str, None] = {}
+    shared_absences: dict[str, None] = {}
     visited = set()
     missing = "Some points have no matching reading"
     for variant in own:
@@ -708,6 +709,10 @@ def pair_readings(
                 reasons[row["reason"] or missing] = None
                 continue
             if not row["readings"] or not match["readings"]:
+                gap = row.get("reading_state")
+                if gap and gap == match.get("reading_state"):
+                    shared_absences[gap["message"]] = None
+                    continue
                 for item in (row, match):
                     if not item["readings"]:
                         reasons[item["reason"] or missing] = None
@@ -799,7 +804,7 @@ def pair_readings(
                 reasons[missing] = None
     if right.keys() - visited:
         reasons[missing] = None
-    return paired, list(reasons)
+    return paired, list(reasons), list(shared_absences)
 
 
 def _selection_names(model: Model, inventory: Object) -> Object:

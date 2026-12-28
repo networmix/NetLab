@@ -281,6 +281,14 @@ _READING_REASONS = {
         "Partial comparison",
         "Some planned pairs are unavailable.",
     ),
+    "study-readings:no-usable-pairs": (
+        "Readings not compared",
+        "No planned pairs have comparable readings.",
+    ),
+    "study-readings:missing-pairs": (
+        "Readings partly compared",
+        "Some planned pairs are unavailable.",
+    ),
     "comparison:comparison-unavailable": (
         _NOT_COMPARED,
         "The paired comparison could not be calculated.",

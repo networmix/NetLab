@@ -43,7 +43,7 @@ export const text = {
     occurrences: (count, total) => `${count} of ${total}`,
   },
   progress: "Study progress", finished: (ready, total) => `${ready} of ${total} runs finished`, runStatus: { refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" }, reading: (ready, total) => `${ready} of ${total} runs ready`,
-  recordCount: (count, label) => `${count} ${label}`,
+  recordCount: (count, label) => `${count} ${label.toLowerCase()}`,
   grown: "At growth limit", grownTip: question => `The answer of ${question} for each variant and seed multiplies its traffic, so a network with more room carries more here and can lose more`,
   compareAxis: "Compare", allAxes: "All coordinates", noAxisRows: "No runs", noAxisRowsTip: "No run has these coordinates.",
   baseline: "Baseline", noBaseline: "None", run: "Run", question: "Question", seed: "Seed", seedName: value => `Seed ${value}`, everySeed: "All", versus: "Compare with", noVersus: "No other run", versusTip: "Each reading describes the network, failures and sample of its run.",

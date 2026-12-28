@@ -445,7 +445,7 @@ export function mount(host, app) {
         .map(([kind, label]) => text.recordCount(runStatus[kind], label));
     if (!status) {
       for (const item of answer.records_unavailable ?? (runStatus.missing ? [{ count: runStatus.missing, reason: "record-missing" }] : []))
-        counts.push(text.recordCount(item.count, item.reason === "record-missing" ? "missing" : item.state.toLowerCase()));
+        counts.push(text.recordCount(item.count, item.reason === "record-missing" ? "missing" : item.state));
     }
     const said = status ? jobProgress(job, status, counts) : running ? text.reading(progress.ready, progress.total)
       : [text.finished(...finished(null, answer)), ...counts].join(" · ");

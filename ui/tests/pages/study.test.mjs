@@ -354,11 +354,13 @@ test("cases without a failure say that nothing failed, not that they keep the li
 });
 
 test("the reasons for no difference live in the comparison tooltip", () => {
-  const other = { reading_comparison: { state: "Not compared", message: "Different units" }, metrics: [metric("loss", [])].map(one => ({
+  const other = { reading_comparison: { state: "Readings not compared", message: "Different units" }, metrics: [metric("loss", [])].map(one => ({
     ...one, variants: [{ reason: "Different units" }, { reason: "Unselected", shown: false }],
   })) };
   const [status] = networkDifferences(other, "First", "Second");
-  assert.equal(status.textContent, "Not compared");
+  assert.equal(status.textContent, "Readings not compared");
+  const [combined] = networkDifferences({ ...other, network_comparison: { pairs: 2, missing: 2 } }, "First", "Second");
+  assert.equal(combined.textContent, "Not compared · 2 of 2 pairs · Readings not compared");
   assert.match(status.attributes["data-comparison"], /Different units/);
   assert.match(comparisonExplanation(other), /Different units/);
   assert.doesNotMatch(comparisonExplanation(other), /Unselected/);

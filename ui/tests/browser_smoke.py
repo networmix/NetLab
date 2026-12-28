@@ -5655,6 +5655,24 @@ def check_study_overview_review(
         project / "no-seed-12",
         source.replace("[11, 12, 13]", "[11, 13]"),
     )
+    original = publish_study(
+        entrypoint,
+        project / "original",
+        different_limits_study()
+        .replace("failures: mix,", "failures: [gone, mix],")
+        .replace("  placement: west\n", "  placement: west\n  failure_study: mix\n"),
+    )
+    copy = project / "copy" / original.name
+    shutil.copytree(original.parent, copy.parent)
+    refused = publish_study(
+        entrypoint,
+        project / "refused",
+        GROUPED_STUDY.replace(
+            "type: placement, demands: '*', failures: cut",
+            "type: max_scale, demands: '*'",
+        ).replace("  metrics: [delivered, bac]\n  bw_levels: [0.9]\n", ""),
+        exit_code=1,
+    )
     with workspace(
         browser, entrypoint, root / "overview-review-ui", project, touch=True
     ) as page:
@@ -5665,11 +5683,11 @@ def check_study_overview_review(
         select = page.get_by_role("combobox", name="Compare with", exact=True)
         select.select_option(value=str(other))
         status = page.get_by_role("status", name="Network comparison")
-        expect(status).to_have_text("Partial comparison")
+        expect(status).to_have_text("Readings partly compared")
         expect(page.get_by_text("Differences by row", exact=True)).to_have_count(0)
         check_study_tip(
             page,
-            status.get_by_text("Partial comparison", exact=True),
+            status.get_by_text("Readings partly compared", exact=True),
             "The readings use different reliable bandwidth levels.",
         )
 
@@ -5713,6 +5731,39 @@ def check_study_overview_review(
             expect(
                 details.get_by_text(f"This run · {label}", exact=True)
             ).to_be_visible()
+
+        screen(page, f"study?record={original.relative_to(project)}&{question}")
+        select.select_option(value=str(copy.relative_to(project)))
+        expect(page.locator(".page.study .beside").first).to_be_visible()
+        hint = page.locator(".compare-with-label")
+        check_study_tip(page, hint, "no reliable delivery at level 0.99")
+        expect(status).to_have_count(0)
+
+        comparison = (
+            f"study?record={own}&{question}&versus={refused.relative_to(project)}"
+        )
+        screen(page, comparison)
+        other_answer = page.locator(".study-versus").get_by_role("status")
+        check_study_tip(
+            page,
+            other_answer.get_by_text("Question refused", exact=True),
+            "must state resolution",
+        )
+        removed = next(refused.parent.glob("*.run.json"))
+        removed.unlink()
+        screen(page, comparison)
+        page.reload()
+        check_study_tip(
+            page,
+            other_answer.get_by_text("1 question refused", exact=True),
+            "must state resolution",
+        )
+        check_study_tip(
+            page,
+            other_answer.get_by_text("1 record missing", exact=True),
+            "Record not found at ",
+            removed.name,
+        )
     print(
         "PASS comparable readings and three record states have separate labels",
         flush=True,

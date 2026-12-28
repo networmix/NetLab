@@ -873,7 +873,7 @@ def test_a_single_other_question_needs_no_picker_even_for_a_different_type(solve
     assert answer["question"] == "growth"
     assert answer["descriptions"]
     assert answer["scope_reason"] and not answer["paired"]
-    assert answer["reading_comparison"]["state"] == "Not compared"
+    assert answer["reading_comparison"]["state"] == "Readings not compared"
     assert answer["scope_reason"] in answer["reading_comparison"]["message"]
 
 
@@ -1324,7 +1324,7 @@ def test_descriptive_pairs_require_exact_points_and_readings(solved, kind):
     assert {pair["row"] for pair in view["paired"]} == expected
     if kind in {"units", "partial"}:
         assert view["reading_notes"]
-        assert view["reading_comparison"]["state"] == "Partial comparison"
+        assert view["reading_comparison"]["state"] == "Readings partly compared"
         assert view["reading_notes"][0] in view["reading_comparison"]["message"]
 
 

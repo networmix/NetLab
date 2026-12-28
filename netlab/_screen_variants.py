@@ -797,7 +797,7 @@ def _beside(
     pairs: Any,
     compare: Any,
     selected: set,
-) -> list:
+) -> tuple[list[Object], list[str]]:
     """Each metric of another run beside this one, with the difference if it has one.
 
     Each median describes its own runs. A difference of medians has no paired interval.
@@ -807,12 +807,13 @@ def _beside(
 
     found = {other["metric"]: other for other in others}
     result = []
+    differences = []
     for metric in metrics:
         name = metric["metric"]
         if (other := found.get(name)) is None:
-            result.append(
-                {"metric": name, "reason": "The other run has no such metric"}
-            )
+            reason = "The other run has no such metric"
+            result.append({"metric": name, "reason": reason})
+            differences.append(reason)
             continue
         cells = {_cell_key(cell["variant"]): cell for cell in other["variants"]}
         shown = []
@@ -821,6 +822,7 @@ def _beside(
             if match is None:
                 reason = other.get("reason", "The other run has no such variant")
                 shown.append({"variant": cell["variant"], "reason": reason})
+                differences.append(reason)
                 continue
             entry = {
                 "variant": cell["variant"],
@@ -830,7 +832,10 @@ def _beside(
                 "text": match["text"],
                 "runs": match["runs"],
             }
-            reasons = _incomparable(metric, cell, other, match)
+            own_gap = _median_gap(cell, "This run")
+            other_gap = _median_gap(match, "The other run")
+            shared_gap = bool(own_gap) and set(own_gap) == set(other_gap)
+            reasons = own_gap or other_gap or _incomparable(metric, other)
             compared, offers, roundings = compare(name, cell, match)
             if offers:
                 entry["offered"] = offers
@@ -867,6 +872,11 @@ def _beside(
             if reasons:
                 entry["reason"] = " / ".join(reasons)
                 entry["reasons"] = reasons
+                if entry["shown"]:
+                    if not shared_gap:
+                        differences.extend(reasons)
+                    elif compared:
+                        differences.append(compared)
             shown.append(entry)
         result.append(
             {
@@ -876,7 +886,7 @@ def _beside(
                 "variants": shown,
             }
         )
-    return result
+    return result, differences
 
 
 def _cell_key(value: Mapping[str, Any]) -> tuple[str, Any]:
@@ -909,18 +919,20 @@ def _network_rows(
                 yield own_points.get(point, first[0][1]), name
 
 
-def _incomparable(
-    metric: Object, cell: Object, other: Object, match: Object
-) -> list[str]:
-    """Why the medians of two runs do not compare, if they do not."""
-    for item, name in ((cell, "This run"), (match, "The other run")):
-        if item["median"] is None or item["median"].get("status"):
-            missing = dict.fromkeys(
-                point["reason"]
-                for point in item["points"]
-                if point["value"] is None and point.get("reason")
-            )
-            return list(missing) or [f"{name} has no finite median"]
+def _median_gap(cell: Object, name: str) -> list[str]:
+    median = cell["median"]
+    if median is not None and not median.get("status"):
+        return []
+    missing = dict.fromkeys(
+        point["reason"]
+        for point in cell["points"]
+        if point["value"] is None and point.get("reason")
+    )
+    return list(missing) or [f"{name} has no finite median"]
+
+
+def _incomparable(metric: Object, other: Object) -> list[str]:
+    """Why two finite medians do not compare, if they do not."""
     if metric["units"] != other["units"]:
         units = " and ".join(
             " or ".join(view["units"]) or "no unit" for view in (metric, other)
@@ -1366,7 +1378,7 @@ def _other_run(
     descriptions = describe(other, others, chosen, their_variants)
     declared_pair = current["declared"] and declared_here
     timed = current["timed"]
-    paired, reading_notes = (
+    paired, reading_differences, shared_absences = (
         pair_readings(
             own_selected,
             [item for item in descriptions if _cell_key(item["variant"]) in pairs],
@@ -1382,7 +1394,7 @@ def _other_run(
         and scope_reason is None
         and same_axis
         and (not declared_pair or timed)
-        else ([], [])
+        else ([], [], [])
     )
     timed_series = []
     references = defaultdict(list)
@@ -1586,7 +1598,7 @@ def _other_run(
                 )
             ):
                 add_difference(entry, name, other_name)
-    beside = (
+    beside, metric_differences = (
         _beside(
             [metric for metric in metrics if _measured_for(metric, scope)],
             other_metrics,
@@ -1595,7 +1607,7 @@ def _other_run(
             selected,
         )
         if declared_here and scope_reason is None
-        else []
+        else ([], [])
     )
     offered_differs |= any(
         cell.get("shown")
@@ -1609,26 +1621,15 @@ def _other_run(
         for cell in metric.get("variants", ())
         if cell.get("shown") is not False
     ]
-    comparison_reasons = dict.fromkeys(
-        reason
-        for reason in (
-            scope_reason,
-            *reading_notes,
-            *(metric.get("reason") for metric in beside),
-            *(
-                reason
-                for cell in cells
-                for reason in cell.get("reasons", [cell.get("reason")])
-            ),
-        )
-        if reason
-    )
+    comparison_reasons = dict.fromkeys([*reading_differences, *metric_differences])
+    if scope_reason:
+        comparison_reasons[scope_reason] = None
     reading_comparison = (
         _reading_reason(
             "missing-pairs"
             if paired or any(cell.get("comparable") for cell in cells)
             else "no-usable-pairs",
-            scope="comparison",
+            scope="study-readings",
             message="\n".join(comparison_reasons),
         )
         if comparison_reasons
@@ -1675,7 +1676,7 @@ def _other_run(
         "selected_variant": wanted,
         "descriptions": descriptions if not declared_here else [],
         "paired": [] if declared_pair else paired,
-        "reading_notes": reading_notes,
+        "reading_notes": list(dict.fromkeys([*reading_differences, *shared_absences])),
         "reading_comparison": reading_comparison,
         "timed_series": timed_series,
         "network_differences": list(differences.values()),
