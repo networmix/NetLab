@@ -723,9 +723,24 @@ export function createWork(host, app) {
     keepFocus(views, () => views.replaceChildren(element("div", { class: "segmented", role: "group" }, ...choices), rows.length > 1 ? variant : ""));
   }
 
-  const problem = ({ message, places }) => {
-    const place = places?.find(one => one.line > 0);
-    return element("p", {}, element("span", {}, message), place ? button(text.status.line(place.line), () => desk.reveal(place.line, place.column ?? 1)) : "");
+  const problem = ({ message, places = [] }) => {
+    const { location, launch_file: launch, new_model_prefix: folder, inventory } = files.project;
+    const root = launch ? location.slice(0, -launch.name.length) : `${location.replace(/\/$/, "")}/`;
+    const own = draft.file ? root + draft.file : `${folder ?? root}model.yaml`;
+    const known = places.filter(place => place.source && (place.line > 0 || place.source !== own));
+    const distinct = new Map(known.map(place => [JSON.stringify([place.source, place.line, place.column]), place]));
+    const positions = [...distinct.values()].map(({ source: path, line, column }) => {
+      const position = line > 0 ? text.status.line(line) : "";
+      if (path === own) return button(position, () => app.move({ left: "yaml", line, column }, { replace: true }));
+      const relative = path.startsWith(root) ? path.slice(root.length) : null;
+      const name = relative ?? path.split("/").at(-1);
+      const label = [name, position].filter(Boolean).join(" · ");
+      const target = inventory.find(file => file.name === relative && ["model", "recipe"].includes(file.kind));
+      return target && position
+        ? button(label, () => app.open("model", { file: target.name, left: "yaml", line, column }))
+        : element("span", { title: path }, label);
+    });
+    return element("p", {}, element("span", {}, message), positions.length ? element("span", { class: "issue-places" }, ...positions) : "");
   };
   /** What stands above the drawing while the model has no map from Census data. */
   function census() {
