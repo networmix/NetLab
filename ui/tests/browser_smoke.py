@@ -7191,7 +7191,7 @@ def check_study_comparison_scope(
             violation = '[data-metric="draw_losses.violation_rate"]'
             rate = '[data-metric="cost_power.cost_per_healthy_delivery"]'
             cedar = page.locator(
-                '.paired-answers table[aria-label="design Cedar"]'
+                '.paired-answers table[aria-label="design Cedar · seed 12"]'
             ).filter(has_text="Worst")
             expect(cedar).to_contain_text("6 Gb/s")
             expect(other.locator(violation)).to_have_count(0)
@@ -8198,15 +8198,25 @@ def check_study_live_link(
 ) -> None:
     project = root / "study-live-link"
     project.mkdir()
-    source = mixed_study().replace("11, 12, 13]", "11, 12, 13, 14, 15, 16, 17, 18]")
-    (project / "study.yaml").write_text(
-        source.replace("iterations: 19", "iterations: 12000"), encoding="utf-8"
-    )
+    # One design has so many draws that the study runs until the time limit ends it.
+    long = "\n      Elm: {cap: 2, price: 10, draws: 1000000000}\n"
+    source = mixed_study().replace("11, 12, 13]", "11]")
+    source = source.replace("iterations: 19", "iterations: $draws")
+    for price in (5, 30, 10):
+        assert source.count(f"price: {price}}}") == 1
+        source = source.replace(f"price: {price}}}", f"price: {price}, draws: 19}}")
+    source = source.replace("draws: 19}\n    seed", f"draws: 19}}{long}    seed")
+    assert long in source
+    (project / "study.yaml").write_text(source, encoding="utf-8")
     with workspace(browser, entrypoint, root / "study-live-link-ui", project) as page:
         model_file(page, "study.yaml")
-        button(page, "Run 24").click()
+        button(page, "Run options").click()
+        options = page.get_by_role("dialog", name="Run options")
+        options.get_by_role("textbox", name="Time limit of one run").fill("20")
+        button(options, "Use").click()
+        button(page, "Run 4").click()
         expect(page.get_by_role("status", name="Progress", exact=True)).to_contain_text(
-            "of 24 runs finished"
+            "of 4 runs finished"
         )
         # Run opens the study by itself. The list of the runs that are ready links to it.
         parts = page.locator('.study-navigation nav[data-running="true"]')
@@ -8222,7 +8232,7 @@ def check_study_live_link(
         expect(parts).to_be_visible(timeout=JOB_WAIT)
         expect(parts).to_have_attribute("data-completed", some)
         assert opened_record(page).endswith(".run.json")
-        progress(page, "24 of 24 runs finished")
+        progress(page, "4 of 4 runs finished · 1 timed out")
         expect(page).to_have_url(re.compile(r"#/study\?record=[^&]*/plan\.json"))
     print(
         "PASS Results opens partial Study without reloading and follows its plan",
@@ -10305,15 +10315,26 @@ def check_stopped_run(
     """Stop keeps the runs that are ready, and shows how many of all there are."""
     project = root / "stopped-run"
     project.mkdir()
-    # So many runs that some are left when Stop is pressed.
-    sizes = "".join(f"      s{n}: {{cap: {n + 10}, last: 100}}\n" for n in range(60))
     designs = GROUPED_STUDY[GROUPED_STUDY.index("      small: {") :].partition("  met")
-    source = GROUPED_STUDY.replace(designs[0], sizes).replace(
-        "design: small", "design: s0"
-    )
+
+    def sixty(short: int) -> str:
+        """A study of 60 runs, of which all but the first ones end only with Stop."""
+        sizes = "".join(
+            f"      s{n}: {{cap: {n + 10}, last: 100, "
+            f"draws: {20 if n < short else 1000000000}}}\n"
+            for n in range(60)
+        )
+        source = GROUPED_STUDY.replace(designs[0], sizes).replace(
+            "design: small", "design: s0"
+        )
+        question = "failures: cut}"
+        assert source.count(question) == 1
+        return source.replace(question, "failures: cut, seed: 1, iterations: $draws}")
+
     for width in WIDTHS:
-        name = f"study-{width}.yaml"
-        (project / name).write_text(source, encoding="utf-8")
+        name, held = f"study-{width}.yaml", f"held-{width}.yaml"
+        (project / name).write_text(sixty(40), encoding="utf-8")
+        (project / held).write_text(sixty(0), encoding="utf-8")
         with workspace(
             browser,
             entrypoint,
@@ -10330,7 +10351,7 @@ def check_stopped_run(
                 "Stopped · 0 of 60 runs finished", exact=True
             )
 
-            model_file(page, name)
+            model_file(page, held)
             # Stop comes before the study is on the screen, and after it.
             for seen in (False, True):
                 run.click()
@@ -10340,10 +10361,12 @@ def check_stopped_run(
                 expect(page).to_have_url(re.compile(r"#/results\?.*stopped="))
                 expect(none).to_be_visible(timeout=JOB_WAIT)
                 expect(results).to_have_attribute("aria-current", "page")
-                expect(button(page, name)).to_be_visible()
+                expect(button(page, held)).to_be_visible()
                 expect(page.locator("div.notice")).to_be_hidden()
                 fits(page)
                 link(page, "Model").click()
+
+            model_file(page, name)
 
             # Stop can finish before the result listing lets Study find the published runs.
             def keep_results(route: Route) -> None:
