@@ -5742,6 +5742,23 @@ def check_results_return(
     study = "study?record=rerouted.run.json"
     refused = f"{study}&" + urlencode({"variant": '["str","shared"]', "tab": "growth"})
     reason = "The study has no such variants to compare"
+    ready = publish_study(entrypoint, root / "results-return-ready", mixed_study())
+
+    def hold_read(page: Page, part: str) -> None:
+        page.evaluate(
+            """part => {
+              const send = window.fetch;
+              window.fetch = (url, options) => {
+                if (new URL(url, location.href).pathname !== '/api/v1/screens/' + part) return send(url, options);
+                window.fetch = send;
+                const signal = window.studyRead = options.signal;
+                return new Promise((resolve, reject) => {
+                  signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+                });
+              };
+            }""",
+            part,
+        )
 
     for width in WIDTHS:
         with workspace(
@@ -5778,17 +5795,7 @@ def check_results_return(
             expect(page.locator(".study-overview-table")).to_be_visible()
             expect(page).to_have_url(re.compile(re.escape(good) + "$"))
 
-            page.evaluate("""() => {
-              const send = window.fetch;
-              window.fetch = (url, options) => {
-                if (new URL(url, location.href).pathname !== '/api/v1/screens/variants') return send(url, options);
-                window.fetch = send;
-                const signal = window.studyRead = options.signal;
-                return new Promise((resolve, reject) => {
-                  signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-                });
-              };
-            }""")
+            hold_read(page, "variants")
             screen(page, f"{study}&tab=loss")
             page.wait_for_function("() => Boolean(window.studyRead)")
             model.click()
@@ -5799,6 +5806,31 @@ def check_results_return(
             expect(page).to_have_url(re.compile(re.escape(good) + "$"))
         print(
             f"PASS Results returns after refused and unfinished reads at {width} px",
+            flush=True,
+        )
+
+        with workspace(
+            browser, entrypoint, root / f"ready-return-{width}", ready.parent
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            header = page.locator("header")
+            model, results = link(header, "Model"), link(header, "Results")
+            hold_read(page, "study")
+            screen(page, f"study?record={ready.name}&tab=distribution")
+            page.wait_for_function("() => Boolean(window.studyRead)")
+            progress(page, "9 of 9 runs finished")
+            expect(page.get_by_text("Reading the cases", exact=True)).to_be_visible()
+            address = "#" + urlsplit(page.url).fragment
+            model.click()
+            page.wait_for_function("() => window.studyRead.aborted")
+            expect(results).to_have_attribute("href", address)
+            results.click()
+            expect(page).to_have_url(re.compile(re.escape(address) + "$"))
+            expect(
+                page.get_by_role("textbox", name="Limit", exact=True)
+            ).to_be_visible()
+        print(
+            f"PASS Results returns to a finished study while its cases are being read at {width} px",
             flush=True,
         )
 
