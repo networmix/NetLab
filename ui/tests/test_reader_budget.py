@@ -25,7 +25,7 @@ def test_mac_memory_counts_cached_pages_once(monkeypatch):
         budget.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=output)
     )
 
-    assert budget.study_memory_budget() == 4 * GiB + 5 * GiB // 8
+    assert budget.study_memory_budget() == 4 * GiB + 3 * GiB // 4
 
 
 def test_cgroup_budget_excludes_inactive_file_cache(monkeypatch):

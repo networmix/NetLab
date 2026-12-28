@@ -13,6 +13,7 @@ import signal
 import sys
 from contextlib import suppress
 from functools import cache
+from pathlib import Path
 from typing import Any
 
 from .errors import WorkspaceError
@@ -52,7 +53,34 @@ def _libproc() -> ctypes.CDLL:
         ctypes.c_int,
     ]
     lib.proc_pidinfo.restype = ctypes.c_int
+    lib.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    lib.proc_pid_rusage.restype = ctypes.c_int
     return lib
+
+
+def worker_memory(pid: int | None) -> int:
+    """Estimate one reader's resident memory outside the reclaimable file cache."""
+    if pid is None:
+        return 0
+    if sys.platform == "darwin":
+        # RUSAGE_INFO_V0 is a 16-byte UUID followed by ten uint64 counters.
+        info = (ctypes.c_uint64 * 12)()
+        if _libproc().proc_pid_rusage(pid, 0, ctypes.byref(info)) == 0:
+            # The footprint can include compressed pages. Cap it at resident size.
+            return min(info[8], info[9])
+    elif sys.platform == "linux":
+        try:
+            return next(
+                (
+                    int(line.split()[1]) * 1024
+                    for line in Path(f"/proc/{pid}/status").read_text().splitlines()
+                    if line.startswith("RssAnon:")
+                ),
+                0,
+            )
+        except (OSError, ValueError, IndexError):
+            return 0
+    return 0
 
 
 def check_worker(

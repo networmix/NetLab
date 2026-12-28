@@ -47,14 +47,13 @@ def _mac_memory_available() -> int:
             "Pages free",
             "Pages purgeable",
             "File-backed pages",
-            "Pages speculative",
         }:
             counters[name] = int(count.strip().rstrip("."))
-    # vm_stat reports speculative pages in both Free and the file cache.
-    cache = max(
-        0, counters.get("File-backed pages", 0) - counters.get("Pages speculative", 0)
+    pages = (
+        counters["Pages free"]
+        + counters.get("Pages purgeable", 0)
+        + counters.get("File-backed pages", 0)
     )
-    pages = counters["Pages free"] + counters.get("Pages purgeable", 0) + cache
     return pages * os.sysconf("SC_PAGE_SIZE")
 
 

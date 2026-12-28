@@ -3,6 +3,7 @@
 import os
 import pickle
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from copy import deepcopy
@@ -81,6 +82,23 @@ def row_counts(variant):
     return {key: variant["rows"][key] for key in ("ready", "total")}
 
 
+def study_entries(project, sizes):
+    return [
+        workspace_module._ScreenRecord(
+            f"row-{i}",
+            Artifact(
+                project.path,
+                project.identity,
+                (f"row-{i}.run.json",),
+                project.identity,
+                (0, i, size * 1024**2, 0, 0),
+            ),
+            "receipt",
+        )
+        for i, size in enumerate(sizes)
+    ]
+
+
 @pytest.mark.parametrize(
     ("cores", "budget", "sizes", "started"),
     [
@@ -105,20 +123,7 @@ def test_study_row_admission(monkeypatch, tmp_path, cores, budget, sizes, starte
 
     with closing(ProjectFiles(tmp_path)) as project, closing(Workspace()) as workspace:
         monkeypatch.setattr(workspace, "_read_screen_row", read_row)
-        entries = [
-            workspace_module._ScreenRecord(
-                f"row-{i}",
-                Artifact(
-                    tmp_path,
-                    project.identity,
-                    (f"row-{i}.run.json",),
-                    project.identity,
-                    (0, i, size * 1024**2, 0, 0),
-                ),
-                "receipt",
-            )
-            for i, size in enumerate(sizes)
-        ]
+        entries = study_entries(project, sizes)
         reading = workspace_module._ScreenRead({})
         try:
             with workspace._changed:
@@ -131,6 +136,56 @@ def test_study_row_admission(monkeypatch, tmp_path, cores, budget, sizes, starte
             release.set()
         wait_for_screen_rows(workspace, timeout=10)
         assert reading.rows.keys() == set(entries)
+        assert workspace._screen_rows_memory == 0
+
+
+def test_study_keeps_three_readers_as_they_use_memory(monkeypatch, tmp_path):
+    gib = 1024**3
+    peak = 960 * 1024**2
+    busy, warm, submitted = [], [], deque()
+    available_samples = []
+
+    def available():
+        return 4 * gib - sum(busy) - sum(warm)
+
+    def budget():
+        available_samples.append(available())
+        return available_samples[-1] - 2 * gib
+
+    def read_row(_entry, _report):
+        warm.append(busy.pop())
+        return {"revision": "checked"}
+
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 4, raising=False)
+    monkeypatch.setattr(workspace_module, "study_memory_budget", budget)
+    with closing(ProjectFiles(tmp_path)) as project, closing(Workspace()) as workspace:
+        rows = study_entries(project, [50] * 8)
+        reading = workspace_module._ScreenRead({})
+        monkeypatch.setattr(workspace, "_read_screen_row", read_row)
+        monkeypatch.setattr(
+            workspace._screen_row_workers,
+            "submit",
+            lambda work, *args: submitted.append((work, args)),
+        )
+        monkeypatch.setattr(
+            workspace._screen_row_readers,
+            "memory_in_use",
+            lambda: (tuple(busy), tuple(warm)),
+        )
+        with workspace._changed:
+            workspace._queue_study_rows((project, "study", "report"), reading, rows)
+
+        for remaining in range(len(rows), 0, -1):
+            assert len(submitted) == min(3, remaining)
+            while len(busy) < len(submitted):
+                busy.append(warm.pop(0) if warm else peak)
+            assert available() >= gib
+            work, args = submitted.popleft()
+            work(*args)
+
+        assert available_samples[0] == 4 * gib
+        assert min(available_samples) == 4 * gib - 3 * peak
+        assert reading.rows.keys() == set(rows)
         assert workspace._screen_rows_memory == 0
 
 

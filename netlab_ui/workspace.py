@@ -1742,6 +1742,8 @@ class Workspace:
             or self._closing.is_set()
         ):
             return
+        busy, warm = self._screen_row_readers.memory_in_use()
+        busy_memory = sum(busy)
         budget = study_memory_budget()
         baseline_budget = budget
         if budget is None:
@@ -1758,6 +1760,14 @@ class Workspace:
                 if self._screen_rows_active < _SCREEN_READERS
                 else budget
             )
+            if available is not None:
+                # The OS has already charged these readers. Credit only workers
+                # covered by the active estimates or reused for the next row.
+                awaiting = max(0, self._screen_rows_active - len(busy))
+                committed = busy_memory + sum(warm[:awaiting])
+                available += min(committed, self._screen_rows_memory)
+                if awaiting < len(warm):
+                    available += min(warm[awaiting], memory)
             # One reader can make progress under pressure. No other reader is
             # admitted until there is room for it and the rows already in flight.
             if (

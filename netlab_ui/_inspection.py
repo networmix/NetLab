@@ -27,7 +27,13 @@ from zlib import compress, decompress
 
 from ._editor_reply import MAX_VIEW_BYTES, editor_json
 from ._project_files import MAX_SOURCE, Artifact, ProjectFiles, digest, file_kind
-from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
+from ._worker_limits import (
+    PROCESS_MEMORY,
+    check_worker,
+    enter_worker,
+    stop_worker,
+    worker_memory,
+)
 from .errors import WorkspaceError
 
 MAX_STUDY_BYTES = 32 * 1024 * 1024
@@ -1724,11 +1730,20 @@ class ScreenReaders:
         self._idle_limit = workers if idle_limit is None else idle_limit
         self._changed = Condition()
         self._idle: list[_WarmReader] = []
+        self._busy: set[_WarmReader] = set()
         self._active = 0
         # Requests in the order they came. Without it the next row of a study takes a
         # worker as soon as the last one is read, and the page waits for all rows.
         self._waiting: deque[object] = deque()
         self._closed = False
+
+    def memory_in_use(self) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        """Sample the busy readers and the warm readers in reuse order."""
+        with self._changed:
+            return (
+                tuple(worker_memory(reader.process.pid) for reader in self._busy),
+                tuple(worker_memory(reader.process.pid) for reader in self._idle),
+            )
 
     def _trim_idle(self) -> None:
         if not self._active and not self._waiting:
@@ -1774,16 +1789,22 @@ class ScreenReaders:
             if index is None and self._active + len(self._idle) > self._workers:
                 index = 0
             reader = self._idle.pop(index) if index is not None else None
+            if reader is not None:
+                self._busy.add(reader)
 
         keep = False
         try:
             if reader is not None and (
                 reader.memory != memory or not reader.process.is_alive()
             ):
-                reader.close()
-                reader = None
+                with self._changed:
+                    self._busy.remove(reader)
+                stale, reader = reader, None
+                stale.close()
             if reader is None:
                 reader = _WarmReader(memory)
+                with self._changed:
+                    self._busy.add(reader)
             reply = _receive_reply(
                 reader.pipe,
                 reader.process,
@@ -1807,6 +1828,7 @@ class ScreenReaders:
         finally:
             with self._changed:
                 if reader is not None:
+                    self._busy.remove(reader)
                     if keep and not self._closed:
                         self._idle.append(reader)
                     else:
