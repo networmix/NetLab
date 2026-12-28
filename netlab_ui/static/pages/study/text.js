@@ -6,6 +6,8 @@ export const text = {
     title: "Comparison over time", loss_after: "Lost traffic after convergence", loss_during: "Lost traffic during convergence",
     convergence: "Convergence time", loss: "Lost volume", loss_simulated: "Lost traffic at the end of the simulation",
     loss_at_end: "Lost traffic at the end, converged or not",
+    volumeDifference: "Each volume is the largest loss measured in that run's own cases.",
+    differentOffer: "Offered traffic differs.",
     peak_loss: "Peak loss rate", time_with_loss: "Time with loss", worst: "Worst case by lost volume",
     worstRecorded: "Largest lost volume among complete cases",
     reasons: { "not-recorded": "Not recorded", "did-not-converge": "Did not converge", "no-time-after-convergence": "No interval after convergence", "no-route-changed": "No route changed", "no-time-elapsed": "No time elapsed", "no-offered-traffic": "No traffic offered", "mixed-units": "Mixed units" },
@@ -35,6 +37,7 @@ export const text = {
     findCase: "Find a failure", findDemand: "Find a demand", csv: "CSV",
     caseColumns: { name: "Failed", kind: "Kind of failure", occurrences: "Times", path_share: "No path", loss_share: "Lost traffic in one case" },
     demandColumns: { most: "Most lost in one case", loss: "Lost on average" },
+    offered: "Offered", offeredAverage: "Offered on average", case: "Case",
     allDemands: "All demands", noRows: "No rows match the selection", pages: "Pages", previous: "Previous", next: "Next",
     reload: "Reset table", page: (start, end, total) => `${start}–${end} of ${total}`,
     occurrences: (count, total) => `${count} of ${total}`,
@@ -75,8 +78,10 @@ export const text = {
   offeredTip: "The traffic offered without failures: losses compare only between variants that carry the same.",
   groups: { bandwidth: "Bandwidth under failures", loss: "Loss", growth: "Growth", latency: "Latency", price: "Cost and power", time: "Over time", other: "Other" },
   effect: { ratio: name => `Ratio to ${name}`, difference: name => `Difference from ${name}`, interval: level => `${level} interval`, none: "none, the effect was chosen after the run", pairs: "Pairs", of: (used, all) => `${used} of ${all}`, few: (used, all) => `${used} of ${all} pairs`,
+    estimate: "Estimate", ratioPairs: "Pairs in the mean",
+    averageRatio: (baseline, seeded) => `Mean of the ratios to ${baseline} across paired runs${seeded ? " with the same seed" : ""}.`,
     better: "Better", worse: "Worse", unclear: "The interval has room for no difference", result: "Result" },
-  vs: value => `vs ${value}`, thisRun: "This run", otherRun: "Other run", noSeed: (seed, run) => `No seed ${seed} in ${run}`, difference: "Difference", median: "Median", taken: { together: points => `${points} together`, median: points => `median of ${points}` }, few: (used, all) => `${used} of ${all} runs`,
+  vs: value => `vs ${value}`, thisRun: "This run", otherRun: "Other run", noOtherReading: "The other run has no matching reading.", noSeed: (seed, run) => `No seed ${seed} in ${run}`, difference: "Difference", median: "Median", taken: { together: points => `${points} together`, median: points => `median of ${points}` }, few: (used, all) => `${used} of ${all} runs`,
   left: { title: "Left out of the comparison", records: { "record-foreign": "The record is not the one that the study saved", "record-missing": "Record not found", "record-not-published": "Not finished" }, damaged: "The record cannot be read", run: "Run", metrics: "Metrics", reason: "Reason", all: "All" },
   curve: { title: "Available bandwidth", cases: "Share of cases", at: share => `At least ${share} of cases`, other: name => `${name}, other run`, off: amount => `Values are within ${amount} of the exact curve` },
   lossCurve: { scope: "Share of cases in available runs with loss at or below each volume, excluding cases with no traffic offered",
@@ -113,5 +118,8 @@ export const text = {
     totalPower: "Total power", pricePerDelivery: "Price per delivered unit", powerPerDelivery: "Power per delivered unit",
     parts: design => `Parts · ${design}`, at: point => `Parts at ${point}`, details: "Grouped costs", optics: (name, kind) => kind ? `Optics, ${kind} links: ${name}` : `Optics, ${name}`,
     unavailable: "This variant has no recorded equipment prices.",
+    billSeed: (kind, runs, lower) => runs === 1 ? "The only run used for this bill." : lower
+      ? `The lower of the two middle runs by total ${kind} among ${runs} comparable runs.`
+      : `The run with the median total ${kind} among ${runs} comparable runs.`,
     partsTip: "The total of the run whose parts are shown, which can differ from the median of an even number of runs." },
 };

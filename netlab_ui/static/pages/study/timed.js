@@ -52,7 +52,7 @@ function rankedLoss(series, width, comparison) {
 function caseLink({ case_ref: ref, several_events }, link, variant, label = null, exact = null) {
   const words = text.timed;
   const caption = label ?? (several_events ? words.run : words.case);
-  if (!ref) return element("span", { title: exact }, caption);
+  if (!ref) return tip(element("span", { title: exact }, caption), exact);
   const run = variant?.rows.find(one => one.revision === ref.record_revision);
   const seed = run?.seed && text.seedName(run.seed.value);
   const href = link(ref, several_events ? { several_events } : null);
@@ -91,9 +91,10 @@ function maximumTexts(key, readings) {
   return readableReadingFormatter(readings.map(reading => reading?.value))(readings);
 }
 
-function reading(key, row, link, value, variant) {
+function reading(key, row, link, value, variant, absent = "") {
   const words = text.timed, measured = row?.metrics[key];
-  if (!row) return ["–"];
+  const marked = (...parts) => tip(element("span", { class: "timed-reading" }, ...parts), absent);
+  if (!row) return [absent ? marked("–") : "–"];
   const { value: maximum, bound, known, failure_total: total, positive, reasons } = measured;
   const phase = isPhase(key);
   const said = reason => reason === "routes-not-recorded" ? measured.needs : words.reasons[reason];
@@ -104,12 +105,12 @@ function reading(key, row, link, value, variant) {
   if (stopped) notes.push(element("small", {}, `${stopped} ${words.stoppedReading.toLowerCase()}`));
   if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
   if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
-  if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
+  if (!maximum) return [marked("–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
   const shown = bound === "at_least" ? words.atLeast(value) : greatest(value, maximum.approx);
   const end = key === "loss_after" ? exactEnd(measured, row.metrics.loss_simulated) : [];
   const exact = end.length ? end.map(line => line.join(" ")).join("\n") : (phase ? tooltipShareText : tooltipQuantityText)(maximum);
   return [element("span", { class: "timed-reading" },
-    element("strong", {}, caseLink(measured, link, variant, shown, exact)),
+    element("strong", {}, caseLink(measured, link, variant, shown, [exact, absent].filter(Boolean).join("\n"))),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
     phase ? element("small", {}, words.failures(positive, known)) : "",
     ...notes)];
@@ -136,7 +137,7 @@ function worstCases(rows, variants, link) {
   });
 }
 
-export function timedComparison(rows, variants, chosen, choose, axis, width, link, more, comparison, other = []) {
+export function timedComparison(rows, variants, chosen, choose, axis, width, link, more, comparison, other) {
   const words = text.timed, byVariant = new Map(rows.map(row => [row.variant_key, row]));
   const table = element("table", { class: "compare", "aria-label": words.title });
   const minimum = 128 + 112 * variants.length;
@@ -153,17 +154,27 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
     .some(reason => reason === "did-not-converge" || reason === "no-time-after-convergence"));
   // A simulation has its own line where it ends with another loss than the placement has, as on Case.
   const compared = variants.map(variant => byVariant.get(variant.variant_key));
+  const references = variants.map(variant => other?.timed_series?.find(line => line.own_variants.some(value => same(value, variant.variant))));
   const ends = compared.some(row => apart(row?.metrics.loss_simulated, row?.metrics.loss_after));
   const keys = [...phases, ...ends ? ["loss_simulated"] : [], ...untilEnd ? ["loss_at_end"] : [], ...metrics.slice(phases.length)];
   table.append(element("thead", {}, element("tr", {},
     element("th", { scope: "col" }, axis ?? text.variant), ...headings)));
   const body = keys.map(key => {
-    const beside = variants.map(variant => other.find(line => line.own_variants.some(value => same(value, variant.variant)))?.phases?.[key]);
+    const volume = key === "loss";
+    const beside = references.map(line => volume ? line?.lost_volume : line?.phases?.[key]);
     const texts = maximumTexts(key, [...compared.map(row => row?.metrics[key]), ...beside]), values = texts.slice(0, variants.length), theirValues = texts.slice(variants.length);
-    const cells = variants.map((variant, i) =>
-      element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i], variant),
-        beside[i]?.value ? tip(element("span", { class: "beside" }, text.vs(beside[i].bound === "at_least" ? words.atLeast(theirValues[i]) : theirValues[i])),
-          null, { lines: isPhase(key) ? exactShares([text.thisRun, compared[i]?.metrics[key]], [text.otherRun, beside[i]], false) : [] }) : ""));
+    const cells = variants.map((variant, i) => {
+      const peer = beside[i], absent = volume && other && !peer?.value;
+      const shown = peer?.bound === "at_least" ? words.atLeast(theirValues[i])
+        : volume && peer?.value ? greatest(theirValues[i], peer.value.approx) : theirValues[i];
+      const reference = peer?.value ? tip(element("span", { class: "beside" }, text.vs(shown)),
+        volume ? (other.offered_differs ? words.differentOffer : words.volumeDifference) : null,
+        { lines: volume ? [[text.otherRun, tooltipQuantityText(peer.value)]]
+          : isPhase(key) ? exactShares([text.thisRun, compared[i]?.metrics[key]], [text.otherRun, peer], false) : [] }) : "";
+      return element("td", { class: column(variant) },
+        ...reading(key, compared[i], link, values[i], variant, absent ? [text.noOtherReading, other.scope_reason].filter(Boolean).join(" ") : ""),
+        reference);
+    });
     return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);
   });
   table.append(element("tbody", {}, ...body));

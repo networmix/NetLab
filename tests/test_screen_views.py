@@ -165,6 +165,7 @@ def test_study_demand_probability_counts_healthy_traffic(checked):
     healthy, failed = row.observations
     row = replace(
         row,
+        coordinates={**row.coordinates, "seed": 13},
         observations=(
             replace(healthy, weight=Fraction(3), weight_kind="occurrences"),
             replace(failed, weight=Fraction(1), weight_kind="occurrences"),
@@ -180,6 +181,8 @@ def test_study_demand_probability_counts_healthy_traffic(checked):
     assert demand["most"]["exact"] == "10/1"
     assert demand["loss"]["exact"] == "5/2"
     assert demand["most_case_ref"] == failed.ref.view()
+    assert demand["most_case"]["seed"] == 13
+    assert demand["most_case"]["offered"]["exact"] == "10/1"
     assert table_view(study, **demand["table_query"])["total"] == 2
     assert demand["label"] is None
 

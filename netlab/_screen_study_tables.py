@@ -165,17 +165,18 @@ class _Demand:
     loss: Fraction = Fraction()
     hits: Fraction = Fraction()
     weight: Fraction = Fraction()
-    most: Reading = field(default_factory=lambda: Reading(None))
-    ref: Object | None = None
+    worst: Object | None = None
     references: set[tuple[str, str]] = field(default_factory=set)
     units: set[Unit] = field(default_factory=set)
     kinds: set[str] = field(default_factory=set)
 
-    def peak(self, reading: Reading, ref: Object | None) -> None:
-        if reading.value is not None and (
-            self.most.value is None or reading.value > self.most.value
+    def peak(self, row: Object | None) -> None:
+        if (
+            row is not None
+            and row["most"].value is not None
+            and (self.worst is None or row["most"].value > self.worst["most"].value)
         ):
-            self.most, self.ref = reading, ref
+            self.worst = row
 
     def add(self, row: Object) -> None:
         weight = row["weight"].value
@@ -183,7 +184,7 @@ class _Demand:
         self.hits += row["hit"].value
         self.offered += row["offered"].value * weight
         self.loss += row["loss"].value * weight
-        self.peak(row["most"], row["case_ref"])
+        self.peak(row)
         self.units.add(row["loss"].unit)
         self.kinds.add(row["weight_kind"])
         self.references.add((row["from"], row["to"]))
@@ -228,7 +229,7 @@ def _demands(
             group.units.update(run.units)
             group.kinds.update(run.kinds)
             group.references.update(run.references)
-            group.peak(run.most, run.ref)
+            group.peak(run.worst)
             # A missing leaf can mean a missing measurement. Count a run only
             # when all its positive-weight cases measured this demand.
             if run.weight != total:
@@ -285,6 +286,7 @@ def _demand_view(
     reason = (
         "mixed-units" if mixed_units else "mixed-weight-kinds" if mixed_kinds else None
     )
+    worst = None if mixed_units else group.worst
     return {
         "id": _key([variant, name]),
         "demand": name,
@@ -295,8 +297,18 @@ def _demand_view(
         "loss_probability": mean(
             group.hits, None, "mixed-weight-kinds" if mixed_kinds else None
         ),
-        "most": Reading(None, reason="mixed-units") if mixed_units else group.most,
-        "most_case_ref": None if mixed_units else group.ref,
+        "most": worst["most"]
+        if worst is not None
+        else Reading(None, reason="mixed-units" if mixed_units else None),
+        "most_case_ref": None if worst is None else worst["case_ref"],
+        "most_case": None
+        if worst is None
+        else {
+            "affected": worst["affected"],
+            "kind": worst["kind"],
+            "seed": worst["seed"],
+            "offered": worst["offered"].view(),
+        },
         "loss": mean(group.loss, unit, reason),
         "runs": runs_view(used, runs),
         "table_query": {
