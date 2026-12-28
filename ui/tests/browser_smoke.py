@@ -6277,6 +6277,22 @@ def check_study_comparison_labels(
         page.set_viewport_size({"width": 390, "height": 844})
         screen(page, f"study?record={before}&question=west&failures=mix&seed=12")
         progress(page, "9 of 9 runs finished")
+        compare = page.get_by_role("combobox", name="Compare with", exact=True)
+        expect(compare.locator("option:checked")).to_have_text("Choose a run")
+        pager = page.get_by_role("button", name="Variants 1–2 of 3 ›", exact=True)
+        third = page.locator(".study-overview-table thead").get_by_role(
+            "button", name="design Oak", exact=True
+        )
+        expect(pager).to_be_visible()
+        expect(third).not_to_be_in_viewport()
+        address = page.url
+        pager.press("Enter")
+        expect(third).to_be_in_viewport(ratio=0.99)
+        expect(page).to_have_url(address)
+        back = page.get_by_role("button", name="‹ Variants 2–3 of 3", exact=True)
+        back.press("Enter")
+        expect(pager).to_be_visible()
+        expect(third).not_to_be_in_viewport()
         records, maps = "**/api/v1/screens/record", []
 
         def hold_map(route: Route) -> None:
@@ -6530,11 +6546,11 @@ def check_study_comparison_explanations(
                 ["every scale is feasible with no traffic to offer"],
             ),
             (
-                "Median · 1 of 3 runs",
+                "1 of 3 runs",
                 ["The median uses measured points shared by all variants."],
             ),
             (
-                "Ratio · 1 of 3 pairs",
+                "Mean ratio · 1 of 3 pairs",
                 ["The ratio pairs each run with Base at the same coordinates."],
             ),
             (
@@ -6759,6 +6775,8 @@ def check_study_metric_limits(
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, f"study?record={plan.name}&question=west&failures=mix&seed=12")
             progress(page, "9 of 9 runs finished")
+            compare = page.get_by_role("combobox", name="Compare with", exact=True)
+            expect(compare.locator("option:checked")).to_have_text("No other run")
             row = page.locator('[data-metric="draw_losses.violation_rate"]')
             for index, (limit, value) in enumerate(
                 ((95, "21.1%"), (95, "21.1%"), (15, "100%"))
@@ -7096,7 +7114,8 @@ def check_study_seed_picker(
         button(page.locator("header"), "Help").click()
         expect(
             page.get_by_text(
-                "mean of the ratios of paired runs with the same seed", exact=False
+                "mean of the ratios to the baseline for paired runs with the same seed",
+                exact=False,
             )
         ).to_be_visible()
     print(
@@ -7898,8 +7917,8 @@ def check_study_files(
             )
             expect(said).to_be_hidden()
             fits(page)
-            page.locator(".study-overview-table thead").get_by_text(
-                "large", exact=True
+            page.locator(".study-overview-table thead").get_by_role(
+                "button", name="size large", exact=True
             ).click()
             expect(status).to_contain_text("large.yaml · ✓ No errors")
             expect(file).to_have_text(re.compile("^sizes"))

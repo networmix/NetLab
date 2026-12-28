@@ -50,7 +50,7 @@ export const text = {
   progress: "Study progress", finished: (ready, total) => `${ready} of ${total} runs finished`, runStatus: { refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" }, reading: (ready, total) => `${ready} of ${total} runs ready`,
   grown: "At growth limit", grownTip: question => `The answer of ${question} for each variant and seed multiplies its traffic, so a network with more room carries more here and can lose more`,
   compareAxis: "Compare", allAxes: "All coordinates", noAxisRows: "No runs", noAxisRowsTip: "No run has these coordinates.",
-  baseline: "Baseline", noBaseline: "None", run: "Run", question: "Question", seed: "Seed", seedName: value => `Seed ${value}`, everySeed: "All", versus: "Compare with", noVersus: "No other run", versusTip: "Each reading describes the network, failures and sample of its run.",
+  baseline: "Baseline", noBaseline: "None", run: "Run", question: "Question", seed: "Seed", seedName: value => `Seed ${value}`, everySeed: "All", versus: "Compare with", chooseRun: "Choose a run", noVersus: "No other run", versusTip: "Each reading describes the network, failures and sample of its run.",
   lost: "This run is no longer in the project", runMissing: "Run missing", wait: "Reading the cases", readingTab: "Reading…", readingOther: "Reading comparison…",
   variant: "Variant", isBaseline: "baseline", comparison: "Comparison", offered: "Offered traffic", more: "More metrics", fewer: "Fewer metrics",
   totalCost: "Total cost", totalPower: "Total power", pricePerRate: "Price per Gb/s", overLimit: "Cases over the limit",
@@ -58,9 +58,12 @@ export const text = {
   otherNoAnswers: "No answers", otherQuestionUnavailable: "Question unavailable",
   otherQuestionUnavailableTip: "Clear Compare with and select the run again to use its available question.", unanswered: "Not answered", noReading: "No reading",
   compared: (count, label, variants) => `${count} ${label}${count === 1 ? "" : "s"} compared${variants ? `: ${variants}` : ""}`,
-  medianPoints: (used, planned) => `Median · ${used} of ${planned} runs`,
+  variantRange: (first, last, total, next) => {
+    const range = `Variants ${first === last ? first : `${first}–${last}`} of ${total}`;
+    return next ? `${range} ›` : `‹ ${range}`;
+  },
   medianPointsTip: "The median uses measured points shared by all variants.",
-  ratioPairs: (used, planned) => `Ratio · ${used} of ${planned} pairs`,
+  ratioPairs: (used, planned, mean) => `${mean ? "Mean ratio" : "Ratio"} · ${used === planned ? used : `${used} of ${planned}`} ${planned === 1 ? "pair" : "pairs"}`,
   ratioPairsTip: baseline => `The ratio pairs each run with ${baseline} at the same coordinates.`,
   zeroBaseline: (count, total) => `Zero baseline · ${count} of ${total} pairs`,
   zeroBaselineTip: loss => `The baseline ${loss ? "loses nothing" : "is zero"} in these pairs, so their ratio is undefined.`,
