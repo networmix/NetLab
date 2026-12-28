@@ -3697,6 +3697,108 @@ def delivery_limit(page: Page, limit: str = "50") -> None:
     box.press("Tab")
 
 
+# The page shows names, values, units and short labels. Explanations are in tooltips and Help.
+LONGEST_LABEL = 6
+# Text that is not a label of the page: explanations, errors and what a person writes.
+NOT_LABELS = (
+    "[role=tooltip]",
+    ".help",
+    "[role=alert]",
+    ".problem",
+    ".problems",
+    ".cm-editor",
+    "textarea",
+)
+# Every text that stays although it is longer, with the reason.
+LONG_LABELS: tuple[tuple[str, str], ...] = ()
+LINES_ON_PAGE = r"""skipped => {
+  const lines = [], skip = `${skipped}, script, style, template, noscript, svg title, svg desc`;
+  const inline = node => /^(inline|contents|ruby)$/.test(getComputedStyle(node).display) && !node.matches("svg *, svg");
+  const drawn = node => {
+    if (!node.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    // Words for a screen reader alone stand in a box of one pixel.
+    for (let at = node; at && at !== document.body; at = at.parentElement) {
+      const { width, height } = at.getBoundingClientRect();
+      if (width <= 1 && height <= 1 && getComputedStyle(at).display !== "contents") return false;
+    }
+    return true;
+  };
+  const place = node => {
+    const page = node.closest("section.page, dialog, [role=menu], header, footer"), named = one => one.tagName.toLowerCase() + [...one.classList].map(name => `.${name}`).join("");
+    const holder = node.closest("[class]");
+    return [page, holder === page ? null : holder, holder === node ? null : node].filter(Boolean).map(named).join(" ");
+  };
+  const add = (text, node, kind) => {
+    for (const line of text.split(/\n| · /)) {
+      const said = line.replace(/\s+/g, " ").trim();
+      if (said) lines.push({ text: said, where: place(node), kind });
+    }
+  };
+  const blocks = new Map(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const parent = node.parentElement;
+    if (!node.data.trim() || parent.closest(`${skip}, select`) || !drawn(parent)) continue;
+    let block = parent;
+    while (block !== document.body && inline(block)) block = block.parentElement;
+    if (!blocks.has(block)) blocks.set(block, []);
+    blocks.get(block).push(node);
+  }
+  for (const [block, nodes] of blocks) {
+    // A nested block between two pieces of text ends the line.
+    let text = "", last = null;
+    for (const node of nodes) {
+      const between = document.createRange();
+      if (last) { between.setStartAfter(last); between.setEndBefore(node); }
+      const parted = last && [...between.cloneContents().querySelectorAll("br, div, p, ul, ol, table, svg, button, select, input")].length;
+      text += (parted ? "\n" : "") + node.data.replace(/\s+/g, " ");
+      last = node;
+    }
+    add(text, block, "text");
+  }
+  for (const select of document.querySelectorAll("select")) {
+    if (!select.closest(skip) && drawn(select)) for (const option of select.options) add(option.label, select, "choice");
+  }
+  for (const input of document.querySelectorAll("input[placeholder]")) {
+    if (!input.closest(skip) && drawn(input) && !input.value) add(input.placeholder, input, "placeholder");
+  }
+  return lines;
+}"""
+UNITS_ON_PAGE = frozenset(
+    "ns us µs ms s min h d w y b kb Mb Gb Tb Pb B kB MB GB TB km m W kW MW dB pp "
+    "Jan Feb Mar Apr May Jun Jul Aug Sep Sept Oct Nov Dec".split()
+)
+
+
+def label_words(line: str, names: tuple[str, ...] = ()) -> list[str]:
+    """The words of a line without its numbers, units and names from the model."""
+    for name in sorted(names, key=len, reverse=True):
+        if len(name) > 1:  # "A" can be a node and the article.
+            line = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", " ", line)
+    words = (part.strip(".,:;!?()[]{}«»\"'“”‹›×~±→–—-") for part in line.split())
+    return [
+        word
+        for word in words
+        if word not in UNITS_ON_PAGE
+        and any(letter.isalpha() for letter in word)
+        and not any(letter.isdigit() or letter in "/_[]*$=" for letter in word)
+    ]
+
+
+def is_long(text: str, names: tuple[str, ...] = ()) -> bool:
+    """Whether a line is a sentence and not a label, and is not one that stays."""
+    words = label_words(text, names)
+    sentence = words and re.search(r"[^\W\d_]{2,}[)\"'”]?[.!](?:\s|$)", text)
+    return bool(sentence or len(words) > LONGEST_LABEL) and not any(
+        re.fullmatch(said, text) for said, _ in LONG_LABELS
+    )
+
+
+def long_labels(page: Page, names: tuple[str, ...] = ()) -> list[dict[str, str]]:
+    """The lines on the page that are sentences and not labels."""
+    lines = page.evaluate(LINES_ON_PAGE, ", ".join(NOT_LABELS))
+    return [line for line in lines if is_long(line["text"], names)]
+
+
 def fits(page: Page) -> None:
     width, content = page.evaluate("[innerWidth, document.documentElement.scrollWidth]")
     assert content <= width, f"Document is {content}px wide at {width}px"
@@ -4492,6 +4594,90 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(page.get_by_role("textbox", name="Limit")).to_have_value("50")
             fits(page)
     print("PASS Study to filtered Tables, Case and back at both widths", flush=True)
+
+
+def check_short_labels(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """The main screens show labels. Their sentences are in tooltips, Help and errors."""
+    project = publish_study(entrypoint, root / "short-labels", GROUPED_STUDY).parent
+    sources = {"answers": RESULTS_MODEL, "events": TWO_EVENTS_MODEL}
+    jobs = []
+    for name, text in sources.items():
+        (project / f"{name}.yaml").write_text(text, encoding="utf-8")
+        jobs.append(
+            ModelJob(
+                name,
+                project / f"{name}.yaml",
+                project / f"{name}.run.json",
+                workers=1,
+            )
+        )
+    for name, done in run_jobs(tuple(jobs)).items():
+        assert done.status == "completed", (name, done.reason)
+    study, case = "study?record=study.plan.json", "case?record=events.run.json"
+    # The address and a text that is there when the screen is drawn.
+    screens = (
+        ("results?record=answers.run.json&question=by-link", "Failed link"),
+        ("results?record=events.run.json", "Failed link"),
+        (f"{case}&question=timed&run=1&tab=nodes", "Traffic to each node"),
+        (f"{case}&question=timed&run=1&tab=demands", "Recovery time"),
+        (f"{case}&question=timed&run=1&tab=path", "Path"),
+        (f"{case}&question=timed&run=1&tab=fib", "FIB updates"),
+        (f"{case}&question=timed&run=1&tab=loss", "Loss"),
+        (f"{case}&question=timed&run=1&tab=links", "Link"),
+        ("run?record=events.run.json&question=timed&run=1", "Lost volume"),
+        (f"{study}&metrics=all", "Baseline"),
+        (f"{study}&tab=cases", "Cases"),
+        (f"{study}&tab=demands", "Demands"),
+        (f"{study}&tab=equipment", "Equipment"),
+        (f"{study}&tab=growth", "Growth"),
+        (f"{study}&tab=distribution", "Limit"),
+        (f"{study}&tab=loss", "Loss"),
+        ("tables?record=study.plan.json&table=cases", "Cases"),
+        ("tables?record=answers.run.json", "Runs"),
+    )
+    names = ("study.yaml", "answers.yaml", "events.yaml", "Denver", "Omaha", "Topeka")
+    sentences: dict[str, set[str]] = {}
+
+    def left_behind(path: str, status: int, body: str) -> bool:
+        # The next screen cancels what the last one still reads.
+        return (path, status, error_code(body)) == ("/api/v1/open", 409, "cancelled")
+
+    def look(page: Page, name: str) -> None:
+        shown = page.locator("section.page:not([hidden])")
+        # What is still read or checked is said with an ellipsis.
+        expect(shown.get_by_text(re.compile("(Reading|Loading|Checking).*…"))).to_have_count(
+            0
+        )
+        for line in long_labels(page, names):
+            sentences.setdefault(f"{line['text']} [{line['where']}]", set()).add(name)
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"short-labels-{width}",
+            project,
+            allow_refusal=left_behind,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            for address, drawn in screens:
+                screen(page, address)
+                expect(page.locator("section.page:not([hidden])")).to_contain_text(
+                    drawn
+                )
+                look(page, address)
+            for file in ("study.yaml", "answers.yaml"):
+                model_file(page, file)
+                look(page, file)
+                for view in ("Diagram", "Settings"):
+                    button(page, view).click()
+                    look(page, f"{file}, {view}")
+    assert not sentences, f"{len(sentences)} texts of the pages are not labels:\n" + "\n".join(
+        f"{line}: {', '.join(sorted(at)[:3])}" for line, at in sorted(sentences.items())
+    )
+    print("PASS the pages show labels and keep sentences in tooltips", flush=True)
 
 
 def check_table_export(
@@ -9349,6 +9535,7 @@ SECTIONS = {
     "record-status": check_record_status,
     "cables": check_record_with_cables,
     "studies": check_studies,
+    "short-labels": check_short_labels,
     "table-export": check_table_export,
     "later-runs": check_later_runs,
     "changed-record": check_changed_and_missing,
