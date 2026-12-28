@@ -61,6 +61,12 @@ export function effectText({ normalization, estimate, text }, share) {
 /** A column names its axis as well as the value. Combined coordinates already carry their names. */
 export const variantHeading = (axis, variant) => axis ? `${axis} ${variant.label}` : variant.label;
 
+/**
+ * What a run is called beside its variant: the coordinates that tell the runs of the page apart, and its seed. A number
+ * of one run is shown with this.
+ */
+export const runName = one => [one?.point, one?.seed && text.seedName(one.seed.value)].filter(Boolean).join(" · ");
+
 /** The place of the variant that a part of an answer names by its key. Two variants can have one label. */
 export const placeOf = (variants, key) => variants.findIndex(one => one.variant_key === key);
 

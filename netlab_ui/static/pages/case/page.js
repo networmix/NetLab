@@ -388,7 +388,7 @@ export function mount(host, app) {
   const frequency = often => often ? element("div", { class: "metric", role: "group", "aria-label": text.often.title },
     element("div", { class: "metric-name" }, oftenName(often, { class: "metric-label" })),
     element("output", { class: "metric-value" }, oftenText(often))) : "";
-  const oftenText = often => [often.total ? text.often.of(often.times, often.total, often.seeds) : percent(often.share),
+  const oftenText = often => [often.total ? text.often.of(often.times, often.total, often.together) : percent(often.share),
     often.kindCount > 1 && text.often.kinds(often.kindCount)].filter(Boolean).join(" · ");
   /** Its name says in the tooltip which kinds of failure are counted together, and how often this run alone has the case. */
   const oftenName = ({ kinds, runs }, options = {}) => {

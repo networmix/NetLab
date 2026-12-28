@@ -7,7 +7,7 @@ import { axisPercent, momentText, quantityReadingTexts, readableQuantities, read
 import { amountTip, studyClock } from "./amounts.js";
 import { overviewTable } from "./compare.js";
 import { swatch } from "./marks.js";
-import { over, same, stateTip, variantHeading } from "./names.js";
+import { over, runName, same, stateTip, variantHeading } from "./names.js";
 import { text } from "./text.js";
 
 const phases = ["loss_after", "loss_during"];
@@ -56,13 +56,13 @@ function caseLink({ case_ref: ref, several_events }, link, variant, axis, label 
   const caption = label ?? (several_events ? words.run : words.case);
   if (!ref) return tip(element("span", { title: exact }, caption), exact);
   const run = variant?.rows.find(one => one.revision === ref.record_revision);
-  const seed = run?.seed && text.seedName(run.seed.value);
+  const name = runName(run);
   const href = link(ref, several_events ? { several_events } : null);
   const index = (several_events ? words.runRecord : words.caseRecord)(ref.run_index);
-  const title = [exact, variant && variantHeading(axis, variant), seed, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
+  const title = [exact, variant && variantHeading(axis, variant), name, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
   const target = element(href ? "a" : "span", { href, title }, caption);
   if (exact) tip(target, title, { tapFirst: true });
-  return exact && seed ? element("span", {}, target, element("small", {}, seed)) : target;
+  return name && (exact || run.point) ? element("span", {}, target, element("small", {}, name)) : target;
 }
 
 function stoppedRuns(rows, variants, link, axis) {

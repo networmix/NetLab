@@ -231,6 +231,21 @@ def variant_names(variants: Iterable[Any]) -> dict[str, str]:
     }
 
 
+def point_labels(points: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    """Name the point of each row by the coordinates that differ among the points."""
+    kept = [
+        name
+        for name in dict.fromkeys(name for point in points.values() for name in point)
+        if len({_key(p[name]) if name in p else None for p in points.values()}) > 1
+    ]
+    differing = {
+        row: {name: point.get(name, "–") for name in kept}
+        for row, point in points.items()
+    }
+    names = variant_names(differing.values())
+    return {row: names[_key(point)] for row, point in differing.items()}
+
+
 class ScreenConflict(ValueError):
     """The request was made for records that the study no longer has."""
 
@@ -619,6 +634,31 @@ class ScreenStudy:
             for key, value in coordinates.items()
             if (key == "seed" if axis is None else key != axis)
         }
+
+    def point_names(
+        self, selection: Mapping[str, Any], axis: str | None, *, seed: bool = False
+    ) -> dict[str, str]:
+        """What to say beside the variant of each row, or an empty text.
+
+        The rows of one variant can differ in other coordinates than the compared
+        axis. The pages name the seed on their own, so it is left out unless asked for.
+        The names do not depend on the selected variants and seeds, so a link keeps them.
+        """
+        scope = {
+            key: selection[key]
+            for key in ("coordinates", "coordinate_values")
+            if selection.get(key)
+        }
+        return point_labels(
+            {
+                name: {
+                    key: value
+                    for key, value in self.shared(coordinates, axis).items()
+                    if seed or key != "seed"
+                }
+                for name, _, coordinates, _, _ in self.selected_rows(scope, axis)
+            }
+        )
 
     def selected_rows(
         self, selection: Mapping[str, Any], axis: str | None, *, baseline: bool = False
@@ -1367,8 +1407,7 @@ class StudyPoints:
 
     def __init__(self, coordinates: Mapping[str, Object]):
         self.keys = {row: _key(point) for row, point in coordinates.items()}
-        names = variant_names(coordinates.values())
-        self.labels = {row: names[key] for row, key in self.keys.items()}
+        self.labels = point_labels(coordinates)
         self.total = len(set(self.keys.values()))
         seeds = all(point.keys() == {"seed"} for point in coordinates.values())
         self.label = "seeds" if seeds else "points"

@@ -2698,8 +2698,12 @@ def table_view(
         )
     ]
 
+    points = study.point_names(selection, axis) if include_axes else {}
+
     def wire(row: Object) -> Object:
         result = _wire(row, called)
+        if point := points.get(row.get("row")):
+            result["point"] = point
         if cell_text:
             result["cell_text"] = {
                 column.key: _table_cell_text(row, field, called)

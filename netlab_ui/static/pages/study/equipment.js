@@ -2,7 +2,7 @@
 import { button, element, segmented } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { absent, tooltipQuantityText } from "../../quantity.js";
-import { number, over, stateTip, variantHeading } from "./names.js";
+import { number, over, runName, stateTip, variantHeading } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.equipment;
@@ -41,7 +41,7 @@ export function equipment({ cost, progress, variants, axis }, { shows, choose, d
     filters: [{ any: runs.map(run => ({ key: "row", op: "eq", value: run.row })) }],
   };
   const heading = column => head(column.variantName,
-    column.source?.seed ? tip(element("small", {}, text.seedName(column.source.seed.value)),
+    runName(column.source) ? tip(element("small", {}, runName(column.source)),
       words.billSeed(kind, column.runs.used, column.bounds.length > 1)) : "");
   const onePlatform = rows.filter(row => row.item.kind === "platforms").length === 1;
   const cell = item => {

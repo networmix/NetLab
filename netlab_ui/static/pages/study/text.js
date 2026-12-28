@@ -45,7 +45,7 @@ export const text = {
     offered: "Offered", offeredAverage: "Offered on average", case: "Case",
     allDemands: "All demands", noRows: "No rows", noRowsTip: "No rows match the selection.", pages: "Pages", previous: "Previous", next: "Next",
     reload: "Reset table", page: (start, end, total) => `${start}–${end} of ${total}`,
-    allSeeds: "all seeds", thisRun: "this run",
+    allSeeds: "all seeds", allPoints: "all points", thisRun: "this run",
     caseCoverage: "Cases with positive weight in the selected failure study.",
     occurrences: (count, total, scope) => `${count} of ${total} draws · ${scope}`,
     lossVolume: "Lost volume",

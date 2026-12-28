@@ -44,11 +44,12 @@ export async function studyWalk(state, visit, { href, find }) {
       : { page: "case", state: { ...place, case: ref.case_index, case_walk: JSON.stringify([question, study, design, nextRank]) } };
   }
   const [previous, next] = await Promise.all([beside(-1, page.previous), beside(1, page.next)]);
-  const { variant_label: label, seed, name, runs, failure_label, failure_kinds, occurrences, total_occurrences: total, chance } = page.rows[index];
+  const { variant_label: label, point, seed, name, runs, failure_label, failure_kinds, occurrences, total_occurrences: total, chance } = page.rows[index];
   // The label is one text for every kind, so their number has a field of its own.
   const kinds = failure_label ? [failure_label] : failure_kinds ?? [], kindCount = failure_kinds?.length ?? 0;
-  // The number covers the runs that the list has read: those of one seed, or of every seed once none is missing.
-  const seeds = seed != null && runs > 1 && !from.seed && page.runs.used === page.runs.planned;
-  const often = occurrences?.approx && total?.approx ? { times: occurrences.approx, total: total.approx, runs, seeds, kinds, kindCount } : chance?.approx ? { share: chance.approx, runs, seeds, kinds, kindCount } : null;
-  return { rank, failures: page.total, previous, next, variant: variantHeading(page.axis, { label }), seed, name, often };
+  // The number covers the runs that the list has read: those of one seed, or of every seed or point once none is missing.
+  const complete = runs > 1 && page.runs.used === page.runs.planned;
+  const together = !complete ? null : page.point_label === "points" ? "points" : seed != null && !from.seed ? "seeds" : null;
+  const often = occurrences?.approx && total?.approx ? { times: occurrences.approx, total: total.approx, runs, together, kinds, kindCount } : chance?.approx ? { share: chance.approx, runs, together, kinds, kindCount } : null;
+  return { rank, failures: page.total, previous, next, variant: [variantHeading(page.axis, { label }), point].filter(Boolean).join(" · "), seed, name, often };
 }

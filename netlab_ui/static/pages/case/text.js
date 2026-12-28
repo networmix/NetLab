@@ -69,7 +69,7 @@ export const text = {
     name: "Name", state: "State", failed: "Failed", either: names => `Either ${names} failed`, section: names => `Cut at ${names}`, ends: "Ends", length: "Length", unknown: "Not stated", sections: "Sections", within: "Part of", cables: "Cables", beside: "Beside it",
     through: n => `Links through it (${n})`, allLinks: "All links", group: "Group of nodes", nodes: n => many(n, "node"), enter: "Show on the map",
   },
-  often: { title: "Frequency", of: (n, all, seeds) => `${n.toLocaleString("en-US")} of ${many(all, "draw")}${seeds ? " · all seeds" : ""}`, tip: runs => `How often this case comes up in ${runs === 1 ? "this run" : `${runs} runs of the variant together`}`, kind: "Kind of failure", kinds: count => `${count} kinds of failure`, run: "This run" },
+  often: { title: "Frequency", of: (n, all, together) => `${n.toLocaleString("en-US")} of ${many(all, "draw")}${together ? ` · all ${together}` : ""}`, tip: runs => `How often this case comes up in ${runs === 1 ? "this run" : `${runs} runs of the variant together`}`, kind: "Kind of failure", kinds: count => `${count} kinds of failure`, run: "This run" },
   weight: { title: "Chance of this case", draws: (n, all) => `${n} of ${many(all, "draw")}`, tip: "How much this case counts in the metrics over all cases of its study" },
   factors: { of: (name, factor) => `${name} at ${factor} its mean`, traffic: factor => `Traffic ${factor} the mean`, title: n => `Drawn demands (${n})`, demand: "Demand", factor: "× mean", first: (n, all) => text.rank(n, all), firstTip: "The demands furthest from their mean." },
   sameLoss: (n, one) => many(n, `more ${one}`),

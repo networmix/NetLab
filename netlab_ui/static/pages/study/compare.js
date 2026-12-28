@@ -8,7 +8,7 @@ import { exactShares, lacking, lackingTip, readingTexts } from "../../metrics/re
 import { amountTip, studyClock } from "./amounts.js";
 import { noteOf } from "./growth.js";
 import { dots, swatch } from "./marks.js";
-import { described, effectText, medianOf, nameOf, number, over, same, variantHeading, written } from "./names.js";
+import { described, effectText, medianOf, nameOf, number, over, runName, same, variantHeading, written } from "./names.js";
 import { text } from "./text.js";
 
 const first = 220, column = 148;  // The least widths in which the names and the values of a column can be read.
@@ -416,7 +416,6 @@ function coverageOf({ covered, horizon }) {
   return tip(element("span", {}, ` · ${text.readingCoverage(...values.map(clock))}`),
     text.timed.covered(...values.map(momentText)));
 }
-const seedName = seed => seed && text.seedName(seed.value);
 function subject(item, row) {
   const name = [item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`),
     basis[item.basis]].filter(Boolean).join(" · ");
@@ -468,7 +467,7 @@ export function readingTable(variants, explanation, reading = null, axis = null)
   return variants.map(variant =>
     element("section", { class: "answer-variant" }, element("h3", {}, tip(element("span", {}, variantHeading(axis, variant)), explanation)),
       ...variant.rows.map(row => element("div", {},
-        row.seed ? element("h4", {}, seedName(row.seed)) : "",
+        runName(row) ? element("h4", {}, runName(row)) : "",
         ...row.readings.length ? row.readings.map(reading =>
           element("div", {},
             element("p", { class: "note" }, subject(reading, row.row), readingCoverage(reading)),
@@ -487,13 +486,13 @@ export function pairedReadings(paired, title, other, axis) {
     element("h2", {}, text.questionComparison),
     ...paired.map(pair => {
       const readings = [pair.own, pair.other];
-      const name = variantHeading(axis, { label: pair.variant });
+      const name = [variantHeading(axis, { label: pair.variant }), pair.point].filter(Boolean).join(" · ");
       return element("table", { "aria-label": name },
         element("caption", {}, tip(element("span", {}, name), pair.rounding && roundingText(pair.rounding))),
         element("thead", {}, element("tr", {}, element("td", {}),
-          element("th", { scope: "col" }, title, pair.seed ? element("small", {}, seedName(pair.seed)) : "",
+          element("th", { scope: "col" }, title, pair.seed ? element("small", {}, runName({ seed: pair.seed })) : "",
             element("small", {}, subject(pair.own, pair.row))),
-          element("th", { scope: "col" }, other, pair.other_seed ? element("small", {}, seedName(pair.other_seed)) : "",
+          element("th", { scope: "col" }, other, pair.other_seed ? element("small", {}, runName({ seed: pair.other_seed })) : "",
             element("small", {}, subject(pair.other, pair.other_row))))),
         element("tbody", {}, ...pair.keys.map(key => element("tr", {},
           element("th", { scope: "row" }, quantityName(key)),
