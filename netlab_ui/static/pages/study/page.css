@@ -1,6 +1,6 @@
 /* The page of a study. */
 .study { --study-swatch-size: 10px; padding: var(--space-6) var(--space-8); }
-.study h1 { overflow-wrap: anywhere; }
+.study :is(h1, h2, h3) { overflow-wrap: anywhere; }
 .study .solving { margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-4); border-radius: var(--round); background: var(--accent-light); font-weight: 600; }
 .study section { margin-top: var(--space-6); }
 .study h2 { margin-bottom: var(--space-2); }
@@ -11,6 +11,7 @@
 .study .picker { display: flex; gap: var(--space-2); align-items: center; min-width: 0; }
 .study .picker select { max-width: 320px; }
 .study .picker > :first-child { color: var(--muted); white-space: nowrap; }
+.study .study-design select, .study .study-design option { white-space: normal; }
 .study .warning { padding: var(--space-2) var(--space-3); border: 1px solid var(--warn-line); border-radius: var(--round); background: var(--warn-light); color: var(--warn); }
 .study .parts { margin-bottom: 0; }
 .study-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); margin-bottom: var(--space-4); }
@@ -66,6 +67,8 @@
 .study .equipment-scale { display: inline-block; inline-size: min(8vw, 6rem); text-align: start; }
 .study .study-equipment-bar { display: inline-block; block-size: 8px; border-radius: var(--round-mark); background: var(--accent); }
 .study .bar-line { margin-bottom: var(--space-4); overflow-x: auto; }
+.study .bar-line .segmented { max-inline-size: 100%; flex-wrap: wrap; }
+.study .bar-line .segmented button { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
 .study .scroll { overflow-x: auto; }
 .study-overview-table { container-type: inline-size; }
 .study .study-column-page:not([hidden]) { display: block; margin-inline-start: auto; }
@@ -167,6 +170,8 @@
 .dots .out { fill: none; stroke: var(--muted); }
 
 .keys { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+.study .keys > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.study .keys button.quiet { max-inline-size: 100%; overflow-wrap: anywhere; }
 .keys button.quiet { color: inherit; font: inherit; font-weight: 600; min-height: 0; }
 .chart { position: relative; }
 .curves { display: block; max-width: 100%; touch-action: pan-y; }

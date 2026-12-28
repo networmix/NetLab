@@ -23,7 +23,7 @@ import { added, limits, sidesKey, tightest } from "./growth.js";
 import { often, profile, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
 import { drawing, growthRow, growthRows, mapTarget, readMap } from "./maps.js";
-import { over, readKey, same, stateTip, written } from "./names.js";
+import { over, readKey, same, stateTip, variantHeading, written } from "./names.js";
 import { behind, fileOf, finished, holds, isStudy, planOf } from "./running.js";
 import { axisAddress, axisSelection } from "./selection.js";
 import { designOf, isRowsTab, listOf, rowsPanel, rowsQuery } from "./rows.js";
@@ -435,6 +435,7 @@ export function mount(host, app) {
     const named = name => runNames?.get(name) ?? savedNames?.get(name) ?? name;
     const { variants, progress, run_status: runStatus } = answer;
     const chosen = designOf(variants, state.variant, readKey, same);
+    const heading = one => variantHeading(answer.axis, one);
     const axes = (answer.axes ?? []).filter(one => one.key !== "seed" && one.values.length > 1);
     const stopped = readStopped || networkStopped, running = progress.running && !stopped;
     const list = parts(answer, running ? state.tab : null);
@@ -471,7 +472,7 @@ export function mount(host, app) {
     const growthOverviewOpen = currentQuestion?.panel === "growth" && tab === "overview";
     const problem = reason => element("p", { class: "note", role: "alert" }, reason);
     const view = { overview, loss, growth, cases: readingRows, demands: readingRows,
-      distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, record: state.record, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : "",
+      distribution: () => [cases ? distribution(cases, variants, { axis: answer.axis, width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, record: state.record, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : "",
         distributionError ? problem(distributionError) : distributionReading ? element("p", { role: "status" }, text.wait) : ""],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }),
         download: saveCsv })] }[tab];
@@ -570,7 +571,7 @@ export function mount(host, app) {
       if (variants.length < 2) return "";
       const demandDesign = variants.find(one => one.variant_key === state.demand_variant);
       const current = demandDesign ? written(demandDesign.variant) : state.variant === "all" ? "all" : written(chosen.variant);
-      const control = select([["all", text.allVariants], ...variants.map(one => [written(one.variant), one.label])], current);
+      const control = select([["all", text.allVariants], ...variants.map(one => [written(one.variant), heading(one)])], current);
       control.addEventListener("change", () => app.move({ variant: control.value, demand_variant: null, list: null, snapshot: null, cursor: null }));
       return element("label", { class: "picker study-design" }, element("span", {}, text.variant), control);
     }
@@ -590,7 +591,7 @@ export function mount(host, app) {
         other.scopes.length > 1
           ? pick(text.itsQuestion, [["", text.chooseQuestion], ...other.scopes.map(scope => [questionKey(scope), text.questionScope(scope)])],
             other.question ? questionKey(other) : "", "other_question") : "",
-        other.variants.length > 1 ? pick(text.itsVariant, [["", text.allVariants], ...other.variants.map(one => [written(one.variant), one.label])],
+        other.variants.length > 1 ? pick(text.itsVariant, [["", text.allVariants], ...other.variants.map(one => [written(one.variant), variantHeading(other.axis, one)])],
           theirs ? written(theirs.variant) : "", "other_variant") : "",
       ] : [];
       return comparePicker(others.map(one => [one.name, named(one.name)]), state.versus,
@@ -617,7 +618,7 @@ export function mount(host, app) {
     }
 
     function pickers() {
-      const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], pending && state.baseline ? written(readKey(state.baseline)) : base ? written(base.variant) : "");
+      const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), heading(one)])], pending && state.baseline ? written(readKey(state.baseline)) : base ? written(base.variant) : "");
       baseline.addEventListener("change", () => app.move({ baseline: baseline.value }));
       const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
       const compares = tab === "overview" && state.metrics === "all" && variants.length;
@@ -683,14 +684,15 @@ export function mount(host, app) {
         ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings, reading, answer.axis),
       ] : [], comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
       const plot = curve(answer.availability, variants, split ? room - table - 32 : room,
-        { chosen, choose: selectDesign, overlaid: other?.availability, other: other?.question ? text.studyQuestion(named(state.versus), other) : named(state.versus) });
+        { axis: answer.axis, chosen, choose: selectDesign, overlaid: other?.availability, otherAxis: other?.axis,
+          other: other?.question ? text.studyQuestion(named(state.versus), other) : named(state.versus) });
       const parts = element("div", { class: "overview" }, element("div", {}, ...body), plot);
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       const differences = element("div", { class: "study-network-differences" });
       if (other) updateNetworkDifferences(differences, other, named(state.record), named(state.versus), waiting, networkStopped);
       if (networkError) differences.append(problem(networkError));
       return [other || networkError ? differences : "", parts, ...growing ? growthOverview() : timed ? [] : [profile(answer, chosen, room), mapRoom(false)], other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
-        text.studyQuestion(named(state.record), current), text.studyQuestion(named(state.versus), other))] : [],
+        text.studyQuestion(named(state.record), current), text.studyQuestion(named(state.versus), other), answer.axis)] : [],
         ...answer.progress.running ? [] : [leftOut(answer)]];
     }
 
@@ -707,17 +709,18 @@ export function mount(host, app) {
       const body = other.declared
         ? otherMetrics.length ? comparison({ ...other, other: null, metrics: otherMetrics, variants: selected },
           { wide: least(selected) <= room, every, chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }) }) : ""
-        : readingTable(other.descriptions, other.declared_metrics.length ? text.netlabQuestionReadings : text.netlabReadings);
-      const plot = curve(other.separate_availability, selected, room, { chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }), dashedOnly: true });
+        : readingTable(other.descriptions, other.declared_metrics.length ? text.netlabQuestionReadings : text.netlabReadings, null, other.axis);
+      const plot = curve(other.separate_availability, selected, room,
+        { axis: other.axis, chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }), dashedOnly: true });
       return (Array.isArray(body) ? body.length : body) || plot
         ? element("section", { class: "other-study" },
           element("h2", {}, text.questionScope(other)), ...Array.isArray(body) ? body : [body], plot) : "";
     }
 
-    function curve(found, variants, room, { chosen, choose, overlaid, other, dashedOnly = false }) {
-      const lines = (values, other) => (values ?? []).map(one => ({ ...one, other, at: variants.findIndex(each => same(each.variant, one.variant)) })).filter(one => one.at >= 0)
-        .map(one => ({ ...one, name: one.label ?? variants[one.at].label, baseline: variants[one.at].baseline, chosen: variants[one.at] === chosen }));
-      const own = lines(found, dashedOnly), beside = lines(overlaid, true).map(one => ({ ...one, shared: one.own_variants.length > 1 }));
+    function curve(found, variants, room, { axis, chosen, choose, overlaid, otherAxis, other, dashedOnly = false }) {
+      const lines = (values, other, axis) => (values ?? []).map(one => ({ ...one, other, at: variants.findIndex(each => same(each.variant, one.variant)) })).filter(one => one.at >= 0)
+        .map(one => ({ ...one, name: variantHeading(axis, one.label == null ? variants[one.at] : one), baseline: variants[one.at].baseline, chosen: variants[one.at] === chosen }));
+      const own = lines(found, dashedOnly, axis), beside = lines(overlaid, true, otherAxis).map(one => ({ ...one, shared: one.own_variants.length > 1 }));
       const all = [...own, ...beside];
       if (!all.some(one => one.steps.length)) return "";
       const off = Math.max(...all.map(one => one.error));
@@ -740,7 +743,7 @@ export function mount(host, app) {
 
     function choiceOf(list, one, label = text.variant, go = variant => app.move({ variant, snapshot: null, cursor: null })) {
       if (list.length < 2) return "";
-      return element("div", { class: "bar-line" }, segmented(label, list.map(each => ({ id: written(each.variant), label: each.label })), written(one.variant),
+      return element("div", { class: "bar-line" }, segmented(label, list.map(each => ({ id: written(each.variant), label: heading(each) })), written(one.variant),
         go));
     }
 
@@ -791,7 +794,7 @@ export function mount(host, app) {
     function mapRoom(growth) {
       if (!map) return "";
       return element("section", { class: "study-map-room" },
-        element("h2", {}, growth ? tab === "overview" ? chosen.label : text.maps.growth : text.maps.loss(chosen.label)),
+        element("h2", {}, growth ? tab === "overview" ? heading(chosen) : text.maps.growth : text.maps.loss(heading(chosen))),
         map.error ? element("p", { class: "note" }, map.error) : "");
     }
   }

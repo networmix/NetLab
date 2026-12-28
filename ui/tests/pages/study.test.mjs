@@ -622,22 +622,27 @@ test("a difference of the models names one thing or several in words", () => {
 test("Overview names the axis, the median and an arithmetic mean of paired ratios", () => {
   const values = ["50", "100"].map(value => ({ type: "int", value }));
   const variants = values.map((variant, i) => ({ variant, label: variant.value, baseline: i === 0 }));
-  const runs = { used: 3, planned: 3 }, pairs = { usable: 3, planned: 3 };
-  const cell = variant => ({ variant, runs, median: { approx: 0.64619759 }, points: [point("first", true)] });
-  const result = normalization => comparison({
-    axis: "trunk", variants, point_count: 3,
-    metrics: [{ ...share, variants: [cell(values[0]), {
-      ...cell(values[1]),
-      effect: { normalization, estimate: { approx: 0.003834 }, text: "+0.3834 pp", pairs, unusable: [] },
-      ...normalization === "difference" ? {
-        baseline_ratio: { approx: 1.006476, exact: "251619/250000" }, baseline_ratio_pairs: pairs,
-      } : {},
-    }] }],
-  }, { wide: true, overview: true, choose() {} });
+  const result = (normalization, count = 3) => {
+    const runs = { used: count, planned: count }, pairs = { usable: count, planned: count };
+    const cell = variant => ({ variant, runs, median: { approx: 0.64619759 }, points: [point("first", true)] });
+    return comparison({
+      axis: "trunk", variants, point_count: count,
+      metrics: [{ ...share, variants: [cell(values[0]), {
+        ...cell(values[1]),
+        effect: { normalization, estimate: { approx: 0.003834 }, text: "+0.3834 pp", pairs, unusable: [] },
+        ...normalization === "difference" ? {
+          baseline_ratio: { approx: 1.006476, exact: "251619/250000" }, baseline_ratio_pairs: pairs,
+        } : {},
+      }] }],
+    }, { wide: true, overview: true, choose() {} });
+  };
   const table = result("difference"), header = table.find("thead")[0];
   assert.deepEqual(header.find("button").map(button => button.textContent), ["trunk 50", "trunk 100"]);
   assert.deepEqual(header.find("small").map(note => note.textContent), ["Median", "baseline"]);
   assert.match(table.textContent, /64\.6% 64\.6% ×1\.01Mean ratio · 3 pairs/);
+  const single = result("difference", 1);
+  assert.match(single.textContent, /64\.6% 64\.6% ×1\.01/);
+  assert.doesNotMatch(single.textContent, /Median|Mean ratio/);
   assert.doesNotMatch(result("log_ratio").textContent, /Mean ratio/);
   const readings = readingTable(variants.map(variant => ({ ...variant, rows: [] })), "Description", null, "trunk");
   assert.deepEqual(readings.map(section => section.find("h3")[0].textContent), ["trunk 50", "trunk 100"]);

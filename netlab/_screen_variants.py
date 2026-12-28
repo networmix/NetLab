@@ -1696,6 +1696,7 @@ def _other_run(
         ),
         "progress": other.progress,
         "seeds": _seeds(other, other_axis),
+        "axis": other_axis,
         "questions": list(dict.fromkeys(candidate.question for candidate in choices)),
         "matching": list(dict.fromkeys(candidate.question for candidate in matching)),
         "scopes": [candidate.view() for candidate in choices],

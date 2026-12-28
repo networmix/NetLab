@@ -2,7 +2,7 @@
 import { button, element, segmented } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { absent, tooltipQuantityText } from "../../quantity.js";
-import { number, over, stateTip } from "./names.js";
+import { number, over, stateTip, variantHeading } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.equipment;
@@ -14,14 +14,14 @@ const keyOf = item => JSON.stringify([item.kind, item.link_kind, item.name]);
 const count = item => item?.count?.exact ? `${words.quantity} ${tooltipQuantityText(item.count)}` : "";
 const head = (...parts) => element("th", { scope: "col" }, ...parts);
 
-export function equipment({ cost, progress, variants }, { shows, choose, download }) {
+export function equipment({ cost, progress, variants, axis }, { shows, choose, download }) {
   const ready = Object.keys(kinds).filter(id => cost[kinds[id]].status === "ready");
   if (!ready.length) return element("p", { class: "note" }, stateTip(cost.capex));
   const kind = ready.includes(shows) ? shows : ready[0], metric = kinds[kind], found = cost[metric];
   const columns = found.variants.map(one => {
     const run = found.runs.find(run => run.row === one.bounds[0]?.row);
     const variant = variants.find(variant => variant.variant_key === one.variant_key);
-    return { ...one, run, variantName: variant?.label ?? String(one.variant),
+    return { ...one, run, variantName: variantHeading(axis, variant ?? { label: String(one.variant) }),
       source: variant?.rows.find(row => row.row === run?.row) };
   });
   const inventory = new Map();

@@ -67,7 +67,7 @@ export const text = {
     const range = `Variants ${first === last ? first : `${first}–${last}`} of ${total}`;
     return next ? `${range} ›` : `‹ ${range}`;
   },
-  medianPointsTip: "The median uses measured points shared by all variants.",
+  measuredPointsTip: "The reading uses measured points shared by all variants.",
   ratioPairs: (used, planned, mean) => `${mean ? "Mean ratio" : "Ratio"} · ${used === planned ? used : `${used} of ${planned}`} ${planned === 1 ? "pair" : "pairs"}`,
   ratioPairsTip: baseline => `The ratio pairs each run with ${baseline} at the same coordinates.`,
   zeroBaseline: (count, total) => `Zero baseline · ${count} of ${total} pairs`,
