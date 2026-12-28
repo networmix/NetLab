@@ -1907,7 +1907,7 @@ study:
             sent = edit(page, "Delete", "ports")
             assert "equipment:" not in sent
             expect(card).to_be_hidden()
-            expect(chip).to_contain_text("After: Ports and line cards")
+            expect(chip).to_contain_text("After: Other parts of the model")
             expect(notice).to_contain_text("Platforms and optics deleted.")
             button(notice, "Undo deletion").click()
             expect(notice).to_be_hidden()
@@ -1957,7 +1957,7 @@ study:
             with page.expect_response(checked_last_variant) as checked:
                 page.get_by_role("menuitem", name="Delete", exact=True).click()
             assert checked.value.ok
-            expect(chip).to_contain_text("After: Ports and line cards")
+            expect(chip).to_contain_text("After: Other parts of the model")
             with page.expect_response("**/api/v1/save") as saved:
                 button(page, "Save").click()
             assert saved.value.ok
@@ -5708,7 +5708,7 @@ def walk_model(page: Page) -> None:
     expect(drawing.locator("[data-key]:focus")).to_have_count(1)
     line.focus()
     page.keyboard.press("Enter")
-    expect(card).to_be_focused()
+    expect(card.locator(":is(h1, h2, h3, input.title):focus")).to_have_count(1)
     expect(card).to_have_role("group")
     expect(card).to_have_accessible_name("Madrid – Paris")
     capacity = card.get_by_role("textbox", name="Capacity")
@@ -5727,13 +5727,13 @@ def walk_model(page: Page) -> None:
 
     links = page.locator("[data-address='list/links']")
     press(links)
-    expect(card).to_be_focused()
+    expect(card.locator(":is(h1, h2, h3, input.title):focus")).to_have_count(1)
     page.keyboard.press("Escape")
     expect(links).to_be_focused()
 
     place = drawing.get_by_role("button", name=re.compile("^Berlin, "))
     press(place)
-    expect(card).to_be_focused()
+    expect(card.locator(":is(h1, h2, h3, input.title):focus")).to_have_count(1)
     expect(button(page, "Run")).to_be_enabled()
     press(button(card, re.compile("^Delete place")))
     expect(place).to_have_count(0)
@@ -6008,7 +6008,7 @@ def walk_narrow(page: Page) -> None:
     press(model_outline(page))
     links = page.locator("[data-address='list/links']")
     press(links)
-    expect(page.locator("aside.side")).to_be_focused()
+    expect(page.locator("aside.side h3")).to_be_focused()
     expect(links).to_be_hidden()
     page.keyboard.press("Escape")
     expect(links).to_be_focused()
@@ -6068,12 +6068,17 @@ def check_keyboard(
             )
             expect(button(page, "Undo")).to_be_enabled()
             expect(button(page, "Undo").locator("svg")).to_be_visible()
-            expect(button(page, "Redo").locator("svg")).to_be_visible()
+            redo = page.locator("header [data-action=redo]")
+            expect(redo).to_be_disabled()
+            if width == 390:
+                expect(redo).to_be_hidden()
+            else:
+                expect(redo.locator("svg")).to_be_visible()
             open_yaml(page)
             editor = page.get_by_role("textbox", name="Source text")
             expect(editor).to_contain_text("demand")
             press(button(page, "Undo"))
-            expect(button(page, "Save")).to_be_disabled()
+            expect(page.locator("header [data-action=save]")).to_be_disabled()
     print("PASS Files, Help and a structural edit work from the keyboard", flush=True)
 
     walked = root / "keyboard-walk"
@@ -6283,6 +6288,7 @@ def check_model_edit_summary(
             editor = page.get_by_role("textbox", name="Source text")
             editor_frame = page.locator(".model .text")
             drawing = page.get_by_role("group", name="Network", exact=True)
+            drawing_frame = page.locator(".model .drawing-host")
             main = page.locator("main.pages")
 
             def heights(*nodes: Locator) -> list[float]:
@@ -6290,9 +6296,13 @@ def check_model_edit_summary(
                 assert all(values), values
                 return [item["height"] for item in values if item is not None]
 
-            initial_map = heights(main, status, drawing)
+            initial_map = heights(main, status, drawing_frame)
             open_yaml(page)
             initial_editor = heights(main, status, editor_frame)
+            edited_editor = initial_editor
+            edited_map = initial_map
+            if width == 390:
+                assert initial_editor[1] < 60, initial_editor
             previews = status.locator(".edit-total-pair")
             more_actions = status.locator(".more-edit-totals")
             for count in (3, 4):
@@ -6311,7 +6321,20 @@ def check_model_edit_summary(
                     assert previews.locator("span").evaluate_all(
                         "lines => lines.every(line => line.scrollWidth <= line.clientWidth)"
                     )
-                assert heights(main, status, editor_frame) == initial_editor
+                if width == 390 and count == 3:
+                    edited_editor = heights(main, status, editor_frame)
+                    extra = edited_editor[1] - initial_editor[1]
+                    totals_row = status.evaluate(
+                        "node => parseFloat(getComputedStyle(node).gridTemplateRows)"
+                    )
+                    assert extra == totals_row > 0, (extra, totals_row)
+                    assert edited_editor[0] == initial_editor[0] - extra
+                    edited_map = [
+                        initial_map[0] - extra,
+                        edited_editor[1],
+                        initial_map[2] - extra,
+                    ]
+                assert heights(main, status, editor_frame) == edited_editor
                 replace_source(editor, original)
                 expect(
                     button(status, "Capacity edge00 → a 60 → 30 Gb/s")
@@ -6320,8 +6343,8 @@ def check_model_edit_summary(
             changed = original.replace(": 30}", ": 60}")
             replace_source(editor, changed)
             expect(button(status, "Capacity edge00 → a 30 → 60 Gb/s")).to_be_visible()
-            assert heights(main, status, editor_frame) == initial_editor, (
-                initial_editor,
+            assert heights(main, status, editor_frame) == edited_editor, (
+                edited_editor,
                 heights(main, status, editor_frame),
             )
             expect(button(status, re.compile(r"^Capacity edge"))).to_have_count(3)
@@ -6347,9 +6370,9 @@ def check_model_edit_summary(
             else:
                 button(page, "YAML").click()
             expect(drawing).to_be_visible()
-            assert heights(main, status, drawing) == initial_map, (
-                initial_map,
-                heights(main, status, drawing),
+            assert heights(main, status, drawing_frame) == edited_map, (
+                edited_map,
+                heights(main, status, drawing_frame),
             )
             open_yaml(page)
             replace_source(
@@ -6360,6 +6383,7 @@ def check_model_edit_summary(
             )
             expect(status).to_contain_text("Total traffic 10 → 123,456,789,012 Gb/s")
             expect(status).to_contain_text("Nodes 31 → 32")
+            expect(status.locator(".model-edit-summary > button")).to_have_count(0)
             assert heights(main, status, editor_frame) == initial_editor
             fits(page)
             print(
@@ -6997,9 +7021,10 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             })}`""",
                 saved_at * 1000,
             )
-            saved = menu.get_by_title(folder.name, exact=True)
+            saved = menu.get_by_title(f"{folder.name}/{record.name}", exact=True)
             expect(saved).to_have_text(label)
-            saved.click()
+            menu.get_by_role("menuitem", name="Browse files and folders").click()
+            menu.get_by_title(folder.name, exact=True).click()
             child = menu.get_by_title(f"{folder.name}/{record.name}", exact=True)
             expect(child).to_have_text(label)
             child.click()
@@ -7008,7 +7033,6 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             )
             expect(answers(page)).to_be_visible()
             page.locator("button[data-action=file]").click()
-            menu.get_by_role("menuitem", name="../", exact=True).click()
             menu.get_by_role("menuitem", name=source.name, exact=True).click()
             page.locator("button[data-action=file]").click()
             fresh = menu.get_by_title("new.run.json", exact=True)

@@ -37,6 +37,13 @@ function stand(node) {
   return node;
 }
 
+const cardTitle = "h1, h2, h3, input.title";
+function cardTarget(card) {
+  if (!card.matches(".model-card")) return stand(card);
+  const target = [...card.querySelectorAll(cardTitle)].find(usable) ?? [...card.querySelectorAll(controls)].find(usable) ?? card;
+  return target.tabIndex >= 0 ? target : stand(target);
+}
+
 /** The same control in what is drawn now, or null. */
 function same({ node, tag, said: name, href, above }, host) {
   if (usable(node)) return node;
@@ -58,7 +65,7 @@ function nearest(old) {
   if (found || old.page !== now) return found;
   for (const place of old.above) {
     const twin = twinOf(place, now);
-    const next = twin && seen(twin) && (twin.matches(layers) ? stand(twin) : [...twin.querySelectorAll(controls)].find(usable));
+    const next = twin && seen(twin) && (twin.matches(layers) ? cardTarget(twin) : [...twin.querySelectorAll(controls)].find(usable));
     if (next) return next;
   }
   return old.from ? nearest(old.from) : null;
@@ -128,7 +135,7 @@ export function watchFocus(root, { shown, whole }) {
 
 /** Names a card, each time that it is drawn, by its heading or by the field that has the name of the thing. */
 export function nameCard(card) {
-  const title = card.querySelector("h1, h2, h3, input.title"), field = title?.value;
+  const title = card.querySelector(cardTitle), field = title?.value;
   card.setAttribute("role", "group");
   if (field) card.setAttribute("aria-label", field); else card.removeAttribute("aria-label");
   if (!title || field) { card.removeAttribute("aria-labelledby"); return; }
@@ -141,7 +148,7 @@ export async function enterCard(card, opened) {
   const side = card.closest(".side"), keys = byKeys;
   if (!keys) origins.delete(side); else if (mark && mark.layer !== side) origins.set(side, mark);
   await opened;
-  if (seen(card) && keys && !card.contains(document.activeElement)) stand(card).focus();
+  if (seen(card) && keys && !card.contains(document.activeElement)) cardTarget(card).focus();
 }
 
 /** Gives the focus back to what a closed card was opened from, if it was opened with the keyboard. */
