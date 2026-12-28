@@ -566,6 +566,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 - NetLab saves large placement runs faster. NetLab-Model now indexes addresses
   when it checks the answer before the run is saved.
+- **Failure domain for one wire**. A domain can name a single wire with
+  `links: {link: ab, from: a, to: b}`. When the domain fails, both directions
+  of that wire go down. Rebuild affected prepared models from source and rerun
+  their studies, since earlier answers could have omitted the failure case.
 - **Maximum scale**: an unbounded case explains why it has no finite factor.
   It sets no numeric growth limit, and the CSV scale cell stays empty. Case
   opens that failure by its study and case number.
