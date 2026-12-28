@@ -4257,7 +4257,7 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             axis = page.evaluate("""async () => {
               const { curves } = await import('/static/pages/study/curve.js');
               const steps = [[0.9, 0.66676, 0.66676, 0.66676], [1, 0.66674, 0.66674, 0.66674]];
-              const chart = curves([{ name: 'close marks', at: 0, steps }], [], 300);
+              const chart = curves([{ name: 'close marks', at: 0, steps }], 300);
               document.querySelector('main').append(chart);
               const svg = chart.querySelector('svg'), left = svg.getBoundingClientRect().left;
               const labels = [...svg.querySelectorAll('.axis')].map(one => [one.textContent, one.getBoundingClientRect().left - left]);

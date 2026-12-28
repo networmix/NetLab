@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from fractions import Fraction
-from math import ceil, inf
+from math import ceil, inf, nextafter
 from typing import TypeVar
 
 
@@ -15,6 +15,28 @@ def survival_rank(count: int, probability: float | Fraction) -> int:
     if not 0 < probability <= 1:
         raise ValueError("probability must be in (0, 1]")
     return count - ceil(count * read_fraction(str(probability)))
+
+
+def reached_level(count: int, total: int) -> float:
+    """The highest level that ``count`` of ``total`` reach, as `survival_rank` reads one.
+
+    A level is the decimal that a float is written with. So a level is at most this
+    float exactly if the share reaches it, however close the two are.
+    """
+    from netlab_model import read_fraction
+
+    share = count / total
+    level = read_fraction(str(share))
+    reached = level.numerator * total <= level.denominator * count
+    return share if reached else nextafter(share, 0)
+
+
+def curve_edge(levels: Iterable[float] = ()) -> float:
+    """The share of the cases at which a drawn curve ends.
+
+    The scale gives each nine the same room, so it cannot show all cases.
+    """
+    return max([0.999, *(level for level in levels if level < 1)])
 
 
 _Point = TypeVar("_Point")

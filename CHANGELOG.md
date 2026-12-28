@@ -242,7 +242,8 @@ and with `random_failures` over time.
 - **Points of a distribution**: **BREAKING** Points in `distribution.series` from
   `netlab.views` and `netlab screens study` no longer have `at_or_above` and `above`. Use
   `curve_share` for the cumulative share in the direction that `distribution.curve` names,
-  and `weight` for the weight at the value of the point.
+  and `weight` for the weight at the value of the point. `steps` of a series has the curve
+  as it is drawn, as `[cases, value]` from the best value to 99.9% of the cases.
 - **Removed**: **BREAKING** `StudyPlan.source_paths` is gone. `StudyPlan.input_files` has the
   path and the SHA-256 of each input that the study used. It does not permit reading them,
   so pass the files as `inputs` to `preview` or `run_jobs` as before. In place of

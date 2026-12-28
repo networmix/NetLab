@@ -10,7 +10,7 @@ const high = 264, right = 12, top = 12, base = top + high;
 const nines = share => -Math.log10(1 - share);
 
 /** The step [cases, low, median, high] that holds at a share of the cases. */
-export const stepAt = (steps, share) => steps.find(([cases]) => cases >= share - 1e-12) ?? steps.at(-1);
+export const stepAt = (steps, share) => steps.find(step => step[0] >= share) ?? steps.at(-1);
 
 /** Round marks between two values. */
 function marks(low, upper) {
@@ -40,22 +40,23 @@ function axisWidth(labels) {
 }
 
 /**
- * Curves are { name, at (the place of the variant), steps, chosen, other }. `levels` are the shares that the report
- * names, `number` writes a value and `tick` a round one, and `limit` is a value with a line of its own. `thin` are the
+ * Curves are { name, at (the place of the variant), steps, chosen, other, shared }. One that is `shared` stands beside
+ * several variants, so it has the color of none. They all end at the same share of the
+ * cases, which is the right edge. `number` writes a value and `tick` a round one, and `limit` is a value with a line of its own. `thin` are the
  * curves { at, steps } of single seeds.
  */
-export function curves(lines, levels, width, { title = text.curve.title, number = null, tick = axisPercent, limit = null, thin = [] } = {}) {
+export function curves(lines, width, { title = text.curve.title, number = null, tick = axisPercent, limit = null, thin = [] } = {}) {
   const known = lines.filter(line => line.steps.length);
   // The scale begins where the first curve falls, and each nine has the same room.
   const full = Math.min(...known.map(({ steps }) => { const at = steps.findIndex(step => Math.abs(step[1] - steps[0][1]) > 1e-9); return at > 0 ? steps[at - 1][0] : at < 0 ? 0.95 : 0; }));
-  const start = [0.95, 0.9, 0.8, 0.5, 0].find(share => share <= full + 1e-9) ?? 0, end = Math.max(0.999, ...levels.filter(level => level < 1));
-  const values = [...known, ...thin].flatMap(({ steps }) => steps.filter(([cases], i) => cases >= start && (i ? steps[i - 1][0] : 0) <= end).flatMap(step => step.slice(1))).concat(limit ?? []);
+  const start = [0.95, 0.9, 0.8, 0.5, 0].find(share => share <= full + 1e-9) ?? 0, end = Math.max(...known.map(({ steps }) => steps.at(-1)[0]));
+  const values = [...known, ...thin].flatMap(({ steps }) => steps.filter(step => step[0] >= start).flatMap(step => step.slice(1))).concat(limit ?? []);
   const scale = marks(Math.min(...values), Math.max(...values)), y = value => base - (value - scale[0]) / (scale.at(-1) - scale[0]) * high;
   const labels = tickLabels(scale, tick), left = axisWidth(labels), inner = width - left - right;
   const x = share => left + (nines(Math.min(end, Math.max(start, share))) - nines(start)) / (nines(end) - nines(start)) * inner;
   const path = (steps, column) => steps.reduce((made, step, i) => {
     const from = i ? steps[i - 1][0] : 0;
-    if (step[0] < start || from > end) return made;
+    if (step[0] < start) return made;
     return [...made, `${x(from).toFixed(1)} ${y(step[column]).toFixed(1)}`, `${x(step[0]).toFixed(1)} ${y(step[column]).toFixed(1)}`];
   }, []);
   const words = text.curve;
@@ -75,14 +76,14 @@ export function curves(lines, levels, width, { title = text.curve.title, number 
   for (const line of known.filter(one => one.chosen && !one.other)) root.append(svg("path", { class: "band", fill: hue(line.at), d: `M${path(line.steps, 3).join("L")}L${path(line.steps, 1).reverse().join("L")}Z` }));
   // Curves that lie on each other are drawn one inside the other, so that every color is seen.
   const order = known.filter(one => !one.other).sort((a, b) => Boolean(a.chosen) - Boolean(b.chosen)), alike = (a, b) => a.steps.filter(([cases,, median]) => Math.abs(median - stepAt(b.steps, cases)[2]) < 0.005 * (scale.at(-1) - scale[0])).length > a.steps.length / 2;
-  for (const line of known.filter(one => one.other)) root.append(svg("path", { class: "curve other", stroke: hue(line.at), d: `M${path(line.steps, 2).join("L")}` }));
+  for (const line of known.filter(one => one.other)) root.append(svg("path", { class: `curve other${line.shared ? " shared" : ""}`, stroke: line.shared ? null : hue(line.at), d: `M${path(line.steps, 2).join("L")}` }));
   for (const [i, line] of order.entries()) root.append(svg("path", { class: "curve", stroke: hue(line.at), "stroke-width": (line.baseline ? 3 : 2) + 3 * order.slice(i + 1).filter(one => alike(line, one)).length, d: `M${path(line.steps, 2).join("L")}` }));
   if (limit !== null) root.append(svg("line", { class: "limit", x1: left, x2: width - right, y1: y(limit), y2: y(limit) }));
 
   const cross = svg("line", { class: "ruler", y1: top, y2: base, visibility: "hidden" }), box = element("div", { class: "reading", hidden: "" }), host = element("div", { class: "chart" }, root, box);
   root.append(cross);
   const show = event => {
-    const at = Math.max(left, Math.min(width - right, event.clientX - root.getBoundingClientRect().left)), share = 1 - 10 ** -(nines(start) + (at - left) / inner * (nines(end) - nines(start)));
+    const at = Math.max(left, Math.min(width - right, event.clientX - root.getBoundingClientRect().left)), share = at === width - right ? end : 1 - 10 ** -(nines(start) + (at - left) / inner * (nines(end) - nines(start)));
     for (const [name, value] of [["x1", at], ["x2", at], ["visibility", "visible"]]) cross.setAttribute(name, value);
     const values = known.map(line => stepAt(line.steps, share)[2]);
     const shown = number ? values.map(value => number(Number(value.toPrecision(4)))) : quantityReadingTexts(values.map(value => ({ value })), { display: "percent" });

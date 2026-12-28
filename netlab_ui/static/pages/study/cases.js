@@ -45,12 +45,6 @@ export const asked = (state, { question, study }) => {
   };
 };
 
-/** The points of a series as steps [cases, value, value, value], from the best value to the worst. */
-export function stepsOf({ points }, curve) {
-  const list = curve === "above" ? points : points.toReversed();
-  return list.map(({ curve_share, value: { approx } }) => [curve_share.approx, approx, approx, approx]);
-}
-
 /** `points` names what a variant takes together, if it has several. */
 export function distribution(found, variants, { width, move, table, every, points, record }) {
   const { distribution: shown, limits, metrics, failure_kinds: failures } = found;
@@ -128,9 +122,9 @@ export function distribution(found, variants, { width, move, table, every, point
   function plot(series, seeds) {
     const line = one => ({ at: at(one), name: variants[at(one)].label });
     if (!bounded) {
-      const step = one => ({ ...line(one), steps: stepsOf(one, shown.curve) });
+      const step = one => ({ ...line(one), steps: one.steps.map(([cases, value]) => [cases, value, value, value]) });
       const lines = series.map(step);
-      return lines.some(one => one.steps.length) ? [curves(lines, [], width,
+      return lines.some(one => one.steps.length) ? [curves(lines, width,
         { title: shown.label, number, tick, limit: limit?.approx, thin: seeds.map(step) })] : [];
     }
     const bounds = one => ({ ...line(one), points: one.points, series: one, seed: one.seed, thin: one.seed !== null });
