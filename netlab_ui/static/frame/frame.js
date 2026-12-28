@@ -281,9 +281,12 @@ export async function openFrame(root, { transport, files, pages }) {
           history.replaceState(pageEntry, "", target.address);
           if (stage.shown === target && next.section !== "results") remember(target);
         };
-        visit.waits = () => {
+        visit.answered = () => {
           visit.signal.throwIfAborted();
           if (visit.record && stage.shown === target && !visit.refused) remember(target);
+        };
+        visit.waits = () => {
+          visit.signal.throwIfAborted();
           if (loading) { loading = false; refresh(); }
         };
         const showOnly = page => { for (const node of host.children) node.hidden = node !== page; };
@@ -347,7 +350,7 @@ export async function openFrame(root, { transport, files, pages }) {
     loading = false;
     settleFocus();
     if (stage.shown === target) {
-      // Reading the record lets its name show early. The tab returns only once the page has read its answer.
+      // Some pages have already drawn an answer, and some first show one when the visit is done.
       if (next.section === "results") {
         if (read) remember(target);
         else if (last.results?.address === target.address) delete last.results;
