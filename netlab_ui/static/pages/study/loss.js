@@ -4,6 +4,7 @@ import { button, element } from "../../frame/controls.js";
 import { svgElement as svg } from "../../dom.js";
 import { tip, tipRow } from "../../frame/tips.js";
 import { metric, metricName } from "../../metrics/metric.js";
+import { ticks } from "../../metrics/values.js";
 import { quantityText } from "../../quantity.js";
 import { bar } from "./marks.js";
 import { elementName, over, same } from "./names.js";
@@ -12,14 +13,16 @@ import { text } from "./text.js";
 const words = text.loss;
 const share = value => quantityText(value, "percent"), some = value => value?.approx > 0;
 
+/** A column for every loss of a variant: as high as the share of its own traffic that was lost, as wide as its weight. */
 export function profile(answer, variant, width) {
   const found = answer.sources.find(one => same(one.variant, variant.variant)), data = found?.profile;
   if (!data) return "";
   const labels = text.profile, across = Math.min(width, 940), margin = 52, to = across - 12;
   const title = labels.title(variant.label), bottom = 164, range = bottom - 15;
-  const limits = data.same_offered ? (answer.draw_losses?.limits ?? []).filter(one => one.traffic_share_limit) : [];
+  const limits = (answer.draw_losses?.limits ?? []).filter(one => one.traffic_share_limit);
   const limit = limits.length === 1 ? limits[0] : null;
-  const max = Math.max(...data.bars.map(one => one.height.approx), limit?.traffic_share_limit.approx ?? 0);
+  const marks = ticks(Math.max(...data.bars.map(one => one.height.approx), limit?.traffic_share_limit.approx ?? 0), 3).filter(one => one <= 1);
+  const max = Math.max(marks.at(-1), ...data.bars.map(one => one.height.approx));
   const y = value => bottom - value * range / max;
   const x = value => margin + value * (to - margin);
   let at = 0;
@@ -27,13 +30,14 @@ export function profile(answer, variant, width) {
     const start = x(at), base = one.path?.approx ?? 0;
     at += one.width.approx;
     const size = x(at) - start, value = one.height.approx;
-    return svg("g", {}, svg("title", {}, labels.bar(one.kinds.join(", "), share(one.width), share(one.height))),
+    return svg("g", {}, svg("title", {}, [labels.bar(one.kinds.join(", "), share(one.width), share(one.height)),
+      ...one.traffic_ratio.approx === 1 ? [] : [labels.counts(quantityText(one.offered, "number", true), quantityText(one.traffic_ratio, "ratio"))]].join("\n")),
       svg("rect", { class: one.path ? "capacity" : "undivided", x: start, y: y(value), width: size, height: y(base) - y(value) }),
       ...base ? [svg("rect", { class: "no-path", x: start, y: y(base), width: size, height: bottom - y(base) })] : []);
   });
   const tick = (value, label) => svg("g", {}, svg("line", { x1: margin, x2: to, y1: y(value), y2: y(value) }),
     svg("text", { x: margin - 6, y: y(value) + 3, "text-anchor": "end" }, label));
-  const parts = [tick(0, "0%"), tick(max, share({ approx: max })), ...bars];
+  const parts = [...marks.map(one => tick(one, share({ approx: one }))), ...bars];
   if (limit) {
     const at = y(limit.traffic_share_limit.approx);
     parts.push(svg("line", { class: "limit", x1: margin, x2: to, y1: at, y2: at }, svg("title", {}, limit.text)));
@@ -51,7 +55,7 @@ export function profile(answer, variant, width) {
       ...data.unanswered.approx ? [["unknown", labels.unanswered(share(data.unanswered))]] : [],
       ...limit ? [["limit", limit.text]] : [],
     ].map(([kind, label]) => element("span", {}, element("i", { class: kind }), label))),
-    element("p", { class: "note" }, labels.area(share(data.total), data.same_offered, found.runs.used)), over(found.runs));
+    element("p", { class: "note" }, labels.area(share(data.total), found.runs.used)), over(found.runs));
 }
 
 /** `caseLink` gives the address of a case from its reference, and `all` asks for every failed element. */

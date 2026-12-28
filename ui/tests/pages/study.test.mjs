@@ -10,11 +10,12 @@ import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
-import { often } from "../../../netlab_ui/static/pages/study/loss.js";
+import { often, profile } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
 import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
 import { timedComparison } from "../../../netlab_ui/static/pages/study/timed.js";
 import { up as upOfRun } from "../../../netlab_ui/static/pages/run/page.js";
+import { quantityText } from "../../../netlab_ui/static/quantity.js";
 import { equipment } from "../../../netlab_ui/static/pages/study/equipment.js";
 import { studyWalk } from "../../../netlab_ui/static/pages/case/study-walk.js";
 import { caseOf, csvName } from "../../../netlab_ui/static/pages/tables/page.js";
@@ -330,6 +331,21 @@ test("the plan of a study does not take back the runs that the page shows", () =
   assert.equal(behind(at(1, true), at(1, true)), false);
   assert.equal(behind(at(1, true), at(0, false)), false, "a finished answer stands, whatever it lost");
   assert.equal(behind(null, at(0, true)), false);
+});
+
+test("a column is as high as the loss of its own traffic and says how it counts in the mean", () => {
+  const share = approx => ({ approx, exact: String(approx) }), rate = approx => ({ approx, exact: `${approx}/1`, unit: "Gb/s" });
+  const bar = (height, offered, traffic_ratio) => ({ kinds: ["cable"], width: share(0.5), height: share(height), path: share(0), offered: rate(offered), traffic_ratio: share(traffic_ratio) });
+  const variant = { variant: "100", label: "100" };
+  const shown = bars => profile({ sources: [{ variant: "100", runs: { used: 2, planned: 2 }, profile: { unanswered: share(0), total: share(0.5), bars } }] }, variant, 900);
+  const mixed = shown([bar(0.542, 800, 4 / 3), bar(0.25, 400, 2 / 3)]);
+  const said = (height, offered, ratio) => [`cable · ${quantityText(share(0.5), "percent")} of cases · Loss ${quantityText(share(height), "percent")}`,
+    `Offered ${offered} Gb/s, ${quantityText(share(ratio), "ratio")} the average, so its loss counts ${quantityText(share(ratio), "ratio")} in Lost traffic`].join("\n");
+  assert.deepEqual(mixed.find("title").map(one => one.textContent), [said(0.542, 800, 4 / 3), said(0.25, 400, 2 / 3)]);
+  // The scale has round numbers and nothing above the whole traffic.
+  assert.deepEqual(mixed.find("text").map(one => one.textContent).slice(0, 4), [0, 0.2, 0.4, 0.6].map(one => quantityText(share(one), "percent")));
+  const [whole] = shown([bar(1, 600, 1)]).find("title");
+  assert.doesNotMatch(whole.textContent, /Offered/);
 });
 
 test("a limit that only some draws have says how many", () => {

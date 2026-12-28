@@ -10,7 +10,7 @@ Overview has a row for each metric and a column for each variant of the study.
 ## The charts of Overview
 - If the variants come from several model files, the header names the study by its folder. Run is then for the file of the variant that you select in the head of the table, and the line at the bottom names that file.
 - Available bandwidth shows how much of the traffic delivered without failures is left in at least a given share of the cases. The band is the range over the runs of the variant that you select in the head of the table.
-- Loss by kind and case has the cases of this variant by the kind of failure, the greatest loss of each kind first. A bar is as wide as the share of its cases and as high as their loss, so that its area is their part of all lost traffic.
+- Loss by kind and case has the cases of this variant by the kind of failure, the greatest loss of each kind first. A bar is as wide as the share of its cases and as high as the share of their own traffic that they lost. If the runs offer different traffic, the tooltip of a bar says how much its loss counts in Lost traffic.
 - The map marks the failed elements by their share of this loss.
 ## One failure or one demand
 - Cases lists the failures of a variant. Times says how often each was drawn. Click a failure to open it. The arrows on its page follow the order of this list, and Frequency says how often the case comes up in all runs of the variant.

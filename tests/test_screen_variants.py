@@ -300,6 +300,28 @@ def test_the_loss_is_divided_as_losses_divides_it(solved):
             variants_view(study, sources=wrong)
 
 
+def test_a_bar_of_the_loss_is_a_share_of_the_traffic_of_its_own_case(solved):
+    *_, study = solved
+    thin, wide = (one["profile"] for one in variants_view(study)["sources"])
+    # The demand of 10 loses 6, 4 and 10, and the demand of 8 loses 4, 2 and 8.
+    assert sorted(
+        (_exact(bar["offered"]), _exact(bar["height"])) for bar in thin["bars"]
+    ) == [
+        *((8, height) for height in (F(1, 4), F(1, 2), 1)),
+        *((10, height) for height in (F(2, 5), F(3, 5), 1)),
+    ]
+    for profile in (thin, wide):
+        # Every loss counts in the mean by the traffic that its case offered.
+        assert all(
+            _exact(bar["traffic_ratio"]) == _exact(bar["offered"]) / 9
+            for bar in profile["bars"]
+        )
+        assert sum(
+            _exact(bar["width"]) * _exact(bar["height"]) * _exact(bar["traffic_ratio"])
+            for bar in profile["bars"]
+        ) == _exact(profile["total"])
+
+
 def test_a_curve_steps_where_the_delivery_does(solved):
     *_, study = solved
     thin, wide = variants_view(study)["availability"]
