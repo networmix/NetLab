@@ -118,14 +118,8 @@ export function quantityReadingTexts(readings, { display = "number", showUnit = 
       group.forEach((one, i) => write(one, rounded[i]));
       continue;
     }
-    const distinct = [];
-    for (const one of group) {
-      const previous = distinct.at(-1);
-      if (previous && compareBounds(previous, one) === 0 && previous.bound === one.bound) previous.rows.push(one);
-      else distinct.push({ ...one, rows: [one] });
-    }
-    const rounded = distinctReadings(distinct);
-    distinct.forEach(({ rows }, i) => rows.forEach(one => write(one, rounded[i])));
+    const places = distinctPlaces(group);
+    group.forEach((one, i) => write(one, roundedValueAt(one, places[i])));
 
     function write({ index, top, bottom, minimum }, rounded) {
       const number = percentDisplay && (top === 0n || top === 100n * bottom) ? String(top / bottom) : decimalText(rounded, minimum);
@@ -137,19 +131,28 @@ export function quantityReadingTexts(readings, { display = "number", showUnit = 
 
 const roundedValueAt = ({ top, bottom, bound }, places) => roundAtPlaces(top, bottom, places, bound);
 
-function distinctReadings(group) {
-  const rounded = group.map(one => roundedValueAt(one, one.places));
-  for (let i = 1; i < group.length;) {
-    const before = rounded[i - 1], after = rounded[i];
-    if (compareBounds(group[i - 1], group[i]) !== 0 && before.number * after.scale >= after.number * before.scale) {
-      const places = Math.max(before.places, after.places) + 1;
-      rounded[i - 1] = roundedValueAt(group[i - 1], places);
-      rounded[i] = roundedValueAt(group[i], places);
+function distinctPlaces(group) {
+  // Give equal amounts the same precision, including their lower and upper bounds.
+  const ranges = [];
+  for (const [i, one] of group.entries()) {
+    const previous = ranges.at(-1);
+    if (previous && compareBounds(previous.low, one) === 0) {
+      previous.high = one;
+      previous.end = i + 1;
+    } else ranges.push({ begin: i, end: i + 1, low: one, high: one, places: one.places });
+  }
+  for (let i = 1; i < ranges.length;) {
+    const before = ranges[i - 1], after = ranges[i];
+    const high = roundedValueAt(before.high, before.places), low = roundedValueAt(after.low, after.places);
+    if (high.number * low.scale >= low.number * high.scale) {
+      before.places = after.places = Math.max(before.places, after.places) + 1;
       // The more precise reading may now meet the one to its left.
       i = Math.max(1, i - 1);
     } else i += 1;
   }
-  return rounded;
+  const places = Array(group.length);
+  for (const range of ranges) places.fill(range.places, range.begin, range.end);
+  return places;
 }
 
 /**

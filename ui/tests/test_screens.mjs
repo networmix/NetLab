@@ -67,6 +67,8 @@ test("compared quantities get enough digits to tell different readings apart", (
   const format = readableReadingFormatter(values);
   assert.deepEqual(format([{ value: values[1], bound: "at_least" }, { value: values[0] }]),
     ["4.841 Mb", "4.836 Mb"]);
+  assert.deepEqual(format([{ value: values[0] }, { value: values[0], bound: "at_most" }, { value: values[1] }]),
+    ["4.836 Mb", "4.836 Mb", "4.841 Mb"]);
 });
 
 test("tooltips round decimal readings while fields keep their exact values", () => {
