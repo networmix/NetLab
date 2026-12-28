@@ -104,12 +104,15 @@ const overlays = [{ id: "cables", offered: network => network.cables.length > 0 
 export const colorsOf = (network, state) => colorings.filter(one => one.offered(network, state));
 export const overlaysOf = network => overlays.filter(one => one.offered(network));
 
-/** The coloring for the id that a person chose, null for none. Without a choice, that of the state, or AS when there are several. */
+/** Tells whether the AS numbers say something about a network: it has several, or BGP routes it. */
+const bySystems = network => systems(network).filter(one => one.asn !== null).length > 1 || Boolean(network.domains?.some(one => one.routing === "bgp"));
+
+/** The coloring for the id that a person chose, null for none. Without a choice, that of the state, or AS where the numbers say something. */
 export function coloring(network, state, chosen, defaultColor) {
   if (chosen === null) return null;
   const offered = colorsOf(network, state), own = ["path", "utilization"];
   return offered.find(one => one.id === chosen)
     ?? offered.find(one => defaultColor === undefined
-      ? own.includes(one.id) || one.id === "as" && systems(network).filter(each => each.asn !== null).length > 1
+      ? own.includes(one.id) || one.id === "as" && bySystems(network)
       : one.id === defaultColor) ?? null;
 }

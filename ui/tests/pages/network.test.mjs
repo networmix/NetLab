@@ -94,6 +94,10 @@ test("colors are offered for what the model has, and the state comes first", () 
   assert.equal(coloring(network, null, "path").id, "as");  // The path is gone with its state.
   const { nodes, ...rest } = network, single = { ...rest, nodes: nodes.map(node => ({ ...node, asn: 1 })) };
   assert.equal(coloring(single, null), null);
+  // One AS says nothing about a network, until BGP routes it.
+  const routed = routing => ({ ...single, domains: [{ name: "net", routing }] });
+  assert.deepEqual([coloring(routed("open_r"), null), coloring(routed("bgp"), null)?.id, coloring(routed("bgp"), null, null), coloring(routed("bgp"), path).id], [null, "as", null, "path"]);
+  assert.equal(coloring({ ...routed("bgp"), nodes: nodes.map(node => ({ ...node, asn: null })) }, null), null, "without a number there is nothing to color");
   const many = { ...rest, nodes: Array.from({ length: 21 }, (_, i) => ({ id: `n${i}`, asn: [...Array(6)].map((_, k) => k * (k + 1) / 2).findLastIndex(from => i >= from) })) };
   assert.deepEqual(systems(many).map(one => one.look), ["as-rest", "as-5", "as-4", "as-3", "as-2", "as-1"]);
 });
