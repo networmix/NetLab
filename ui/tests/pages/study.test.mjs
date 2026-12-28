@@ -288,6 +288,10 @@ test("a failure followed in time has its place in the list of the study, as a ca
   const walk = more => studyWalk({ ...state, ...more }, { request: async () => table }, from);
   const { rank, failures, previous, next, variant, seed } = await walk();
   assert.deepEqual([rank, failures, variant, seed], [1, 3, "50", 7]);
+  // One axis is named beside its value, as in the tables of the study. A label of several axes has their names.
+  table.axis = "trunk";
+  assert.equal((await walk()).variant, "trunk 50");
+  table.axis = null;
   // What the row says of the case goes with it: its name, and how often the variant has it.
   const number = approx => ({ exact: `${approx}/1`, approx }), none = { exact: null, approx: null };
   Object.assign(table.rows[1], { name: "A – B + C – D", seed: 11, runs: 3, failure_kinds: ["cable", "line"], occurrences: number(2), total_occurrences: number(900), chance: none });

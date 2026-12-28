@@ -252,6 +252,7 @@ def test_study_summaries_keep_typed_designs_separate(tmp_path):
     for table in ("case_summary", "demand_summary"):
         options = {"table": table, "selection": selection}
         tables[table] = page = table_view(study, **options)
+        assert page["axis"] == "design"
         assert ("variant", "Variant") in {
             (column["key"], column["label"]) for column in page["columns"]
         }

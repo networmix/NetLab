@@ -571,6 +571,7 @@ def study_table(
         table=table,
         snapshot=study.snapshot,
         selection=selection,
+        axis=axis,
         progress=study.progress,
         status="partial" if partial else "ready" if available else "unavailable",
         runs=runs,
