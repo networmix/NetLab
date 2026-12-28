@@ -60,6 +60,7 @@ export function mount(host, app) {
   const change = values => app.move({ cursor: null, snapshot: null, ...values });
   const header = state => element("div", { class: "tables-heading" },
     upLink(app, up(state), text.back), element("h1", {}, text.title));
+  const noChoice = () => element("p", { class: "note" }, tip(element("span", {}, text.none), text.noneHelp));
 
   async function followPlan(state, visit) {
     const { files } = await visit.request("/results", {});
@@ -82,7 +83,7 @@ export function mount(host, app) {
           redraw(host, header(state), scope.waiting);
         } else if (!state.record || !showing) {
           scope.waiting = state.record && element("p", { class: "note", role: "status" }, text.loading);
-          redraw(host, header(state), scope.waiting || element("p", { class: "note" }, text.none));
+          redraw(host, header(state), scope.waiting || noChoice());
         }
         if (!state.record) return;
         const file = visit.record;
@@ -95,7 +96,7 @@ export function mount(host, app) {
         }
         if (!target) {
           const notice = await visit(recordStatus(visit));
-          redraw(host, header(state), notice ? recordNotice(app, notice) : element("p", { class: "note" }, text.none));
+          redraw(host, header(state), notice ? recordNotice(app, notice) : noChoice());
           return;
         }
         scope.body = request(state, target);
@@ -121,6 +122,7 @@ export function mount(host, app) {
     if (error.code !== "invalid" || !body.sort.length) throw error;
     await visit.request(endpoint, { ...body, sort: [], cursor: undefined });
     app.move({ sort: null, cursor: null, snapshot: null }, { replace: true });
+    app.say(tip(element("span", {}, text.sortReset), text.sortResetHelp));
   }
 
   async function read(scope) {

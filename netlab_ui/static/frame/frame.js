@@ -295,7 +295,8 @@ export async function openFrame(root, { transport, files, pages }) {
         try {
           if (state.record && next.section === "results") {
             const record = await visit(readRecord(files, state, visit, again));
-            if (!record) { problem(element("p", {}, text.missing.file(state.record))); return; }
+            if (!record) { problem(element("p", {}, text.missing.file(state.record)),
+              button(text.file.menu, () => fileMenu())); return; }
             target.record = record;
             if (!state.revision) visit.pin({ revision: record.revision });
             else if (stage.shown === target) remember(target);
@@ -382,7 +383,11 @@ export async function openFrame(root, { transport, files, pages }) {
     if (stop && focusStop && !stop.disabled) { focusStop = null; focusOn(stop); }
     // Whether the model is saved is not told below the name of a record.
     const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
-    const status = result && usable ? result.status.map(one => element("span", { class: "draft-status" }, one)) : [];
+    const status = result && usable && !(result.sourceUnavailable && !inputVersions.root.hidden)
+      ? result.status.map(one => {
+        const label = element("span", { class: "draft-status" }, one);
+        return result.sourceUnavailable ? tip(label, text.record.unavailableHelp) : label;
+      }) : [];
     const [held] = waits, fileStatus = loading || switching ? held ? "" : text.loading : kept;
     footer.classList.toggle("model-status", page === "model");
     const said = [...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : "", held ? tip(element("span", { class: "waiting", role: "status" }, text.waits[held.reason]),
@@ -694,7 +699,7 @@ export async function openFrame(root, { transport, files, pages }) {
       }
       model.restoreRunText(saved.text);
       if (saved.changed_inputs.length) say(saved.changed_inputs.map(one => one.current === null
-        ? `${one.name}${text.record.isUnavailable}` : `${one.name}${text.record.hasChanged(false)}`).join(" · "));
+        ? `${one.name} · ${text.record.isUnavailable}` : `${one.name} · ${text.record.inputChanged}`).join(" · "));
     }));
   }
 

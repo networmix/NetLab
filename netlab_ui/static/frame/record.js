@@ -233,6 +233,13 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
           closeButton()));
       }
       const list = [words.versions, expand];
+      const missing = changes.find(item => item.file === file && item.change.current === null);
+      if (missing) {
+        const others = changes.length - 1;
+        show({ name: last(missing.change.name), said: words.isUnavailable, reason: words.unavailableHelp, about,
+          more: others ? words.inputsChanged(others, "other ") : "" }, [...restoring(), list]);
+        return;
+      }
       const model = changes.find(item => item.file === file && item.change.current !== null && ofModel(file, item.change));
       if (model) {
         const others = changes.length - 1;
@@ -249,7 +256,7 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
       if (changes.length > 1) { show({ said: words.inputsChanged(changes.length), about, reason: words.affectedHelp }, ways); return; }
       const [{ file: of, change }] = changes, other = of !== file;
       show({ name: last(change.name), said: change.current === null ? words.isUnavailable : words.inputChanged, about,
-        reason: change.current === null ? "" : words.changedSince(other) }, ways);
+        reason: change.current === null ? words.unavailableHelp : words.changedSince(other) }, ways);
     } catch (error) {
       if (reading !== mine) return;
       // The next check says all of it again.

@@ -13,7 +13,7 @@ import { readingEnds, whileReading } from "../../frame/visit.js";
 import { resultOverlays } from "../../map/layers.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf } from "../../map/network.js";
-import { eventFields } from "../case/timeline.js";
+import { eventFields, gateFields } from "../case/timeline.js";
 import { nameSavedFiles, savedFileLabels } from "../results/labels.js";
 import { comparePicker } from "../study/compare-picker.js";
 import { lossChart, lossLegend, timeOnAxis } from "./chart.js";
@@ -111,16 +111,14 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
   const caseAddress = { record, question, study, run, from, to, revision, by, participant, participant_by, order: state.order, run_above: state.above };
   const open = ([first, ...others]) => {
     if (!first) return "";
-    const group = [first, ...others], structured = group.some(one => one.display);
+    const group = [first, ...others];
     const times = group.map(one => one.at);
-    const lines = group.map(event => [clock(event.at, times), structured ? event.description : event.label]);
-    const link = (event, title, extra = "") => element("a", {
+    const lines = group.map(event => [clock(event.at, times), event.description]);
+    const link = event => element("a", {
       href: app.href("case", { ...caseAddress, event: event.at.exact }),
-      title,
       class: `run-event-link${event.at.exact === instant?.at.exact ? " run-at" : ""}`,
-    }, eventFields(event, event.label), extra);
-    if (!structured) return link(first, lines.map(line => line.join(" · ")).join("\n"),
-      others.length ? element("span", {}, ` +${others.length}`) : "");
+    }, eventFields(event, event.label));
+    if (!others.length && !first.display) return tip(link(first), null, { lines });
     return element("div", { class: "run-event-group" },
       tip(link(first), null, { lines, number: true, scroll: true }),
       others.length ? element("details", { "data-fold": `run-events-${first.at.exact}` },
@@ -318,10 +316,7 @@ function maintenance(app, state, work, showVolume, clock) {
   const waited = ({ start, end, label, forecast, more }) => {
     const interval = moments([start, end], clock);
     if (!forecast) return element("span", {}, interval, " · ", label);
-    const { gate, at, message, metric, demands, study, value, limit } = forecast;
-    const values = message ? text.gateRefused : [metric, demands, quantityText(value, "number", true), `${text.gateLimit} ${quantityText(limit, "number", true)}`, study].filter(Boolean).join(" · ");
-    return element("span", {}, interval, " · ", tip(element("span", {}, `${text.gate} ${gate} · ${timeText(at)} · ${values}`,
-      more ? ` · ${text.omitted(more)}` : ""), label));
+    return element("span", {}, interval, " · ", stateNote(gateFields(forecast, more).join(" · "), label));
   };
   return element("section", { class: "run-work" },
     element("h2", {}, text.maintenanceForRun),
@@ -419,7 +414,7 @@ export function mount(host, app) {
     if (staying) places.read(); else places.clear();
     host.replaceChildren(back);
     if (!state.record) {
-      host.append(element("p", { class: "empty" }, text.none));
+      host.append(element("p", { class: "empty" }, stateNote(text.none, text.noneHelp)));
       return;
     }
     const loading = element("p", { role: "status" }, text.loading);
@@ -463,7 +458,7 @@ export function mount(host, app) {
       return;
     }
     if (!data.questions.length) {
-      host.replaceChildren(back, notice ? recordNotice(app, notice) : element("p", { class: "empty" }, text.none));
+      host.replaceChildren(back, notice ? recordNotice(app, notice) : element("p", { class: "empty" }, stateNote(text.noTimedRuns, text.noneHelp)));
       return;
     }
     const address = { record: state.record, question: data.question, study: data.study, run: data.run };

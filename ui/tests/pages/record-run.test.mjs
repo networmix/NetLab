@@ -72,5 +72,6 @@ test("in a study of several files the file of the chosen run can run", async () 
   }
   assert.deepEqual(started.map(one => one.model.id), ["small", "large"]);
   assert.deepEqual(action(files[0]).status, ["Checking the model"], "what was checked is of the other file");
-  assert.deepEqual(action({ name: "gone.yaml", id: null }).status, ["The source or its inputs are unavailable."]);
+  const missing = action({ name: "gone.yaml", id: null });
+  assert.deepEqual([missing.status, missing.about, missing.sourceUnavailable], [["Unavailable"], null, true]);
 });

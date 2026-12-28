@@ -147,6 +147,17 @@ def _forecasts(reason: Mapping[str, Any], run: TimeRun) -> Iterator[str]:
     return (text for text, _ in _gate_forecasts(reason, run))
 
 
+def gate_wait(reason: Mapping[str, Any], run: TimeRun) -> tuple[str, Object] | None:
+    """The first distinct forecast of a gate and the number of others."""
+    if reason["kind"] != "gate":
+        return None
+    found = dict(_gate_forecasts(reason, run))
+    if not found:
+        return None
+    first, *more = found
+    return first, {"forecast": found[first], "more": len(more)}
+
+
 def phase_reader(model: Model) -> _Phase:
     """Read what each phase of a plan or a policy does, as its author wrote it."""
 
@@ -190,9 +201,19 @@ def _work_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str:
     return text
 
 
-def event_display(event: Mapping[str, Any], action: _Phase) -> Object:
+def event_display(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> Object:
     """Short event names and their fields for Run and Case."""
     kind = event["kind"]
+    if kind == "task_wait" and (reason := event.get("reason")):
+        gate = gate_wait(reason, run)
+        if gate:
+            return {
+                "display": {
+                    "name": _TASK_EVENTS[kind],
+                    "fields": [member_text(event["element"]["task"])],
+                    **gate[1],
+                }
+            }
     if kind in {"task_phase", "health_phase"}:
         task = kind == "task_phase"
         member = event["element"]["task" if task else "group"]
@@ -858,7 +879,7 @@ def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str
                 kind=event["kind"],
                 instant=json_value(event["instant"]),
                 text=text,
-                **event_display(event, action),
+                **event_display(event, action, run),
             )
         )
     if (finish := run.finish) is not None:

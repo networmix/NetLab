@@ -23,16 +23,16 @@ from ._run_course import (
     explained,
     spans_without_recovery,
 )
-from ._screen_data import Object, _gap_reason
+from ._screen_data import Object, _gap_reason, _reading_reason
 from ._screen_study import ScreenConflict
 from ._screen_table import _csv_number
 from ._screen_time import (
     _event_text,
-    _gate_forecasts,
     _Phase,
     _reason_text,
     element_labels,
     event_display,
+    gate_wait,
     incomplete_window,
     operation_label,
     phase_reader,
@@ -944,16 +944,8 @@ def _work(
 
     def wait_row(wait: WorkWait) -> Object:
         row = {"start": wait.interval[0], "end": wait.interval[1]}
-        if wait.reason["kind"] == "gate":
-            forecasts = dict(_gate_forecasts(wait.reason, run))
-            if forecasts:
-                first, *more = forecasts
-                return {
-                    **row,
-                    "label": first,
-                    "forecast": forecasts[first],
-                    "more": len(more),
-                }
+        if gate := gate_wait(wait.reason, run):
+            return {**row, "label": gate[0], **gate[1]}
         return {**row, "label": _reason_text(wait.reason, run)}
 
     return {
@@ -1176,7 +1168,13 @@ def time_run_view(
         network_traffic=measurement if where else None,
     )
     if not traffic_saved:
-        chart["share_reason"] = _gap_reason("not_recorded", None)
+        chart["share_reason"] = (
+            _reading_reason("not_reached", message=incomplete_window(chosen))
+            if left == right and not chosen.complete
+            else _reading_reason(
+                "not_recorded", message="Traffic over time was not saved."
+            )
+        )
     project = chart.pop("position")
     if at is None and schedule_view:
         losing = [
@@ -1277,7 +1275,7 @@ def time_run_view(
             "at": event["instant"],
             "label": _event_text(event, action, chosen, label) or original,
             "description": original,
-            **event_display(event, action),
+            **event_display(event, action, chosen),
         }
 
     def drawn(one: TimeRun) -> Object:
