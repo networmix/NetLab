@@ -1,6 +1,6 @@
 // The forms that open on the map: a new place, link or cable, a copy of a place, and what a change of a part that
 // repeats should reach. `desk` is the page: see page.js.
-import { button, dialog, element, field, form, input, select } from "../../frame/controls.js";
+import { button, element, field, form, input, select } from "../../frame/controls.js";
 import { changes } from "../../editing/changes.js";
 import { addCopy, copyOf, keepers, obstacle, patterns, separate, setInCopy, share } from "../../editing/copies.js";
 import { kilometres } from "../../editing/levels.js";
@@ -24,14 +24,14 @@ export function routeName(way) {
 export const routeOptions = ways => ways.map((way, i) => [String(i), routeName(way)]);
 
 export function createForms(desk) {
-  let open = null, settle = null;  // What waits for the end of the open form.
+  let open = null, settle = null, returnFocus = null;
   const cancel = () => button(text.cancel, leave);
   /** Ends the open form: with null when its change is made, with false when the person has gone back, else with the reason. */
   function close(said = text.moved) {
-    const node = open, end = settle;
-    open = settle = null;
-    if (node?.tagName === "DIALOG") node.close();
-    else node?.remove();
+    const node = open, end = settle, from = returnFocus, focused = node?.contains(document.activeElement);
+    open = settle = returnFocus = null;
+    node?.remove();
+    if (focused && (said === false || said === null)) from?.focus({ preventScroll: true });
     end?.(said);
     desk.app.refresh();
   }
@@ -39,23 +39,34 @@ export function createForms(desk) {
   const leave = () => close(false);
 
   /** Opens a form beside a point of the drawing, or in its corner. Resolves as `close` says. */
-  function show(node, point) {
+  function display(node, mount) {
     close();
     open = node;
-    const { canvas } = desk.map, [x, y] = point ?? [canvas.clientWidth, 60];
-    canvas.append(node);
-    node.style.left = `${Math.max(8, Math.min(canvas.clientWidth - node.offsetWidth - 8, x + 16))}px`;
-    node.style.top = `${Math.max(8, Math.min(canvas.clientHeight - node.offsetHeight - 8, y - 30))}px`;
+    mount();
     node.addEventListener("keydown", event => { if (event.key === "Escape") { event.stopPropagation(); leave(); } });
-    (node.querySelector("[data-first]") ?? node.querySelector("input, select, button"))?.focus();
+    (node.querySelector("[data-first]") ?? node.querySelector("input, select, button:not(.close)"))?.focus();
     return new Promise(done => { settle = done; });
   }
-  /** Opens a form that needs room even when a card leaves little space for the drawing. */
-  function showDialog(title, body) {
-    close();
-    const sheet = dialog(title, body, { onClose: () => { if (open === sheet) leave(); } });
-    open = sheet;
-    return new Promise(done => { settle = done; });
+  function show(node, point) {
+    return display(node, () => {
+      const { canvas } = desk.map, [x, y] = point ?? [canvas.clientWidth, 60];
+      canvas.append(node);
+      node.style.left = `${Math.max(8, Math.min(canvas.clientWidth - node.offsetWidth - 8, x + 16))}px`;
+      node.style.top = `${Math.max(8, Math.min(canvas.clientHeight - node.offsetHeight - 8, y - 30))}px`;
+    });
+  }
+  /** Opens a card that can use the full height of the workspace on a phone. */
+  function card(title, body, { times = false } = {}) {
+    const heading = element(times ? "h2" : "h3", times ? { tabindex: -1, "data-first": "" } : {}, title);
+    const closeButton = button("×", leave, { class: "close", title: text.close, "aria-label": text.close });
+    const node = element("section", { class: times ? "popup map-card times-card" : "popup map-card wide", role: "dialog", "aria-label": title },
+      element("div", { class: "map-card-title" }, heading, closeButton), body);
+    const place = desk.app.place, gone = () => { if (node === open) close(); };
+    place?.addEventListener("abort", gone, { once: true });
+    return display(node, () => {
+      returnFocus = document.activeElement;
+      desk.page.append(node);
+    }).finally(() => place?.removeEventListener("abort", gone));
   }
   const popup = (title, children, submit, action, className = "popup", ready = undefined) => form(className, [title ? element("h3", {}, title) : "", ...children], submit, [cancel()], action, ready);
   const note = said => element("p", { class: "note" }, said);
@@ -105,7 +116,7 @@ export function createForms(desk) {
       node.addEventListener("change", reveal);
       reveal();
     }
-    return showDialog(title, node);
+    return card(title, node);
   }
   /** The same for a button, which has no place for a refusal. */
   async function ask(copy, change) {
@@ -310,7 +321,7 @@ export function createForms(desk) {
         addCopy(one, { path, place: name, taken: new Set(Object.keys(one.value(["network", "nodes"]))) });
       });
     });
-    showDialog(words.title(item.name), body);
+    card(words.title(item.name), body);
   }
 
   const setSystem = (nodes, asn) => desk.change(draft => { changes.asn(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), asn }); });
@@ -326,5 +337,5 @@ export function createForms(desk) {
     }));
   }
 
-  return { close, leave, get open() { return open !== null; }, refused, remove, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
+  return { close, leave, card, get open() { return open !== null; }, get cardOpen() { return returnFocus !== null; }, refused, remove, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
 }

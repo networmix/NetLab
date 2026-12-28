@@ -277,7 +277,7 @@ export function createWork(host, app) {
   /** Tells whether an issue of NetLab is about the part of the text at a path. */
   const about = (path, { places }) => places?.some(({ key_path: keys }) => keys?.length && path.every((step, i) => String(keys[i]?.position ?? keys[i]?.value ?? keys[i]) === String(step)));
   const desk = {
-    app, source, side, schema: null, partial: false, cities: null, view: modelView(emptyAnswer(), new Draft("")),
+    app, source, side, page, schema: null, partial: false, cities: null, view: modelView(emptyAnswer(), new Draft("")),
     /** The files that a step can read. */
     files: () => files.beside(draft.file).filter(one => one.id !== draft.id && ["model", "input"].includes(one.kind)),
     get editable() { return !readOnly(); },
@@ -762,6 +762,7 @@ export function createWork(host, app) {
 
   /** Draws the page for a state of its address. The draft has the file of that state. */
   function show(now, visit) {
+    if (forms.cardOpen && ["at", "select", "left", "view", "row"].some(name => now[name] !== modelState[name])) forms.close();
     modelPlace = app.place;
     modelVisit = visit;
     modelState = now;

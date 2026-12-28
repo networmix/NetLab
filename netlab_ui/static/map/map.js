@@ -398,8 +398,15 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   function drawCrumbs() {
     crumbs.hidden = !at.length;
     if (!at.length) { crumbs.replaceChildren(); return; }
-    const steps = at.map(({ name }, i) => [name, at.slice(0, i + 1)]);
-    const inside = steps.flatMap(([name, path], i) => [element("span", { "aria-hidden": "true" }, "›"), i === steps.length - 1 ? element("strong", {}, name) : button(name, () => go(path), { class: "quiet" })]);
+    // A blueprint holder often bears the name of its place. The separator can still open that place.
+    const repeatsPlace = i => edit && at[i]?.kind === "place" && at[i + 1]?.kind === "node" && at[i].name === at[i + 1].name;
+    const inside = at.flatMap(({ name }, i) => {
+      if (repeatsPlace(i)) return [];
+      const path = at.slice(0, i + 1);
+      const separator = repeatsPlace(i - 1) ? button("›", () => go(path.slice(0, -1)),
+        { class: "quiet", title: text.backTo(name), "aria-label": text.backTo(name) }) : element("span", { "aria-hidden": "true" }, "›");
+      return [separator, i === at.length - 1 ? element("strong", {}, name) : button(name, () => go(path), { class: "quiet" })];
+    });
     keepFocus(crumbs, () => crumbs.replaceChildren(button(text.all, () => go([]), { class: "quiet" }), ...inside));
   }
 
