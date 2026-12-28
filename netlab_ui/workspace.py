@@ -828,7 +828,7 @@ class Workspace:
             reading = first
         else:
             return view
-        if (result := self._saved_result(target, reading)) is not None:
+        if (result := self._saved_result(target, (reading,))) is not None:
             _, details = result
             view.update(details)
         return view
@@ -1249,8 +1249,8 @@ class Workspace:
 
     def _results(
         self, limit: float = inf
-    ) -> tuple[list[tuple[_Entry, Relative]], bool]:
-        """Each plan or run of the project with a record that tells its model."""
+    ) -> tuple[list[tuple[_Entry, tuple[Relative, ...]]], bool]:
+        """Each saved plan or run and its candidate records for the model label."""
         with self._progress:
             job = self._job
             changing = (
@@ -1259,7 +1259,7 @@ class Workspace:
                 else Path(job.location).name
             )
         folders: deque[Relative] = deque([()])
-        found: list[tuple[_Entry, Relative]] = []
+        found: list[tuple[_Entry, tuple[Relative, ...]]] = []
         truncated = False
         while folders:
             folder = folders.popleft()
@@ -1272,7 +1272,7 @@ class Workspace:
             folders.extend((*folder, n) for n, kind in listed if kind == "folder")
             # The file of a run stands there a moment before it is published, and can
             # stay after a stop. Nobody can open it then.
-            runs = [
+            runs = tuple(
                 run
                 for name, kind in listed
                 if kind == "run"
@@ -1280,17 +1280,15 @@ class Workspace:
                     (granted := self._granted("/".join(run := (*folder, name)))) is None
                     or granted[1]
                 )
-            ]
+            )
             plans = [
                 (*folder, name)
                 for name, kind in listed
                 if kind == "plan" and folder != (changing,)
             ]
-            found.extend(
-                (_Entry(plan, "plan"), runs[0] if runs else plan) for plan in plans
-            )
+            found.extend((_Entry(plan, "plan"), runs) for plan in plans)
             if not plans:
-                found.extend((_Entry(run, "run"), run) for run in runs)
+                found.extend((_Entry(run, "run"), (run,)) for run in runs)
             if len(found) + len(folders) > limit:
                 truncated = True
                 break
@@ -1299,12 +1297,12 @@ class Workspace:
     def _model_results(self, model: str | None, *, limit: float = inf) -> dict:
         """The results of a model or study file, or of every file, the newest first.
 
-        A record that cannot be read does not say what it is about, so it is left out.
+        A plan is listed even if its records no longer give the model name.
         """
         found, truncated = self._results(limit)
         results = []
-        for entry, record in found:
-            result = self._saved_result(entry, record)
+        for entry, records in found:
+            result = self._saved_result(entry, records)
             if result is None:
                 continue
             changed, details = result
@@ -1335,10 +1333,10 @@ class Workspace:
                 if self._single
                 else None
             )
-            for entry, record in available:
+            for entry, records in available:
                 if entry not in selected:
                     continue
-                saved = self._saved_result(entry, record)
+                saved = self._saved_result(entry, records)
                 if saved is None or not saved[1]["model"]:
                     continue
                 name = tuple(saved[1]["model"].split("/"))
@@ -1377,7 +1375,7 @@ class Workspace:
                 raise _unknown("file")
         return found
 
-    def _saved_result(self, entry: _Entry, record: Relative) -> tuple[int, dict] | None:
+    def _result_header(self, record: Relative) -> tuple[Artifact, RunHeader] | None:
         from netlab import RecordError, read_header
 
         try:
@@ -1394,24 +1392,43 @@ class Workspace:
             self._result_headers[record] = artifact, header
             if len(self._result_headers) > MAX_FILES:
                 self._result_headers.popitem(last=False)
-            if header is None:
-                return None
-            saved = (
-                artifact
-                if entry.relative == record
-                else self._project.artifact(entry.relative)
-            )
         except (WorkspaceError, OSError):
             return None
+        return (artifact, header) if header is not None else None
+
+    def _saved_result(
+        self, entry: _Entry, records: tuple[Relative, ...]
+    ) -> tuple[int, dict] | None:
+        reading = next(
+            (
+                found
+                for record in records
+                if (found := self._result_header(record)) is not None
+            ),
+            None,
+        )
+        header = reading[1] if reading is not None else None
+        if entry.kind == "plan":
+            try:
+                saved = self._project.artifact(entry.relative)
+            except (WorkspaceError, OSError):
+                return None
+        elif reading is None:
+            return None
+        else:
+            saved = reading[0]
         changed = saved.stamp[3]
-        path = Path(normpath(header.source or ""))
+        name = header.source if header is not None else None
+        path = Path(normpath(name or ""))
         if path.is_absolute() and path.is_relative_to(self._project.path):
             path = path.relative_to(self._project.path)
         return changed, {
-            "model": path.as_posix() if header.source else None,
-            "model_sha256": header.source_sha256,
+            "model": path.as_posix() if name else None,
+            "model_sha256": header.source_sha256 if header is not None else None,
             "changed": changed // 1_000_000,
-            "status": header.status if entry.kind == "run" else None,
+            "status": header.status
+            if header is not None and entry.kind == "run"
+            else None,
         }
 
     def _find_result(self, path: str) -> dict:

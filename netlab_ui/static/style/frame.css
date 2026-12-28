@@ -129,6 +129,7 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
   .versions-more, .status:has(> .input-versions:not([hidden])) > :is(.draft-status, .file-status), .status:has(> .waiting) > .input-versions { display: none; }
   .model-status-state:has(> button) .model-status-count { display: none; }
   .model-status-good { order: -1; }
+  .model-status-warnings { order: -2; }
   .top { grid-template-columns: minmax(0, 1fr) auto; }
   .logo { display: none; }
   .file { padding-inline: 0; }

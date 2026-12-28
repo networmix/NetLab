@@ -517,7 +517,7 @@ export async function openFrame(root, { transport, files, pages }) {
         else { close(); openFile(one); }
       }, false, label === null ? null : one.path ?? files.pathOf(one));
     }
-    function draw(modelFiles, saved) {
+    function draw(modelFiles, saved, truncated = false) {
       const folderOf = path => path.slice(0, path.lastIndexOf("/") + 1);
       const listed = one => one.name === record ||
         (one.kind === "plan" && record.endsWith(".run.json") && folderOf(one.name) === folderOf(record));
@@ -526,10 +526,11 @@ export async function openFrame(root, { transport, files, pages }) {
       const modelLabels = savedFileLabels(modelFiles);
       models.replaceChildren(...modelFiles.map(one => fileRow(one, modelLabels.get(one.name) ?? null)));
       if (!modelFiles.length && !saved.length && !current) models.append(heading(text.file.empty));
-      results.hidden = !saved.length && !current;
+      results.hidden = !saved.length && !current && !truncated;
       results.replaceChildren(element("hr"), heading(text.sections.results),
         ...saved.map(one => fileRow(one, labels.get(one.name) ?? one.name)),
-        ...current ? [item(labels.get(record) ?? record, () => { close(); go("results", { record }); }, false, record)] : []);
+        ...current ? [item(labels.get(record) ?? record, () => { close(); go("results", { record }); }, false, record)] : [],
+        ...truncated ? [heading(text.file.truncated)] : []);
     }
 
     const visible = list.filter(one => one.kind !== "input");
@@ -537,7 +538,7 @@ export async function openFrame(root, { transport, files, pages }) {
     else {
       models.append(heading(text.loading));
       open.request("/results", { menu: true }).then(answer => {
-        if (!open.signal.aborted) draw(answer.models, answer.files);
+        if (!open.signal.aborted) draw(answer.models, answer.files, answer.truncated);
       }).catch(error => {
         if (!open.signal.aborted) { draw(visible, []); say(error.message); }
       });

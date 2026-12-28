@@ -2355,6 +2355,20 @@ def test_the_file_menu_groups_a_saved_study_from_inside_its_output_folder(tmp_pa
             "2.run.json",
         }
 
+        (folder / "1.run.json").write_text("damaged", encoding="utf-8")
+        workspace.refresh_files({})
+        for query in ({"menu": True}, {"model": model.name}):
+            results = workspace.result_files(query)
+            (study,) = [one for one in results["files"] if one["kind"] == "plan"]
+            assert study["name"] == f"{folder.name}/plan.json"
+            assert study["model"] == model.name
+
+        (folder / "2.run.json").write_text("damaged", encoding="utf-8")
+        results = workspace.result_files({"menu": True})
+        (study,) = [one for one in results["files"] if one["kind"] == "plan"]
+        assert study["name"] == f"{folder.name}/plan.json"
+        assert study["model"] is None
+
 
 def test_a_project_of_one_file_keeps_its_file(tmp_path):
     (tmp_path / "model.yaml").write_text("network: {}\n", encoding="utf-8")

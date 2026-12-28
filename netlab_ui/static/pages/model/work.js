@@ -400,7 +400,6 @@ export function createWork(host, app) {
     /** Shows the step that took the deleted one's place, or the last step if there is no successor. */
     afterDeletion(at) {
       const recipe = source.draft.value(["recipe"]), count = Array.isArray(recipe) ? recipe.length : 0;
-      if (!count) cut.hidden = true;
       app.move({ select: count ? `after:recipe/${Math.min(at, count - 1)}` : null }, { replace: true });
     },
     /**
@@ -595,7 +594,6 @@ export function createWork(host, app) {
           queueMicrotask(() => { if (onModel()) app.move({ row: next ? String(next) : null }, { replace: true }); });
         }
         desk.partial = asked.upto != null;
-        cut.hidden = !desk.partial;
         map.replace(answer, { whole: first, read: desk.view });
         const item = wanted && wanted.from === state().select && map.level.items.find(one => samePath(one.path, wanted.path));
         wanted = null;
@@ -717,13 +715,11 @@ export function createWork(host, app) {
 
   function paintStepExit() {
     const current = upto();
-    if (cut.hidden && current === null) return;
+    cut.hidden = current === null || !desk.checked;
+    if (cut.hidden) return;
     const recipe = source.draft.value(["recipe"]);
-    if (current !== null) {
-      cut.hidden = false;
-      stepName.textContent = text.status.after(stepOf(recipe[current - 1]).label);
-    }
-    const issue = desk.checked ? built.get(row) : current === null ? refusals[0] : null;
+    stepName.textContent = text.status.after(stepOf(recipe[current - 1]).label);
+    const issue = built.get(row);
     const at = issue && Array.isArray(recipe) ? recipe.findIndex((_, i) => about(["recipe", i], issue)) : -1;
     const step = at < 0 ? "" : `${text.record.step(at + 1)}, ${stepOf(recipe[at]).label}`;
     showWhole.disabled = Boolean(issue);
@@ -997,7 +993,7 @@ export function createWork(host, app) {
         ...said.filter(([, value]) => value).map(([name, value]) => element("span", { class: ["nodes", "links"].includes(name) ? "model-status-count" : name === "error" && !needsMap ? "problem" : null }, value)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
-        lines.length ? button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
+        lines.length ? button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet model-status-warnings", title: text.warnings.tip }) : "",
         draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : "",
         good ? element("span", { class: "model-status-good" }, frameText.run.good) : "")];
     },
