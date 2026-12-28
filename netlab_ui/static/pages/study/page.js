@@ -10,6 +10,7 @@ import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { whileReading } from "../../frame/visit.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
+import { counted } from "../../metrics/reading.js";
 import { percent } from "../../quantity.js";
 import { nameSavedFiles, savedFileLabels, watchRunLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
@@ -68,7 +69,7 @@ function offerWarning(compared) {
 function answerStates(states = []) {
   return states.length ? element("span", {}, ...states.flatMap((item, index) => [
     index ? " · " : "",
-    tip(element("span", {}, states.length > 1 ? text.recordCount(item.count, item.state) : item.state), item.message),
+    tip(element("span", {}, states.length > 1 ? counted(item.count, item.state) : item.state), item.message),
   ])) : text.otherNoAnswers;
 }
 
@@ -442,10 +443,10 @@ export function mount(host, app) {
     const solving = active(job), status = jobState(job);
     const counts = status && (solving || progress.running) ? []
       : Object.entries(text.runStatus).filter(([kind]) => runStatus[kind])
-        .map(([kind, label]) => text.recordCount(runStatus[kind], label));
+        .map(([kind, label]) => counted(runStatus[kind], label));
     if (!status) {
       for (const item of answer.records_unavailable ?? (runStatus.missing ? [{ count: runStatus.missing, reason: "record-missing" }] : []))
-        counts.push(text.recordCount(item.count, item.reason === "record-missing" ? "missing" : item.state));
+        counts.push(counted(item.count, item.reason === "record-missing" ? "missing" : item.state));
     }
     const said = status ? jobProgress(job, status, counts) : running ? text.reading(progress.ready, progress.total)
       : [text.finished(...finished(null, answer)), ...counts].join(" · ");
