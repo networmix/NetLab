@@ -14,8 +14,25 @@ import netlab
 from netlab._diff_text import diff_text
 from netlab.cli import main
 from netlab.study_file import read_study_file
+from netlab.tasks import TaskQueue
 
 CAPACITY = Path(__file__).parents[1] / "docs/examples/study/capacity.yaml"
+
+
+class _SameProcess(TaskQueue):
+    """Run each task in the thread that waits for it."""
+
+    def _call(self, function, args, kwargs, timeout):
+        return function(*args, **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def cheap_records(monkeypatch):
+    """Save the records without workers, which take nearly all the time of a tiny run.
+
+    The comparisons have their own workers.
+    """
+    monkeypatch.setattr("netlab.jobs.TaskQueue", _SameProcess)
 
 
 @pytest.fixture
