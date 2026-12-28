@@ -31,6 +31,8 @@ from ._screen_groups import (
     cause_label,
     combinations,
     failed_part,
+    failure_label_fields,
+    failure_rule_labels,
     object_key,
 )
 from ._screen_questions import (
@@ -50,6 +52,7 @@ if TYPE_CHECKING:
 
 _Key = tuple[type, Any]
 _Curve = Sequence[Sequence[float]]
+_ProfileBar = tuple[tuple[str, ...], Fraction, Fraction, Fraction | None]
 
 _STEPS = 1000
 _SOURCES = 20
@@ -221,9 +224,11 @@ def _sources(
     used = set()
     whole, losing, loss = Participation(), Participation(), WeightedLoss()
     # By the kinds of failure, the offered and lost rates and the part without a path.
-    profile: dict[
-        tuple[tuple[str, ...], Fraction, Fraction, Fraction | None], Fraction
-    ] = defaultdict(Fraction)
+    profile: dict[_ProfileBar, Fraction] = defaultdict(Fraction)
+    labels: dict[_ProfileBar, dict[str, set[str]]] = defaultdict(
+        lambda: defaultdict(set)
+    )
+    rules = {row.revision: row.failure_kind_facts for row in study.rows}
     path = no_failure = unknown = unanswered = Fraction()
     known_cases = missing_cases = 0
     path_known = True
@@ -256,9 +261,14 @@ def _sources(
             unknown += row.weight * lost
             profile[(), offered, lost, no_path] += row.weight
             continue
-        for _, _, combination, weight in combinations(row):
+        for indices, _, combination, weight in combinations(row):
             kinds = tuple(sorted({cause["failure"] for cause in combination.values()}))
-            profile[kinds, offered, lost, no_path] += weight
+            bar = (kinds, offered, lost, no_path)
+            profile[bar] += weight
+            for name, label in failure_rule_labels(
+                (row.causes[i] for i in indices), rules.get(row.ref.record_revision, {})
+            ).items():
+                labels[bar][name].add(label)
             if not combination:
                 no_failure += weight * lost
             failed = set()
@@ -330,6 +340,15 @@ def _sources(
             "bars": [
                 {
                     "kinds": kinds,
+                    **failure_label_fields(
+                        kinds,
+                        {
+                            name: " / ".join(sorted(names))
+                            for name, names in labels.get(
+                                (kinds, offered, lost, no_path), {}
+                            ).items()
+                        },
+                    ),
                     "width": _share(weight, total),
                     "height": _share(lost, offered),
                     "path": None if no_path is None else _share(no_path, offered),

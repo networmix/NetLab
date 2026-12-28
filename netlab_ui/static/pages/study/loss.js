@@ -30,7 +30,7 @@ export function profile(answer, variant, width) {
     const start = x(at), base = one.path?.approx ?? 0;
     at += one.width.approx;
     const size = x(at) - start, value = one.height.approx;
-    const label = labels.bar(one.kinds.join(", "), share(one.width), share(one.height));
+    const label = labels.bar(one.failure_label ?? one.kinds.join(", "), share(one.width), share(one.height));
     const detail = one.traffic_ratio.approx !== 1 ? labels.counts(quantityText(one.offered, "number", true), quantityText(one.traffic_ratio, "ratio")) : "";
     return tip(svg("g", { "aria-label": label },
       svg("rect", { class: one.path ? "capacity" : "undivided", x: start, y: y(value), width: size, height: y(base) - y(value) }),

@@ -2,7 +2,17 @@
 // requests, so a caller gets the person's choice and draws the next answer.
 import { element } from "./dom.js";
 import { tip } from "./frame/tips.js";
-import { absent, nameText, quantityText, unitText } from "./quantity.js";
+import { absent, nameText, quantityReadingText, quantityText, unitText } from "./quantity.js";
+
+export function lowerBoundText(value, column) {
+  const amount = quantityReadingText({ value, bound: value.bound }, { display: column.display, showUnit: !column.unit });
+  return `at least ${amount}`;
+}
+
+export function coverageLines(value, description) {
+  const coverage = value?.coverage;
+  return coverage && coverage.used === coverage.total ? [[coverage.label, description]] : [];
+}
 
 const orders = { asc: "ascending", desc: "descending" };
 
@@ -55,15 +65,21 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
   function body(row, column, index) {
     const value = row[column.key];
     const extra = cell?.(row, column, index) ?? {};
-    const text = extra.text ?? cellText(value, column);
+    const text = value?.bound === "at_least" ? lowerBoundText(value, column) : extra.text ?? cellText(value, column);
     const reason = column.kind === "metric" && absent(value) ? value?.message ?? value?.reason : undefined;
     const recording = value?.recording;
     const mainTitle = extra.title ?? (recording?.reasons?.[value.reason] ? undefined : reason);
     const title = !extra.recording && recording?.message ? [mainTitle, recording.message].filter(Boolean).join(" ") : mainTitle;
+    const coverage = value?.coverage;
+    const lines = coverageLines(value, extra.coverageNote);
+    const main = extra.control ?? (extra.href ? element("a", { href: extra.href }, text) : text);
     const content = [
-      extra.control ?? (extra.href ? element("a", { href: extra.href }, text) : text),
+      !extra.control && lines.length
+        ? tip(extra.href ? main : element("span", {}, main), mainTitle, { lines, tapFirst: true })
+        : main,
       extra.note ? element("small", {}, extra.note) : "",
       recording ? element("small", {}, extra.recording ?? recording.label ?? `${recording.recorded} of ${recording.total} recorded`) : "",
+      coverage && coverage.used < coverage.total ? element("small", {}, coverage.label) : "",
       value?.evidence ? element("small", {}, value.evidence) : "",
     ];
     if (extra.bar !== undefined) {

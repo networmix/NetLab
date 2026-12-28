@@ -153,6 +153,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Many small rows**: before it publishes a row, NetLab reuses the comparison of installed
   bytecode with its source if the files have not changed. A study of three tiny rows with
   `--jobs 1` took 3.7 s of CPU time instead of 6.7 s.
+- **Study Cases** names the draw population and the loss period, labels unnamed failures by
+  what failed, and links to the source rows. The loss overview says when it combines all runs.
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
 - **`BW@90` and `BAC`** are described as shares of the failures that a question asks
@@ -462,6 +464,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Tables** pages through large studies, sets any axis of the study as columns and says
   how each total was calculated and which readings or records are missing. **Link loads** has
   the traffic and the open capacity of each direction in each case.
+- **Demand losses**: Study and Tables mark the largest loss as a lower bound when cases
+  lack answers. Tables shows how many cases answered and gives the coverage of the average.
+  CSV reports completeness alongside the largest and average losses.
 - **Partial link failures**: a line that stands for several links says on the map how many of
   them have failed, such as `1 of 2 failed`, if there is room between the nodes and their
   names. The tooltip and the card of the line always say it.

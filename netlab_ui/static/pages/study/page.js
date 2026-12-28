@@ -525,16 +525,18 @@ export function mount(host, app) {
         button(text.studyRows.reload, () => app.move(resetRows))];
       if (answer.missing_selection && rows) return [element("p", { class: "note", role: "status" },
         tip(element("span", {}, text.few(0, rows.runs.planned)), text.noSelectedRecords(rows.runs.planned)))];
+      const timed = currentQuestion?.panel === "time";
       return [element("section", { class: "study-list" }, ...rowsPanel(rows, state, {
-        timed: currentQuestion?.panel === "time",
+        timed,
         narrow: roomOf() < 600,
         find: value => {
           clearTimeout(typing);
           typing = setTimeout(() => app.move({ find: value.trim() || null, cursor: null, snapshot: null }, { replace: true }), 250);
         },
         open: (ref, row) => link(ref, row, rows?.snapshot),
-        table: state.demand && rows ? app.href("tables", tableAddress(state.record, {
-          ...rowsQuery(state, answer, chosen), selection: rows.selection, snapshot: rows.snapshot,
+        table: rows && (state.demand || state.tab === "cases") ? app.href("tables", tableAddress(state.record, {
+          ...state.demand ? rowsQuery(state, answer, chosen) : { table: timed ? "runs" : "cases", filters: [] },
+          selection: rows.selection, snapshot: rows.snapshot,
         })) : null,
         move: change => app.move(change), save: saveRows,
         href: next => app.href("study", next),

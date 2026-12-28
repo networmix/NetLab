@@ -20,6 +20,7 @@ from ._link_label import link_label
 from ._screen_data import (
     DISPLAY,
     METRICS,
+    Coverage,
     Object,
     Reading,
     Unit,
@@ -36,6 +37,8 @@ from ._screen_groups import (
     combination_groups,
     combinations,
     distinct_labels,
+    failure_label_fields,
+    failure_rule_labels,
 )
 from ._screen_study import (
     OPERATORS,
@@ -166,6 +169,7 @@ _FAILURE_GROUP = Column("failure_group", "Failure group")
 _WEIGHT_KIND = Column("weight_kind", "Probability or count")
 _WEIGHT = Column("weight", "Weight", "metric", "sum")
 _WEIGHT_COLUMNS = {"weight", "hit"}
+_DEMAND_DIMENSIONS = {"demand", "from", "to"}
 _METRICS = tuple(
     Column(key, label, "metric", "max" if key == "p99" else "weighted_mean")
     for key, label in METRICS.items()
@@ -465,7 +469,7 @@ def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
             and isinstance(expected, str)
             and expected.casefold() in actual.casefold()
         )
-    lower_bound = False
+    lower_bound = isinstance(actual, Reading) and actual.bound == "at_least"
     if key == "loss" and "_loss_reading" in row:
         actual, lower_bound = row["_loss_reading"]
         if actual is None:
@@ -562,9 +566,8 @@ def _base_rows(
             base["several_events"] = True
         base["failed"] = observation.failure
         base["affected"] = _affected(observation.causes)
-        base["kind"] = " + ".join(
-            sorted({cause["failure"] for cause in observation.causes})
-        ) or (
+        kinds = sorted({cause["failure"] for cause in observation.causes})
+        base["kind"] = " + ".join(kinds) or (
             "No failure"
             if observation.healthy or observation.cause_weights is not None
             else "Cause not recorded"
@@ -607,6 +610,9 @@ def _base_rows(
                 else delivery
             )
             if ref.timed:
+                if horizon := base["loss"].horizon:
+                    amount, unit = horizon.split(maxsplit=1)
+                    base["loss_horizon"] = Reading(read_fraction(amount), unit)
                 part, reason = time_part(observation, "loss")
                 measured = combine_readings("sum", [part])
                 base["complete"] = measured.complete
@@ -643,6 +649,13 @@ def _base_rows(
             )
             if len(groups) == 1:
                 base["failure_group"] = next(iter(groups))
+            if not split:
+                base.update(
+                    failure_label_fields(
+                        kinds,
+                        failure_rule_labels(observation.causes, row.failure_kind_facts),
+                    )
+                )
         if not split:
             yield base
             continue
@@ -660,6 +673,16 @@ def _base_rows(
         for indices, kinds, combination, weight in combinations(observation):
             causes = [observation.causes[index] for index in indices]
             group_fields: Object = {}
+            if table == "case_summary":
+                group_fields["kind_labels"] = failure_rule_labels(
+                    causes, row.failure_kind_facts
+                )
+            elif table == "demands" and not grouped_failures:
+                group_fields.update(
+                    failure_label_fields(
+                        kinds, failure_rule_labels(causes, row.failure_kind_facts)
+                    )
+                )
             if grouped_failures:
                 group_fields = {
                     "failure_group": next(iter(combination))
@@ -732,6 +755,8 @@ def _demand_cases(
 ) -> Iterable[DemandCase]:
     published = {row.row: row.demand_readings for row in study.rows}
     for base in bases:
+        if base["failed"]:
+            continue
         ref = base["case_ref"]
         saved = published[base["row"]]
         if saved is not None:
@@ -1221,13 +1246,47 @@ def _utilization_evidence(row: Object, multiple_runs: bool) -> str:
     return " · ".join((case, direction, amount))
 
 
+def _demand_case_count(rows: Iterable[Object]) -> int:
+    # A source case can contribute more than one demand or failure combination.
+    return len(
+        {
+            (row["row"], ref["question"], ref["study_index"], ref["case_index"])
+            for row in rows
+            for ref in (row["case_ref"],)
+        }
+    )
+
+
+def _demand_row_coverage(rows: Iterable[Object], missing: int) -> Coverage:
+    used = _demand_case_count(rows)
+    return Coverage(used, used + missing, "row")
+
+
+def _possible_demand_case(row: Object, expression: Object) -> bool:
+    if "any" in expression:
+        return any(_possible_demand_case(row, clause) for clause in expression["any"])
+    key = expression["key"]
+    # Without a solver answer we can test the case's dimensions and weight.
+    # A demand's name, ends and readings could still have matched the filter.
+    value = row.get(key)
+    if key in _DEMAND_DIMENSIONS or key != "weight" and isinstance(value, Reading):
+        return True
+    if key not in row:
+        return key in {"hit", "most", "seen", "delivered"}
+    return _predicate(row, expression)
+
+
 def _summary(
-    rows: Sequence[Object], columns: Sequence[Column], run_count: int
+    rows: Sequence[Object],
+    columns: Sequence[Column],
+    run_count: int,
+    coverage: Coverage | None = None,
 ) -> Object:
     output: Object = {
         "present_runs": len({row.get("row") for row in rows}),
         "selected_runs": run_count,
     }
+    partial = coverage is not None and not coverage.complete
     for column in columns:
         if column.kind != "metric":
             continue
@@ -1361,6 +1420,10 @@ def _summary(
             )
             or None,
             recording_unit="runs" if per_run else None,
+            coverage=coverage
+            if column.key == "most" or (column.key == "loss" and partial)
+            else None,
+            bound="at_least" if partial and column.key == "most" else None,
         )
     return output
 
@@ -1435,6 +1498,7 @@ def _aggregate(
     sources: list[Object],
     query: Object,
     post: Sequence[Object],
+    unanswered_cases: Sequence[Object],
 ) -> tuple[list[Object], Sequence[Column], list[Object]]:
     dimensions = {
         column.key
@@ -1496,11 +1560,28 @@ def _aggregate(
             return len(runs_by_pivot[(*key, category)])
         return len(groups_of_runs[key])
 
+    def coverage_by(fields: Sequence[str]) -> Callable[[list[Object]], Coverage | None]:
+        if query["table"] != "demands":
+            return lambda group: None
+        known = [key for key in fields if key not in _DEMAND_DIMENSIONS]
+
+        def address(row: Object) -> tuple[str, ...]:
+            return tuple(_key(row.get(key)) for key in known)
+
+        cases: dict[tuple[str, ...], list[Object]] = defaultdict(list)
+        for row in unanswered_cases:
+            cases[address(row)].append(row)
+        counts = {key: _demand_case_count(group) for key, group in cases.items()}
+        return lambda group: _demand_row_coverage(
+            group, counts.get(address(group[0]), 0)
+        )
+
+    coverage = coverage_by(group_by)
     matched, kept = [], []
     for key, group in groups.items():
         row = prefix(key, group)
         if post or pivot is None:
-            row.update(_summary(group, columns, run_count(group)))
+            row.update(_summary(group, columns, run_count(group), coverage(group)))
         if all(_predicate(row, expression) for expression in post):
             matched.extend(group)
             kept.append((key, group, row))
@@ -1544,6 +1625,7 @@ def _aggregate(
         )
         for key, category in categories.items()
     ]
+    coverage = coverage_by([*group_by, pivot])
     result = []
     for key, group, _ in kept:
         by_pivot: dict[str, list[Object]] = defaultdict(list)
@@ -1551,7 +1633,10 @@ def _aggregate(
             by_pivot[_key(row.get(pivot))].append(row)
         values = {
             pivot_keys[category]: _summary(
-                category_rows, (metric,), run_count(category_rows, category=category)
+                category_rows,
+                (metric,),
+                run_count(category_rows, category=category),
+                coverage(category_rows),
             )[metric.key]
             for category, category_rows in by_pivot.items()
         }
@@ -1586,6 +1671,8 @@ def _csv(
     fixed_header: bool = False,
     grouped: bool = False,
     column_names: Mapping[str, str] | None = None,
+    demand_metrics: bool = False,
+    row_coverage: Coverage | None = None,
 ) -> str:
     from .views import _unit_text
 
@@ -1617,12 +1704,23 @@ def _csv(
             extra.append("statistic")
         if len(units) > 1:
             extra.append("unit")
-        if any(
+        demand_summary = demand_metrics and column.kind == "metric"
+        if (
+            demand_summary
+            and (
+                column.aggregate == "mean_per_run"
+                or fixed_header
+                and source_key != "most"
+            )
+        ) or any(
             isinstance(reading := row.get(column.key), Reading) and reading.recording
             for row in header_rows
         ):
             extra.append("recording")
-        if any(
+        if (
+            demand_summary
+            and (fixed_header or source_key in {"offered", "delivered", "most", "loss"})
+        ) or any(
             isinstance(reading := row.get(column.key), Reading)
             and _csv_reading_reason(reading) is not None
             for row in header_rows
@@ -1635,6 +1733,8 @@ def _csv(
             extra.append("evidence")
         headings.extend([heading + suffix, *(f"{heading} {label}" for label in extra)])
         layout.append((column, extra, statistic))
+    if row_coverage is not None:
+        headings.append("rows recorded")
     writer.writerow(distinct_labels(dict(enumerate(headings))).values())
     for row in rows:
         values = []
@@ -1677,6 +1777,8 @@ def _csv(
             if isinstance(value, (list, dict)):
                 value = _key(value)
             values.extend([value, *(fields.get(field) for field in extra)])
+        if row_coverage is not None:
+            values.append(row_coverage.label)
         writer.writerow(values)
     return file.getvalue()
 
@@ -1688,6 +1790,10 @@ def _csv_reading_reason(reading: Reading) -> str | None:
         return _reading_message(reading.reason)
     if (reason := reading.omission_message()) is not None:
         return reason
+    if reading.coverage and not reading.coverage.complete:
+        return reading.coverage.label
+    if reading.bound == "at_least":
+        return "Some selected cases have no reading"
     if reading.recording and reading.recording[0] < reading.recording[1]:
         return reading.recording_label()
     return None
@@ -1994,8 +2100,10 @@ def table_view(
         study, selection, axis, bases if table != "cost" else []
     )
     demand_cases = None
+    unanswered_cases = []
     load_selection = None
     if table == "demands":
+        unanswered_cases = [row for row in bases if row["failed"]]
         bases = [row for row in bases if row["loss"].value is not None]
         cases = _demand_cases(bases, study, load)
         if format == "json" and not (filters or sort or group_by or pivot is not None):
@@ -2063,8 +2171,10 @@ def table_view(
         columns = tuple(column for column in columns if column.key != "failure_group")
     if grouped_failures:
         observations = [entry for _, _, _, entry in study.select(selection, axis)]
-        names = _group_labels(raw_rows, _group_facts(study, observations))
-        for entry in raw_rows:
+        names = _group_labels(
+            [*raw_rows, *unanswered_cases], _group_facts(study, observations)
+        )
+        for entry in chain(raw_rows, unanswered_cases):
             groups = entry["_failure_groups"]
             groups.update({key: names[key] for key in groups})
         _label_group_filters(filters, names)
@@ -2134,19 +2244,34 @@ def table_view(
             if all(_names_group(item, *group) for item in chosen)
         ]
 
-    if "failure_group" in failure_dimensions:
-        rows = [
-            {**entry, "failure_group": key, "failure_group_label": label}
-            for entry in rows
-            for key, label in (groups_of(entry) or [(None, None)])
+    def label_groups(entries: list[Object]) -> list[Object]:
+        if "failure_group" in failure_dimensions:
+            return [
+                {**entry, "failure_group": key, "failure_group_label": label}
+                for entry in entries
+                for key, label in (groups_of(entry) or [(None, None)])
+            ]
+        if chosen:
+            return [
+                {
+                    **entry,
+                    "failure_group": found[0][0],
+                    "failure_group_label": found[0][1],
+                }
+                if len(found := groups_of(entry)) == 1
+                else entry
+                for entry in entries
+            ]
+        return entries
+
+    rows = label_groups(rows)
+    unanswered_cases = label_groups(
+        [
+            row
+            for row in unanswered_cases
+            if all(_possible_demand_case(row, expression) for expression in pre)
         ]
-    elif chosen:
-        rows = [
-            {**entry, "failure_group": found[0][0], "failure_group_label": found[0][1]}
-            if len(found := groups_of(entry)) == 1
-            else entry
-            for entry in rows
-        ]
+    )
     query: Object = dict(
         snapshot=snapshot, selection=selection, table=table, filters=pre
     )
@@ -2165,7 +2290,16 @@ def table_view(
     )
     if group_by or pivot is not None:
         rows, columns, matched = _aggregate(
-            study, rows, columns, group_by, pivot, value, measured_bases, query, post
+            study,
+            rows,
+            columns,
+            group_by,
+            pivot,
+            value,
+            measured_bases,
+            query,
+            post,
+            unanswered_cases,
         )
         if "failure_group" in failure_dimensions:
             matched = list({entry["id"]: entry for entry in matched}.values())
@@ -2206,7 +2340,7 @@ def table_view(
             for base, _, _, demands in demand_cases:
                 counts[base["row"]] += len(demands)
         axes = _axis_fields(coordinate_values, counts, called)
-        demand_dimensions = {"demand", "from", "to"} if demand_cases else set()
+        demand_dimensions = _DEMAND_DIMENSIONS if demand_cases else set()
         selectable = {*demand_dimensions, "failure_group"}
         available_columns = [
             {
@@ -2223,13 +2357,26 @@ def table_view(
                 for column in columns
                 if column.key in demand_dimensions or _column_has_values(column, rows)
             )
+    grouped = bool(group_by or pivot is not None)
+    coverage = (
+        _demand_row_coverage(matched, _demand_case_count(unanswered_cases))
+        if table == "demands"
+        else None
+    )
+    row_coverage = None if grouped else coverage
     if format == "csv":
         if csv_missing is not None:
             csv_missing.extend(missing)
         if csv_metadata is not None:
             csv_metadata["table"] = table
         return _csv(
-            rows, columns, raw_rows, value, grouped=bool(group_by or pivot is not None)
+            rows,
+            columns,
+            raw_rows,
+            value,
+            grouped=grouped,
+            demand_metrics=table == "demands" and grouped,
+            row_coverage=row_coverage,
         )
     tag = sha256(
         _key(
@@ -2262,7 +2409,7 @@ def table_view(
         else:
             page = _demand_page(demand_cases, offset, limit)
             total = matched_count = available
-        summary = _summary(matched, source_columns, selected_runs)
+        summary = _summary(matched, source_columns, selected_runs, coverage)
     if table == "demands" and include_axes and not (group_by or pivot is not None):
         _loss_bars(
             page, matched, "loss", largest="most" if demand_cases is not None else None
@@ -2318,6 +2465,7 @@ def table_view(
         available_columns=available_columns,
         filters=filters,
         matched=matched_count,
+        **({"row_coverage": row_coverage.view()} if row_coverage is not None else {}),
         runs=table_runs(study, selection),
         missing=missing[:25] if include_axes else missing,
         **(

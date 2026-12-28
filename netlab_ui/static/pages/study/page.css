@@ -41,6 +41,7 @@
 .study .study-list, .study .study-equipment { margin-top: 0; }
 .study .study-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-block: var(--space-3); }
 .study .study-toolbar input[type=search] { width: min(18rem, 72%); min-width: 0; }
+.study .study-list a[aria-disabled=true] { color: var(--muted); cursor: default; }
 .study .study-toolbar > button:last-child { margin-inline-start: auto; }
 .study .study-toolbar:last-child { justify-content: center; }
 .study .study-toolbar:last-child > button:last-child { margin-inline-start: 0; }
@@ -49,7 +50,7 @@
 .study .study-list .screen-scroll { min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; }
 .study .study-rows { width: 100%; }
 .study .study-rows tbody th { min-width: 10ch; overflow-wrap: anywhere; }
-.study .study-rows tbody th small { display: block; color: var(--muted); }
+.study .study-rows tbody small { display: block; color: var(--muted); }
 .study .equipment-totals, .study .study-equipment table { width: 100%; }
 .study .equipment-totals .chosen { background: var(--accent-light); }
 .study .study-rows th button { background: transparent; border: 0; color: inherit; padding: 0; text-align: inherit; }
@@ -244,6 +245,7 @@
   .study-runs, .study-run-controls { inline-size: 100%; }
   .study-runs .picker { display: grid; grid-template-columns: 6rem minmax(0, 1fr); }
   .study .study-runs select, .study .study-runs:has(.picker + .picker) select { inline-size: 100%; max-inline-size: none; }
+  .study .study-rows :is(th, td) { white-space: normal; }
   .study .study-rows :is(th, td), .study .equipment-totals :is(th, td) { padding-inline: var(--space-1); }
   .study-navigation > .study-design { margin-inline-start: 0; }
 }

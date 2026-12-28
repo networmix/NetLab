@@ -166,11 +166,15 @@ by seed. The other tabs depend on what the study asks. The last three are links 
 | **Loss** | The failed elements by the traffic that was lost with them | A question with failures |
 | **Growth** | How far the traffic can grow, and which links limit it | A question **Traffic growth limit** and its metric |
 
-Follow a number to the rows behind it. **Tables** has all cases, demands, runs and link
-loads. You can filter and sort a column, group the rows, set one dimension as columns with
-**Pivot by**, and download the result as CSV. In the Shared duct example, group **Cases**
+Follow a number to the rows behind it. On **Cases**, the draw count names its seed scope,
+and timed loss shares name the run period. **Tables** beside **CSV** opens the source rows
+for the selected question, variant and seed.
+**Tables** has all cases, demands, runs and link loads. You can filter and sort a column,
+group the rows, set one dimension as columns with **Pivot by**, and download the result as CSV. In the Shared duct example, group **Cases**
 of `duct-cut · duct-down` by **design**: 100% in the row of `rerouted` leads to its two
 cases, with and without the cut.
+Study **Demands** finds the largest loss among cases with positive weight, and **Tables**
+includes the row without failures in its maximum and row count even when it has zero weight.
 
 While a study is running, its pages show the runs that are ready. If you stop it, the
 finished runs stay.
