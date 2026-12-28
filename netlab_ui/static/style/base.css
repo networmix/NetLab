@@ -87,6 +87,7 @@ textarea { width: 100%; font: var(--text-small)/20px var(--mono); }
 .time-row small { display: block; }
 .time-row small:empty { display: none; }
 .time-row input[type=text] { text-align: end; }
+.time-row output { padding-inline-end: var(--space-3); text-align: end; font-variant-numeric: tabular-nums; }
 .time-row input[type=checkbox] { justify-self: end; }
 .time-row code { color: var(--muted); font-size: var(--text-small); }
 @media (max-width: 599px) { .time-row { grid-template-columns: minmax(0, 1fr) 88px 24px; } .time-row code { display: none; } }
