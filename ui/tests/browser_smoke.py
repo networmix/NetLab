@@ -4750,10 +4750,11 @@ def check_old_numbers(
         when, panel = case.locator(".when output"), case.locator(".side-body")
         map_paint = case.locator(".map-room .wire.failed")
         loss = case.get_by_role("link", name="Loss", exact=True)
-        whole = case.locator(".figures").inner_text()
+        before = "0 s"
+        expect(when).to_have_text(before)
         expect(panel).to_be_visible()
         expect(map_paint).to_have_count(1)
-        before = when.inner_text()
+        whole = case.locator(".figures").inner_text()
         held = []
         page.route(record, hold)
         with page.expect_request(record):
