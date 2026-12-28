@@ -2,8 +2,10 @@
 // values. The explanation of a button belongs to the button and not to a part of it, because a tooltip takes the focus.
 import { button, element, isRestoringFocus } from "./controls.js";
 import { text } from "./text.js";
+import { placeTip } from "./tip-place.js";
 
 const notes = new WeakMap(), own = "button, a, input, select, textarea, summary";
+const controls = `${own}, [role=button], [role=link], [role=tab], [contenteditable=true], [data-opens-row]`;
 /** The tooltip that the mouse has opened, and that of the node with the focus: { node, box, closed }. */
 let pointed = null, focused = null;
 let timer = null, resting = null, frame = null, openTopic = () => {};
@@ -41,6 +43,7 @@ export function tipRow(row) {
  * explanation in the row, so there it opens the explanation, while the mouse opens the row.
  */
 export function opensRow(row) {
+  row.dataset.opensRow = "";
   let touched = false;
   row.addEventListener("pointerdown", event => { touched = event.pointerType === "touch"; });
   row.addEventListener("click", event => {
@@ -95,16 +98,8 @@ function open(node, id) {
   host.append(box);
   box.addEventListener("pointerleave", () => rest(null));
   node.setAttribute("aria-describedby", id);
-  place(node, box);
+  placeTip(node, box, controls);
   return { node, box, closed: false };
-}
-
-function place(node, box) {
-  const at = node.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
-  const above = at.bottom + h + 10 > innerHeight && at.top > h + 10;
-  box.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, at.left))}px`;
-  const top = above ? at.top - h - 6 : at.bottom + 6;
-  box.style.top = `${notes.get(node).scroll ? Math.max(8, Math.min(top, innerHeight - h - 8)) : top}px`;
 }
 
 /** Whether a part of a node is in the window and in everything around it that scrolls. */
@@ -128,7 +123,7 @@ function follow() {
   if (active !== node && !box.contains(active)) { focused = drop(focused); return; }
   const seen = !pointed && !closed && inView(node);
   box.style.visibility = seen ? "" : "hidden";
-  if (seen) place(node, box);
+  if (seen) placeTip(node, box, controls);
 }
 
 /**
@@ -199,7 +194,7 @@ export function watchTips() {
   document.addEventListener("keydown", event => {
     const step = { ArrowDown: 32, ArrowUp: -32 }[event.key];
     if (step && focused?.node === event.target && !focused.closed && !pointed
-      && focused.box.scrollHeight > focused.box.clientHeight && notes.get(focused.node).scroll) {
+      && focused.box.scrollHeight > focused.box.clientHeight) {
       focused.box.scrollTop += step;
       event.preventDefault();
       return;
@@ -218,4 +213,8 @@ export function watchTips() {
     leave();
     if (node) rest(node);
   }, true);
+  window.addEventListener("resize", () => {
+    if (pointed && inView(pointed.node)) placeTip(pointed.node, pointed.box, controls);
+    else leave();
+  });
 }

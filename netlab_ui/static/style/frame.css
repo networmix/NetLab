@@ -96,8 +96,8 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 /* The buttons stay in sight, whatever the length of the changes. */
 .sheet.side .buttons { position: sticky; bottom: 0; padding: var(--space-3) 0 var(--space-6); background: var(--surface); }
 
-.tip { position: fixed; z-index: 30; display: grid; gap: var(--space-1); max-width: min(320px, 100vw - 16px); padding: var(--space-3); border-radius: var(--round-panel); background: var(--dark); color: var(--on-dark); box-shadow: var(--shadow); }
-.tip-scroll { max-height: 50vh; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.tip { position: fixed; z-index: 30; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); width: max-content; max-width: min(320px, 100vw - 16px); padding: var(--space-3); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; border-radius: var(--round-panel); background: var(--dark); color: var(--on-dark); box-shadow: var(--shadow); }
+.tip-scroll { max-height: 50vh; }
 .tip p { margin: 0; }
 .tip .quiet { justify-self: start; color: var(--on-dark-accent); }
 

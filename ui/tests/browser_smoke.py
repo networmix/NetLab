@@ -6020,7 +6020,11 @@ def check_old_numbers(
         chooser.select_option("new.run.json")
 
     def no_run(page: Page) -> None:
-        page.locator(".results details.compared summary").click()
+        button(page, "One node fails (3)").hover()
+        expect(page.locator("#tip")).to_have_text("Question by-node")
+        warnings = page.locator(".results details.compared")
+        warnings.locator("summary").click()
+        expect(warnings).to_have_attribute("open", "")
         page.get_by_label("Compare with", exact=True).select_option("")
 
     def another_baseline(page: Page) -> None:
