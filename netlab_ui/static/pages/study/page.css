@@ -26,7 +26,7 @@
 .study .study-axes select { max-inline-size: 11rem; }
 .study-versus { align-items: baseline; column-gap: var(--space-3); }
 @media (min-width: 1200px) {
-  .study-run-controls:has(.study-versus > .picker:nth-child(3)) > .study-runs:not(.study-versus) > .picker {
+  .study-run-controls:has(> .study-runs:not(.study-versus)):has(.study-versus > .picker:nth-child(3)) > .study-runs > .picker {
     display: grid;
     gap: var(--space-1);
   }
