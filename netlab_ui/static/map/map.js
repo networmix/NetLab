@@ -332,7 +332,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     root.style.height = plan.height > height ? `${plan.height}px` : "";
     spots = plan.spots;
     const picked = drawnChoice(), near = plan.grid ? now.bundles.filter(one => one === picked || one.a === picked || one.b === picked) : now.bundles;
-    const stubs = (plan.grid ? [] : edgeStubs(now.out, spots, width, height)).map(stub => {
+    const stubs = (plan.grid ? [] : edgeStubs(now.out, spots, width, plan.height)).map(stub => {
       const beside = ["left", "right"].includes(stub.side), [dx, dy] = { left: [8, 0], right: [-8, 0], top: [0, 12], bottom: [0, -20] }[stub.side];
       return svg("g", { class: `stub ${stub.side}` }, svg("line", { x1: stub.from.x, y1: stub.from.y, x2: stub.x + dx, y2: stub.y + dy }),
         svg("text", { x: stub.x, y: stub.y - (beside ? 8 : 6) }, svg("tspan", { class: "far" }, stub.name === stub.far.id ? "" : shortName(stub.name, 18)), svg("tspan", { x: stub.x, dy: beside ? 22 : 14 }, shortName(stub.far.id, 18))));
