@@ -196,6 +196,7 @@ def workspace(
     touch: bool = False,
     address: str | None = None,
     allow_refusal: Callable[[str, int, str], bool] | None = None,
+    cancelled_requests: set[Request] | None = None,
     prepare: Callable[[Page], None] | None = None,
 ) -> Iterator[Page]:
     home = directory / "home"
@@ -261,10 +262,25 @@ def workspace(
                                 or "Target page, context or browser has been closed"
                                 in str(error)
                             )
-                            if status == 409 and path not in refusals and dropped:
+                            if (
+                                status == 409
+                                and path not in refusals
+                                and dropped
+                                and (
+                                    cancelled_requests is None or path != "/api/v1/open"
+                                )
+                            ):
                                 return
                             detail = f"\nCould not read the response body: {error}"
                         else:
+                            if (
+                                status == 409
+                                and cancelled_requests is not None
+                                and response.request in cancelled_requests
+                                and error_code(body) == "cancelled"
+                            ):
+                                cancelled_requests.remove(response.request)
+                                return
                             # The page asks again by itself. If it does not, the
                             # section misses what it expects to see.
                             if status == 409 and (
@@ -307,6 +323,7 @@ def workspace(
                 yield page
             assert sorted(rejected) == sorted(refusals), f"Refused requests: {rejected}"
             assert not errors, "\n".join(errors)
+            assert not cancelled_requests, "Expected cancellation did not arrive"
         except Exception as error:
             raise RuntimeError(clean_error(error, token)) from None
         finally:
@@ -3876,21 +3893,71 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     project.mkdir()
     (project / "net.yaml").write_text(RESULTS_MODEL, encoding="utf-8")
     kinds = ["One link fails (3)", "One node fails (3)", "Maximum flow"]
+    cancelled: set[Request] = set()
 
     def tabs(page: Page) -> Locator:
         return page.get_by_role("group", name="Failures", exact=True)
+
+    def hold_first(page: Page, pattern: str) -> list[Route]:
+        held: list[Route] = []
+
+        def hold(route: Route) -> None:
+            if held:
+                route.fallback()
+            else:
+                held.append(route)
+
+        page.route(pattern, hold)
+        return held
 
     def reopen(page: Page, width: int) -> list[Route] | None:
         results = link(page, "Results")
         if width == 390:
             results.click()
             return None
-        inputs: list[Route] = []
         pattern = "**/api/v1/screens/inputs"
-        page.route(pattern, lambda route: inputs.append(route), times=1)
+        inputs = hold_first(page, pattern)
         with page.expect_request(pattern):
             results.click()
         return inputs
+
+    def back_to_first(page: Page) -> None:
+        record = opened_record(page)
+        pattern = "**/api/v1/open"
+        held = hold_first(page, pattern)
+        with page.expect_request(pattern) as first_back:
+            page.go_back()
+        opening = first_back.value
+        operation = opening.post_data_json["operation"]
+        assert parse_qs(urlsplit(page.url).fragment.partition("?")[2])["question"] == [
+            "by-node"
+        ]
+
+        # Leave the node question while its record is still being opened.
+        with page.expect_response(
+            lambda reply: reply.url.endswith("/api/v1/inspection/cancel")
+            and reply.request.post_data_json == {"id": operation}
+        ) as cancellation:
+            page.go_back()
+        assert cancellation.value.status == 200
+        cancelled.add(opening)
+        with (
+            page.expect_response(
+                lambda reply: reply.url == opening.url
+                and reply.status == 200
+                and reply.request.post_data_json["operation"] != operation
+            ) as reopened,
+            page.expect_response(lambda reply: reply.request == opening) as abandoned,
+        ):
+            (pending,) = held
+            pending.continue_()
+        assert abandoned.value.status == 409
+        assert abandoned.value.json()["error"]["code"] == "cancelled"
+        assert (
+            reopened.value.request.post_data_json["id"] == opening.post_data_json["id"]
+        )
+        assert opened_record(page) == record
+        expect(tabs(page).locator("[aria-pressed=true]")).to_have_text(kinds[0])
 
     def first_screen(page: Page, width: int, inputs: list[Route] | None = None) -> None:
         expect(tabs(page).get_by_role("button")).to_have_text(kinds)
@@ -3928,9 +3995,9 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         expect(table(page, "Any one node (3)").locator("tbody tr")).to_have_count(3)
         button(tabs(page), kinds[2]).click()
         expect(page.get_by_text(re.compile("^Healthy 20 Gb/s")).first).to_be_visible()
-        page.go_back()
-        page.go_back()
+        back_to_first(page)
         expect(rows).to_have_count(3)
+        expect(rows.first).to_be_visible()
 
     def case_tip(record: str) -> None:
         held: dict[str, Route] = {}
@@ -3980,7 +4047,13 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             finally:
                 drawing.continue_()
 
-    with workspace(browser, entrypoint, root / "results-first", project) as page:
+    with workspace(
+        browser,
+        entrypoint,
+        root / "results-first",
+        project,
+        cancelled_requests=cancelled,
+    ) as page:
         model_file(page, "net.yaml")
         link(page, "Results").click()
         expect(page.get_by_text("No results", exact=True)).to_be_visible()
@@ -4000,7 +4073,12 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         first_screen(page, WIDTHS[0])
     for width in WIDTHS:
         with workspace(
-            browser, entrypoint, root / f"results-{width}", project, touch=width == 390
+            browser,
+            entrypoint,
+            root / f"results-{width}",
+            project,
+            touch=width == 390,
+            cancelled_requests=cancelled,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             # Before a model is open, the results of the whole folder are listed.
@@ -4048,7 +4126,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             entrypoint,
             root / f"results-several-{width}",
             several,
-            allow_refusal=lambda path, status, body: '"cancelled"' in body,
+            cancelled_requests=cancelled,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
 
@@ -4090,6 +4168,8 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(page).to_have_url(re.compile(f"record={records['b']}"))
             expect(tabs(page)).to_be_visible()
             page.go_back()
+            expect(page).to_have_url(re.compile(r"#/model\?.*file=b(/|%2F)net\.yaml"))
+            expect(page.locator("footer").get_by_text("Saved")).to_be_visible()
             page.go_back()
             expect(page).to_have_url(re.compile("older.run.json"))
             expect(tabs(page)).to_be_visible()
@@ -4208,7 +4288,8 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         allow_refusal=lambda path, status, body: (
             path == "/api/v1/jobs"
             and error_code(body) == "conflict"
-            or '"cancelled"' in body
+            or path != "/api/v1/open"
+            and error_code(body) == "cancelled"
         ),
     ) as page:
         run_model(page, file.name)
