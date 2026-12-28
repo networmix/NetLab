@@ -89,8 +89,7 @@ const isPhase = key => key.startsWith("loss_");
 function maximumTexts(key, rows) {
   const readings = rows.map(row => row?.metrics[key]);
   if (isPhase(key)) return quantityReadingTexts(readings, { display: "percent" });
-  const maxima = readings.map(reading => reading?.bound === "exact" ? { ...reading, bound: "at_most" } : reading);
-  return readableReadingFormatter(readings.map(reading => reading?.value))(maxima);
+  return readableReadingFormatter(readings.map(reading => reading?.value))(readings);
 }
 
 function reading(key, row, link, value, variant) {

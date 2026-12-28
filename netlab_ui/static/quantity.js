@@ -82,14 +82,14 @@ const compareBounds = ({ top: a, bottom: b }, { top: c, bottom: d }) => {
 export const quantityReadingText = (reading, options) => quantityReadingTexts([reading], options)[0];
 
 /** Comparable bounds share the fewest extra decimal places that keep their exact order. */
-export function quantityReadingTexts(readings, { display = "number", showUnit = false, digits, minPlaces = -Infinity, compareExact = false } = {}) {
+export function quantityReadingTexts(readings, { display = "number", showUnit = false, digits, minPlaces = -Infinity, writeExact, compareExact = false } = {}) {
   const texts = [], groups = new Map(), percentDisplay = display === "percent";
   for (const [index, reading] of readings.entries()) {
     const { value, bound } = reading ?? {};
     const quantity = asQuantity(value);
     const amount = (compareExact || directed(bound)) && !absent(quantity) && amountFraction(quantity);
     if (!amount) {
-      texts[index] = quantityText(quantity, display, showUnit);
+      texts[index] = writeExact ? writeExact(quantity) : quantityText(quantity, display, showUnit);
       continue;
     }
     const [above, bottom] = amount, top = percentDisplay ? above * 100n : above;
