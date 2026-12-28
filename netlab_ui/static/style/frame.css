@@ -17,17 +17,10 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .top .progress [role=timer] { white-space: nowrap; }
 .top [data-action=stop] { flex: none; }
 
-.record-notices { grid-row: 2; min-width: 0; }
-.record-notice { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-4); background: var(--warn-light); border-bottom: 1px solid var(--warn-line); }
+.record-notice { grid-row: 2; display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-1) var(--space-4); background: var(--warn-light); border-bottom: 1px solid var(--warn-line); }
 .record-notice[hidden] { display: none; }
 .record-notice-text { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .record-notice button, .input-versions-list button { min-height: var(--control-small); }
-.version-actions { white-space: nowrap; }
-/* A reason in words, with what can be done about it right after it. */
-.notice-beside { flex-wrap: wrap; }
-.notice-beside .record-notice-text { flex: 0 1 auto; white-space: normal; }
-.notice-beside .version-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.input-versions .input-version-detail { max-width: 100%; padding-inline: var(--space-1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .input-versions-list { display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
 .input-versions-list button { margin-inline-start: var(--space-2); }
 .input-diff { max-height: 60vh; overflow: auto; }
@@ -47,6 +40,21 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 
 .status { grid-row: 4; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); align-items: center; min-height: 32px; padding: var(--space-1) var(--space-6); border-top: 1px solid var(--line); background: var(--surface); color: var(--muted); }
 .status button { min-height: var(--control-small); }
+/* What is said of the inputs of a run comes later than the page. The line is as high before it as with it. */
+.status:not(.model-status) { flex-wrap: nowrap; min-width: 0; height: calc(var(--control-least) + 2 * var(--space-1) + 1px); white-space: nowrap; }
+.status:not(.model-status) > :not(.input-versions) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.input-versions { display: flex; flex: 0 1 auto; min-width: 0; align-items: center; gap: var(--space-2); max-width: 100%; margin-inline-start: auto; padding-inline-start: var(--space-2); border-radius: var(--round); background: var(--warn-light); color: var(--ink); }
+.input-versions[hidden] { display: none; }
+.input-versions-text { display: flex; min-width: 0; white-space: pre; }
+.input-versions-text > * { flex: none; }
+.input-versions-text > .versions-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.version-actions { display: flex; flex: none; gap: var(--space-1); }
+.version-actions button { height: var(--control-least); min-height: 0; padding-block: 0; }
+.versions-menu { display: none; }
+@media (max-width: 1199px) {
+  .version-actions > :not(.versions-menu) { display: none; }
+  .versions-menu { display: block; }
+}
 .model-status { display: grid; grid-template: "state edits saved" var(--control-small) / minmax(0, 1fr) minmax(0, 2fr) auto; gap: 0 var(--space-3); min-width: 0; }
 .model-status:not(:has(.model-edit-summary > button)) { grid-template-columns: minmax(0, 1fr) 0 auto; }
 .model-status .file-status { grid-area: saved; white-space: nowrap; }
@@ -110,6 +118,9 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 }
 /* On a phone the name of the file needs the room of the logo, and of the buttons that belong to every page. */
 @media (max-width: 599px) {
+  .input-versions { font-size: var(--text-small); }
+  /* There is room for one thing, and the sentence is whole or absent: it gives way only while NetLab waits. */
+  .versions-more, .status:has(> .input-versions:not([hidden])) > :is(.draft-status, .file-status), .status:has(> .waiting) > .input-versions { display: none; }
   .model-status-state:has(> button) .model-status-count { display: none; }
   .model-status-good { order: -1; }
   .top { grid-template-columns: minmax(0, 1fr) auto; }

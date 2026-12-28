@@ -1031,47 +1031,64 @@ test("a run of an earlier model says so and leads to the run of the model as it 
     const visit = Object.assign(createVisit(async path => path === "/results" ? { files } : { changes }), { record: file }, more);
     const versions = createInputVersions(() => {}, { open: one => said.push(one.name), again: () => said.push("again") });
     await versions.read(visit);
-    return { line: versions.root.children[0].textContent, buttons: versions.root.children[1].children };
+    const { children: [line, actions] } = versions.root, menu = actions.children.at(-1);
+    assert.equal(menu.textContent, "⋯", "a phone has the same actions in a menu");
+    return { line: line.textContent, about: line.attributes.title, buttons: actions.children.slice(0, -1) };
   };
   const { line, buttons } = await notice([change("a.yaml", "sha256:now")]);
   assert.deepEqual([line, buttons.map(one => one.textContent)], ["The model has changed since this run.", ["Open the run of this model", "Run again", "Input versions"]]);
-  for (const one of buttons.slice(0, 2)) one.listeners.click();
+  for (const one of buttons.slice(0, 2)) one.listeners.click({ currentTarget: one });
   assert.deepEqual(said, ["new/plan.json", "again"]);
   // Without a run of the model as it is now there is only another run. An input beside the model is counted.
   const alone = await notice([change("a.yaml", "sha256:other"), change("map.csv", null)]);
   assert.deepEqual([alone.line, alone.buttons.map(one => one.textContent)], ["The model has changed since this run. · 1 other input changed or unavailable", ["Run again", "Input versions"]]);
-  // A model that is gone, and another input, keep their own words.
-  assert.match((await notice([change("a.yaml", null)])).line, /^a\.yaml · .* unavailable$/);
-  assert.match((await notice([change("map.csv", "sha256:now")])).line, /^map\.csv · /);
+  // A model that is gone, and another input, are named without their folders.
+  assert.equal((await notice([change("a.yaml", null)])).line, "a.yaml is unavailable");
+  const input = await notice([change("maps/map.csv", "sha256:now")]);
+  assert.deepEqual([input.line, input.about, input.buttons.map(one => one.textContent)],
+    ["map.csv has changed since this run", "old/plan.json\nmaps/map.csv", ["Input versions"]]);
+  // The other run can be of an earlier text of this model, or of another file.
+  const compared = { id: "2", name: "other/plan.json", kind: "plan", revision: "r", source: { name: "a.yaml", read: {} } };
+  const beside = async (name, source) => {
+    const visit = Object.assign(createVisit(async (path, { id }) => ({ changes: id === "2" ? [change(name, "sha256:now")] : [] })), { record: file, compared: { ...compared, source: { name: source } } });
+    const versions = createInputVersions(() => {}, { open() {}, again() {}, restore() {} });
+    await versions.read(visit);
+    return [versions.root.children[0].textContent, versions.root.children[1].children[0].textContent];
+  };
+  assert.deepEqual(await beside("a.yaml", "a.yaml"), ["The model has changed since the other run.", "Input versions"]);
+  assert.deepEqual(await beside("b.yaml", "b.yaml"), ["b.yaml has changed since the other run", "Input versions"]);
   assert.deepEqual(runLabels(saved, "sha256:now").map(([name, label]) => [name, label.endsWith("as the model is now")]), [["new/plan.json", true], ["old/plan.json", false]]);
   const libraryChanged = runLabels([{ ...saved[0], id: "new" }], "sha256:now", new Map([["new", "parts.yaml changed"]]));
   assert.match(libraryChanged[0][1], /^parts\.yaml changed · /);
 });
 
-test("the model of a run is offered before anybody has compared the inputs, and the answer moves nothing", async () => {
+test("nothing is said of a run of the present model, and its text can still be taken", async () => {
   const file = { id: "1", name: "a.run.json", kind: "run", revision: "r", source: { name: "a.yaml", read: {} } };
-  let answer = null;
   const restored = [];
-  const visit = Object.assign(createVisit(() => new Promise(resolve => { answer = resolve; })), { record: file });
+  const visit = Object.assign(createVisit(async () => ({ changes: [] })), { record: file });
   const versions = createInputVersions(() => {}, { open() {}, again() {}, restore: async one => restored.push(one) });
   versions.offer(visit);
-  const [button] = versions.root.children[1].children;
-  assert.deepEqual([versions.root.hidden, versions.root.textContent], [false, "Use the model of this run"]);
-  const reading = versions.read(visit);
-  assert.equal(versions.root.children[1].children[0], button);
-  answer({ changes: [] });
-  await reading;
-  assert.equal(versions.root.children[1].children[0], button, "the button under the pointer or the focus stays the same one");
-  // Another address of the same record keeps what is said, and its button works for the visit of the moment.
-  const later = Object.assign(createVisit(async (_, asked) => { restored.push(asked.restore); return { text: "a", changed_inputs: [] }; }), { record: file });
-  visit.end();
+  assert.equal(versions.root.hidden, true, "nothing stands there before the inputs have been compared");
+  await versions.read(visit);
+  assert.equal(versions.root.hidden, true);
+  const [[label, use]] = versions.restoring();
+  assert.equal(label, "Use the model of this run");
+  // Another address of the same record keeps what is said, and the action works for the visit of the moment.
+  let changes = [{ name: "a.yaml", recorded: ["sha256:old"], current: "sha256:now" }];
+  const answers = async (path, asked) => path === "/results" ? { files: [] } : asked.restore ? { text: "a", changed_inputs: [] } : { changes };
+  const second = Object.assign(createVisit(answers), { record: file });
+  await versions.read(second);
+  const button = versions.root.children[1].children[1];
+  assert.equal(button.textContent, label);
+  const later = Object.assign(createVisit(answers), { record: file });
+  second.end();
   versions.offer(later);
-  assert.equal(versions.root.children[1].children[0], button);
-  await button.listeners.click({ currentTarget: button });
-  assert.deepEqual(restored, [true, later]);
+  assert.deepEqual([versions.root.hidden, versions.root.children[1].children[1]], [false, button]);
+  await use();
+  assert.deepEqual(restored, [later]);
   // A record without its model has nothing to offer.
   versions.offer(Object.assign(createVisit(async () => ({ changes: [] })), { record: { ...file, id: "2", source: null } }));
-  assert.equal(versions.root.hidden, true);
+  assert.deepEqual([versions.root.hidden, versions.restoring()], [true, []]);
 });
 
 test("saved run names use Model's wording for failures and sizing in a recipe", () => {
