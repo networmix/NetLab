@@ -134,7 +134,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
         ...seed == null ? [] : [[text.seed, String(seed)]],
         [words.offered, tooltipQuantityText(offered)],
       ];
-      return { control: tip(element(href ? "a" : "span", { href }, amount), tooltipQuantityText(value), { lines, number: true }) };
+      return { control: tip(element(href ? "a" : "span", { href }, amount), tooltipQuantityText(value), { lines, tapFirst: true }) };
     }
     return {
       recording,

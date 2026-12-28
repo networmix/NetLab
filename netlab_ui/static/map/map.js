@@ -40,7 +40,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const legend = element("div", { class: "legend", role: "group", "aria-label": text.layers.color });
   const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
   const credit = tip(element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener" }, text.credit),
-    text.sources, { number: true }), credits = element("div", { class: "credits" });
+    text.sources, { tapFirst: true }), credits = element("div", { class: "credits" });
   const viewport = element("div", { class: "viewport" }, root), fallback = element("div", { class: "map-unavailable", hidden: true });
   const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback, ...(overlay ? [overlay] : []));
   const foot = element("div", { class: "map-foot" }, credits, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);

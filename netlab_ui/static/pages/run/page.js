@@ -120,18 +120,18 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
     }, eventFields(event, event.label));
     if (!others.length && !first.display) return tip(link(first), null, { lines });
     return element("div", { class: "run-event-group" },
-      tip(link(first), null, { lines, number: true, scroll: true }),
+      tip(link(first), null, { lines, tapFirst: true, scroll: true }),
       others.length ? element("details", { "data-fold": `run-events-${first.at.exact}` },
         element("summary", { "aria-label": text.omitted(others.length), "data-focus": `run-events-${first.at.exact}` }, `+${others.length}`),
         element("ul", { class: "run-items" }, ...others.map(event => element("li", {},
-          tip(link(event), event.description, { number: true }))))) : "");
+          tip(link(event), event.description, { tapFirst: true }))))) : "");
   };
   const rows = events.rows.map((row, index) => [
     element("td", {}, !row.events.length && row.start.exact === begin.exact ? text.start : open(row.events)),
     element("td", {},
       tip(element("a", { class: "run-event-time",
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
-        exactly([row.start, row.end]), { number: true }),
+        exactly([row.start, row.end]), { tapFirst: true }),
       index === current ? element("div", { class: "run-at", title: momentText(instant.at) }, text.at(clock(instant.at))) : ""),
     ...events.convergence && saved ? [
       element("td", { class: "number" }, combinedText(row.peak_during_reading, peaks[index][0])),

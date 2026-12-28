@@ -15,9 +15,8 @@ export const onHelp = action => { openTopic = action; };
 /**
  * Gives a node an explanation. `lines` are pairs of a name and a value below it, `topic` is the page of Help, and
  * `scroll` allows a long list. With `tapFirst`, a button or link explains itself on the first tap and acts on the second.
- * Number links use this by default.
  */
-export function tip(node, said, { lines = [], topic, scroll = false, number = false, tapFirst = number } = {}) {
+export function tip(node, said, { lines = [], topic, scroll = false, tapFirst = false } = {}) {
   if (!said && !lines.length) return node;
   notes.set(node, { said, lines, topic, scroll, tapFirst });
   node.dataset.tip = "";
