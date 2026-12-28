@@ -48,6 +48,7 @@ span.go { opacity: .45; }
 
 .timeline svg { display: block; max-width: 100%; }
 .timeline .axis { fill: var(--muted); font-size: var(--text-mark); }
+.timeline .updates-label { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
 .timeline .grid { stroke: var(--line); }
 .timeline .healthy { stroke: var(--muted); stroke-dasharray: 4 3; }
 .timeline .reach { fill: transparent; cursor: ew-resize; touch-action: none; }

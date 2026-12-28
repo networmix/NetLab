@@ -56,7 +56,6 @@ export function createTimeline({ course, axis, down = [], without = [], withoutN
       root.append(svg("g", {}, svg("title", {}, name), svg("text", { class: "tail", x: 0, y: y + (small ? 13 : 15) }, short(name, small ? 44 : 15)), svg("rect", { class: "outage", x: a, y: y + drop, width: Math.max(2, b - a), height: 12 })));
     });
     const overlap = course.last_updates_overlap ? text.chart.overlap : null;
-    if (shown.length) root.append(svg("text", { class: "axis", x: 0, y: first - 8 }, text.chart.last, ...overlap ? [svg("title", {}, overlap)] : []));
     shown.forEach((update, i) => {
       const from = first + i * row, after = `${axis.text(update.when)}, ${text.chart.demands(update.flows)}`, said = `${update.node}, ${after}`, base = from + (small ? 13 : 15);
       const line = svg("g", { class: update === picked ? "update chosen" : "update", tabindex: "0", role: "button", "aria-label": said, "aria-description": overlap },
@@ -72,6 +71,8 @@ export function createTimeline({ course, axis, down = [], without = [], withoutN
     });
     marker = svg("g", { class: "marker" }, svg("line", { y1: 22, y2: named ? height : floor }), svg("path", { d: "M-6 14h12l-6 9Z" }));
     root.append(marker);
+    if (shown.length) root.append(svg("text", { class: "axis updates-label", x: 0, y: first - 8 }, text.chart.last,
+      ...overlap ? [svg("title", {}, overlap)] : []));
     drag(reach, root);
     const looks = Object.keys(text.looks).filter(look => shown.some(update => update.steps.some(step => lookOf[step.kind] === look)));
     keepFocus(node, () => node.replaceChildren(root, element("div", { class: "more" }, updates.length > few ? button(all ? text.chart.fewer : text.chart.more(updates.length - few), () => { all = !all; draw(); }, { class: "quiet" }) : "",
