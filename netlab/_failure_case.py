@@ -106,7 +106,9 @@ _Leaf = tuple[str, int]
 _Reader = Callable[[Iterable[tuple]], dict]
 
 
-def _ends(run: Run, question: str) -> dict[_Leaf, tuple[tuple[str, ...], ...]]:
+def _ends(
+    run: Run, question: str
+) -> dict[_Leaf, tuple[tuple[str, ...], tuple[str, ...]]]:
     from netlab_model import ask
 
     model = run.model
@@ -754,7 +756,7 @@ class Course:
         if asn is None:
             return None
         row = table.addresses.index(node)
-        return asn.value_at(row) if asn.state[row] == State.STATED else None
+        return cast(int, asn.value_at(row)) if asn.state[row] == State.STATED else None
 
     def updates(self, node: str | None = None) -> dict:
         """The FIB updates of one node, or of all, in the order of time.
