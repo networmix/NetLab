@@ -29,7 +29,7 @@ import { needed, numberOf, readingText, sharesOf, unlike } from "../../metrics/r
 import { amount, exactNumber, ticks, time, volumeExactly } from "../../metrics/values.js";
 import { momentText, percent, quantityText, readableReadingFormatter, runClock } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
-import { demandsPanel, flowName, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
+import { demandsPanel, flowName, flowOf, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
 import { addresses, namesOf, tipOf } from "./names.js";
 import { isCable, nodesAt, readNodeGroup, readWireGroup, sharedName, wireAddress } from "./objects.js";
@@ -111,7 +111,7 @@ export function drawn(moment, demand, names = addresses) {
   const picked = moment.demands?.chosen;
   const flow = !moment.path && demand && (sameDemand(picked?.leaf, demand) ? picked : moment.demands?.rows.find(one => sameDemand(one.leaf, demand)));
   const way = flow ? { steps: [], ends: [...flow.from, ...flow.to], title: flowName(flow, names) }
-    : moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to], title: flowName({ from: [moment.path.from], to: [moment.path.to] }, names) } : null;
+    : moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to], title: flowName(flowOf(moment.path), names) } : null;
   return { down: moment.down, ...moment.nodes ? { nodes: moment.nodes } : {}, ...moment.loads ? { loads: moment.loads } : {}, ...way ? { path: way } : {} };
 }
 

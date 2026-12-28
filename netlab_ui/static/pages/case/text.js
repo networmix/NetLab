@@ -16,7 +16,7 @@ export const text = {
   workReadings: "Works in this period",
   whole: "The whole run", nth: (at, all, one) => at === null ? many(all, one) : text.rank(at, all), event: "event", period: "convergence period", changes: { failed: "down", outage_start: "down", repaired: "up", outage_end: "up", task_start: "starts", task_end: "ends" },
   from: { tables: "Tables", study: "Study", run: "All events" },
-  title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`, tied: (flow, n) => `${flow} and ${n} more`,
+  title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b, label) => `${a} → ${b}${label ? ` (${label})` : ""}`, tied: (flow, n) => `${flow} and ${n} more`,
   runName: n => `Run ${n}`, openRun: "Open run",
   simulate: {
     run: "Simulate", going: "Simulating…", save: "Save and simulate", cancel: "Cancel", close: "Close", times: "Times of the simulation", file: "From the model", standard: "Default", many: n => `${n} places`, missing: "Not stated",
@@ -79,7 +79,7 @@ export const text = {
     title: "Limits", held: "Limits held", violated: "Over the limit", bounds: { max_loss: "lost traffic", max_loss_ratio: "lost traffic", max_excused: "excused traffic", max_utilization: "link utilization", max_delay: "delay" }, limit: "Limit", result: "Result", value: "In this case", broken: "violated", kept: "held", within: (some, all) => `${some} of ${all} in time`,
     late: limit => `Late, ${limit}`, offered: "Offered", missing: "Late", find: "Find late demands",
   },
-  demands: { from: "From", to: "To", corner: "Src \\ Dst", none: "No loss", lasting: "Not recovered", nextEvent: "Not recovered before the next event", noTimes: "This answer has no times", notRecorded: "Recovery times are not recorded", full: "Congestion only", other: n => `${many(n, "demand")} without loss` },
+  demands: { together: (name, n) => n > 1 ? `${name}, ${many(n, "demand")}` : name, from: "From", to: "To", corner: "Src \\ Dst", none: "No loss", lasting: "Not recovered", nextEvent: "Not recovered before the next event", noTimes: "This answer has no times", notRecorded: "Recovery times are not recorded", full: "Congestion only", other: n => `${many(n, "demand")} without loss` },
   path: { choose: "Choose a demand", none: "Paths are not recorded", ways: "Paths at this time", changes: "Path over time", step: "Step", node: "Node", share: "Share", ends: { delivered: "", no_route: "no route", blackhole: "blackhole", loop: "loop" }, more: n => `+ ${many(n, "path")}` },
   nodes: { title: "Traffic to each node", node: "Node", received: "Delivered", offered: "Offered", all: "All nodes", updates: "FIB updates", none: "No FIB updates", unknown: "FIBs are not recorded", notRecorded: "Received traffic is not recorded", several: "No demand ends at a single node", more: n => many(n, "more node"), of: name => `Links of ${name}`, routes: n => many(n, "destination") },
   fib: {

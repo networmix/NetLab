@@ -1064,10 +1064,11 @@ recorded rate changes, also if the traffic of the whole network stays the same.
 `failure_demands()` finds demands of a failure by words, also those that lose nothing.
 Give the `leaf` of a row to `failure_moment()`, and `demands` has this demand as
 `chosen`. `list_nodes=True` adds `node_list` with the nodes that match `query` and the
-number of all nodes. Without a simulation, `loss` of a demand has `lost_path` and
-`lost_capacity`, and `reasons` their sums over all demands. The record splits a loss for
-a whole demand only, so both amounts are `None` if several of its parts lose traffic for
-both reasons.
+number of all nodes. If several demands of the question have the same ends, the `label`
+of each tells it apart. It is `None` for the others. Without a simulation, `loss` of a
+demand has `lost_path` and `lost_capacity`, and `reasons` their sums over all demands.
+The record splits a loss for a whole demand only, so both amounts are `None` if several
+of its parts lose traffic for both reasons.
 
 #### Draws of the demand
 

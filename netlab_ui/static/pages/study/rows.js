@@ -97,7 +97,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     if (key === "demand") return {
       href: href({ ...state, demand: row.demand, demand_variant: row.variant_key, cursor: null, snapshot: found.snapshot, sort: null, order: null,
         list: tupleKey([state.sort ?? null, state.order ?? null, state.cursor ?? null, found.snapshot]) }),
-      text: row.from && row.to ? `${row.from} → ${row.to}` : row.demand,
+      text: row.from && row.to ? `${row.from} → ${row.to}${row.label ? ` (${row.label})` : ""}` : row.demand,
       title: row.demand,
     };
     if (key === "variant") return { text: row.variant_label };

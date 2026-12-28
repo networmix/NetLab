@@ -334,7 +334,7 @@ test("a case calls nodes and places as the answer does and keeps the addresses i
   const path = { leaf, from: "metro-1/pop[1]", to: "den", ways: [{ nodes: ["metro-1/pop[1]", "den"], outcome: "loop", share: 1 }, { nodes: ["den", "x"], outcome: "delivered", share: 1 }], ways_total: 2 }, way = pathPanel({ ...all, course, moment: { path, paths: null } });
   // Arrows stand between the nodes of a path, whose names can have spaces.
   assert.match(shown(way), /^Atlanta, GA: pop\[1\] → den\|.*Atlanta, GA: pop\[1\] → den, loop.*den → x/);
-  assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den", "metro-1/pop[1] → den"]);
+  assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den\nweb", "metro-1/pop[1] → den"]);
   const fib = { changed: 0, total: 1, demands: {}, rows: [{ to: "metro-1/pop[1]", hops: [{ to: "metro-1/pop[2]" }], tunnels: [], was: null, protocol: "igp", next: null }] };
   assert.match(shown(nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib, updates: { rows: [], total: 0 }, loads: [], path: null } })), /\|Atlanta, GA: pop\[3\]\|.*Atlanta, GA: pop\[1\]Atlanta, GA: pop\[2\]IGP/);
   // The node itself has a local route and is not counted among the destinations.
@@ -548,7 +548,7 @@ test("the end of a proposal stops its check", async () => {
 });
 
 test("a case starts with its limits, and names the demands that are late", () => {
-  const exact = (exact, unit = null) => ({ exact, unit }), rate = approx => ({ approx, unit: "Gb/s" }), flow = (name, late) => ({ leaf: [name, 0], from: ["A"], to: ["B"], offered: rate(10), late: rate(late) });
+  const exact = (exact, unit = null) => ({ exact, unit }), rate = approx => ({ approx, unit: "Gb/s" }), flow = (name, late) => ({ leaf: [name, 0], from: ["A"], to: ["B"], label: name, offered: rate(10), late: rate(late) });
   const rows = [
     { bound: "max_loss", text: "max_loss 5 Gb/s", limit: exact("5/1", "Gb/s"), broken: true, value: { ...exact("9/1", "Gb/s"), text: "9 Gb/s" } }, { bound: "max_utilization", text: "max_utilization 80%", limit: exact("4/5"), broken: false, value: null },
     { bound: "max_delay", text: "max_delay 2 ms", limit: exact("2/1", "ms"), broken: true, value: { ...exact("7/19"), text: "36.8421%" }, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
@@ -558,17 +558,25 @@ test("a case starts with its limits, and names the demands that are late", () =>
   assert.equal(verdictOf({ verdict: "held", rows: [rows[1]] }), "Limits held");
   assert.match(said, /lost traffic 5 Gb\/sviolated9 Gb\/slink utilization 80%helddelay 2 msviolated14 of 38 Gb\/s in time, 36.8421%/);
   // Both demands go from A to B, so their names tell them apart.
-  assert.match(said, /Late, delay 2 ms.*A → B · first1010A → B · second104/);
+  assert.match(said, /Late, delay 2 ms.*A → B \(first\)1010A → B \(second\)104/);
   const unknown = { ...rows[2], late: null, can_find_late: true };
   assert.match(shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows: [unknown] } })), /Find late demands$/);
   assert.deepEqual(limitsPanel({ ...parts, limits: null }), []);
 });
 
-test("lost demands with the same ends have their names", () => {
-  const lost = (name, to) => ({ leaf: [name, 0], from: ["A"], to: [to], healthy: 1, delivered: 0, lost: 1, loss: {} });
-  const demands = { rows: [lost("first", "B"), lost("second", "B"), lost("third", "C")], found: 3, total: 3 };
-  const said = shown(lossPanel({ ...parts, moment: { demands, places: [], reasons: null, down: { wires: [], nodes: [], physical: [] } } }));
-  assert.match(said, /A → B · first.*A → B · second.*A → C\d/);
+test("a demand is told from the others between its ends wherever it is named", () => {
+  // The second demand from A to B loses nothing, so the page does not have it. The answer knows of it.
+  const label = "first", ends = { leaf: ["first", 0], from: ["A"], to: ["B"], label }, amounts = { offered: 1, healthy: 1, delivered: 0, lost: 1, loss: {} };
+  const demands = { rows: [{ ...ends, ...amounts }, { leaf: ["third", 0], from: ["A"], to: ["C"], label: null, ...amounts }], found: 2, total: 2 };
+  const path = { leaf: ends.leaf, from: "A", to: "B", label, steps: [], ways: [], ways_total: 0 }, course = { routes: true, flows: { rows: [{ ...ends, recovered: null, recovery_time: null, volume: 0 }], total: 2, losing: 1 } };
+  assert.match(shown(pathPanel({ ...parts, course, moment: { path, paths: null } })), /^A → B \(first\)\|/);
+  assert.equal(drawn({ down: null, path }).path.title, "A → B (first)");
+  assert.match(shown(demandsPanel({ ...parts, course, words: [] })), /AB \(first\)/);
+  const chosen = { ...demands, chosen: { ...ends, ...amounts, lost: 0 }, rows: [] }, whole = { ...chosen, chosen: null, whole: { name: "rest", count: 56, offered: 2, delivered: 1, lost: 1 } };
+  const loss = (demands, chosen = null) => shown(lossPanel({ ...parts, chosen, moment: { demands, places: [], reasons: null, down: { wires: [], nodes: [], physical: [] } } }));
+  assert.match(loss(chosen, ends.leaf), /^A → B \(first\)\|Delivered in full/);
+  assert.match(loss(whole), /^rest, 56 demands\|/);
+  assert.match(loss(demands), /A → B \(first\)\d.*A → C\d/);
 });
 
 /** The nodes under one that pass, in the order of the page. */

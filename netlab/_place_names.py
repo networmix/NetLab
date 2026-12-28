@@ -1,4 +1,4 @@
-"""What nodes and places are called by the names of the places that hold them."""
+"""What nodes, places and demands are called where a screen names them shortly."""
 
 from __future__ import annotations
 
@@ -8,6 +8,27 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 if TYPE_CHECKING:
     from .topology import Topology, _WireTable
+
+
+_Leaf = tuple[str, int]
+_Ends = tuple[tuple[str, ...], tuple[str, ...]]
+
+
+def demand_labels(ends: Mapping[_Leaf, _Ends]) -> dict[_Leaf, str]:
+    """What tells apart the demands that have the same ends: the name, with the number
+    of the expansion if the demand itself has several there. The others have none."""
+    beside: dict[_Ends, list[_Leaf]] = {}
+    for leaf, pair in ends.items():
+        beside.setdefault(pair, []).append(leaf)
+    labels = {}
+    for leaves in beside.values():
+        if len(leaves) > 1:
+            named = Counter(name for name, _ in leaves)
+            for leaf in leaves:
+                name, part = leaf
+                more = f", expansion {part}" if named[name] > 1 else ""
+                labels[leaf] = name + more
+    return labels
 
 
 class Called(NamedTuple):

@@ -45,7 +45,7 @@ from ._failure_list import (
     utilization,
 )
 from ._losses import _identity, losses
-from ._place_names import PlaceNames
+from ._place_names import PlaceNames, demand_labels
 from ._question_traffic import stated, traffic_of, traffic_share
 from ._recovery import _Walks
 from ._run_course import ConvergencePeriod, ConvergenceSpan
@@ -277,6 +277,11 @@ class Course:
             (link, b): a for link, a, b in topology.wires
         }
 
+    @cached_property
+    def labels(self) -> dict[_Leaf, str]:
+        """What tells demands with the same ends apart."""
+        return demand_labels(self.ends)
+
     @property
     def has_after(self) -> bool:
         """Whether any time is left after convergence."""
@@ -372,6 +377,7 @@ class Course:
                     "leaf": list(leaf),
                     "from": list(sources),
                     "to": list(destinations),
+                    "label": self.labels.get(leaf),
                     "recovered": instant(last)
                     if self.start < last < self.end
                     else None,
@@ -579,6 +585,7 @@ class Course:
             "leaf": list(leaf),
             "from": self.ends[leaf][0][0],
             "to": self.ends[leaf][1][0],
+            "label": self.labels.get(leaf),
             "steps": steps,
             "ways": [
                 {
@@ -2621,6 +2628,7 @@ class Failures:
     ) -> dict:
         """The demands that lose traffic, the greatest loss first, and the chosen one."""
         leaves = list(leaves)
+        labels = demand_labels({one[:2]: one[2:4] for one in leaves})
         losing = [one for one in leaves if one[4] > one[5]]
         losing.sort(key=lambda one: (one[5] - one[4], one[0], one[1]))
         found = [one for one in losing if _named_by(query, one, self.called)]
@@ -2632,6 +2640,7 @@ class Failures:
                 "leaf": [demand, expansion],
                 "from": list(sources),
                 "to": list(destinations),
+                "label": labels.get((demand, expansion)),
                 "offered": _number(offered),
                 "delivered": _number(delivered),
                 "lost": _number(offered - delivered),
@@ -2661,6 +2670,7 @@ class Failures:
             delivered = sum(one[5] for one in parts)
             view["whole"] = {
                 "name": demand,
+                "count": len(parts),
                 "offered": _number(offered),
                 "delivered": _number(delivered),
                 "lost": _number(offered - delivered),
@@ -2692,6 +2702,7 @@ class Failures:
                 if course is None
                 else [(*key, *ends) for key, ends in course.ends.items()]
             )
+        labels = demand_labels({row[:2]: row[2:4] for row in leaves})
         found = [row for row in leaves if _named_by(query, row, self.called)]
         return {
             "rows": [
@@ -2699,6 +2710,7 @@ class Failures:
                     "leaf": [demand, expansion],
                     "from": list(sources),
                     "to": list(destinations),
+                    "label": labels.get((demand, expansion)),
                 }
                 for demand, expansion, sources, destinations in found[:limit]
             ],

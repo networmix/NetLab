@@ -8,6 +8,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from ._limits import delay_percentile, limit_unit
+from ._place_names import demand_labels
 from ._screen_loads import solved_again
 from ._view_summary import beside_limit, limit_text, limit_view
 from .views import _exact
@@ -64,6 +65,15 @@ def limits_view(
                 solved = solved or _in_time(run, outcome, study, case)
                 found = _late(leaves, solved, Fraction(limit.limit))
             row |= _delay_row(delay, found, percentile / 100)
+            if row["late"]:
+                labels = demand_labels(
+                    {
+                        (one.demand, one.expansion): (one.sources, one.destinations)
+                        for one in case.leaves
+                    }
+                )
+                for one in row["late"]["rows"]:
+                    one["label"] = labels.get(tuple(one["leaf"]))
         else:
             value = broken[bound, key]["value"] if row["broken"] else None
             if value is None and limit.rows is not None:
