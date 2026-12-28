@@ -1621,9 +1621,9 @@ def test_study_calls_a_loss_after_convergence_what_the_case_does(tmp_path):
         assert [float(Fraction(row[key])) for key in keys] == shown
         ref = metrics["loss_after"]["case_ref"]
         case = RunExplorer(run).failure("timed", run=ref["run_index"])["row"]
-        assert case["readings"]["after"]["value"] == shown[0]
+        assert case["readings"]["after"]["value"]["approx"] == shown[0]
         if case["simulated"]:
-            assert case["readings"]["simulated"]["value"] == shown[1]
+            assert case["readings"]["simulated"]["value"]["approx"] == shown[1]
         found[source.stem] = shown
     # B-D fails: C has room for 11 of the 12 at first, and of the 24 after 60 ms.
     late = pytest.approx(13 / 24)
@@ -1695,7 +1695,7 @@ def test_a_stopped_run_keeps_the_loss_that_its_placement_gives(tmp_path, monkeyp
     )
     assert variant["series"]["loss_after"] == [[1, pytest.approx(1 / 12)]]
     case = RunExplorer(run).failure("timed", run=failed.ref.index)["row"]
-    assert case["readings"]["after"]["value"] == after["value"]["approx"]
+    assert case["readings"]["after"]["value"] == after["value"]
     assert [group["count"] for group in variant["stopped"]] == [1]
     for key in ("loss_during", "loss_simulated", "loss_at_end"):
         reading = variant["metrics"][key]

@@ -1093,7 +1093,7 @@ def test_a_compared_failure_says_why_the_second_run_has_no_fullest_link(tmp_path
         body = {"id": ids[names[0]], "other": ids[names[1]]}
         (listed,) = workspace.screen_compare(body)["lists"]
     theirs = [row["their_fullest"] for row in listed["rows"] if row["case"]]
-    assert [one["value"] for one in theirs] == [None, 0.3]
+    assert theirs[0]["value"] is None and theirs[1]["value"]["exact"] == "3/10"
     assert theirs[0]["gap"]["kind"] == "not_recorded" and theirs[1]["gap"] is None
 
 

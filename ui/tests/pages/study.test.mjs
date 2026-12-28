@@ -4,7 +4,7 @@ import test from "node:test";
 import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/pages/study/cases.js";
-import { stepAt, tickLabels } from "../../../netlab_ui/static/pages/study/curve.js";
+import { curves, stepAt, tickLabels } from "../../../netlab_ui/static/pages/study/curve.js";
 import { comparison, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
@@ -37,14 +37,14 @@ const point = (row, included, reason) => ({ row, coordinates: [], included, valu
 const metric = (name, points, more = {}) => ({ metric: name, label: name, units: [], variants: [{ variant: { type: "str", value: "a" }, points }], ...more });
 
 test("near medians are rounded, and a small effect does not read as none", () => {
-  assert.equal(medianOf(share, { median: { exact: "7596400001/10000000000", approx: 0.7596400001 }, text: "75.96400001%" }), "75.96%");
+  assert.equal(medianOf(share, { median: { exact: "7596400001/10000000000", approx: 0.7596400001 }, text: "75.96400001%" }), "76.0%");
   assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { approx: 1.53 }, text: "1.53" }), "1.530×");
   // A scale that fits brings its text, so that it never reads as the next one.
   assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { exact: "10009/10000", approx: 1.0009, text: "1.0009" } }), "1.0009×");
   assert.equal(medianOf(share, { median: null, text: "none (0 of 5)" }), "none (0 of 5)");
   const effect = (normalization, approx) => ({ normalization, estimate: { approx }, text: "exact" });
   assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10, -2e-10, 0.000001].map(one => effectText(effect("difference", one), true)),
-    ["+8.95 pp", "−8.95 pp", "0.00 pp", "+5.3e−8 pp", "−2.0e−8 pp", "+0.0001 pp"]);
+    ["+9.0 pp", "−9.0 pp", "0 pp", "+5.3e−8 pp", "−2.0e−8 pp", "+0.0001 pp"]);
   assert.equal(effectText(effect("log_ratio", 1.77812), false), "×1.778");
   assert.equal(effectText({ normalization: "ratio", estimate: null, text: "none" }, false), "none");
 });
@@ -126,8 +126,8 @@ test("the kinds of failure have rows for the variants where columns do not fit",
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
     failure_kinds: [{ variant: "a", variant_key: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }, { variant: "d", variant_key: "d", kinds: ["cut"], label: "cut", weight_kind: "chance", share: { reason: "threshold-undecided" } }] };
   const drawn = width => distribution(found, variants, { width, move() {}, table: query => `#${query}` });
-  assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.00%0%0%Threshold undecided", "All25.00%25.00%25.00%≥ 25.00%"]);
-  assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.00%", "b0%", "c0%", "dThreshold undecided", "All", "a25.00%", "b25.00%", "c25.00%", "d≥ 25.00%"]);
+  assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.0%0%0%Threshold undecided", "All25.0%25.0%25.0%≥ 25.0%"]);
+  assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.0%", "b0%", "c0%", "dThreshold undecided", "All", "a25.0%", "b25.0%", "c25.0%", "d≥ 25.0%"]);
   assert.equal(drawn(800).find("a")[0].attributes.href, "#cut a");
 });
 
@@ -149,10 +149,10 @@ test("the Distribution axis, Limit, and failure tables use the same lost volume"
   const page = distribution(found, [{ label: "a", variant_key: "a", rows: [] }], { width: 800, move() {}, table: value => value });
   const picker = page.find("label").find(one => one.find("input").length);
   const field = picker.find("input")[0].attributes.value, axis = page.find("svg").find(one => one.attributes.class === "curves loss-bounds").find("text").at(-1).textContent;
-  assert.equal(axis, "Lost volume (Mb)");
-  assert.equal(picker.find("span").at(-1).textContent, "Mb");
-  assert.equal(field, "3.6");
-  const heading = `Cases with loss > ${field} Mb, all demands`;
+  assert.equal(axis, "Lost volume (kb)");
+  assert.equal(picker.find("span").at(-1).textContent, "kb");
+  assert.equal(field, "3600");
+  const heading = `Cases with loss > ${field} kb, all demands`;
   assert.equal(page.find("caption")[0].textContent, heading);
   assert.equal(page.find("table")[0].attributes["aria-label"], heading);
   assert.equal(page.find("table")[1].find("th")[1].textContent, heading);
@@ -171,7 +171,7 @@ test("a kind of failure opens its elements, and says when there are more", () =>
   assert.match(page.find("section").at(-1).textContent, /3 of 3 runs/);
   assert.match(page.textContent, /0 of 3 runs with measured values/);
   assert.deepEqual([inside(false).length, inside(true).length], [20, 21]);
-  assert.deepEqual(inside(false).slice(0, 3).map(one => one.textContent), ["A – 1 x025.00%0%100%", "A – 1 x125.00%0%100%", "A – 225.00%0%100%"]);
+  assert.deepEqual(inside(false).slice(0, 3).map(one => one.textContent), ["A – 1 x025.0%0%100%", "A – 1 x125.0%0%100%", "A – 225.0%0%100%"]);
   assert.deepEqual(asked({ kind: JSON.stringify(["b", "chance", kinds]) }, { question: "q" }).focus, found.participants.focus);
 });
 
@@ -180,7 +180,20 @@ test("two variants with one label keep their own shares and links", () => {
   const variants = keys.map(variant_key => ({ label: "20", variant_key, rows: [] })), series = keys.map(variant_key => ({ variant: 20, variant_key, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { runs: { used: 1, planned: 1 }, share: share(0.5), unmeasured_weight: share(0), table_query: "all" } }));
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }], failure_kinds: [cell(keys[0], 0.25), cell(keys[1], 0.75)] };
   const links = distribution(found, variants, { width: 800, move() {}, table: query => query }).find("a").slice(0, 2);
-  assert.deepEqual(links.map(one => [one.textContent, one.attributes.href]), [["25.00%", "rows of 20"], ["75.00%", 'rows of "20"']]);
+  assert.deepEqual(links.map(one => [one.textContent, one.attributes.href]), [["25.0%", "rows of 20"], ["75.0%", 'rows of "20"']]);
+});
+
+test("the reading of a curve writes shares as the table above it does", () => {
+  const line = (name, at, delivered) => ({ name, at, steps: [[0.9, delivered, delivered, delivered], [1, 0.5, 0.5, 0.5]] });
+  let move;
+  const listen = Node.prototype.addEventListener;
+  Node.prototype.addEventListener = (name, act) => { if (name === "pointermove") move = act; };
+  const chart = curves([line("a", 0, 0.9561), line("b", 1, 0.9564), line("c", 2, 0.985)], [], 600), [root, box] = chart.children;
+  Node.prototype.addEventListener = listen;
+  root.getBoundingClientRect = () => ({ left: 0 });
+  box.replaceChildren = (...nodes) => { box.children = nodes; };
+  move({ clientX: 0 });
+  assert.match(box.textContent, /a 95\.61%b 95\.64%c 98\.5%$/);
 });
 
 test("the curves of single seeds are thin, and one seed is only the curve of its variant", () => {
@@ -372,10 +385,10 @@ test("a column is as high as the loss of its own traffic and says how it counts 
 });
 
 test("a limit that only some draws have says how many", () => {
-  const cell = (text, draws) => ({ text, note: null, value: { draws }, runs: { used: draws / 40, planned: 2 } }), rows = [{ label: "a", draws: 80, runs: { used: 2, planned: 2 }, limits: { one: cell("55%", 40), two: cell("10%", 80) }, classes: [{ priority: null, cells: { losing: cell("71%", 80) } }] }];
+  const cell = (approx, draws) => ({ text: "", note: null, value: { draws, approx }, runs: { used: draws / 40, planned: 2 } }), rows = [{ label: "a", draws: 80, runs: { used: 2, planned: 2 }, limits: { one: cell(0.55, 40), two: cell(0.1, 80) }, classes: [{ priority: null, cells: { losing: cell(0.71, 80) } }] }];
   const limits = [{ key: "one", text: "max_loss_ratio 10%" }, { key: "two", text: "max_loss_ratio 90%" }];
   const shown = often({ draw_losses: { priorities: [null], columns: [{ key: "losing", label: "Draws losing traffic" }], notes: [], limits, rows } });
-  assert.deepEqual(shown.find("tbody")[0].find("td").map(one => one.textContent), ["71%", "55% 40 of 80 draws", "10%"]);
+  assert.deepEqual(shown.find("tbody")[0].find("td").map(one => one.textContent), ["71.0%", "55.0% 40 of 80 draws", "10.0%"]);
 });
 
 test("Growth marks a boundary that only appears to hold the network", () => {
@@ -434,7 +447,7 @@ test("descriptive readings use enough precision to distinguish the variants", ()
     } }] }],
   }));
   const shown = readingTable(variants).flatMap(one => one.find("dd").map(cell => cell.textContent));
-  assert.deepEqual(shown, ["4.836 Mb", "4.839 Mb", "4.842 Mb"]);
+  assert.deepEqual(shown, ["4,836 kb", "4,839 kb", "4,842 kb"]);
 });
 
 test("side-by-side readings keep each number under its own case and plan", () => {
@@ -543,7 +556,7 @@ test("timed medians display close values distinctly within and across studies", 
       variants: [cell(4836), cell(4844, second)] }],
     other: { metrics: [{ metric: "loss", units: ["kb"], variants: [{ ...cell(4841), comparable: true }] }] },
   }, { wide: true, every: true, choose() {} });
-  assert.match(result.textContent, /4\.836 Mb.*vs 4\.841 Mb.*4\.844 Mb/);
+  assert.match(result.textContent, /4,836 kb.*vs 4,841 kb.*4,844 kb/);
 });
 
 test("another study increases share precision within each variant and keeps a small difference signed", () => {
@@ -562,6 +575,16 @@ test("another study increases share precision within each variant and keeps a sm
   }, { wide: true, overview: true, every: true, choose() {} });
   assert.match(result.textContent, /80\.6%.*vs 72\.6%/);
   assert.match(result.textContent, /−0\.00088 pp/);
+});
+
+test("medians of a share have more digits only where the two runs of one variant would read alike", () => {
+  const runs = { used: 1, planned: 1 }, [one, two] = ["a", "b"].map(value => ({ type: "str", value }));
+  const cell = (variant, approx) => ({ variant, median: { approx }, text: "", points: [point("first", true)], runs });
+  const metric = (name, ...shares) => ({ metric: name, label: name, share: true, units: [], variants: [cell(one, shares[0]), cell(two, shares[1])] });
+  const result = comparison({ variants: [{ variant: one, label: "a" }, { variant: two, label: "b" }], metrics: [metric("near", 0.9561, 0.985), metric("far", 0.9563, 0.5)],
+    other: { metrics: [{ metric: "near", units: [], variants: [{ ...cell(one, 0.9564), comparable: true, difference: { normalization: "difference", estimate: { approx: 0.029 }, text: "0.029" } }] }] },
+  }, { wide: true, every: true, choose() {} });
+  assert.match(result.textContent, /Near95\.61%.*vs 95\.64% \(\+2\.9 pp\).*98\.5%.*Far95\.6%.*50\.0%/);
 });
 
 test("a loss without a difference keeps its reference and moves the offers to the tooltip", () => {
@@ -625,6 +648,7 @@ test("a loss at the end of the simulation has its own name beside another one af
   };
   const both = ["Lost traffic after convergence", "Lost traffic during convergence"];
   assert.deepEqual(names(share(0.225)), both);
+  assert.deepEqual(names(share(0.2251)), [...both, "Lost traffic at the end of the simulation"]);
   assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
   assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
 });
@@ -636,8 +660,18 @@ test("a stopped run keeps its loss after convergence with the mark of the stop",
   const variant = { variant_key: "a", label: "a", rows: [] };
   const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
   const line = name => table.find("tr").find(one => one.textContent.startsWith(name)).textContent;
-  assert.equal(line("Lost traffic after convergence"), "Lost traffic after convergenceup to 8.33%2 of 2 failures2 stopped");
+  assert.equal(line("Lost traffic after convergence"), "Lost traffic after convergenceup to 8.3%2 of 2 failures2 stopped");
   assert.equal(line("Lost traffic during convergence"), "Lost traffic during convergence–2 stopped");
+});
+
+test("the losses over time of two studies read alike only if they are equal", () => {
+  const share = approx => ({ value: { approx, unit: null }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } });
+  const row = { variant_key: "a", metrics: Object.fromEntries(["loss_after", "loss_during", "loss_simulated", "loss_at_end", "loss", "convergence"].map(key => [key, share(0.2251)])), stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
+  const value = { type: "str", value: "a" }, variant = { variant_key: "a", variant: value, label: "a", rows: [] };
+  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false, null, [{ own_variants: [value], phases: { loss_after: share(0.2254), loss_during: share(0.2251) } }]);
+  const line = name => table.find("tr").find(one => one.textContent.startsWith(name)).textContent;
+  assert.match(line("Lost traffic after convergence"), /up to 22\.51%.*vs 22\.54%/);
+  assert.match(line("Lost traffic during convergence"), /up to 22\.5%.*vs 22\.5%/);
 });
 
 test("timed comparisons share the quantity unit and use the longest run's clock", () => {
@@ -645,7 +679,7 @@ test("timed comparisons share the quantity unit and use the longest run's clock"
   const own = { values: { lost_volume: amount(2318772, ["Gb/s", "ms"]), stable_from: amount(928, "ms") }, horizon: amount(10000, "ms") };
   const other = { values: { lost_volume: amount(906550, "Mb"), stable_from: amount(2568801348, "ms") }, horizon: amount(31536000000, "ms") };
   const result = pairedReadings([{ variant: "one", own, other, keys: Object.keys(own.values) }], "First", "Other");
-  assert.deepEqual(result.find("td").slice(1).map(one => one.textContent), ["2.32 Tb", "0.907 Tb", "0:00:00.928", "29 d 17:33:21"]);
+  assert.deepEqual(result.find("td").slice(1).map(one => one.textContent), ["2,319 Gb", "907 Gb", "0:00:00.928", "29 d 17:33:21"]);
   assert.ok(result.find("td").slice(1).every(one => one.find("span")[0].dataset.tip === ""));
 });
 
@@ -656,6 +690,6 @@ test("Study Cases shares the display unit down the lost volume column", () => {
     rows: [{ lost: lost(2318772), loss_bound: "exact" }, { lost: lost(906550), loss_bound: "at_least" }] };
   const parts = rowsPanel(found, { tab: "cases" }, { timed: true, find() {}, move() {} });
   const table = parts.flatMap(one => one instanceof Node ? one.find("table") : [])[0];
-  assert.deepEqual(table.find("td").map(one => one.textContent), ["2.32 Tb", "at least 0.906 Tb"]);
+  assert.deepEqual(table.find("td").map(one => one.textContent), ["2,319 Gb", "at least 906 Gb"]);
   assert.ok(table.find("td").every(one => one.find("span")[0].dataset.tip === ""));
 });

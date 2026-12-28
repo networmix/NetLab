@@ -92,7 +92,7 @@ export function often({ draw_losses: found, point_count: points, point_label: la
   const part = (one, row) => one.value?.draws < row.draws ? element("small", {}, ` ${words.draws(one.value.draws, row.draws)}`) : "";
   // The runs of a row stand beside its name, and those of a number only where it has fewer.
   const fewer = (one, row) => one.runs && one.runs.used < row.runs.used && !(one.value?.draws < row.draws) ? over(one.runs) : "";
-  const cell = (one, row) => one ? tip(element("span", {}, one.text, part(one, row), fewer(one, row)), one.note) : "–";
+  const cell = (one, row) => one ? tip(element("span", {}, one.value ? share(one.value) : one.text, part(one, row), fewer(one, row)), one.note) : "–";
   const level = ({ key }) => key.startsWith("satisfied:") ? ` ${words.level(`${Number((100 * key.slice(10)).toPrecision(6))}%`)}` : "";
   const head = one => element("th", { scope: "col", class: "number" }, one.note ? tip(element("span", { class: "metric-label" }, one.label, level(one)), one.note) : one.label, one.over && points > 1 ? element("small", {}, ` ${text.taken[one.over](label)}`) : "");
   return element("section", { class: "often" }, element("h2", {}, words.often), element("p", { class: "note" }, found.notes.join(" · ")), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.often },

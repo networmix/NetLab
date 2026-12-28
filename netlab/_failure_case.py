@@ -975,6 +975,7 @@ class Reference:
         return {
             "kind": self.name,
             "loss": None if loss is None else loss.view(),
+            "reading": None if loss is None else reading_view(loss.reading),
             "course": course,
             "until": until,
         }
@@ -1337,9 +1338,14 @@ class Failures:
         return self._steady[question] or one.timed.offers_as_first(when)
 
     def _row(self, listed: FailureList, one: Failure, named: dict) -> dict:
+        from .views import json_value
+
         after, during, simulated = one.after, one.during, one.simulated
         timed, alike = one.timed, self._offers_as_placed(one)
         fullest = named["fullest"]
+        names = ["after", "during", "simulated", "peak"]
+        if fullest is not None:
+            names.append("utilization")
         return {
             "case": one.position,
             "failure": one.refusal,
@@ -1352,11 +1358,11 @@ class Failures:
             "simulated": None if simulated is None else simulated.view(),
             "readings": {
                 name: reading_view(part)
-                for name in ("after", "during", "simulated", "peak")
+                for name in names
                 if (part := one.part(name)) is not None
             },
             # What is lost at the time of its last loss without the failure.
-            "base": _number(self._base(listed, one, "after")),
+            "base": json_value(self._base(listed, one, "after")),
             "held": self._held_without(one) if one.healthy else None,
             "loss_recorded": one.loss_recorded,
             # Whether the loss of a placement stands beside a run that ends with other
@@ -1402,6 +1408,8 @@ class Failures:
         return _held(healthy.timed.run, healthy.timed.end)
 
     def _summary(self, listed: FailureList, named: dict) -> dict:
+        from .views import json_value
+
         view: dict[str, Any] = {}
         for name in ("after", "during", "simulated"):
             shares = [
@@ -1414,7 +1422,7 @@ class Failures:
                 **combined(listed.rows, [name]).view(),
                 "losing": sum(share > 0 for share, _, _ in shares),
                 # What is lost without the failure, if that is the same for every row.
-                "base": _number(bases.pop()) if len(bases) == 1 else None,
+                "base": json_value(bases.pop()) if len(bases) == 1 else None,
                 "higher": sum(share > base for share, base, _ in shares),
                 # What a run lost until it stopped can still grow.
                 "lower": sum(share < base for share, base, gap in shares if not gap),

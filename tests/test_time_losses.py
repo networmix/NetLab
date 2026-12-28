@@ -901,7 +901,7 @@ def test_masked_work_end_does_not_join_running_failure_convergence(tmp_path):
     assert (ended["lost"]["exact"], ended["alone"]["exact"]) == ("0/1", "0/1")
     event = explorer.failure("time", run=screen["run"], at="26")["time"]
     (work,) = event["works"]
-    assert event["volume"]["value"] == 32
+    assert event["volume"]["value"]["exact"] == "32/1"
     assert work["key"] == {"kind": "work", "name": "m", "target": {"node": "Q"}}
     assert work["events"] == [{"at": "26", "kind": "task_end"}]
     assert (work["lost"]["exact"], work["alone"]["exact"]) == (

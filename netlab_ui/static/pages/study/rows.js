@@ -3,8 +3,7 @@ import { dataTable } from "../../data-table.js";
 import { button, element, input } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
-import { percent } from "../../metrics/values.js";
-import { absent, momentText, readableReadingFormatter, unitText, tooltipQuantityText } from "../../quantity.js";
+import { absent, momentText, percent, readableReadingFormatter, tooltipQuantityText, unitText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { number, over } from "./names.js";
 import { axisSelection } from "./selection.js";
@@ -119,7 +118,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
     const amount = number(value.approx) + units;
     return {
-      text: column.kind === "metric" ? column.display === "percent" ? percent(value.approx) : amount : undefined,
+      text: column.kind === "metric" ? column.display === "percent" ? percent(value) : amount : undefined,
       title: key === "path_share" && !absent(row.path) ? `${tooltipQuantityText(value)} · ${tooltipQuantityText(row.path)}` : value.exact ? tooltipQuantityText(value) : undefined,
       bar: (cases ? key === "loss_share" : key === "loss") ? row.loss_bar : undefined,
       href: key === "most" && row.most_case_ref && value.approx > 0 ? open(row.most_case_ref, row) : null,

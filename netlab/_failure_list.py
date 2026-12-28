@@ -490,7 +490,7 @@ def reading_view(part: PartReading) -> dict:
     found = combine_readings("largest", [part])
     view = found.view()
     return {
-        "value": None if view["value"] is None else view["value"]["approx"],
+        "value": view["value"],
         "bound": found.bound,
         "gap": view["gaps"][0] if view["gaps"] else None,
     }

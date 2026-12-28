@@ -66,18 +66,13 @@ function effectOf(effect, metric, baseline, compact, cell, showSupport, format) 
     ...notes.map(note => element("small", { class: "compare-support" }, note))) : value;
 }
 
-function besideOf(metric, other, format, shown, compact) {
+function besideOf(metric, other, format, medians) {
   if (!other || other.shown === false || !(other.beside ?? other.comparable) || !other.median) return "";
   const change = other.difference;
-  const value = shown ?? medianOf(metric, other);
-  const points = metric.share && change?.normalization === "difference" ? 100 * change.estimate.approx : null;
-  const difference = compact && points !== null && Math.abs(points) >= 0.1
-    ? `${points < 0 ? "−" : "+"}${Math.abs(points).toFixed(1)} pp`
-    : change && changeText(change, metric, format, other.median.unit);
   const exact = format && other.median.exact ? tooltipQuantityText(other.median) : other.text;
   const lines = [[text.otherRun, exact], ...change ? [[text.difference, change.exact_text ?? change.text]] : []];
-  return tip(element("span", { class: "beside" }, text.vs(value),
-    ...change ? [" ", element("span", { class: "effect" }, `(${difference})`)] : [],
+  return tip(element("span", { class: "beside" }, text.vs(medians.get(other.median) ?? medianOf(metric, other)),
+    ...change ? [" ", element("span", { class: "effect" }, `(${changeText(change, metric, format, other.median.unit)})`)] : [],
     over(other.runs)), null, { lines });
 }
 
@@ -86,9 +81,7 @@ function cellOf(metric, cell, { baseline, other, range, overview, format, median
   const lines = cell.median?.exact ? [[text.median, tooltipQuantityText(cell.median)]] : [];
   lines.push(...cell.points.map(point => [placeOf(point), [format && point.value?.exact ? tooltipQuantityText(point.value) : point.text ?? "–", limitsText(point.limits), !point.included && point.reason].filter(Boolean).join(" · ")]));
   const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
-  const shares = overview && metric.share && match?.shown !== false && (match?.beside ?? match?.comparable)
-    ? quantityReadingTexts([{ value: cell.median }, { value: match.median }], { display: "percent", digits: 1, compareExact: true }) : [];
-  const value = tip(element("strong", { class: "value" }, shares[0] ?? medians.get(cell.median) ?? medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
+  const value = tip(element("strong", { class: "value" }, medians.get(cell.median) ?? medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
   const limit = !metric.limits?.length && limitsText(cell.limits);
   const incompleteMedian = metric.variants.length > 1 && cell.runs.used < cell.runs.planned;
   const pairs = cell.baseline_ratio_pairs ?? cell.effect?.pairs;
@@ -98,7 +91,7 @@ function cellOf(metric, cell, { baseline, other, range, overview, format, median
   const median = incompleteMedian ? element("span", {}, value,
     element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned))) : value;
   return { value: median, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect,
-    beside: besideOf(metric, beside, format, shares[1] ?? medians.get(match?.median), overview), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
+    beside: besideOf(metric, beside, format, medians), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
     dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
 
@@ -129,11 +122,15 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     const range = rangeOf(metric), other = others.get(metric.metric);
     const timed = metric.question_type === "loss_over_time" && !metric.share && metric.units.length;
     const reference = (other?.variants ?? []).filter(cell => (cell.beside ?? cell.comparable) && cell.shown !== false);
-    const amounts = timed ? [...metric.variants, ...reference].map(cell => cell.median) : [];
-    const quantityFormat = timed ? readableReadingFormatter(amounts) : null;
-    const readings = amounts.map(value => ({ value }));
-    const labels = quantityFormat?.(readings) ?? [];
-    const medians = new Map(amounts.map((one, i) => [one, labels[i]]));
+    const quantityFormat = timed ? readableReadingFormatter([...metric.variants, ...reference].map(cell => cell.median)) : null;
+    // Quantities of a row share a unit. A share has more digits only where the two runs of one variant would read alike.
+    const compared = timed ? [[...metric.variants, ...reference]]
+      : metric.share ? metric.variants.map(cell => [cell, ...reference.filter(one => same(one.variant, cell.variant))]) : [];
+    const medians = new Map(compared.flatMap(cells => {
+      const amounts = cells.map(cell => cell.median).filter(one => one?.approx != null), readings = amounts.map(value => ({ value }));
+      const labels = quantityFormat ? quantityFormat(readings) : quantityReadingTexts(readings, { display: "percent" });
+      return amounts.map((one, i) => [one, labels[i]]);
+    }));
     const format = quantityFormat && (value => quantityFormat([{ value }])[0]);
     const name = () => {
       let label = nameOf(metric, answer);

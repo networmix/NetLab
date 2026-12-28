@@ -25,9 +25,9 @@ import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
-import { needed, numberOf, readingText } from "../../metrics/reading.js";
-import { amount, exactNumber, percent, ticks, time, volume, volumeExactly } from "../../metrics/values.js";
-import { quantityText, readableQuantityFormatter, momentText, runClock } from "../../quantity.js";
+import { needed, numberOf, readingText, sharesOf, unlike } from "../../metrics/reading.js";
+import { amount, exactNumber, ticks, time, volumeExactly } from "../../metrics/values.js";
+import { momentText, percent, quantityText, readableReadingFormatter, runClock } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
 import { demandsPanel, flowName, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
@@ -284,9 +284,16 @@ export function mount(host, app) {
   const eventList = ({ events }, names) => element("ul", { class: "events", "aria-label": text.history.name }, ...events.map(one =>
     element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, withExact(one.at), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));
 
+  /** All volumes of the page in one unit. */
+  function volumes() {
+    const { time: course, units } = known.failure, volume = numberOf(course.volume);
+    return readableReadingFormatter([volume === null ? null : { approx: volume, unit: [units.rate, units.time] },
+      ...(course.works ?? []).flatMap(row => [row.lost, row.alone]), course.work_unknown]);
+  }
+
   function workReadings(works, unknown) {
     if (!works.length && !(unknown?.approx > 0)) return "";
-    const show = readableQuantityFormatter([...works.flatMap(row => [row.lost, row.alone]), unknown]);
+    const format = volumes(), show = value => format([{ value }])[0];
     const amount = item => element("td", { class: "number", title: item && exactText(item) },
       item == null ? runText.notRecorded : item.approx === 0 ? "0" : show(item));
     return element("section", { class: "event-works" },
@@ -336,22 +343,25 @@ export function mount(host, app) {
   }
 
   /** The value of a figure. Words that stand where there is no number are small. */
-  const figure = (reading, write, options) => numberOf(reading) === null ? element("small", {}, readingText(reading, write, options)) : readingText(reading, write, options);
+  const figure = (reading, shown) => numberOf(reading) === null ? element("small", {}, shown) : shown;
   function figures(now) {
     const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, readings } = row, last = simulated ?? after;
     if (row.failure && !course) return element("p", { class: "note", role: "status" }, row.failure);
     const placed = highest(now), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
-    const placedLoss = row.failure ? element("small", { class: "placement-reason" }, row.failure) : figure(readings.after, percent);
+    // Different losses that stand beside each other never read alike.
+    const calm = base > 0 ? [reference.reading] : [], shares = sharesOf([readings.after, readings.during, ...differs(row) ? [readings.simulated] : [], ...calm]);
+    const share = reading => figure(reading, shares.get(reading));
+    const placedLoss = row.failure ? element("small", { class: "placement-reason" }, row.failure) : share(readings.after);
     if (whole && !row.failure) return element("div", { class: "figures" }, metric(least, placedLoss), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
-      readingText(course.volume, one => volume(one, units.rate, units.time), { display: "number", unit: [units.rate, units.time] }))) : "";
+      readingText(course.volume, { format: volumes(), unit: [units.rate, units.time] }))) : "";
     const settled = metric("loss_after", row.failure || row.traffic_changes === false ? placedLoss : tip(element("span", {}, placedLoss), placedTraffic(row.traffic_changes)));
-    const during = stands() && !course ? "" : metric("loss_before", known.failure.ask && (!row.failure || !course) ? known.follow = followButton() : figure(readings.during, percent));
+    const during = stands() && !course ? "" : metric("loss_before", known.failure.ask && (!row.failure || !course) ? known.follow = followButton() : share(readings.during));
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
-      differs(row) ? metric("loss_simulated", figure(readings.simulated, percent)) : "",
-      course ? metric("convergence", figure(readings.convergence, one => time(one, units.time), { display: "number", unit: units.time }), { below: needed(readings.convergence) }) : "", base > 0 ? metric(least, percent(base)) : "",
+      differs(row) ? metric("loss_simulated", share(readings.simulated)) : "",
+      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) }) : "", ...calm.map(one => metric(least, share(one))),
       course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk ? frequency(known.walk?.often) : "");
   }
   /** Up to where a run that was stopped has the numbers above. */
@@ -366,7 +376,7 @@ export function mount(host, app) {
     element("div", { class: "metric-name" }, tip(element("span", { class: "metric-label" }, text.often.title), text.often.tip)),
     element("output", { class: "metric-value" }, often.total ? text.often.of(often.times, often.total) : percent(often.share))) : "";
   /** Whether the simulation ended with another loss than the placement has. */
-  const differs = ({ simulated, after }) => Boolean(simulated) && percent(simulated.share) !== (after && percent(after.share));
+  const differs = ({ simulated, after, readings }) => Boolean(simulated) && (!after || unlike(readings.simulated, readings.after));
 
   /** What else is known of this case. It opens on demand and stays open. */
   function more() {
@@ -379,7 +389,7 @@ export function mount(host, app) {
       ...row.stretch ? [[metricName("case_stretch", { share }), text.times(row.stretch)]] : [],
       ...row.during?.interval ? [[metricName("loss_before"), span(row.during.interval)]] : [],
       ...row.after?.interval ? [[metricName("loss_after"), span(row.after.interval)]] : [],
-      ...row.simulated && !differs(row) ? [[metricName("loss_simulated"), readingText(row.readings.simulated, percent)]] : [],
+      ...row.simulated && !differs(row) ? [[metricName("loss_simulated"), readingText(row.readings.simulated)]] : [],
       ...course ? [[text.simulatedTime, course.complete ? lasts(simulated(course)) : text.ofTime(lasts(simulated(course)), lasts(course.horizon))]] : [],
       ...course?.static?.after ? [[text.when.after, element("a", { href: app.href("case", { record: app.state.record, ...place(course.static), ...pick(app.state, compared) }) }, text.twin(course.static.question, percent(course.static.after.share)))]] : [],
       ...factors?.total === 1 ? [[text.factors.demand, text.factors.of(factors.rows[0].address, quantityText(factors.rows[0].factor, "ratio"))]] : row.draw?.traffic ? [[text.factors.demand, text.factors.traffic(quantityText(row.draw.traffic, "ratio"))]] : [],
@@ -425,7 +435,7 @@ export function mount(host, app) {
     // Without a run the case itself is the network after convergence.
     const when = whole || !course && now !== "before" ? null : inWords(now);
     if (!one) return metric("utilization", "…", { below: when });
-    return one.utilization ? metric("utilization", figure(one.utilization, percent), { below: fullestName(one.fullest, when) }) : "";
+    return one.utilization ? metric("utilization", figure(one.utilization, readingText(one.utilization)), { below: fullestName(one.fullest, when) }) : "";
   }
   /** The moment that is shown, as it stands after a name. */
   function inWords(now) {
