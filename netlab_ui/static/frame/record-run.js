@@ -44,6 +44,8 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
 
   return {
     check,
+    /** Whether the saved file of this source was checked for this page. */
+    checked: (source, signal) => Boolean(source) && current?.source === source && current.signal === signal && !current.checking,
     action(record, source, signal, dirty, running) {
       if (!record) return null;
       const checked = current && current.source === source && current.signal === signal && !signal.aborted ? current : null;
