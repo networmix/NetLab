@@ -534,7 +534,7 @@ export function mount(host, app) {
           other.selected_variant ?? state.other_variant ?? "", "other_variant") : "",
       ] : [];
       return comparePicker(others.map(one => [one.name, named(one.name)]), state.versus,
-        versus => app.move({ versus, versus_revision: null, other_question: null, other_variant: null }), reason, choices, { compact: true });
+        versus => app.move({ versus, versus_revision: null, other_question: null, other_variant: null }), reason, choices, { saved: true });
     }
 
     function runPicker() {
