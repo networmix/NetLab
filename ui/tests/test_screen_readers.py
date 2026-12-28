@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from multiprocessing import active_children
 from os import getpid
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event
 from time import sleep
 from types import SimpleNamespace
 from weakref import ref
@@ -68,6 +68,35 @@ def test_reuses_worker_and_recovers_after_exit(readers, tmp_path):
         ask(readers, tmp_path, "die")
     assert error.value.code == "failed"
     assert ask(readers, tmp_path) != pid
+
+
+def test_idle_pool_shrinks_but_keeps_three_workers(tmp_path, monkeypatch):
+    monkeypatch.setattr(inspection, "_warm_inspect", _serve)
+    monkeypatch.setattr(inspection, "worker_memory", lambda pid: pid or 0)
+    pool = inspection.ScreenReaders(5, idle_limit=3)
+    samples = []
+    all_reading = Barrier(5, action=lambda: samples.append(pool.memory_in_use()))
+    receive = inspection._receive_reply
+
+    def wait_for_all(*args, **kwargs):
+        all_reading.wait(timeout=10)
+        return receive(*args, **kwargs)
+
+    try:
+        with monkeypatch.context() as parallel, ThreadPoolExecutor(5) as tabs:
+            parallel.setattr(inspection, "_receive_reply", wait_for_all)
+            requests = [tabs.submit(ask, pool, tmp_path) for _ in range(5)]
+            readers = {request.result(timeout=15) for request in requests}
+        assert len(readers) == 5
+        ((busy, idle),) = samples
+        assert set(busy) == readers and not idle
+        remaining = readers & {child.pid for child in active_children()}
+        assert len(remaining) == 3
+        busy, idle = pool.memory_in_use()
+        assert not busy and set(idle) == remaining
+        assert ask(pool, tmp_path) in remaining
+    finally:
+        pool.close()
 
 
 class _CommandData:
