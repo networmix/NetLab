@@ -392,13 +392,13 @@ def study_table(
                 ),
                 Column(
                     "loss_simulated",
-                    "Lost at the end of the simulation",
+                    "Lost traffic at simulation end",
                     "metric",
                     display="percent",
                 ),
                 Column(
                     "loss_at_end",
-                    "Lost at the end, converged or not",
+                    "Final loss, even without convergence",
                     "metric",
                     display="percent",
                 ),

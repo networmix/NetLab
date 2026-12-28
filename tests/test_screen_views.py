@@ -1740,6 +1740,10 @@ def test_a_timed_case_without_traffic_has_no_share_of_loss(tmp_path):
         time_outputs=TimeSelection(delivery=True),
     )
     study = ScreenStudy.from_runs([_publish(job, _run_job(job))])
+    table = table_view(study, selection={"question": "timed"}, table="case_summary")
+    labels = {column["key"]: column["label"] for column in table["columns"]}
+    assert labels["loss_simulated"] == "Lost traffic at simulation end"
+    assert labels["loss_at_end"] == "Final loss, even without convergence"
     text = table_view(
         study, selection={"question": "timed"}, table="case_summary", format="csv"
     )
