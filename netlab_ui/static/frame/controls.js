@@ -172,7 +172,7 @@ let panel = null;
 export function sidePanel(title, body, { onClose, close = "Close" } = {}) {
   panel?.close();
   const over = new AbortController();
-  // The button comes last, so that the first field has the focus.
+  // The button comes last, so that it does not take the first focus.
   const node = panel = element("dialog", { class: "sheet side", "aria-label": title }, element("h2", {}, title), body,
     button("×", () => node.close(), { class: "close", title: close, "aria-label": close }));
   document.body.append(node);
@@ -182,6 +182,8 @@ export function sidePanel(title, body, { onClose, close = "Close" } = {}) {
     event.preventDefault();
     node.close();
   }, { signal: over.signal });
+  // An explained name can stand before the first field, and with the focus its tooltip would open.
+  [...node.querySelectorAll("input")].find(one => !one.disabled)?.setAttribute("autofocus", "");
   node.show();
   return node;
 }
