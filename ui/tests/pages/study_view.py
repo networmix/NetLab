@@ -130,9 +130,13 @@ def over_time(folder):
 def no_offered(folder):
     model_path = Path(__file__).resolve().parents[3] / "tests/data/models/failover.yaml"
     path = folder / "failover.run.json"
-    run_jobs([ModelJob("failover", model_path, path, names=("reference_lost",), workers=1)])
+    run_jobs(
+        [ModelJob("failover", model_path, path, names=("reference_lost",), workers=1)]
+    )
     study = ScreenStudy.from_runs([read_run(path)])
-    return variants_view(study, question="reference_lost", failures="always", use_study_question=True)
+    return variants_view(
+        study, question="reference_lost", failures="always", use_study_question=True
+    )
 
 
 def main(folder):
