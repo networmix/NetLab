@@ -86,9 +86,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Meshes in placements**: what a demand loses after a failure can change by a unit of
   `resolution` for each LSP, also with `admission: controlled`, and so can a verdict. See
   [how demands share the LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps).
-- **Meshes over BGP**: a placement or maximum scale whose demands all belong to meshes is
-  refused in a domain with `routing: bgp`. Before, it was answered with LSPs across all AS
-  numbers and could show loss where there is none. Ask a `loss_over_time` question.
+- **Meshes over BGP**: a placement or maximum scale whose demands all belong to meshes in a
+  domain with `routing: bgp` can give another answer. Before, the LSPs ran from the source
+  to the destination across all AS numbers. They now stay inside each AS and follow the
+  exits that BGP chooses. Run such questions again.
 - **Meshes in time questions**: **BREAKING** Before and after a failure, a run now settles
   at the rates that a placement question gives. In 0.11.0 the two could differ, mostly
   by a unit of `resolution` for a demand and by more in two cases: demands of a mesh with
@@ -321,9 +322,18 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   leave out names that a row does not have. The run record lists them in `unused_names`
   of the step, and `netlab check` warns about a name that was left out in every row. See
   [Check a source before running](docs/cli.md#check-a-source-before-running).
+- **BGP in placements**: `placement` and `max_scale` questions, and gates of planned work, are
+  answered for domains with `routing: bgp`, with the routes on which the network settles
+  after each failure, and need no timers. 0.11.0 refused them. If the outcome can depend
+  on earlier failures, the case has no result, and a work whose gate needs it does not
+  start. Backbone planes can thus be AS numbers that share one demand between two sites
+  and stand in for each other. See [Two sites over parallel backbone
+  planes](docs/patterns.md#two-sites-over-parallel-backbone-planes).
+- **Drains by a longer AS path**: `as_path_prepend` also moves the traffic of
+  `centralized_te` meshes, in placements and over time.
 - **Modelling patterns**: a [page](docs/patterns.md) with complete models for a service
-  at two sites, a service that needs a data centre, and the operators' access during
-  an outage.
+  at two sites, a service that needs a data centre, the operators' access during an outage,
+  and parallel backbone planes.
 
 #### Studies and comparisons
 

@@ -1104,7 +1104,7 @@ def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
     They are those of the case with the largest gap of one plan.
     """
     judged = study.judged_cases
-    answered = [case for case in judged if case.failure is None and case._uses_meshes]
+    answered = [case for case in judged if case.failure is None and case._has_lsp_plans]
     kept = [(case, plans) for case in answered if (plans := case.lsp_plans)]
     view: dict = {
         "recorded": bool(kept) if answered else None,

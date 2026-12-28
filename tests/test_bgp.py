@@ -1,6 +1,7 @@
 """Questions on domains that route by BGP."""
 
 import netlab_model as nm
+import pytest
 import yaml
 
 from netlab import TimeSelection, run
@@ -54,3 +55,27 @@ def test_a_gate_over_bgp_checks_the_settled_routes_below_the_work():
     result = run(nm.build_model(document), workers=1)
     assert result["gate/fits"].status == "answered"
     assert "work: 0 done, 1 not started" in answer_text(result, "timed")
+
+
+@pytest.mark.parametrize(("link", "lost"), [("pm-pn", 10), ("qm-qn", 11)])
+def test_work_does_not_start_where_the_loss_depends_on_earlier_outages(link, lost):
+    document = yaml.safe_load((MODELS / "bgp_two_orders.yaml").read_text())
+    document["failures"]["outage"]["links"] = link
+    result = run(nm.build_model(document), workers=1)
+    assert result["safe/check"].status == "refused"
+    assert "can depend on what happened before" in result["safe/check"].reason
+    assert "work: 0 done, 1 not started" in answer_text(result, "timed")
+    # The gate must not take the lower loss for granted.
+    del document["maintenance"]["work"]["gate"]
+    result = run(
+        nm.build_model(document),
+        workers=1,
+        time_outputs=TimeSelection(delivery=True),
+    )
+    (timed,) = result["timed"].answer.studies[0].runs
+    before = [
+        row
+        for row in timed.delivery
+        if row["interval"][0] <= 299999 < row["interval"][1]
+    ]
+    assert sum(sum(row["loss"].values()) for row in before) == lost

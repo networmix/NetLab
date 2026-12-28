@@ -874,6 +874,10 @@ list several phases itself.
 
 ## Static questions on BGP domains
 
-Only `loss_over_time` computes BGP. A placement or maximum-scale question about the
-domain is refused, and a maintenance `gate` that asks one stops the run. A `max_flow`
-question does not use the routes and is answered.
+A placement or maximum-scale question about the domain gives the state in which such a run
+settles, for each failure and maintenance state, and needs no timers. A maintenance `gate`
+can ask one, and its work does not start if the outcome can depend on earlier failures. Use `loss_over_time` for what is lost on the way there. NetLab-Model
+[describes](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#settled-bgp)
+how the routes settle and which static questions are refused. [Two sites over parallel
+backbone planes](patterns.md#two-sites-over-parallel-backbone-planes) is a complete
+example. A `max_flow` question does not use the routes.
