@@ -285,7 +285,7 @@ _READING_REASONS = {
         _NOT_RECORDED,
         "The selected records do not contain this reading.",
     ),
-    "not_run": ("Not simulated", "The selected run has no simulation result yet."),
+    "not_run": ("Not simulated", "This was not simulated."),
 }
 
 
@@ -306,6 +306,8 @@ def _gap_reason(kind: str, reason: str | None) -> ScreenReason:
     detail = _reading_reason(kind)
     if not reason:
         return detail
+    if kind == "not_recorded" and reason == "mixed-units":
+        return _reading_reason(reason)
     if reason in _READING_REASONS:
         detail["message"] = _reading_reason(reason)["message"]
     elif kind == "stopped":
