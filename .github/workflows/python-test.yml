@@ -8,14 +8,18 @@ env:
   NETLAB_TEST_VENV: venv
 
 jobs:
-  # Compile the pinned sources once per Python. The other jobs install the result.
+  # Compile the pinned sources once per OS and Python.
   build:
-    name: Build (${{ matrix.python-version }})
-    runs-on: ubuntu-24.04
+    name: Build (${{ matrix.os }}, ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-24.04]
         python-version: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-15
+            python-version: "3.12"
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python ${{ matrix.python-version }}
@@ -26,7 +30,7 @@ jobs:
         run: bash dev/check_installed.sh "$RUNNER_TEMP" packages
       - uses: actions/upload-artifact@v4
         with:
-          name: packages-${{ matrix.python-version }}
+          name: packages-${{ matrix.python-version }}${{ runner.os == 'macOS' && '-macos' || '' }}
           path: ${{ runner.temp }}/packages
           if-no-files-found: error
           compression-level: 0
@@ -124,7 +128,7 @@ jobs:
           overwrite: true
 
   browser:
-    name: Installed UI (${{ matrix.os }})
+    name: Installed UI ${{ matrix.part }} (${{ matrix.os }})
     needs: build
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
@@ -132,32 +136,44 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
+        part: [node, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Download the Linux wheels
-        if: runner.os == 'Linux'
+      - name: Download the platform wheels
         uses: actions/download-artifact@v4
         with:
-          name: packages-3.12
+          name: packages-3.12${{ runner.os == 'macOS' && '-macos' || '' }}
           path: ${{ runner.temp }}/packages
-      - name: Build the macOS wheels
-        if: runner.os == 'macOS'
-        run: bash dev/check_installed.sh "$RUNNER_TEMP" packages
       - name: Set up Node.js 22
+        if: matrix.part == 'node'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Test the installed UI with Node.js
+        if: matrix.part == 'node'
         timeout-minutes: 10
         run: bash dev/check_installed.sh "$RUNNER_TEMP" node
       - name: Smoke-test installed NetLab UI with Chromium
-        if: ${{ !cancelled() }}
+        if: matrix.part != 'node'
         timeout-minutes: 10
-        run: bash dev/check_installed.sh "$RUNNER_TEMP" browser
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -o pipefail
+          total=$(python -c 'from dev.accept import BROWSER_PART_COUNT; print(BROWSER_PART_COUNT)')
+          bash dev/check_installed.sh "$RUNNER_TEMP" browser-environment
+          bash dev/check_installed.sh "$RUNNER_TEMP" browser --part "$PART/$total" | tee "$RUNNER_TEMP/browser.log"
+      - uses: actions/upload-artifact@v4
+        if: matrix.part != 'node'
+        with:
+          name: results-browser-${{ matrix.os }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/browser.log
+          if-no-files-found: error
+          overwrite: true
 
   # One verdict for the run: every job succeeded and every test passed. It also
   # runs after a cancellation, so that a cancelled run is never green.
@@ -186,6 +202,17 @@ jobs:
               "ran/results-$version"-{part-1,part-2,part-3,ui}/junit.xml || status=1
           done
           exit "$status"
+      - name: Check that every browser part finished on both systems
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from dev.accept import BROWSER_PARTS, check_browser_log
+
+          for system in ("ubuntu-24.04", "macos-15"):
+              for stage, part in BROWSER_PARTS.items():
+                  number = stage.removeprefix("browser-")
+                  check_browser_log(Path(f"ran/results-browser-{system}-{number}/browser.log"), part)
+          PY
       - name: Report the coverage of all parts
         if: ${{ !cancelled() }}
         run: |
