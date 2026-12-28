@@ -578,12 +578,13 @@ const classed = (node, name) => all(node, one => one.attributes?.class?.split(" 
 const line = (text, name = null, capitalize = true) => ({ text, name, capitalize });
 const question = (name, more) => ({ name, type: "placement", status: "answered", messages: [], text: [], studies: [], scales: [], broken: [], ...more });
 /** A reading of several failures as the server says it, and that of a single row. */
-const read = (approx, known, more) => ({ value: approx === null ? null : { approx }, bound: approx === null ? null : "exact", known, total: known, gaps: [], losing: 0, higher: 0, lower: 0, base: 0, ...more });
-const cut = (approx, kind = "stopped") => ({ value: approx, bound: approx === null ? null : "at_least", gap: { kind, count: 1, end: { approx: 150, unit: "ms" }, horizon: { approx: 300, unit: "ms" } } });
-const exact = value => ({ value, bound: "exact", gap: null });
+const read = (approx, known, more) => ({ value: approx === null ? null : { approx }, bound: approx === null ? null : "exact", known, total: known, gaps: [], losing: 0, higher: 0, lower: 0, base: { approx: 0 }, ...more });
+const cut = (approx, kind = "stopped") => ({ value: approx === null ? null : { approx }, bound: approx === null ? null : "at_least", gap: { kind, count: 1, end: { approx: 150, unit: "ms" }, horizon: { approx: 300, unit: "ms" } } });
+const exact = approx => ({ value: { approx }, bound: "exact", gap: null });
 const list = (name, kind, failures, more) => ({ question: name, study: 0, name: "one", type: "placement", kind, failures, runs: { timed: 0, total: failures }, time_questions: [], several_events: false, units: { rate: "Gb/s", time: null },
   healthy: null, apart: [], ask: null, summary: { after: read(0.25, failures, { losing: 1, higher: 1 }), during: read(null, 0), simulated: read(null, 0), convergence: null, excused: 0, fullest: null, stretch: null, loss_recorded: null }, ...more });
-const lost = (address, share) => ({ case: 1, causes: [{ kind: "link", address, ends: null }], cause_sets: null, draw: null, base: 0, after: { share, interval: null }, during: null, simulated: null, fullest: null, readings: { after: exact(share), during: cut(null, "not_run"), simulated: cut(null, "not_run"), peak: exact(share) } });
+const lost = (address, share) => ({ case: 1, causes: [{ kind: "link", address, ends: null }], cause_sets: null, draw: null, base: { approx: 0 }, after: { share, interval: null }, during: null, simulated: null, fullest: null, readings: { after: exact(share), during: cut(null, "not_run"), simulated: cut(null, "not_run"), peak: exact(share) } });
+const filled = (address, fullest) => { const one = lost(address, 0); return { ...one, fullest, readings: { ...one.readings, ...fullest ? { utilization: exact(fullest.share) } : {} } }; };
 /** The page of results after `answer`, the view of a record. `files` are the results of its model. */
 async function results(answer, { state = {}, files = [], truncated = false, running = false, job = null, project = { rows: [], job: null }, compared = null, simulating = null } = {}) {
   const host = new Node("section"), moves = [], asked = [], opened = [], pins = [], said = [], ends = [];
@@ -729,8 +730,8 @@ test("the loss at the end of a run stands apart only where it reads as another",
 test("the loss with outages only is one figure if all rows have it, and else stands in each row", async () => {
   const names = async (...bases) => {
     const same = new Set(bases).size === 1 ? bases[0] : null, plain = list("lost", "link", 2);
-    const links = { ...plain, healthy: { held: "outages" }, summary: { ...plain.summary, after: read(0.5, 2, { losing: 2, higher: 1, base: same }) } };
-    const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, summary: undefined, rows: bases.map(base => ({ ...lost("a-b", 0.5), base })), found: 2, rest: null } });
+    const links = { ...plain, healthy: { held: "outages" }, summary: { ...plain.summary, after: read(0.5, 2, { losing: 2, higher: 1, base: same === null ? null : { approx: same } }) } };
+    const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, summary: undefined, rows: bases.map(base => ({ ...lost("a-b", 0.5), base: { approx: base } })), found: 2, rest: null } });
     const figure = classed(host, "metric").find(one => one.attributes["data-metric"] === "loss_outages");
     return [figure?.children[1].textContent ?? null, ...classed(host, "losses")[0].children[1].children.map(row => row.children[1].textContent)];
   };
@@ -742,7 +743,7 @@ test("without any loss the fullest link stands for each failure, and what was no
   const full = (share, ties = 0, over_limit = null) => ({ link: "x-y", from: "x", to: "y", load: 1, capacity: 1, share, ties, over_limit });
   const shown = async (rows, most, recorded, limit = null) => {
     const empty = list("lost", "link", rows.length), links = { ...empty, summary: { ...empty.summary, after: { ...empty.summary.after, value: exact(0), losing: 0, higher: 0 }, fullest: most, utilization: recorded && read(most?.share ?? null, rows.filter(Boolean).length, recorded === true ? {} : { bound: most && "at_least", total: rows.length, gaps: [{ kind: "not_recorded", count: rows.filter(one => !one).length }] }), utilization_limit: limit } };
-    const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, rows: rows.map(fullest => ({ ...lost("a-b", 0), fullest })), found: rows.length, rest: null } });
+    const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, rows: rows.map(fullest => filled("a-b", fullest)), found: rows.length, rest: null } });
     const metric = classed(host, "metric").find(one => one.attributes["data-metric"] === "utilization"), body = classed(host, "losses")[0].children[1];
     return { figure: metric?.children.slice(1).map(one => one.textContent).filter(Boolean) ?? null, rows: body.children.map(row => row.children.slice(1, 3).map(one => one.textContent)), over: classed(host, "over").length, key: classed(host, "key").map(one => one.textContent) };
   };
@@ -1012,7 +1013,7 @@ test("a second run that ended early says so at its number, and the line above sa
 test("the fullest links of a second run stand in the column, or why there are none", async () => {
   const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25)], full = { link: "x-y", from: "x", to: "y", load: 1, capacity: 1, share: 0.5, ties: 0, over_limit: null };
   const links = list("lost", "link", 2), calm = { ...links, summary: { ...links.summary, after: read(0, 2), fullest: full, utilization: read(0.5, 2) } };
-  const answer = { questions: [question("lost")], lists: [calm], list: { ...calm, rows: [{ ...lost("a-b", 0), fullest: full }, { ...lost("b-c", 0), case: 2, fullest: full }], found: 2, rest: null } };
+  const answer = { questions: [question("lost")], lists: [calm], list: { ...calm, rows: [filled("a-b", full), { ...filled("b-c", full), case: 2 }], found: 2, rest: null } };
   const shown = async (fullest, ...rows) => {
     const compared = () => ({ other_revision: "two", warnings: [], changes: [], lists: [{ question: "lost", study: 0, reason: null, unanswered: [], warnings: [], added: 0, theirs: { fullest }, metrics: {}, rows: rows.map((their_fullest, i) => ({ case: i + 1, their_fullest })) }] });
     const { host } = await results(answer, { files, state: { versus: "b.run.json", versus_revision: "two" }, compared });
@@ -1022,6 +1023,35 @@ test("the fullest links of a second run stand in the column, or why there are no
   const gap = { kind: "not_recorded", count: 1 }, none = { value: null, bound: null, gap };
   assert.deepEqual(await shown(read(null, 0, { total: 2, gaps: [{ ...gap, count: 2 }] }), none, none), [["other run: Not recorded"], ["Not recorded", "Not recorded"]]);
   assert.deepEqual(await shown(read(0.25, 1, { bound: "at_least", total: 2, gaps: [gap] }), exact(0.25), none), [["other run: at least 25.0% · 1 not recorded"], ["25.0%", "Not recorded"]]);
+});
+
+test("readings of two runs that stand beside each other read alike only if they are equal", async () => {
+  const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25)];
+  const amount = (exact, unit = null) => { const [top, bottom] = exact.split("/").map(Number); return { exact, approx: top / bottom, unit }; };
+  const known = value => ({ value, bound: "exact", gap: null }), all = value => ({ ...read(null, 2), value, bound: "exact" }), pair = (before, after) => ({ before, after, delta: amount("1/1000"), reason: null });
+  const shown = async (summary, row, theirs) => {
+    const plain = list("lost", "link", 2), links = { ...plain, units: { rate: "Gb/s", time: "s" }, summary: { ...plain.summary, ...summary } };
+    const compared = () => ({ other_revision: "two", warnings: [], changes: [], lists: [{ question: "lost", study: 0, reason: null, unanswered: [], warnings: [], added: 0, theirs: {}, metrics: {}, ...theirs }] });
+    const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, rows: [row], found: 1, rest: null } }, { files, state: { versus: "b.run.json", versus_revision: "two" }, compared });
+    const cells = classed(host, "losses")[0].children[1].children[0].children.filter(one => one.attributes.class?.startsWith("number"));
+    return [classed(host, "metric").filter(one => one.attributes["data-metric"] !== "loss_before").map(one => [one.attributes["data-metric"], one.children[1].textContent, classed(one, "vs")[0]?.textContent.replace("other run: ", "")]), cells.map(one => one.textContent)];
+  };
+  // The loss of a failure: in the figure of the list and in its row, where only the comparison has the second run.
+  const [one, two] = [amount("4/15"), amount("273/1024")], row = { ...lost("a-b", one.approx), base: amount("1/3") };
+  const own = { ...row, readings: { ...row.readings, after: known(one) } };
+  assert.deepEqual(await shown({ after: { ...all(one), base: amount("0/1") } }, own, { metrics: { after: pair(one, two) }, rows: [{ case: 1, after: pair(one, two) }] }),
+    [[["loss_after", "up to 26.67%", "up to 26.66%"]], ["26.67%", "26.66%"]]);
+  // Equal ones keep one decimal place, whichever part of the answer has them.
+  assert.deepEqual(await shown({ after: { ...all(one), base: one } }, own, { metrics: { after: pair(one, one), healthy: pair(one, one) }, rows: [{ case: 1, after: pair(one, one) }] }),
+    [[["loss_after", "up to 26.7%", "up to 26.7%"], ["loss_healthy", "26.7%", "26.7%"]], ["26.7%", "26.7%"]]);
+  // The fullest link, a time, a multiple of the path and the traffic without a path, each beside its own.
+  const [full, fuller] = [amount("8192/10241"), amount("4/5")], link = { link: "x-y", from: "x", to: "y", load: 1, capacity: 1, share: full.approx, ties: 0, over_limit: null };
+  const calm = filled("a-b", link), [figures, cells] = await shown({ after: { ...all(amount("0/1")), base: amount("0/1") }, fullest: link, utilization: all(full), convergence: { ...all(amount("3/1", "s")), same: true }, excused: 1 / 3, stretch: { ...lost("a-b", 0), most: 5 / 4, share: 0.99 } },
+    { ...calm, readings: { ...calm.readings, utilization: known(full) } },
+    { theirs: { fullest: all(fuller), convergence: { ...all(amount("30004/10000", "s")), same: true } }, rows: [{ case: 1, fullest: pair(full, fuller), their_fullest: known(fuller) }],
+      metrics: { excused: pair(amount("1/3", "Gb/s"), amount("1/3", "Gb/s")), stretch: pair(amount("5/4"), amount("12504/10000")), convergence: pair(amount("3/1", "s"), amount("30004/10000", "s")) } });
+  assert.deepEqual(cells, ["79.99%", "80.0%"]);
+  assert.deepEqual(figures.slice(1), [["convergence", "3 s", "3.0004 s"], ["utilization", "up to 79.99%", "up to 80.0%"], ["case_stretch", "up to 1.25×", "up to 1.2504×"], ["excused", "up to 333 Mb/s", "up to 333 Mb/s"]]);
 });
 
 test("results that cannot be compared leave this record on the screen", async () => {

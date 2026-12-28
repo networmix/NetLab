@@ -97,12 +97,13 @@ def _parts(run, name):
 
 def _said(view):
     gap = view["gap"]
-    return view["value"], view["bound"], gap and gap["kind"]
+    value = view["value"] and view["value"]["approx"]
+    return value, view["bound"], gap and gap["kind"]
 
 
 def test_a_run_to_the_end_measures_each_time_from_its_event(solve):
     run = solve()
-    times = {one["value"] for one in _parts(run, "convergence").values()}
+    times = {one["value"]["approx"] for one in _parts(run, "convergence").values()}
     # The last routes come to rest at 200 ms, which is 50 ms after the second event.
     assert times == {50}
     assert {_said(one)[1:] for one in _parts(run, "peak").values()} == {("exact", None)}
@@ -130,7 +131,8 @@ def test_a_stopped_run_bounds_its_readings_from_below(solve):
     at = latest["start"]["exact"].removesuffix("/1")
     case = explorer.failure("timed", run=position, at=at)["row"]["readings"]
     reading = latest["duration_reading"]
-    assert case["convergence"]["value"] == reading["value"]["approx"] == 50
+    assert case["convergence"]["value"] == reading["value"]
+    assert reading["value"]["approx"] == 50
     assert case["convergence"]["bound"] == reading["bound"] == "at_least"
     assert case["convergence"]["gap"]["kind"] == reading["gaps"][0]["kind"] == "stopped"
 
@@ -203,7 +205,7 @@ def test_an_unknown_loss_stands_before_none_and_after_those_that_are_known(solve
     rows = RunExplorer(run).failures()["list"]["rows"]
     after = [_said(row["readings"]["after"])[2] for row in rows]
     assert after == ["stopped"] * 4 + [None]
-    assert rows[-1]["readings"]["after"]["value"] == 0
+    assert rows[-1]["readings"]["after"]["value"]["approx"] == 0
 
 
 def test_the_lost_volume_of_a_stopped_run_is_a_bound(solve):
@@ -336,7 +338,7 @@ def test_the_loss_of_a_list_without_failures_is_that_at_the_time_of_each_row(sol
     control = next(one for one in run["timed"].time_studies[0].runs if one.control)
     last = control.traffic[-1]
     share = float(sum(one.amount for one in last.loss.values()) / last.offered.amount)
-    assert summary["after"]["base"] == pytest.approx(share) and share > 0
+    assert summary["after"]["base"]["approx"] == pytest.approx(share) and share > 0
     # The greatest losses of the rows come at different times, so no one number holds.
     assert summary["during"]["base"] is None
 
@@ -355,7 +357,7 @@ def test_an_event_right_after_convergence_leaves_no_time_after_it(solve):
     explorer = RunExplorer(solve(edge=_outages(("one", 100), ("two", 150))))
     first = explorer.failure("edge", run=0, at="100")
     readings, time = first["row"]["readings"], first["time"]
-    assert readings["convergence"]["value"] == first["row"]["settled"] == 50
+    assert readings["convergence"]["value"]["approx"] == first["row"]["settled"] == 50
     assert readings["after"]["gap"]["kind"] == "no_time"
     assert (time["after_at"], time["after"]) == (None, None)
     assert {one["unknown"] for one in time["flows"]["rows"]} == {"no_time"}
@@ -404,9 +406,7 @@ def test_a_failure_that_changes_no_route_has_no_convergence_time(solve):
 
 def _plain(reading):
     """A reading of one or of several runs as its value, its bound and its gap."""
-    value = reading["value"]
-    if isinstance(value, dict):
-        value = value["approx"]
+    value = reading["value"] and reading["value"]["approx"]
     gaps = reading.get("gaps", [reading.get("gap")])
     kinds = frozenset(gap["kind"] for gap in gaps if gap)
     return value, reading["bound"], None if value is not None else kinds
@@ -601,8 +601,8 @@ def test_a_failure_of_what_is_down_neither_ends_nor_begins_a_period(solve):
     )
     row = RunExplorer(run).failure("timed", run=index)["row"]["readings"]
     # Both demands go over D – A, which takes 6 of their 11.
-    assert row["convergence"]["value"] == 50
-    assert row["after"]["value"] == pytest.approx(5 / 11)
+    assert row["convergence"]["value"]["approx"] == 50
+    assert row["after"]["value"]["exact"] == "5/11"
 
 
 def test_work_that_changes_no_route_does_not_lengthen_the_convergence(solve):
@@ -624,7 +624,7 @@ def test_work_that_changes_no_route_does_not_lengthen_the_convergence(solve):
     assert trial.stable_from.amount == 160
     explorer = RunExplorer(run)
     case = explorer.failure("timed", run=index)
-    assert case["row"]["readings"]["convergence"]["value"] == 50
+    assert case["row"]["readings"]["convergence"]["value"]["approx"] == 50
     assert case["time"]["settled"] == 50
     screen = explorer.time_screen(question="timed", run=index)
     assert screen["convergence_time"]["approx"] == 50
@@ -642,9 +642,9 @@ def test_run_and_case_have_one_convergence_time(solve):
                 at = event["start"]["exact"].removesuffix("/1")
                 case = explorer.failure("timed", run=row["case"], at=at)["row"]
                 found, lasted = case["readings"]["convergence"], event["duration"]
-                assert found["value"] == (None if lasted is None else lasted["approx"])
+                assert found["value"] == lasted
                 assert found["bound"] == event["duration_reading"]["bound"]
-                times.append(found["value"] or 0)
+                times.append(found["value"]["approx"] if found["value"] else 0)
             longest = said["convergence_time"]
             assert max(times) == (0 if longest is None else longest["approx"])
             assert question is not late or max(times) == 50

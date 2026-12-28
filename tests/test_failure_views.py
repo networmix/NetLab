@@ -106,7 +106,11 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     assert _named(view) == [["A-B"], ["B-D"], ["A-C"], ["C-D"]]
     first, last = view["list"]["rows"][0], view["list"]["rows"][-1]
     assert (first["after"]["share"], first["during"]["share"]) == (0.25, 1)
-    assert first["readings"]["peak"] == {"value": 1, "bound": "exact", "gap": None}
+    assert first["readings"]["peak"] == {
+        "value": {"exact": "1/1", "approx": 1, "unit": None},
+        "bound": "exact",
+        "gap": None,
+    }
     assert (last["after"]["share"], last["during"]["share"]) == (0, 0)
     summary = listed["summary"]
     after = summary["after"]
@@ -214,7 +218,8 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
         (0, 3, {"down": 8}),
         (3, 20, {"capacity": 2}),
     ]
-    assert time["volume"] == {"value": 58, "bound": "exact", "gap": None}
+    assert time["volume"]["value"]["exact"] == "58/1"
+    assert (time["volume"]["bound"], time["volume"]["gap"]) == ("exact", None)
     assert time["whole_run"] is None
     assert time["duration"] == 20 and time["has_convergence"]
     assert time["worst_at"] == "0"
@@ -394,7 +399,7 @@ def test_controller_convergence_follows_the_last_event_before_read(
     assert view["settled"] == 12
     if end == 12:
         assert view["after_at"] is None
-        assert case["row"]["readings"]["convergence"]["value"] == 12
+        assert case["row"]["readings"]["convergence"]["value"]["approx"] == 12
         assert case["row"]["readings"]["after"]["gap"]["kind"] == "no_time"
     (update,) = view["last_updates"]
     assert [(step["kind"], step["start"], step["end"]) for step in update["steps"]] == [
@@ -1097,7 +1102,7 @@ def test_an_ordinary_run_over_time_names_the_fullest_link(tmp_path):
         # After convergence the run has the network of the placement.
         assert timed["row"]["fullest"] == placed["fullest"]
         assert timed["row"]["utilization"] == placed["utilization"]
-        assert placed["utilization"]["value"] == placed["fullest"]["share"]
+        assert placed["utilization"]["value"]["approx"] == placed["fullest"]["share"]
         # Each moment has the fullest of its own loads, also in a record without them.
         times = [now["exact"] for now in timed["time"]["instants"]]
         for at in ("before", *times, "after"):
@@ -1106,7 +1111,8 @@ def test_an_ordinary_run_over_time_names_the_fullest_link(tmp_path):
             loads = full.failure_moment("timed", **ask)["loads"]
             # The network before is that of the placement without failures.
             assert (moment["loads"] is None) is (at != "before")
-            assert moment["utilization"]["value"] == moment["fullest"]["share"]
+            share = moment["utilization"]["value"]["approx"]
+            assert share == moment["fullest"]["share"]
             assert moment["fullest"]["share"] == max(
                 load / capacity
                 for wire in loads

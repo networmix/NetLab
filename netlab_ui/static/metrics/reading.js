@@ -21,7 +21,7 @@ const absent = { no_traffic: n => `${n} without traffic`, no_change: n => `${n} 
 const counted = { not_recorded: n => `${n} not recorded`, not_run: n => `${n} not simulated`, calculation_failed: n => `${many(n, "calculation")} gave no result` };
 
 /** The reading as a number, or null where there is none. */
-export const numberOf = reading => reading?.value?.approx ?? reading?.value ?? null;
+export const numberOf = reading => reading?.value?.approx ?? null;
 const gapsOf = reading => reading.gaps ?? (reading.gap ? [reading.gap] : []);
 
 /** What a run has to record so that the reading is known, as NetLab says it, or null. */
@@ -39,6 +39,9 @@ export function lacking(reading) {
  */
 export const greatest = (shown, value) => value > 0 && !/^[<>]/.test(shown) ? `up to ${shown}` : shown;
 
+/** The text of a reading that is the greatest of several, where `shown` is that of the reading alone. */
+export const greatestText = (reading, shown) => numberOf(reading) === null || reading.bound === "at_least" || reading.bound === "at_most" ? shown : greatest(shown, numberOf(reading));
+
 /** A value, `at least` a value if it can be larger, or why there is none. `largest` tells that it is the greatest of several. */
 export const readingText = (reading, options) => readingTexts([reading], options)[0];
 
@@ -49,14 +52,19 @@ export const readingText = (reading, options) => readingTexts([reading], options
 export function readingTexts(readings, { largest = false, write, format, unit } = {}) {
   const converted = readings.map(reading => {
     if (numberOf(reading) === null) return reading;
-    const { value } = reading;
-    return { ...reading, value: typeof value === "number" ? { approx: value, unit } : { ...value, unit: value.unit ?? unit } };
+    return { ...reading, value: { ...reading.value, unit: reading.value.unit ?? unit } };
   });
   const shown = format ? format(converted) : quantityReadingTexts(converted, write ? { showUnit: true, digits: 7,
     writeExact: value => value?.approx == null ? quantityText(value, "number", true) : write(value.approx) } : { display: "percent" });
-  return converted.map((reading, i) => !reading ? "–" : numberOf(reading) === null ? lacking(reading)
-    : reading.bound === "at_least" ? `at least ${shown[i]}` : reading.bound === "at_most" ? `up to ${shown[i]}` : largest ? greatest(shown[i], numberOf(reading)) : shown[i]);
+  return converted.map((reading, i) => {
+    const said = !reading ? "–" : numberOf(reading) === null ? lacking(reading)
+      : reading.bound === "at_least" ? `at least ${shown[i]}` : reading.bound === "at_most" ? `up to ${shown[i]}` : shown[i];
+    return largest ? greatestText(reading, said) : said;
+  });
 }
+
+/** The shares that a reader compares in one row, each with its text. */
+export const sharesOf = readings => new Map(readingTexts(readings).map((shown, i) => [readings[i], shown]));
 
 /** How many of the readings are unknown, for each reason. `phase` is what they measure: `after` or `during` convergence. */
 export function leftOut(reading, phase) {

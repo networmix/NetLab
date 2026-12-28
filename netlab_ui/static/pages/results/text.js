@@ -31,7 +31,7 @@ export const text = {
   noLossIn: (n, all) => `no loss in ${n} of ${all}`, restIn: (n, all) => `no change in ${n} of ${all}`, idleIn: (n, all) => `no traffic in ${n} of ${all}`, noLoss: "without loss", notRecorded: "Not recorded", span: (from, to) => `${from} to ${to}`,
   loss: after => `${after} lost`, during: share => `${share} during convergence`, moving: share => `${share} lost during convergence`,
   key: { healthy: "without failures", outages: "with outages only", works: "with works only", outages_works: "with outages and works only", mean: "at mean demand", after: "after convergence", added: "added by the failure", more: "added by rerouting", during: "during convergence", over: limit => `above the limit of ${limit}` },
-  times: value => `${Number(Number(value).toPrecision(3))}×`,
+  times: value => `${value}×`,
   fullest: "Fullest link", flow: (from, to) => `${from} → ${to}`, tied: (flow, n) => `${flow} and ${n} more`, find: one => `Find a ${one}`, found: (n, one) => many(n, one), nothing: "Nothing found",
   rest: (n, most, one) => `${many(n, `more ${one}`)}, ${most}`, all: "Show all", between: (a, b) => `${a} – ${b}`,
 };

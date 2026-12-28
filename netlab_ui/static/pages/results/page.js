@@ -5,13 +5,13 @@
 // list, which shows the list also when its only run would open at once, and versus (the record beside it) with its revision.
 import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
 import { exactText, svgElement as svg } from "../../dom.js";
-import { percent, quantityReadingText, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
+import { percent, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { opensRow, tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
-import { greatest, leftOut, lacking, needed, numberOf, readingText, readingTexts } from "../../metrics/reading.js";
+import { greatest, greatestText, leftOut, lacking, needed, numberOf, readingText, readingTexts, sharesOf } from "../../metrics/reading.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { ticks, time } from "../../metrics/values.js";
 import { isStudy } from "../study/running.js";
@@ -96,16 +96,17 @@ export function mount(host, app) {
   const runName = one => one.draw ? text.runs.drawn(one.case, one.draw.number === null ? text.runs.mean : text.runs.draw(one.draw.number)) : text.runs.name(one.case);
   const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
-  /** A measured value in a unit that is easy to read. The tooltip has it in the unit of the model. */
-  const readable = (reading, { largest = false } = {}) => {
-    const { value: quantity, bound } = reading;
-    const [value] = readableReadingFormatter([quantity])([reading]);
+  /** A measured value in a unit that is easy to read, also with the one `beside` it. The tooltip has it in the unit of the model. */
+  const readable = (reading, { largest = false, beside = null } = {}) => {
+    const { value: quantity, bound } = reading, both = beside ? [reading, beside] : [reading];
+    const [value] = readableReadingFormatter(both.map(one => one.value))(both);
     return element("span", { title: time(quantity.approx, quantity.unit) },
       bound === "at_least" ? text.atLeast(value) : bound === "at_most" ? text.upTo(value) : largest ? greatest(value, quantity.approx) : value);
   };
-  const settled = (time, unit) => numberOf(time) === null ? lacking(time) : readable({
-    ...time, value: { exact: time.value?.exact, approx: numberOf(time), unit },
-  }, { largest: !time.same });
+  const settled = (time, unit, beside) => {
+    const [own, other] = [time, beside].map(one => numberOf(one) === null ? null : { ...one, value: { ...one.value, unit } });
+    return own ? readable(own, { largest: !time.same, beside: other }) : lacking(time);
+  };
   /** The largest loss of several failures. */
   const lossText = reading => readingText(reading, { largest: true });
   /** What stands below a reading that rests on a part of the failures: how many say nothing, and why. */
@@ -275,8 +276,6 @@ export function mount(host, app) {
 
   /** What the second record has for the list that is shown. */
   const besideOf = (list, other) => other?.reply?.lists.find(one => isShown(one, list)) ?? null;
-  /** A reading of the second record, or a dash. The tooltip says why the two have no difference. */
-  const reading = ({ after, reason }, write, apart = null) => tip(element("span", {}, after ? write(after) : "–"), apart ?? (reason ? text.noDifference(reason) : ""));
   /** Why the answers of a list have no comparison: which run has no answer, or how the two differ. */
   function whyApart(found, name) {
     if (!found?.reason) return null;
@@ -288,10 +287,6 @@ export function mount(host, app) {
     if (two) return text.noComparison(text.neither);
     return text.noComparison(`${one.run === "after" ? name : text.thisRun} ${text.lacks[one.lacks]}${one.reason ? `: ${one.reason.replace(/\.$/, "")}` : ""}`);
   }
-  const greatestShare = ({ approx }) => greatest(percent(approx), approx);
-  const stretchText = ({ approx }) => approx > 1 ? greatest(text.times(approx), approx) : text.times(approx);
-  const writes = { excused: value => readable({ value }, { largest: true }), case_stretch: stretchText,
-    loss_healthy: ({ approx }) => percent(approx), loss_mean_demand: ({ approx }) => percent(approx) };
 
   /** What the page says of the record that stands beside this one: what keeps the two apart, and how they differ. */
   function comparison(list, other) {
@@ -313,49 +308,59 @@ export function mount(host, app) {
       warnings([...told, ...about], "compared"));
   }
 
+  /** A measured quantity as a reading, or null. */
+  const measured = value => value ? { value, bound: "exact" } : null;
+  /** Multiples of a shortest path that stand beside each other. */
+  const multiples = values => quantityReadingTexts(values.map(measured), { digits: 3, minPlaces: 0, compareExact: true }).map((shown, i) => {
+    return values[i]?.approx > 1 ? greatest(text.times(shown), values[i].approx) : text.times(shown);
+  });
+
   function figures(list, units, view, other) {
-    const second = besideOf(list, other);
-    const written = { convergence: (time, more) => [settled(time, units.time), more], ...Object.fromEntries(["after", "during", "simulated", "fullest"].map(name => [name, (share, more) => [lossText(share), more]])) };
+    const second = besideOf(list, other), pairs = second?.metrics ?? {}, told = second?.theirs ?? {};
+    const { runs, summary } = list, { convergence, excused, fullest, stretch, utilization } = summary, one = caseWord(list.kind), part = runs.timed > 0 && runs.timed < runs.total;
+    const simulatedOnly = found => part ? { ...found, gaps: found.gaps.filter(({ kind }) => kind !== "not_run") } : found;
+    // Without a failure, the list answers for the network as it is.
+    const failed = list.failures || !list.healthy, after = failed ? summary.after : list.healthy.readings.after, during = simulatedOnly(summary.during), simulated = simulatedOnly(summary.simulated);
+    // Rows with different times can have different losses without their failure, and each row says its own.
+    const calm = summary.after.base?.approx > 0 && list.failures ? measured(summary.after.base) : null;
+    /** What the second record says itself of each figure, or else its side of the comparison, which has only what both of them know. */
+    const beside = Object.fromEntries(Object.values(figuresOf).map(name => [name, told[name] ?? measured(pairs[name]?.after)]));
+    const shares = new Map([[after, during, simulated, calm, beside.after, beside.during, beside.simulated, beside.healthy], [utilization, beside.fullest]].flatMap(row => [...sharesOf(row.filter(Boolean))]));
+    const most = reading => greatestText(reading, shares.get(reading));
+    const spared = excused > 0 ? measured(pairs.excused?.before ?? { approx: excused, unit: units.rate }) : null;
+    const [longest, theirLongest] = multiples([pairs.stretch?.before ?? (stretch && { approx: stretch.most }), pairs.stretch?.after]);
+    const theirText = { convergence: found => settled(found, units.time, convergence), excused: found => readable(found, { largest: true, beside: spared }), stretch: () => theirLongest, healthy: found => shares.get(found) };
     /** What the second record says of itself. Its reasons stand at its number, because this record can have others. */
-    function theirs(name, said) {
-      const more = unknown(said, name === "during" || name === "convergence" ? "during" : "after", { convergence: text.restIn, fullest: text.idleIn }[name]);
-      return element("span", {}, ...written[name](said, more.length ? ` · ${more.join(" · ")}` : ""));
+    function theirs(name) {
+      const found = beside[name], more = told[name] ? unknown(found, name === "during" || name === "convergence" ? "during" : "after", { convergence: text.restIn, fullest: text.idleIn }[name]) : [];
+      return element("span", {}, found ? (theirText[name] ?? most)(found) : "–", ...more.length ? [` · ${more.join(" · ")}`] : []);
     }
     const metric = (id, value, options) => {
-      const name = figuresOf[id], node = plainMetric(id, value, options), one = second?.metrics[name], said = second?.theirs[name], apart = second && whyApart(second, other.name);
-      if (said) node.append(element("small", { class: "vs" }, `${other.name}: `, tip(theirs(name, said), apart ?? (one?.reason ? text.noDifference(one.reason) : ""))));
-      else if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, writes[name] ?? greatestShare, apart)));
+      const name = figuresOf[id], node = plainMetric(id, value, options), reason = pairs[name]?.reason;
+      if (told[name] || pairs[name]) node.append(element("small", { class: "vs" }, `${other.name}: `, tip(theirs(name), whyApart(second, other.name) ?? (reason ? text.noDifference(reason) : ""))));
       return node;
     };
-    const { runs } = list, { during, simulated, convergence, excused, fullest, stretch } = list.summary, one = caseWord(list.kind);
-    const loss = (id, found, phase, { counts = true } = {}) => {
-      const count = counts && numberOf(found) !== null ? [found.base !== 0 ? text.change(found.higher, found.lower, found.total, one) : text.lossIn(found.losing, found.total, one)] : [];
-      return metric(id, lossText(found), { below: [...count, ...unknown(found, phase)].join(" · ") || null });
+    const loss = (id, found, phase, counts) => {
+      const count = counts && numberOf(found) !== null ? [found.base?.approx !== 0 ? text.change(found.higher, found.lower, found.total, one) : text.lossIn(found.losing, found.total, one)] : [];
+      return metric(id, most(found), { below: [...count, ...unknown(found, phase)].join(" · ") || null });
     };
-    const [run, count] = list.ask ? simulateAll(view, list) : [], part = runs.timed > 0 && runs.timed < runs.total;
-    const most = (id, found, phase) => loss(id, part ? { ...found, gaps: found.gaps.filter(({ kind }) => kind !== "not_run") } : found, phase, { counts: !part });
-    const before = () => run && !part ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : most("loss_before", during, "during");
-    const timed = [before(), simulated.differs && differs(simulated, list.summary.after) ? most("loss_simulated", simulated, "after") : "",
-      ...convergence ? [metric("convergence", settled(convergence, units.time), { below: [...unknown(part ? { ...convergence, gaps: convergence.gaps.filter(({ kind }) => kind !== "not_run") } : convergence, "during", text.restIn), needed(convergence)].filter(Boolean).join(" · ") || null })] : []];
+    const [run, count] = list.ask ? simulateAll(view, list) : [];
+    const before = () => run && !part ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : loss("loss_before", during, "during", !part);
+    const timed = [before(), simulated.differs && differs(simulated, summary.after) ? loss("loss_simulated", simulated, "after", !part) : "",
+      ...convergence ? [metric("convergence", settled(convergence, units.time, beside.convergence), { below: [...unknown(simulatedOnly(convergence), "during", text.restIn), needed(convergence)].filter(Boolean).join(" · ") || null })] : []];
     return element("div", { class: "figures" },
-      // Without a failure, the list answers for the network as it is.
-      list.failures || !list.healthy ? loss("loss_after", list.summary.after, "after") : loss("loss_after", list.healthy.readings.after, "after", { counts: false }),
+      loss("loss_after", after, "after", failed),
       // What some of the runs say is told once for all that they measured, with an offer of the others.
       ...part ? [element("div", { class: "part", role: "group", "aria-label": text.part(runs.timed, runs.total) }, element("div", { class: "figures" }, ...timed), element("small", {}, text.part(runs.timed, runs.total), ...run ? [" ", run] : []))] : timed,
-      // Rows with different times can have different losses without their failure, and each row says its own.
-      ...list.summary.after.base > 0 && list.failures ? [metric(calmMetric(list), percent(list.summary.after.base))] : [],
-      ...fullestFigure(list.summary, metric),
-      ...stretch ? [metric("case_stretch", stretchText({ approx: stretch.most }), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
-      ...excused > 0 ? [metric("excused", readable({ value: { approx: excused, unit: units.rate } }, { largest: true }))] : []);
+      ...calm ? [metric(calmMetric(list), shares.get(calm))] : [],
+      // The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero.
+      ...utilization?.gaps.length || fullest ? [metric("utilization", most(utilization), { below: fullest?.share > 0 ? named(text.between(fullest.from, fullest.to), fullest) : null })] : [],
+      ...stretch ? [metric("case_stretch", longest, { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
+      ...spared ? [metric("excused", readable(spared, { largest: true, beside: beside.excused }))] : []);
   }
 
   /** A link by its two nodes, and by its own name too where several links join them. */
   const named = (ends, { label }) => label ? `${ends} · ${label}` : ends;
-  /** The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero. */
-  function fullestFigure({ fullest, utilization }, metric) {
-    if (!utilization?.gaps.length && !fullest) return [];
-    return [metric("utilization", lossText(utilization), { below: fullest?.share > 0 ? named(text.between(fullest.from, fullest.to), fullest) : null })];
-  }
   /** The fullest link of a failure. Others as full are counted by direction, so the arrow gives the direction of this one. */
   const fullestLink = link => !link.share ? "–" : link.ties ? text.tied(named(text.flow(link.from, link.to), link), link.ties) : named(text.between(link.from, link.to), link);
 
@@ -387,23 +392,23 @@ export function mount(host, app) {
     const value = part && numberOf(reading) === null && reading.gap.kind === "not_run" ? "–" : labels.get(reading);
     return element("td", { class: `number ${strong ? "strong" : ""}${numberOf(reading) === null ? " why" : ""}`, title: numberOf(reading) === null ? null : span(row[name], unit) }, name === "after" ? ofPlacement(row, value) : value,
       part ? element("small", {}, text.part(sets.timed, sets.total)) : "",
-      calm && numberOf(reading) !== null ? element("small", {}, `${percent(row.base)} ${calm}`) : "",
+      calm && numberOf(reading) !== null ? element("small", {}, calm) : "",
       end && differs(row.readings.simulated, reading) ? element("small", { title: span(end, unit) }, text.atEnd(labels.get(row.readings.simulated))) : "");
   };
 
   function table(list, view, other) {
-    const { rows } = list, base = Math.max(0, ...rows.map(row => row.base)), apiece = view.summary.after.base === null && base > 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
+    const { rows } = list, base = Math.max(0, ...rows.map(row => row.base.approx)), apiece = view.summary.after.base === null && base > 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
     const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), apart = whyApart(second, other?.name);
     const said = second && new Map(second.rows.map(row => [row.case, full ? row.their_fullest : row.their_after]));
-    const readings = full ? [] : rows.map(row => [row.readings.after, ...timed ? [row.readings.during] : [],
-      ...row.simulated && differs(row.readings.simulated, row.readings.after) ? [row.readings.simulated] : [], said?.get(row.case)].filter(Boolean));
-    const labels = new Map(readings.flatMap(own => readingTexts(own).map((label, i) => [own[i], label])));
+    const beside = new Map(rows.map(row => [row, said?.get(row.case) ?? measured(matched?.get(row.case)?.after)])), calm = new Map(rows.map(row => [row, apiece ? measured(row.base) : null]));
+    const labels = new Map(rows.flatMap(row => [...sharesOf((full ? [row.readings.utilization, beside.get(row)]
+      : [row.readings.after, timed && row.readings.during, row.simulated && differs(row.readings.simulated, row.readings.after) && row.readings.simulated, calm.get(row), beside.get(row)]).filter(Boolean))]));
     /** What the second record says itself of a failure, with the reason why the two have no difference. */
     function theirs(row) {
       if (!second) return [];
-      const own = said.get(row.case), pair = matched.get(row.case), unlike = full && pair?.reason && pair.before && pair.after ? text.noDifference(pair.reason) : "";
+      const own = said.get(row.case), pair = matched.get(row.case), alike = own && !(full && pair?.before && pair.after);
       return [element("td", { class: `number other${own && numberOf(own) === null ? " why" : ""}` },
-        own ? tip(element("span", {}, full ? readingText(own) : labels.get(own)), apart ?? unlike) : pair ? reading(pair, percent, apart) : "–")];
+        own || pair ? tip(element("span", {}, labels.get(beside.get(row)) ?? "–"), apart ?? (pair?.reason && !alike ? text.noDifference(pair.reason) : "")) : "–")];
     }
     const theirName = second ? [element("th", { class: "number other" }, tip(element("span", {}, other.name), other.about))] : [];
     // No scale stands where nothing was recorded, because it would look like no loss.
@@ -412,16 +417,16 @@ export function mount(host, app) {
     const line = row => {
       const link = element("a", { href: opens(list, row) }, caseName(row));
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
-        ...full ? [element("td", {}, row.fullest ? fullestLink(row.fullest) : ""), element("td", { class: row.failure && !row.fullest ? "number why" : "number strong" }, row.fullest || row.failure ? ofPlacement(row, row.fullest && percent(row.fullest.share)) : "–"), ...theirs(row),
+        ...full ? [element("td", {}, row.fullest ? fullestLink(row.fullest) : ""), element("td", { class: row.failure && !row.fullest ? "number why" : "number strong" }, row.fullest || row.failure ? ofPlacement(row, labels.get(row.readings.utilization)) : "–"), ...theirs(row),
           element("td", { class: "bars" }, svg("svg", { class: "bar room", "aria-hidden": "true" }, svg("rect", { class: row.fullest?.over_limit ? "full over" : "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
-          : [...timed ? [cell(row, "during", view.units.time, labels, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, labels, { strong: row.after?.share > row.base, end: row.simulated, calm: apiece ? calmName(view) : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base, end))] : []]);
+          : [...timed ? [cell(row, "during", view.units.time, labels, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, labels, { strong: row.after?.share > row.base.approx, end: row.simulated, calm: apiece ? `${labels.get(calm.get(row))} ${calmName(view)}` : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base.approx, end))] : []]);
       return opensRow(node);
     };
     const scale = svg("svg", { class: "scale", "aria-hidden": "true" }, ...marks.map((one, i) => svg("text", { x: `${one / end * 100}%`, y: 12, "text-anchor": i ? i === marks.length - 1 ? "end" : "middle" : "start" }, `${Number((one * 100).toPrecision(3))}%`)));
     const heads = full ? [element("th", {}, text.fullest), element("th", { class: "number" }, metricName("utilization")), ...theirName, element("th", { class: "bars" })]
       : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], element("th", { class: "number" }, metricName("loss_after")), ...theirName, ...bars ? [element("th", { class: "bars" }, scale)] : []];
-    const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, row.base));
-    const keys = [...base > 0 ? [key("common", calmName(view))] : [], ...rows.some(row => row.after?.share > row.base) ? [key("after", base > 0 ? text.key.added : text.key.after)] : [],
+    const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, row.base.approx));
+    const keys = [...base > 0 ? [key("common", calmName(view))] : [], ...rows.some(row => row.after?.share > row.base.approx) ? [key("after", base > 0 ? text.key.added : text.key.after)] : [],
       ...more ? [key("more", text.key.more)] : [], ...timed ? [key("dot", text.key.during)] : []];
     return [
       element("div", { class: "scroll" }, element("table", { class: `rows losses${second ? " two" : ""}`, "aria-label": text.kinds[kindOf(view)](view.failures) }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...traffic ? [element("th", { class: "number" }, text.draw.traffic)] : [], ...heads)), element("tbody", {}, ...rows.map(line)))),

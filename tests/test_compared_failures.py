@@ -92,7 +92,12 @@ def test_the_fullest_link_of_the_other_run_stands_also_where_it_lost_traffic(ans
             rows[index]["fullest"]["after"]["exact"]
             == f"{share.numerator}/{share.denominator}"
         )
-        assert rows[index]["their_fullest"]["value"] == float(share)
+        # The page compares it with the reading of this run, so both are exact.
+        assert rows[index]["their_fullest"]["value"] == rows[index]["fullest"]["after"]
+    for row in RunExplorer(first).failures(question="static")["list"]["rows"]:
+        own = row["readings"]["utilization"]["value"]
+        assert own == rows[row["case"]]["fullest"]["before"]
+        assert own["approx"] == row["fullest"]["share"]
     most = max(case.fullest.share for index, case in cases.items() if index)
     assert found["theirs"]["fullest"]["value"]["approx"] == float(most)
     assert found["metrics"]["fullest"]["after"]["approx"] == float(most)
