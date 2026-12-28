@@ -932,11 +932,14 @@ def _case_view(
             [_endpoints(pair, "flow") for pair in _take(window, "pairs", case.pairs)],
         )
     else:
+        from ._scale_stop import scale_stop_text
+
         view["scale"] = _reading(
             "observed",
             {
                 "factor": json_value(case.scale),
                 **_fields(case, "bound", "stop_reason", "best_probe"),
+                **({"text": scale_stop_text(case)} if case.scale is None else {}),
             },
         )
     return view
@@ -2668,6 +2671,8 @@ class RunExplorer:
         what the demand receives without failures. ``demands`` and ``nodes`` are
         ``None`` if the run did not record them. A failed static calculation has
         the network and its recorded ``failure`` reason, with no measurements.
+        For a failure of a ``max_scale`` question, ``at="before"`` opens the
+        failure at its own scale, as ``at="after"`` does.
         """
         failures = self._failure_reader()
         answer = failures.moment(

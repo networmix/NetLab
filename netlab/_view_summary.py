@@ -17,6 +17,7 @@ from ._combined import CombinedReading, PartReading, combine_readings
 from ._comparison import row_reason
 from ._limits import delay_percentile, limit_label, limit_unit
 from ._run_course import convergence_reason
+from ._scale_stop import scale_stop, scale_stop_text
 from ._time_work import element_name
 from ._view_work import (
     campaigns_view,
@@ -854,6 +855,10 @@ def _fit(worst: Case | None) -> str:
     """What the search established: which multiples of the offer fit."""
     if worst is None:
         return "every_multiple"
+    if worst.stop_reason == "unbounded":
+        return (
+            "every_multiple" if scale_stop(worst) == "scale-no-demand" else "unbounded"
+        )
     if worst.scale is None:
         return "none"
     return "at_least" if worst.stop_reason in _SEARCH_LIMITS else "largest"
@@ -863,10 +868,9 @@ def _scale_text(worst: Case | None) -> str:
     fit = _fit(worst)
     if worst is None:
         return "every multiple fits"
+    if worst.scale is None:
+        return scale_stop_text(worst, local=False)
     limit = f" ({worst.stop_reason})" if worst.stop_reason in _SEARCH_LIMITS else ""
-    if fit == "none":
-        return f"no scale fits{limit}"
-    assert worst.scale is not None
     least = "at least " if fit == "at_least" else ""
     from ._bottleneck import case_scale_digits
 
@@ -976,6 +980,35 @@ def held_rows_text(group: Mapping) -> str:
     return f"{text}, established in {established}"
 
 
+def _unbounded_cases(study: StaticStudy) -> dict[str, tuple[Case, int]]:
+    """One example and a count for each reason a case has no upper limit."""
+    found: dict[str, tuple[Case, int]] = {}
+    for case in study.judged_cases:
+        if case.failure is None and case.stop_reason == "unbounded":
+            reason = scale_stop(case)
+            first, count = found.get(reason, (case, 0))
+            found[reason] = first, count + 1
+    return found
+
+
+def _unbounded_notes(
+    cases: Mapping[str, tuple[Case, int]],
+    offsets: Mapping[int, int],
+    label: str = "",
+) -> list[str]:
+    notes = []
+    for _, (case, count) in sorted(cases.items(), reverse=True):
+        if count == 1:
+            causes, omitted = _cause_preview(case.causes)
+            named = _case_causes(case, {"causes": causes, "causes_omitted": omitted})
+            subject = f"case {offsets[id(case)]}{label}, {named}"
+        else:
+            subject = f"{count} cases{label}"
+        reason = scale_stop_text(case, local=False)
+        notes.append(f"{subject}: {reason[0].lower()}{reason[1:]}")
+    return notes
+
+
 def _scale(outcome: Outcome) -> dict:
     from ._bottleneck import healthy_bottleneck
     from .metrics.model import worst_scale_case
@@ -984,6 +1017,7 @@ def _scale(outcome: Outcome) -> dict:
     studies = outcome.static_studies
     worst = worst_scale_case(studies)
     several = len(studies) > 1
+    unbounded = [_unbounded_cases(study) for study in studies]
     line = _scale_text(worst)
     drawn = drawn_text(outcome.drawn_scales)
     if drawn is not None:
@@ -996,7 +1030,7 @@ def _scale(outcome: Outcome) -> dict:
         if several:
             line += _study_label(worst.study, worst.state)
         line += f", {_case_causes(worst, view['worst'])})"
-    text = [line]
+    text = [line] if worst is not None or not any(unbounded) else []
     held = None
     if (found := healthy_bottleneck(outcome)) is not None:
         healthy, held = found
@@ -1005,13 +1039,12 @@ def _scale(outcome: Outcome) -> dict:
         if healthy is worst:
             text = [f"{line} · {first}", *others]
         else:
-            text = [line, f"healthy {_scale_text(healthy)} · {first}", *others]
-    if several:
-        text.extend(
-            f"{_study_label(study.name, study.state).strip()}: "
-            f"{_scale_text(study.worst_scale_case)}"
-            for study in studies
-        )
+            text.extend([f"healthy {_scale_text(healthy)} · {first}", *others])
+    for study, cases in zip(studies, unbounded, strict=True):
+        label = _study_label(study.name, study.state) if several else ""
+        if several and (study.worst_scale_case is not None or not cases):
+            text.append(f"{label.strip()}: {_scale_text(study.worst_scale_case)}")
+        text.extend(_unbounded_notes(cases, offsets, label))
     if drawn is not None:
         text.append(f"uncertain demand, taken at its mean: {drawn}")
     return {
@@ -1441,23 +1474,32 @@ def answer_readings(
             if (item := study[basis]) is not None
         ]
     if outcome.type == "max_scale":
-        return [
-            {
-                "study": study.name,
-                **_fields(study, "state"),
-                "basis": "worst",
-                "case": None if case is None else case.index,
-                "complete": _fit(case) in {"largest", "every_multiple"},
-                "note": _scale_text(case),
-                "values": {
-                    "scale": None
-                    if case is None or case.scale is None
-                    else _exact(case.scale)
-                },
-            }
-            for study in outcome.static_studies
-            for case in (study.worst_scale_case,)
-        ]
+        answers = []
+        offsets = {id(case): offset for offset, case in enumerate(outcome.cases)}
+        for study in outcome.static_studies:
+            if studies is not None and study.name not in studies:
+                continue
+            case = study.worst_scale_case
+            unbounded = _unbounded_cases(study)
+            notes = [_scale_text(case)] if case is not None or not unbounded else []
+            notes.extend(_unbounded_notes(unbounded, offsets))
+            fit = _fit(case or next(iter(unbounded.values()), (None, 0))[0])
+            answers.append(
+                {
+                    "study": study.name,
+                    **_fields(study, "state"),
+                    "basis": "worst",
+                    "case": None if case is None else case.index,
+                    "complete": fit in {"largest", "every_multiple"},
+                    "note": " · ".join(notes),
+                    "values": {
+                        "scale": None
+                        if case is None or case.scale is None
+                        else _exact(case.scale)
+                    },
+                }
+            )
+        return answers
     if outcome.type not in {"placement", "replay"}:
         return []
     result = []

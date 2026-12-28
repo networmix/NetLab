@@ -196,7 +196,8 @@ export function mount(host, app) {
     if (last?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
   }
-  const momentOf = state => state.at ?? pointed(state.event) ?? usual();
+  const momentOf = state => known.failure.scale && state.at === "before"
+    ? usual() : state.at ?? pointed(state.event) ?? usual();
   const worst = () => known.failure.time.worst_at ?? instants()[0].exact;
   /** The last instant at which something changed, up to a time. The network stays as it was then. */
   const before = when => (instants().findLast(one => one.at <= when) ?? instants()[0]).exact;
@@ -222,10 +223,10 @@ export function mount(host, app) {
 
   /** The time that is shown. Nobody knows the phase of a time that the server is still asked for, unless it is a word. */
   function phases(now) {
-    const { time: course, is_healthy: healthy, row } = known.failure;
+    const { time: course, is_healthy: healthy, row, scale } = known.failure;
     const run = row.failure && course && !several() ? recordedRun(app.state, course) : null;
     const open = run ? element("a", { href: app.href(run.page, run.state) }, text.openRun) : "";
-    if (healthy || row.failure && !course) return open;
+    if (healthy || scale || row.failure && !course) return open;
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
     const phase = now === known.seen ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
@@ -256,7 +257,13 @@ export function mount(host, app) {
       : app.href("case", { record: app.state.record, ...place(one.state ?? one), ...pick(app.state, kept), ...one.state });
     const go = (href, sign, label) => href ? element("a", { class: "go", href, "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
     const walk = (label, before, said, after) => element("nav", { class: "walk", "aria-label": label }, go(...before), element("span", {}, said), go(...after));
-    const said = names => course?.part ? inDraw(row, eventsOf(course, names)) : several() ? told(course) || text.runName(course.run) : scale ? resultsText.scale(quantityText(scale.factor, "ratio"), scale.fit) : healthy || !row.causes.length ? caseName(withNames(row, names)) : text.title(caseName(withNames(row, names)), row.cause_sets ? 1 : row.causes.length);
+    const said = names => {
+      if (course?.part) return inDraw(row, eventsOf(course, names));
+      if (several()) return told(course) || text.runName(course.run);
+      const name = caseName(withNames(row, names));
+      const title = healthy || !row.causes.length ? name : text.title(name, row.cause_sets ? 1 : row.causes.length);
+      return scale?.factor ? resultsText.scale(quantityText(scale.factor, "ratio"), scale.fit, healthy ? undefined : title) : title;
+    };
     // The list of a study names what failed, a cable by its ends, and the page that it opens says the same.
     const listed = app.state.case_walk && known.walk?.name && row.causes.length && !(healthy || scale || several() || course?.part || row.draw);
     const shown = listed ? text.title(known.walk.name, row.cause_sets ? 1 : row.causes.length) : said(names);

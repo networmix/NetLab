@@ -19,6 +19,7 @@ from ._comparison import (
     unpack_scalar,
 )
 from ._run_course import NEEDS_RECOVERY
+from ._scale_stop import scale_message, scale_stop
 from ._screen_groups import FailureGroups, failure_kind_facts, object_key
 from ._time_failures import time_causes
 from .metrics.model import _case_paths, _published
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from netlab_model import FlagColumn, Model
 
     from ._failure_list import Loss
-    from .results import TimeRun
+    from .results import Case, TimeRun
 
 Object = dict[str, Any]
 Unit = str | tuple[str, str] | None
@@ -72,7 +73,6 @@ _READING_MESSAGES = {
     "different-case-readings": "This reading differs among the cases in this row.",
     "different-horizons": "The runs cover different horizons.",
     "no-common-points": "No point has a reading for every measured variant.",
-    "no-feasible-scale": "The search found no feasible scale.",
     "not-recorded": "Not recorded",
     "routes-not-recorded": NEEDS_RECOVERY,
     "closed-link": "Utilization is undefined at zero open capacity.",
@@ -90,7 +90,7 @@ _READING_MESSAGES = {
 
 
 def _reading_message(reason: str) -> str:
-    return _READING_MESSAGES.get(
+    return scale_message(reason) or _READING_MESSAGES.get(
         reason, "The selected records do not give this reading."
     )
 
@@ -425,21 +425,25 @@ def _p99(
     return Reading(value, reason="path-costs-incomplete" if value is None else None)
 
 
-def _scale(case: Object) -> Reading:
+def _scale(case: Object, selected: Case) -> Reading:
     from netlab_model import read_fraction
 
     from ._bottleneck import refused_scale
     from ._view_summary import scale_digits
 
     if case["scale"] is None:
-        return Reading(None, reason="no-feasible-scale")
+        return Reading(None, reason=scale_stop(selected))
     scale = read_fraction(case["scale"])
     refused = refused_scale(case["history"], scale)
     return Reading(scale, digits=scale_digits(scale, refused))
 
 
 def _static(
-    answer: Object, observation: Object, ref: CaseRef, study: Object
+    answer: Object,
+    observation: Object,
+    ref: CaseRef,
+    study: Object,
+    scale_case: Case | None,
 ) -> Observation:
     from netlab_model import read_fraction
 
@@ -474,7 +478,8 @@ def _static(
             "p99": _p99(case, observation.get("reference_cost"), delivered),
         }
     if "scale" in case:
-        reading["scale"] = _scale(case)
+        assert scale_case is not None
+        reading["scale"] = _scale(case, scale_case)
     loads = case.get("selected_loads", case.get("scopes", ()))
     # Each draw of an uncertain demand is a case, so the first is not the only whole one.
     whole = _takes_nothing(study, ref.index)
@@ -757,6 +762,11 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         if not observation:
             continue
         (answer,) = observation["document"]["answers"]
+        scales = (
+            iter(outcome.cases)
+            if outcome is not None and outcome.type == "max_scale"
+            else iter(())
+        )
         for index, study in enumerate(answer["result"]["studies"]):
             timed = "runs" in study
             time_runs = run[question["name"]].time_studies[index].runs if timed else ()
@@ -775,7 +785,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
                         placed.get(i),
                     )
                 else:
-                    entry = _static(answer, observation, ref, study)
+                    entry = _static(answer, observation, ref, study, next(scales, None))
                 if entry.causes:
                     expand = failure_groups.expands(entry.study)
                     sampled = (

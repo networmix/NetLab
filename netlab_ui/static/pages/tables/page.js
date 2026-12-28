@@ -29,10 +29,13 @@ function request(state, target) {
   };
 }
 
-/** What names the case of a row on its page, or null without a page. A question for the largest scale only has that of the network without failures, which needs no number. */
+/** What names the case of a row on its page, or null without a page. */
 export function caseOf(row) {
   if (!row.case_ref) return null;
-  if (!absent(row.scale)) return row.healthy ? {} : null;
+  const scale = row.scale;
+  if (scale && (!absent(scale) || scale.reason === "no-feasible-scale" || scale.reason?.startsWith("scale-"))) {
+    return row.healthy ? {} : { case: row.case_ref.case_index };
+  }
   return row.lost?.reason === "placement-unavailable" ? null : { case: row.case_ref.case_index };
 }
 

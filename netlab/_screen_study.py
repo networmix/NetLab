@@ -1251,6 +1251,19 @@ def _variant_values(
             and (amount := reading.value) is not None
         ]
         if not measured:
+            if key == "scale":
+                reasons = {
+                    reading.reason
+                    for row in observations
+                    if row.weight and (reading := row.readings.get(key)) is not None
+                }
+                if reasons:
+                    reason = (
+                        reasons.pop() if len(reasons) == 1 else "readings-unavailable"
+                    )
+                    values[key] = dict(
+                        value=Reading(None, reason=reason).view(), table_query=query
+                    )
             continue
         first = measured[0][0]
         if any(reading.unit != first.unit for reading, _, _ in measured):
@@ -1269,6 +1282,26 @@ def _variant_values(
             if first.horizon is not None:
                 value["horizon"] = first.horizon
         values[key] = dict(value=value, table_query=query)
+    if "scale" in values:
+        cases = [row for row in observations if row.weight]
+        included = [
+            row
+            for row in cases
+            if (reading := row.readings.get("scale")) is not None
+            and reading.value is not None
+        ]
+        scale = values["scale"]
+        scale["case_coverage"] = [
+            dict(
+                used=len(included),
+                total=len(cases),
+                weight_share=_quantity(
+                    sum((row.weight for row in included), Fraction())
+                    / sum((row.weight for row in cases), Fraction())
+                ),
+                value=scale["value"],
+            )
+        ]
     return values
 
 
@@ -1671,6 +1704,7 @@ def study_view(
             key,
             dict(
                 key=variant,
+                variant_key=key,
                 label=called[key],
                 baseline=study.is_baseline(variant),
                 coordinates={
@@ -1714,8 +1748,15 @@ def study_view(
     readings_by_point: dict[tuple[str, str], dict[str, dict[str, Fraction]]] = (
         defaultdict(lambda: defaultdict(dict))
     )
+    point_names = {key: points.labels[row] for row, key in points.keys.items()}
+    scale_coverage: dict[tuple[str, str], list[Object]] = defaultdict(list)
     for (kind, tag, point), rows in by_point.items():
         for name, cell in _variant_values(study.snapshot, {}, rows).items():
+            if name == "scale":
+                (coverage,) = cell["case_coverage"]
+                scale_coverage[kind, tag].append(
+                    dict(coverage, label=point_names[point])
+                )
             if name in {"delivery", "scale", "p99"} and "exact" in cell["value"]:
                 readings_by_point[kind, name][tag][point] = read_fraction(
                     cell["value"]["exact"]
@@ -1795,6 +1836,8 @@ def study_view(
                 continue
             values = _variant_values(study.snapshot, narrowed, group)
             by_kind[kind] = values
+            if "scale" in values and points.total > 1:
+                values["scale"]["case_coverage"] = scale_coverage[kind, tag]
             for name in values.keys() & {"delivery", "scale", "p99"}:
                 if cell := medians.get((kind, name), {}).get(tag):
                     values[name].update(cell)
@@ -1953,7 +1996,9 @@ def study_view(
     chosen = next((item for item in metrics if item["distribution"] == metric), None)
     threshold = None if limit is None else requested[limit]
     if threshold is None:
-        past_labels = {"label": f"{counted} losing traffic"}
+        past_labels = {
+            "label": "" if metric == "scale" else f"{counted} losing traffic"
+        }
     else:
         op = OPPOSITE[threshold.operator]
         past = Limit(threshold.metric, op, threshold.value, threshold.unit)
@@ -2070,7 +2115,10 @@ def study_view(
             else "above",
             unit=chosen["unit"] if chosen else None,
             limit=limit,
-            past={key: label + traffic for key, label in past_labels.items()},
+            past={
+                key: label + traffic if label else label
+                for key, label in past_labels.items()
+            },
             series=distribution,
             basis="run" if timed else "case",
         )

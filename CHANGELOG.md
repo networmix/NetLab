@@ -378,6 +378,8 @@ and with `random_failures` over time.
   lost, which limits the case breaks, how much the failure counts and which others lose as
   much, and finds any object of the network. The network without failures opens at the
   largest scale of a `max_scale` question, with the links that hold it.
+  A `max_scale` failure opens at the scale found with that failure. A saved address
+  for the moment before the failure opens the same state.
   When a demand needs several simultaneous forwarding updates to recover,
   each of those routers counts it. Loss stands beside that of the same network
   at the same time without the failure, with the outages and works of the question.
@@ -510,6 +512,9 @@ and with `random_failures` over time.
 
 ### Fixed
 
+- **Maximum scale**: an unbounded case explains why it has no finite factor.
+  It sets no numeric growth limit, and the CSV scale cell stays empty. Case
+  opens that failure by its study and case number.
 - **Study over time**: the variants show their greatest losses during and after
   convergence, how many failures caused each loss, and ranked loss across the cases.
   Incomplete readings carry their coverage and reason. A positive maximum from

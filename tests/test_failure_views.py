@@ -1230,8 +1230,9 @@ def test_a_failure_that_no_run_followed_says_what_to_ask(tmp_path, small):
         one["element"] for one in explorer._run["static"].cases[view["case"]].causes
     ]
     assert (view["stretch_share"], view["source"]["row"]) == (0.99, "failures")
-    with pytest.raises(ValueError, match="growth has no failures"):
-        explorer.failure("growth", case=0)
+    growth = explorer.failure("growth", case=0)
+    assert growth["is_healthy"] and growth["row"]["case"] == 0
+    assert growth["scale"] == explorer.failure("growth")["scale"]
     # These questions have failures, but not at this address.
     for question, asked in (("static", {"study": 9}), ("timed", {"case": 0})):
         with pytest.raises(ValueError, match="Unknown list of failures"):
@@ -1420,8 +1421,13 @@ def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp
     # Every page writes the scale and the next probe with the same digits.
     assert (scale["factor"]["text"], held["next_scale"]["text"]) == ("1.25", "1.5")
     assert explorer.failure("static")["scale"] is None
-    with pytest.raises(ValueError, match="none: no scale fits"):
-        explorer.failure("none")
+    no_scale = explorer.failure("none")["scale"]
+    assert no_scale == {
+        "factor": None,
+        "fit": "none",
+        "text": "No scale fits at this resolution",
+        "bottleneck": None,
+    }
     with pytest.raises(ValueError, match="growth has no study 1"):
         explorer.failure("growth", 1)
 

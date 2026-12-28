@@ -430,11 +430,27 @@ def test_a_search_records_an_offer_out_of_range_without_a_feasible_step(scale_jo
     assert Fraction(refusal["value"]) == 4 * 10**30
     assert refusal["units"] == 4 * 10**30 * 128
     assert _publish(scale_job, with_wheel_identities(record)).reuse_key
+    reopened = read_run(scale_job.output)
+    case = reopened["most"].cases[0]
+    reason = "The offer exceeds the supported range before a feasible scale is found"
+    with pytest.raises(ValueError, match=reason):
+        reopened.loads_of(case)
+    assert (
+        netlab.measure(
+            reopened,
+            report={
+                "metrics": ["alpha_star"],
+                "max_scale": "most",
+                "max_scale_study": "cut-small",
+            },
+        )["alpha_star"]["reason"]
+        == reason
+    )
 
 
-def _open_scale(tmp_path, **report):
+def _open_scale_model():
     """A scale question whose case without D excuses its only demand, A to D."""
-    doc = {
+    return {
         "network": {
             "nodes": {"A": {}, "B": {}, "D": {}},
             "links": {
@@ -456,11 +472,89 @@ def _open_scale(tmp_path, **report):
             }
         },
     }
+
+
+def _open_scale(tmp_path, **report):
+    doc = _open_scale_model()
     settings = netlab.readings(report) if report else {}
     job = ModelJob("open", doc, tmp_path / "open.json", workers=1, **settings)
     record = run_jobs([job])["open"]
     assert record.status == "completed", record.issues
     return record
+
+
+def _mixed_scale_model():
+    model = _open_scale_model()
+    model["network"]["links"]["ad"].update(capacity=2, metric=3)
+    model["network"]["links"]["ab"]["metric"] = 1
+    model["network"]["links"]["bd"] = {
+        "ends": ["B", "D"],
+        "capacity": 4,
+        "metric": 1,
+    }
+    model["failures"] = {"either": {"nodes": ["B", "D"], "any": 1}}
+    model["questions"]["most"]["failures"] = "either"
+    return model
+
+
+def test_unbounded_failure_leaves_the_worst_finite_loads_and_names_its_case(tmp_path):
+    from netlab.views import ScreenStudy, study_view
+
+    job = ModelJob(
+        "mixed", _mixed_scale_model(), tmp_path / "mixed.run.json", workers=1
+    )
+    run_jobs([job])
+    record = read_run(job.output)
+    healthy, limited, unbounded = record["most"].cases
+    assert (healthy.scale, limited.scale, unbounded.scale) == (1, Fraction(1, 2), None)
+    assert limited.has_loads
+    assert unbounded.stop_reason == "unbounded"
+    assert (
+        "case 2, node D down: every scale is feasible, no demand is left under it"
+        in answer_text(record, "most")
+    )
+    study = ScreenStudy.from_runs([record])
+    result = study_view(study, selection={"question": "most", "study": "either"})
+    (variant,) = result["variants"]
+    scale = variant["values"]["scale"]
+    assert scale["value"]["exact"] == "1/2"
+    (point,) = scale["case_coverage"]
+    assert (point["used"], point["total"], point["weight_share"]["exact"]) == (
+        1,
+        2,
+        "1/2",
+    )
+
+
+def test_scale_case_before_address_keeps_its_own_traffic_and_failure(tmp_path):
+    from netlab.views import RunExplorer
+
+    job = ModelJob(
+        "mixed", _mixed_scale_model(), tmp_path / "mixed.run.json", workers=1
+    )
+    run_jobs([job])
+    explorer = RunExplorer(read_run(job.output))
+
+    moment = explorer.failure_moment("most", case=1, at="before")
+    (destination,) = moment["nodes"]
+    assert (destination["node"], destination["offered"]) == ("D", 2)
+
+    for case in (1, 2):
+        assert not explorer.failure("most", case=case)["has_before"]
+        assert explorer.failure("most", case=case)["reference"] is None
+        before = explorer.failure_moment("most", case=case, at="before", loads=True)
+        after = explorer.failure_moment("most", case=case, at="after", loads=True)
+        assert before == after
+        assert after["reference"] is None
+
+    healthy = explorer.failure("most")
+    assert healthy["is_healthy"]
+    assert healthy["scale"]["factor"]["exact"] == "1/1"
+    assert not healthy["has_before"]
+    reference = explorer.failure_moment("most", at="before", loads=True)
+    (destination,) = reference["nodes"]
+    assert (destination["node"], destination["offered"]) == ("D", 4)
+    assert reference["loads"]
 
 
 def test_a_case_where_every_multiple_fits_sets_no_limit(tmp_path):
@@ -486,8 +580,191 @@ def test_a_case_where_every_multiple_fits_sets_no_limit(tmp_path):
         "bottleneck: D, in, 1 corridor",
         "6 Gb/s of capacity, 6.04004 needed at 1.51",
         "under lose-d: scale 1.5",
+        "case 1 under lose-d, node D down: every scale is feasible, no demand is left under it",
         "under lose-ab: scale 1.5",
     ]
+
+
+def test_unbounded_scale_has_a_reason_and_opens_its_case(tmp_path):
+    import csv
+    from io import StringIO
+
+    from netlab.views import (
+        RunExplorer,
+        ScreenStudy,
+        case_screen_view,
+        case_view,
+        table_view,
+    )
+
+    record = _open_scale(tmp_path)
+    (lost,) = (case for case in record["most"].cases if case.stop_reason == "unbounded")
+    reason = "Every scale is feasible for this case: no demand is left under it"
+    with pytest.raises(ValueError, match=reason):
+        record.loads_of(lost)
+    with pytest.raises(ValueError, match=reason):
+        _ = lost.loads
+    sdk_scale = case_view(record["most"], 1)["scale"]["value"]
+    assert (sdk_scale["factor"], sdk_scale["text"]) == (None, reason)
+    (reading,) = netlab.answer_readings(record["most"], studies={"lose-d"})
+    assert (
+        "case 1, node D down: every scale is feasible, no demand is left under it"
+        in reading["note"]
+    )
+    explorer = RunExplorer(record)
+    failure = explorer.failure("most", study=0, case=1)
+    assert failure["case"] == 1
+    assert failure["scale"]["factor"] is None
+    assert failure["scale"]["text"] == reason
+    study = ScreenStudy.from_runs([record])
+    for loads in (False, True):
+        cli = case_screen_view(
+            study,
+            ref={
+                "record_revision": record.content_sha256,
+                "question": "most",
+                "study_index": 0,
+                "case_index": 1,
+            },
+            load=lambda _: record,
+            loads=loads,
+        )
+        assert cli["loads"]["message"] == reason
+        view = explorer.failure_moment("most", study=0, case=1, at="after", loads=loads)
+        assert not view["can_compute_loads"]
+        assert view["no_loads_reason"] == reason
+    selection = {"question": "most", "study": "lose-d", "state": []}
+    table = table_view(study, selection=selection, table="cases")
+    (case,) = (row for row in table["rows"] if row["case"] == 1)
+    assert case["scale"]["message"] == reason
+    assert "exact" not in case["scale"]
+    exported = table_view(study, selection=selection, table="cases", format="csv")
+    assert isinstance(exported, str)
+    (row,) = (row for row in csv.DictReader(StringIO(exported)) if row["case"] == "1")
+    assert (row["scale"], row["scale reason"]) == ("", reason)
+
+
+def test_unbounded_scales_do_not_supply_a_point_to_the_median(tmp_path):
+    from netlab.views import ScreenStudy, study_view
+
+    jobs = []
+    for seed, capacity in enumerate((6, 8, 10)):
+        model = _open_scale_model()
+        model["network"]["links"]["ad"]["capacity"] = capacity
+        model["failures"]["lose-d"] = (
+            {
+                "modes": [
+                    {"weight": 1, "failures": [{"nodes": "B"}]},
+                    {"weight": 3, "failures": [{"nodes": "D"}]},
+                ]
+            }
+            if seed < 2
+            else {"nodes": "D"}
+        )
+        jobs.append(
+            ModelJob(
+                f"seed-{seed}",
+                model,
+                tmp_path / f"{seed}.run.json",
+                workers=1,
+                coordinates={"design": "one", "seed": seed},
+            )
+        )
+    run_jobs(jobs)
+    study = ScreenStudy.from_runs(
+        [read_run(job.output) for job in jobs], report={"axis": "design"}
+    )
+    selection = {"question": "most", "study": "lose-d", "state": []}
+    view = study_view(study, selection=selection)
+    (variant,) = view["variants"]
+    scale = variant["values"]["scale"]
+    assert scale["value"]["exact"] == "7/4"
+    assert (scale["points"]["used"], scale["points"]["total"]) == (2, 3)
+    assert [
+        (point["used"], point["total"], point["weight_share"]["exact"])
+        for point in scale["case_coverage"]
+    ] == [(1, 2, "1/4"), (1, 2, "1/4"), (0, 1, "0/1")]
+
+    without_d = study_view(study, selection={**selection, "seeds": [2]})
+    (variant,) = without_d["variants"]
+    scale = variant["values"]["scale"]["value"]
+    assert "exact" not in scale
+    assert (
+        scale["message"]
+        == "Every scale is feasible for this case: no demand is left under it"
+    )
+
+
+def test_a_gate_can_use_the_measured_limit_as_a_literal(tmp_path):
+    from netlab.simulation import _make_gate
+
+    GateRequest = pytest.importorskip("netlab_sim.frontend").GateRequest
+    document = _open_scale_model()
+    document["units"] = {"time": "s"}
+    document["rules"] = [
+        {"nodes": "**", "set": {"detection_time": 0, "fib_update_time": 0}}
+    ]
+    domain = document["domains"]["net"]
+    domain["spf_delay"] = 0
+    domain["forwarding"]["admission"] = "none"
+    document["maintenance"] = {
+        "swap": {
+            "duration": 4,
+            "phases": [{"effect": "down"}],
+            "max_parallel": 1,
+            "gate": ["safe"],
+        },
+    }
+    document["campaigns"] = {
+        "up": {
+            "select": {"links": "ab"},
+            "set": {"capacity": 10},
+            "start": 0,
+            "stages": [{"first": "100%", "order": ["name"]}],
+            "via": ["swap"],
+        },
+    }
+    document["questions"].update(
+        safe={
+            "questions": {
+                "fits": {
+                    "type": "placement",
+                    "demands": "d",
+                    "scale": "/most",
+                    "max_loss": 0,
+                }
+            }
+        },
+        timed={
+            "type": "loss_over_time",
+            "demands": "d",
+            "horizon": 100,
+            "campaigns": ["up"],
+        },
+    )
+    with pytest.raises(nm.Refused, match="scale from another question"):
+        nm.build_model(document)
+    record = _open_scale(tmp_path)
+    factor = max_scale_factor(record, "most")
+    assert factor == Fraction(3, 2)
+    document["questions"]["safe"]["questions"]["fits"]["scale"] = float(factor)
+    model = nm.build_model(document)
+    timed = nm.ask(model, "timed")
+    (plan,) = timed.time.maintenance
+    (task,) = plan.tasks
+    (row,) = map(int, model.links.rows(("ad",)))
+    gate = _make_gate(timed, {}, answers={}, results=None, workers=1)
+
+    def losses(capacity):
+        state = nm.TimeCaseResolver(model).resolve(
+            (), tasks=((task, 0),), capacities=((row, capacity),)
+        )
+        at = Fraction(0)
+        checks = gate(GateRequest(plan.gate, at, state, (), task, ((at, state),)))
+        return [v["value"] for check in checks for v in check["violations"]]
+
+    assert losses(6) == []
+    assert losses(4) == [2]
 
 
 def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
@@ -523,14 +800,14 @@ def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
     record = read_run(path)
     assert netlab.measure(record, report=report)["alpha_star"] == {
         "status": "not established",
-        "reason": "Question 'most' healthy case fits every multiple of its grid; "
-        "it has no largest scale",
+        "reason": "The search found no upper limit",
     }
     # The study then sets no limit; the other study's healthy case is the worst.
     offset = len([c for c in record["most"].cases if c.study == "lose-d"])
     assert answer_text(record, "most") == [
         f"scale 1.5 (worst: case {offset} under lose-ab, no failure)",
-        "under lose-d: every multiple fits",
+        "case 0 under lose-d, no failure: the search found no upper limit",
+        "case 1 under lose-d, node D down: every scale is feasible, no demand is left under it",
         "under lose-ab: scale 1.5",
     ]
 
@@ -1320,7 +1597,7 @@ def test_live_scale_loads_are_kept_at_the_best_probe(scale_job):
     assert healthy.has_loads
     assert healthy.loads[("domain", "net")][("large", "A", None)].amount == 6
     assert not limited.has_loads
-    with pytest.raises(ValueError, match="no feasible scale"):
+    with pytest.raises(ValueError, match="No scale fits at this resolution"):
         _ = limited.loads
     assert not netlab.run(model, workers=1)["most"].cases[0].has_loads
 
@@ -1350,5 +1627,5 @@ def test_explicit_scale_loads_at_the_best_placement(scale_job):
         and first.loads[("domain", "net")][("large", "A", None)].amount == 6
     )
     assert not last.has_loads
-    with pytest.raises(ValueError, match="no feasible scale"):
+    with pytest.raises(ValueError, match="No scale fits at this resolution"):
         _ = last.loads

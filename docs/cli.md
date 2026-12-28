@@ -185,11 +185,12 @@ prints:
 ```
 
 A search that ends at `up_to` or at the largest offer that can be represented prints
-`scale at least`, with its lower bound and the reason. If every multiple fits in a case,
-for example because a failure excuses all demands, the case sets no limit, and a failure
-set without a limited case has the line `every multiple fits`. If that is true of all
-judged cases and the question has no `up_to`, it has no answer: the command reports a
-refusal and exits with code 1.
+`scale at least` when it has a feasible lower bound. If it has no feasible step, it
+says whether none fits at the given resolution or the offer exceeds the supported
+range. A case whose search finds no upper limit sets no limit on the question.
+If the case leaves no demand, the diagnosis says so. If all judged cases have no
+upper limit and the question has no `up_to`, the command reports a refusal and exits
+with code 1.
 
 ### What holds the maximum scale
 

@@ -76,7 +76,6 @@ _DelayBound = tuple["int | None", "str | None", Fraction]
 _Offset = int | float | Fraction
 _Loads = bool | tuple[str, ...]
 _Default = TypeVar("_Default")
-_NO_FEASIBLE_SCALE = "The search found no feasible scale for this case"
 
 
 class _Position(TypedDict):
@@ -786,6 +785,10 @@ class Case:
     _live: _LiveStudy | None = field(default=None, repr=False)
     _delay_bounds: tuple[_DelayBound, ...] = field(default=(), repr=False)
     _ref: CaseRef | None = field(default=None, repr=False, kw_only=True)
+    _scale_source: Callable[[], Request | None] | None = field(
+        default=None, repr=False, kw_only=True
+    )
+    _scale_study: int = field(default=0, repr=False, kw_only=True)
 
     @property
     def ref(self) -> CaseRef | None:
@@ -1303,7 +1306,9 @@ class Case:
             raise self._error("loads", selected["unavailable"])
         if not self.has_loads:
             if self.kind == "max_scale" and self.scale is None:
-                raise self._error("loads", _NO_FEASIBLE_SCALE)
+                from ._scale_stop import scale_stop_text
+
+                raise self._error("loads", scale_stop_text(self))
             reason = "not requested" if self.kind == "placement" else "not retained"
             raise self._error("loads", reason)
         if self._live is not None:
@@ -2487,6 +2492,22 @@ class Outcome:
             if item.bound == "max_delay"
         )
 
+    @cached_property
+    def _growth_request(self) -> Request | None:
+        from netlab_model import MissingInput, Refused, ask
+
+        if self.answer is not None:
+            return self.answer.request
+        if self._model is None:
+            return None
+        try:
+            return ask(self._model, self.name)
+        except (MissingInput, Refused):
+            return None
+
+    def _read_growth_request(self) -> Request | None:
+        return self._growth_request
+
     def _published_cases(self, index: int | None = None) -> tuple[Case, ...]:
         """Read the checked cases of one study, or all studies in order."""
         q, unit = self.q, self.rate_unit
@@ -2506,6 +2527,10 @@ class Outcome:
                 self._time_unit,
                 self._has_loads,
                 _delay_bounds=bounds,
+                _scale_source=self._read_growth_request
+                if self.type == "max_scale"
+                else None,
+                _scale_study=study_index,
                 _ref=None
                 if revision is None
                 else CaseRef(
@@ -2542,7 +2567,7 @@ class Outcome:
         demands = tuple(request.model.demands.address(request.demands.rows))
         bounds = self._delay_bounds(request.model) if request.delay_bounds else ()
         cases = []
-        for study in cast("tuple[Study, ...]", answer.studies):
+        for study_index, study in enumerate(cast("tuple[Study, ...]", answer.studies)):
             live = _LiveStudy(study, request, demands)
             cases.extend(
                 Case(
@@ -2555,6 +2580,10 @@ class Outcome:
                     self._has_loads,
                     live,
                     _delay_bounds=bounds,
+                    _scale_source=self._read_growth_request
+                    if self.type == "max_scale"
+                    else None,
+                    _scale_study=study_index,
                     model=request.model,
                     question=self.name,
                 )
@@ -2760,7 +2789,7 @@ class Run(Mapping[str, Outcome]):
             except ValueError as error:
                 return str(error)
             return None
-        kept = kept_loads(*saved)
+        kept = kept_loads(self, *saved, selected=case)
         return None if kept is None else kept.get("message")
 
     @property

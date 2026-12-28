@@ -357,7 +357,7 @@ def test_no_scale_that_fits_can_still_have_a_bottleneck():
     assert (view["status"], view["scale"]) == ("established", None)
     assert view["boundary"]["needed"] is None
     assert _text(document) == [
-        "no scale fits · bottleneck: A, out, 1 corridor",
+        "No scale fits at this resolution · bottleneck: A, out, 1 corridor",
         "4 Gb/s of capacity, 5 needed at 0.5",
     ]
 

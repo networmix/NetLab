@@ -10,13 +10,13 @@ from typing import TYPE_CHECKING, Any
 
 from netlab_model import fraction_text, read_fraction
 
-from .results import _NO_FEASIBLE_SCALE, _load_directions, _remaining
+from .results import _load_directions, _remaining
 
 if TYPE_CHECKING:
     from netlab_model import Answer, Request
 
     from ._screen_data import Object
-    from .results import Run
+    from .results import Case, Run
 
 _AMOUNTS = (
     "offered_units",
@@ -69,7 +69,13 @@ def _selection(kind: str, cases: list[Object]) -> list[int]:
     if kind == "max_scale":
         if reference.get("scale") is None:
             return []
-        eligible = [case for case in cases[1:] if _weight(case) and "scale" in case]
+        eligible = [
+            case
+            for case in cases[1:]
+            if _weight(case)
+            and "scale" in case
+            and case.get("stop_reason") != "unbounded"
+        ]
         if any(case["scale"] is None for case in eligible):
             return [0]
         worst = min(
@@ -137,8 +143,6 @@ def _solve(
     case = answer["result"]["studies"][study_index]["cases"][index]
     search = request.type == "max_scale"
     if search:
-        if case.get("scale") is None:
-            raise ValueError(_NO_FEASIBLE_SCALE)
         selected = replace(
             selected, type="placement", scale=read_fraction(case["scale"])
         )
@@ -362,7 +366,14 @@ def _request(record: Run, name: str) -> Request:
     return prepare(name)
 
 
-def kept_loads(answer: Object, study_index: int, index: int) -> Object | None:
+def kept_loads(
+    record: Run,
+    answer: Object,
+    study_index: int,
+    index: int,
+    *,
+    selected: Case | None = None,
+) -> Object | None:
     """Read the link loads that a record has for a case, or why there can be none.
 
     None if the record has none and solving the case again can give them.
@@ -396,7 +407,16 @@ def kept_loads(answer: Object, study_index: int, index: int) -> Object | None:
         reason = "given-forwarding-table"
         message = "Link loads are not available for a given forwarding table."
     elif kind == "max_scale" and case.get("scale") is None:
-        reason, message = "no-feasible-scale", _NO_FEASIBLE_SCALE
+        from ._scale_stop import scale_message, scale_stop
+
+        if selected is None:
+            offset = sum(
+                len(study["cases"])
+                for study in answer["result"]["studies"][:study_index]
+            )
+            selected = record[answer["question"]].cases[offset + index]
+        reason = scale_stop(selected)
+        message = scale_message(reason)
     elif kind not in {"placement", "max_scale"}:
         reason = "case-has-no-placement"
         message = (
@@ -417,7 +437,7 @@ def case_loads(
     from netlab_model import Refused
     from ngraph import InputError
 
-    kept = kept_loads(answer, study_index, index)
+    kept = kept_loads(record, answer, study_index, index)
     if kept is not None:
         return kept
     if not replay:

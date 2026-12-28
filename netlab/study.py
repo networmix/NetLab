@@ -598,15 +598,10 @@ def _measurement(
         if metric == "delivered":
             return {"amount": _delivered(healthy), "rate_unit": outcome.rate_unit}, None
         scale, stop = healthy.scale, healthy.stop_reason
-        if stop == "unbounded":
-            raise ValueError(
-                f"Question {outcome.name!r} healthy case fits every multiple "
-                "of its grid; it has no largest scale"
-            )
         if scale is None:
-            raise ValueError(
-                f"Question {outcome.name!r} has no scale that fits on its grid ({stop})"
-            )
+            from ._scale_stop import scale_stop_text
+
+            raise ValueError(scale_stop_text(healthy))
         if stop != "resolution":
             raise ValueError(
                 f"Question {outcome.name!r} scale search stopped at {stop}; "

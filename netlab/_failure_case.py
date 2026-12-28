@@ -49,6 +49,7 @@ from ._place_names import PlaceNames
 from ._question_traffic import stated, traffic_of, traffic_share
 from ._recovery import _Walks
 from ._run_course import ConvergencePeriod, ConvergenceSpan
+from ._scale_stop import scale_stop_text
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import _FAILURE_EVENTS, operation_label, phase_reader, timeline_facts
 from ._time_losses import operation_events
@@ -1003,13 +1004,13 @@ class Failures:
     def __init__(self, run: Run, topology: Topology) -> None:
         self.run, self.topology = run, topology
         self.lists = gather(run)
-        self._ordered: dict[tuple[str, int], dict] = {}
+        self._ordered: dict[FailureList, dict] = {}
         self._steady: dict[str, bool] = {}
         """Whether no demand of a question over time changes with time."""
         self._courses: dict[tuple, Course] = {}
         self._loads: tuple[Case, dict] | None = None
         self._answers: dict[str, dict] = {}
-        self._largest: dict[tuple[str, int], FailureList | None] = {}
+        self._largest: dict[tuple[str, int, bool], FailureList | None] = {}
         self._shares: dict[str, Callable[[Mapping], Fraction] | None] = {}
         self._groups: FailureGroups | None = None
         self._asks: dict[str, bool] = {}
@@ -1051,18 +1052,23 @@ class Failures:
         """
         if case is not None and run is not None:
             raise ValueError("Name either a case or a run")
-        if case is None and run is None:
+        if run is None:
             if isinstance(question, str) and type(study) is int:
-                key = question, study
+                addressed = case is not None
+                key = question, study, addressed
                 if key not in self._largest:
-                    self._largest[key] = largest_scale(self.run, question, study)
+                    self._largest[key] = largest_scale(
+                        self.run, question, study, addressed=addressed
+                    )
                 if (listed := self._largest[key]) is not None:
+                    if case is not None:
+                        return listed, listed.at(cast(int, case))
                     assert listed.healthy is not None
                     return listed, listed.healthy
+            if case is not None:
+                listed = self._list(question, study)
+                return listed, listed.at(cast(int, case))
             return self._first(question, study)
-        if case is not None:
-            listed = self._list(question, study)
-            return listed, listed.at(cast(int, case))
         if (match := self._run_match(question, study, run)) is not None:
             listed, one, each = match
             return listed, one.answered_by(each)
@@ -1177,8 +1183,7 @@ class Failures:
 
     def _named(self, listed: FailureList) -> dict:
         """Name and order the rows once. The order gives a failure its rank."""
-        key = listed.question, listed.study
-        if key not in self._ordered:
+        if listed not in self._ordered:
             causes = {
                 one.position: [
                     cause_view(cause, self.topology, self._parallel)
@@ -1210,7 +1215,7 @@ class Failures:
                 return -1 if found is None else found["share"]
 
             order(listed.rows, names, share if fullest else None)
-            self._ordered[key] = {
+            self._ordered[listed] = {
                 "causes": causes,
                 "fullest": fullest if any(fullest.values()) else None,
                 "utilization_limit": limit,
@@ -1222,7 +1227,7 @@ class Failures:
                 if listed.varies == "failure"
                 else listed.varies,
             }
-        return self._ordered[key]
+        return self._ordered[listed]
 
     # The list ---------------------------------------------------------------------
 
@@ -1883,8 +1888,9 @@ class Failures:
         }
         reference = self._reference(listed, one, course)
         view["reference"] = None if reference is None else reference.view()
-        view["has_before"] = listed.healthy is not None or (
-            course is not None and course.before is not None
+        view["has_before"] = listed.type != "max_scale" and (
+            listed.healthy is not None
+            or (course is not None and course.before is not None)
         )
         # Without an earlier state, a draw has only the network at the mean demand beside it.
         view["before_mean_demand"] = (
@@ -2039,7 +2045,13 @@ class Failures:
         )
 
         case = one.case
-        assert case is not None and case.scale is not None
+        assert case is not None
+        if case.failure is not None:
+            return None
+        if case.scale is None:
+            return dict(
+                factor=None, fit=_fit(case), text=scale_stop_text(case), bottleneck=None
+            )
         held = None if case.state else bottleneck(case, self.topology.wires)
         boundary = None if held is None else held["boundary"]
         if boundary is not None:
@@ -2179,8 +2191,7 @@ class Failures:
     @staticmethod
     def _address(listed: FailureList, one: Failure) -> dict:
         """What names a failure: the run that was asked for, or else its static case."""
-        if listed.type == "max_scale":
-            # Only the network without failures is shown, so the question names it.
+        if listed.type == "max_scale" and one.healthy:
             return {
                 "question": listed.question,
                 "study": listed.study,
@@ -2577,7 +2588,8 @@ class Failures:
     ) -> Reference | None:
         """The same network at the same moment without what failed here."""
         healthy = listed.healthy
-        if one.healthy:
+        # A separate scale search can place a different amount of traffic.
+        if one.healthy or listed.type == "max_scale":
             return None
         if course is None or not course.instants:
             return None if healthy is None else Reference("static", healthy=healthy)
@@ -2748,6 +2760,8 @@ class Failures:
         ):
             raise ValueError("Choose a whole demand by name or a single expansion.")
         listed, one = self._find(question, study, case, run)
+        if listed.type == "max_scale" and at == "before" and not one.healthy:
+            at = "after"
         chosen = at not in ("before", "after")
         requested = _exact(at) if chosen else None
         course = self._course(one, at if chosen else event)

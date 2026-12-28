@@ -94,6 +94,21 @@ export function distribution(found, variants, { width, move, table, every, point
   });
   const picker = (label, control, after = "") => element("label", { class: "picker" }, element("span", {}, label), control, after);
 
+  const scaleValues = new Map(shown.metric === "scale"
+    ? found.variants.map(one => [one.variant_key, one.values_by_weight_kind]) : []);
+  const scaleMeans = (series, kind) => shown.metric === "scale" ? series.flatMap(one => {
+    const coverage = scaleValues.get(one.variant_key)?.[kind]?.scale?.case_coverage ?? [];
+    if (!coverage.length) return [];
+    const line = ({ used, total, weight_share, value }) => words.scaleMean(
+      used ? quantityText(value, "ratio") : null, used, total, quantityText(weight_share, "percent"), kind);
+    const label = variants[at(one)].label;
+    if (coverage.length === 1 && !coverage[0].label) {
+      return element("p", { class: "note" }, label ? `${label}: ${line(coverage[0])}` : line(coverage[0]));
+    }
+    return element("details", {}, element("summary", {}, words.scaleMeans(label)),
+      element("ul", {}, ...coverage.map(point => element("li", {}, `${point.label}: ${line(point)}`))));
+  }) : [];
+
   // Counts of draws and chances do not add up, so each has its own curves and its own table.
   const part = kind => {
     const series = pooled.filter(one => one.weight_kind === kind);
@@ -105,9 +120,9 @@ export function distribution(found, variants, { width, move, table, every, point
     const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, missingText(name(one), quantityText(one.unmeasured_share, "percent"))));
     const noTraffic = series.filter(one => one.no_traffic_share?.approx).map(one => element("p", { class: "note" }, words.noTrafficShare(name(one), quantityText(one.no_traffic_share, "percent"))));
     if (series.every(one => one.no_traffic_share?.exact === "1/1")) return element("p", {}, words.noTraffic);
-    const undecided = series.filter(one => one.past.unmeasured_weight.approx).map(one => element("p", { class: "note" }, words.undecidedShare(name(one), quantityText(one.past.unmeasured_share, "percent"))));
+    const undecided = pastLabel ? series.filter(one => one.past.unmeasured_weight.approx).map(one => element("p", { class: "note" }, words.undecidedShare(name(one), quantityText(one.past.unmeasured_share, "percent")))) : [];
     return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "keys" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs, words.measuredRuns)))), points ? element("p", { class: "note" }, text.taken.together(points)) : "",
-      ...plot(series, thin), ...missing, ...noTraffic, ...undecided, pastLabel ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
+      ...scaleMeans(series, kind), ...plot(series, thin), ...missing, ...noTraffic, ...undecided, pastLabel ? beyond(kind, series) : "", pastLabel && found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
   };
 
   function plot(series, seeds) {
