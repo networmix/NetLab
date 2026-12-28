@@ -83,7 +83,7 @@ function byNumber(id, unit) {
 export const loadStep = share => share >= 1 - 1e-9 ? shades : 1 + Math.min(shades - 2, Math.floor(share * (shades - 1)));
 
 const utilization = {
-  id: "utilization", offered: (_, state) => Boolean(state?.loads),
+  id: "utilization", offered: (_, state) => state?.loads?.some(row => row.utilization.some(({ share }) => share !== null)) ?? false,
   legend: () => text.loads.map((label, i) => ({ label, look: `load-${i + 1}`, shape: "line" })),
   paint: (_, chosen, loads) => ({ item: () => null, bundle({ links }) {
     const shares = links.map(link => loads.get(link.key)?.share).filter(share => share !== undefined);
@@ -105,9 +105,11 @@ export const colorsOf = (network, state) => colorings.filter(one => one.offered(
 export const overlaysOf = network => overlays.filter(one => one.offered(network));
 
 /** The coloring for the id that a person chose, null for none. Without a choice, that of the state, or AS when there are several. */
-export function coloring(network, state, chosen) {
+export function coloring(network, state, chosen, defaultColor) {
   if (chosen === null) return null;
   const offered = colorsOf(network, state), own = ["path", "utilization"];
   return offered.find(one => one.id === chosen)
-    ?? offered.find(one => own.includes(one.id) || one.id === "as" && systems(network).filter(each => each.asn !== null).length > 1) ?? null;
+    ?? offered.find(one => defaultColor === undefined
+      ? own.includes(one.id) || one.id === "as" && systems(network).filter(each => each.asn !== null).length > 1
+      : one.id === defaultColor) ?? null;
 }

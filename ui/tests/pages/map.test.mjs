@@ -3,6 +3,45 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { findPlaces, readCities } from "../../../netlab_ui/static/map/cities.js";
 import { arcOf, onMap, outline, partsOf, project, readLand, sideOf, unproject } from "../../../netlab_ui/static/map/geo.js";
+import { coloring } from "../../../netlab_ui/static/map/layers.js";
+import { wireKey } from "../../../netlab_ui/static/map/network.js";
+import { readState } from "../../../netlab_ui/static/map/state.js";
+
+test("the Run map defaults to saved utilization when a direction has a share", () => {
+  const network = { nodes: [{ asn: 1 }, { asn: 2 }], links: [] };
+  const loads = [{ utilization: [{ share: null }, { share: 0 }] }];
+  assert.equal(coloring(network, null, undefined).id, "as");
+  assert.equal(coloring(network, null, undefined, "utilization"), null);
+  assert.equal(coloring(network, { loads: [] }, undefined, "utilization"), null);
+  assert.equal(coloring(network, { loads }, undefined, "utilization").id, "utilization");
+  assert.equal(coloring(network, { loads }, "as", "utilization").id, "as");
+});
+
+test("the map has a missing traffic key when a destination lost traffic", () => {
+  const network = { units: { rate: "Gb/s" } };
+  const received = { node: "A", offered: 2, delivered: 2, loss_share: 0 };
+  assert.equal(readState(null, network).shows.missing, false);
+  assert.equal(readState({ nodes: [received] }, network).shows.missing, false);
+  assert.equal(readState({ nodes: [{ ...received, delivered: 1, loss_share: 0.5 }] }, network).shows.missing, true);
+});
+
+test("equal partial failures share a Run map label only at the same down leaves", () => {
+  const link = (a, b) => ({ a, b, id: "wire", key: wireKey(["wire", a, b]) });
+  const bundle = (end, leaf) => ({
+    a: { key: end, name: end, nodes: [{ id: end }] },
+    b: { key: "S", name: "S", nodes: [{ id: "S1" }, { id: "S2" }, { id: "S3" }] },
+    links: [link(end, leaf), link(end, "S3")],
+  });
+  const left = bundle("A", "S1"), right = bundle("B", "S1"), other = bundle("C", "S2");
+  const network = { units: { rate: "Gb/s" }, links: [...left.links, ...right.links, ...other.links] };
+  const moment = { down: { nodes: ["S1", "S2"], wires: [["wire", "A", "S1"], ["wire", "B", "S1"], ["wire", "C", "S2"]] } };
+  const summary = readState(moment, network, true);
+  const labels = [left, right, other].map(candidate => summary.bundle(candidate));
+  assert.equal(labels[0].countGroup, labels[1].countGroup);
+  assert.notEqual(labels[0].countGroup, labels[2].countGroup);
+  assert.ok(labels.every(({ said }) => said.includes("1 of 2 failed")));
+  assert.equal(readState({ down: { wires: moment.down.wires } }, network, true).bundle(left).countGroup, undefined);
+});
 
 const tokyo = [35.7, 139.7], oakland = [37.7, -122.4], york = [40.7, -74], london = [51.5, 0], sydney = [-33.9, 151.2];
 const xs = spots => { const side = sideOf(spots); return spots.map(spot => onMap(project(spot)[0], side)); };

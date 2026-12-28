@@ -363,6 +363,7 @@ def test_the_time_axis_shows_the_campaign_the_values_and_the_work_of_each_plan(c
         ("work", "[0 s, 1 h)", "reload on A, attrs.version 41, drain: hard"),
         ("work", "[2 h, 3 h)", "urgent on A, attrs.version 40, drain: hard"),
     ]
+    assert [b.get("draining", False) for b in ill["bars"]] == [False, True, True]
     assert [(b["kind"], b["period"], b["text"]) for b in campaign["bars"]] == [
         ("stage", "[0 s, 2 h)", "sw, stage 1 of 1"),
         ("unhealthy", "[1 h, 2 h)", "sw, 1 of 2 targets unhealthy"),

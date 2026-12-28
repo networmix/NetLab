@@ -197,9 +197,28 @@ function lossBreakdown(app, state, data, showVolume) {
     pages(app, state, data, "breakdown_offset"));
 }
 
+const trackMarks = {
+  failed: { cause: "failed" },
+  unhealthy: { cause: "failed" },
+  work: { cause: "work" },
+  service: { cause: "work" },
+  down: { cause: "work", state: "down" },
+  draining: { cause: "work", state: "drained" },
+  drained: { cause: "health", state: "drained" },
+  wait: { cause: "work", state: "wait" },
+  held: { cause: "health", state: "wait" },
+};
+const trackCauses = { failed: text.failure, work: text.plannedWork, health: text.automation };
+const trackStates = { down: text.down, drained: text.trafficMoved, wait: text.waiting, deadline: text.by };
+
+const trackKey = (labels, shown, attribute, title) => {
+  const keys = Object.entries(labels).filter(([kind]) => shown.has(kind));
+  return keys.length ? element("div", { class: "key run-track-key", role: "group", "aria-label": title }, ...keys.map(([kind, label]) =>
+    element("span", {}, element("i", { [attribute]: kind, "aria-hidden": "true" }), label))) : "";
+};
+
 function schedule(data, choose, clock) {
-  const reason = kind => ["failed", "unhealthy"].includes(kind) ? "failed" : ["held", "drained"].includes(kind) ? "health" : "work";
-  const legend = (kind, label) => element("span", {}, element("i", { "data-kind": kind, "aria-hidden": "true" }), label);
+  const { deadline } = data.chart;
   const { instant } = data;
   const points = data.chart.positions;
   const next = points.find(one => one.position.approx > instant?.position.approx);
@@ -207,10 +226,18 @@ function schedule(data, choose, clock) {
   const move = (point, label, name) => button(label, () => choose(point.at.exact), {
     disabled: point ? null : "", "aria-label": name, "data-action": name,
   });
-  const tracks = data.tracks.map(({ name, bars: lanes }) => {
+  const causes = new Set(), states = new Set();
+  const tracks = data.tracks.map(({ name, bars: source }) => {
+    const lanes = source.map(bar => {
+      const kind = bar.draining ? "draining" : bar.kind;
+      const { cause, state } = trackMarks[kind];
+      causes.add(cause);
+      if (state) states.add(state);
+      return { ...bar, kind };
+    });
     const readings = lanes.map(lane => element("li", {},
       button(`${span([lane.start, lane.stop], clock)} · ${lane.text}`, () => choose(lane.start.exact), { class: "quiet" })));
-    const lines = ["failed", "work", "health"].map(kind => [kind, lanes.filter(lane => reason(lane.kind) === kind)]);
+    const lines = Object.keys(trackCauses).map(cause => [cause, lanes.filter(lane => trackMarks[lane.kind].cause === cause)]);
     return element("div", { class: "run-track" },
       disclosure(name, element("ul", { class: "run-items" }, ...readings)),
       element("div", { class: "run-track-lanes" }, ...lines.filter(([, items]) => items.length)
@@ -218,16 +245,7 @@ function schedule(data, choose, clock) {
   });
   const selection = instant?.span_positions;
   const loss = instant?.span_loss;
-  const kinds = new Set(data.tracks.flatMap(track => track.bars.map(bar => bar.kind)));
-  const keys = [
-    [kinds.has("failed") || kinds.has("unhealthy"), "failed", text.failure],
-    [["work", "service", "down", "wait"].some(kind => kinds.has(kind)), "work", text.plannedWork],
-    [kinds.has("held") || kinds.has("drained"), "health", text.automation],
-    [kinds.has("down"), "down", text.down],
-    [kinds.has("drained"), "drained", text.trafficMoved],
-    [kinds.has("wait") || kinds.has("held"), "wait", text.waiting],
-    [data.chart.deadline, "deadline", text.by],
-  ].filter(([present]) => present);
+  if (deadline) states.add("deadline");
   const timeWithReading = bounds => {
     const shown = span(bounds, clock), source = span(bounds, tooltipQuantityText);
     return shown === source ? shown : `${shown} (${source})`;
@@ -244,10 +262,14 @@ function schedule(data, choose, clock) {
     band.firstChild.style.left = `${100 * selection[0].approx}%`;
     band.firstChild.style.width = `${100 * (selection[1].approx - selection[0].approx)}%`;
   }
+  const finish = deadline ? element("div", { class: "run-finish", "aria-hidden": "true" },
+    element("span", { class: "run-deadline" })) : "";
+  if (finish) finish.firstChild.style.left = `${100 * deadline.approx}%`;
   return {
-    band,
+    band, finish,
     tracks: element("section", { class: "run-tracks", "aria-label": text.schedule }, ...tracks),
-    legend: keys.length ? element("p", { class: "key run-track-key" }, ...keys.map(([, kind, label]) => legend(kind, label))) : "",
+    legend: causes.size || states.size ? element("div", { class: "run-track-legend" },
+      trackKey(trackCauses, causes, "data-reason", text.trackCauses), trackKey(trackStates, states, "data-kind", text.trackStates)) : "",
     omitted: data.tracks_omitted ? element("p", { class: "note" }, text.omitted(data.tracks_omitted)) : "",
     navigation: instant?.span ? element("div", { class: "run-moment-nav" },
       move(previous, "‹", text.previousTime),
@@ -477,11 +499,14 @@ export function mount(host, app) {
       const [shown] = readableReadingFormatter([reading.value])([reading]);
       return metric("convergence", combinedText(reading, shown, { largest: reading.complete }), { below: needed(reading) });
     };
+    const interval = zoomed ? span([data.start, data.end], clock) : "";
     host.replaceChildren(element("div", { class: "run-head" }, lead, questions, compare),
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
-      zoomed ? element("p", { class: "note", title: [data.start, data.end].map(tooltipQuantityText).join(" – ") },
-        `${text.interval} · ${span([data.start, data.end], clock)}`) : "",
+      zoomed ? element("a", { class: "run-range-chip", title: [data.start, data.end].map(tooltipQuantityText).join(" – "),
+        href: app.href("run", without(pinned, "from", "to", "at", "offset", "breakdown_offset")), "aria-label": text.reset,
+        "aria-description": `${text.interval} · ${interval}` },
+        element("span", {}, interval), element("span", { "aria-hidden": "true" }, "×")) : "",
       element("div", { class: "figures" },
         metric("lost_volume", combinedText(data.lost_reading, totalLost)),
         ...isSchedule ? [finish ? metric("work_finish", finish.late?.approx > 0
@@ -496,14 +521,13 @@ export function mount(host, app) {
       element("div", { class: `run-layout ${isSchedule ? "run-schedule-layout" : ""}` },
         element("section", { class: `run-time ${isSchedule ? "" : "run-history"} ${data.breakdown?.by === "element" ? "run-failure-axis" : ""}` },
           !isSchedule && showBreakdown ? lossChoices() : "",
-          course ? element("div", { class: "run-course" }, course.band, chart, course.tracks) : chart,
+          course ? element("div", { class: "run-course" }, course.band, chart, course.tracks, course.finish) : chart,
           course?.navigation ?? "",
           course?.legend ?? "",
           course?.omitted ?? "",
           !isSchedule && showBreakdown ? lossBreakdown(app, pinned, data.breakdown, showVolume) : "",
-          lossLegend(isSchedule ? { causes: drawnCauses } : data.chart, showVolume,
-            !isSchedule && data.breakdown?.by === "element" && data.breakdown.rows.length > 0),
-          state.from || state.to ? element("a", { href: app.href("run", without(pinned, "from", "to", "at", "offset", "breakdown_offset")) }, text.reset) : "",
+          lossLegend({ causes: drawnCauses }, showVolume,
+            !isSchedule && data.breakdown?.by === "element" && data.breakdown.rows.some(row => row.bands.length)),
           data.traffic_saved ? disclosure(text.range, element("div", {},
             range(data, zoom),
             element("dl", { class: "run-values" }, value(text.covered, span(data.covered, clock)),
@@ -542,7 +566,7 @@ export function mount(host, app) {
     if (!map && !mapError) {
       try {
         network = recordNetworkOf(await visit.request("/screens/record", { id: file.id, revision: data.revision, view: "record_map" }));
-        map = createMap(element("div", {}), { network, layers: isSchedule ? {} : { color: null },
+        map = createMap(element("div", {}), { network, layers: isSchedule ? { defaultColor: "utilization" } : { color: null },
           shortFailureCounts: isSchedule, legendBelow: isSchedule,
           drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected => focus?.(selected) });
       } catch (error) {

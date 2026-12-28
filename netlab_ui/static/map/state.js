@@ -38,7 +38,19 @@ export function readState(state, network, shortFailureCounts = false) {
   }
 
   function bundle({ a, b, links }) {
-    const gone = links.filter(failedLink).length, failed = gone === links.length, some = failed || !gone ? null : text.someFailed(gone, links.length);
+    const gone = links.filter(failedLink), failed = gone.length === links.length, some = failed || !gone.length ? null : text.someFailed(gone.length, links.length);
+    // At a down node, equal failure counts on its adjoining bundles need one map label.
+    let countGroup;
+    if (shortFailureCounts && some && down.nodes.size) {
+      for (const end of [a, b]) {
+        const nodes = new Set(end.nodes.filter(node => down.nodes.has(node.id)).map(node => node.id));
+        const affected = gone.map(link => [link.a, link.b].find(node => nodes.has(node)));
+        if (affected.every(Boolean)) {
+          countGroup = tupleKey([end.key, some, ...new Set(affected.sort())]);
+          break;
+        }
+      }
+    }
     const ends = link => tupleKey([link.a, link.b].sort()), pairs = Map.groupBy(links, ends);
     const each = links.slice(0, 6).flatMap(link => {
       const load = loads.get(link.key);
@@ -48,7 +60,7 @@ export function readState(state, network, shortFailureCounts = false) {
         ...(load?.directions ?? []).flatMap((one, i) => one && one[0] !== null ? [text.load(name(text.along(...ways[i])), ...one, rate)] : [])];
     });
     const title = text.between(a.name, b.name);
-    return { failed, some, said: [links.length > 1 ? `${title}, ${text.links(links.length)}` : title, failed ? text.failed : some, ...each, links.length > 6 ? text.more(links.length - 6) : null].filter(Boolean).join("\n") };
+    return { failed, some, countGroup, said: [links.length > 1 ? `${title}, ${text.links(links.length)}` : title, failed ? text.failed : some, ...each, links.length > 6 ? text.more(links.length - 6) : null].filter(Boolean).join("\n") };
   }
 
   function cable({ a, b, cables }) {
@@ -58,5 +70,9 @@ export function readState(state, network, shortFailureCounts = false) {
       ...missing.length ? [text.unplaced(missing.join(", "))] : [],
       ...cables.slice(0, 6).map(one => down.physical.has(one.id) ? `${one.id}: ${text.failed}` : down.either.has(one.id) ? `${one.id}: ${text.either}` : one.id)].join("\n") };
   }
-  return { item, bundle, cable, loads, path: state?.path ?? null, shows: { down: [down.nodes, down.wires, down.physical].some(set => set.size), either: down.either.size > 0, nodes: received.size > 0 } };
+  return { item, bundle, cable, loads, path: state?.path ?? null, shows: {
+    down: [down.nodes, down.wires, down.physical].some(set => set.size),
+    either: down.either.size > 0,
+    missing: (state?.nodes ?? []).some(node => node.loss_share > 0),
+  } };
 }

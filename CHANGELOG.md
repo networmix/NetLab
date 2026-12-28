@@ -398,7 +398,10 @@ and with `random_failures` over time.
   down, and divides it by failed element, work, node, AS or demand for the chosen interval,
   also as CSV. The events can be sorted by their loss during and after convergence, their
   convergence time and their lost volume. A run with planned work shows the work on the same
-  time axis, with the traffic of each node at a chosen moment. Maintenance has the stages,
+  time axis, with a legend for the work shown and a finish deadline across the work rows.
+  At a chosen moment, it shows the traffic of each node and colors links by their recorded
+  loads. Select a time range to focus on it and clear it with the cross beside the range.
+  Maintenance has the stages,
   what the work waited for and the traffic that each work lost, and the page of an event has
   the works of its convergence period. Several runs are listed by the volume that they lost.
 - **Study** can show the runs of one seed on every tab, draw single seeds in Distribution

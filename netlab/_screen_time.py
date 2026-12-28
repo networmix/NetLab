@@ -357,7 +357,11 @@ def _task_bars(task: TaskWork, action: _Phase, run: TimeRun) -> list[Object]:
         ending = ", interrupted by a failure" if cut else ""
         bars.append(
             _bar(
-                kind, span.interval, f"{member}, {sets}{text}{ending}", interrupted=cut
+                kind,
+                span.interval,
+                f"{member}, {sets}{text}{ending}",
+                interrupted=cut,
+                **({"draining": True} if text.startswith("drain: ") else {}),
             )
         )
     return bars
