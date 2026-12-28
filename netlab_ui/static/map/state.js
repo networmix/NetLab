@@ -58,5 +58,7 @@ export function readState(state, network, shortFailureCounts = false) {
       ...missing.length ? [text.unplaced(missing.join(", "))] : [],
       ...cables.slice(0, 6).map(one => down.physical.has(one.id) ? `${one.id}: ${text.failed}` : down.either.has(one.id) ? `${one.id}: ${text.either}` : one.id)].join("\n") };
   }
-  return { item, bundle, cable, loads, path: state?.path ?? null, shows: { down: [down.nodes, down.wires, down.physical].some(set => set.size), either: down.either.size > 0, nodes: received.size > 0 } };
+  /** Whether a cable of this group failed, or may have failed. */
+  const cut = ({ cables }) => cables.some(one => down.physical.has(one.id) || down.either.has(one.id));
+  return { item, bundle, cable, cut, loads, path: state?.path ?? null, shows: { down: [down.nodes, down.wires, down.physical].some(set => set.size), either: down.either.size > 0, nodes: received.size > 0 } };
 }

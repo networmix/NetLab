@@ -63,12 +63,14 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const flat = () => plain || !now.mappable && !(edit && !at.length && !now.items.length);
 
   const showsCables = () => overlaysOf(network).length > 0 && !hidden.has("cables");
+  /** The cables to draw. Where they are hidden, those that failed, that carry a measured share or that are chosen stay. */
+  const shownCables = () => showsCables() ? now.cables : now.cables.filter(group => look.cut(group) || isChosen(group) || measurements?.cable?.(group.cables));
   function exceedsDrawingBudget() {
     if (!drawingFallback) return false;
     const diagram = flat(), grid = diagram && diagramUsesGrid(now), picked = grid ? drawnChoice() : null;
     const lines = grid
       ? picked ? now.bundles.filter(one => one === picked || one.a === picked || one.b === picked).length : 0
-      : now.bundles.length + (showsCables() ? now.cables.length : 0) + (diagram ? now.out.length : 0);
+      : now.bundles.length + shownCables().length + (diagram ? now.out.length : 0);
     return now.items.length + lines + (look.path?.steps.length ?? 0) > recordMarkLimit;
   }
   /** The planes of the links and of the cables, which are one plane unless they stand above each other. */
@@ -257,7 +259,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     return { drawn: group, said, parts, line: pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", said.either && "either", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, measured ? `${said.said}\n${measured.label}` : said.said,
       ...around(d), svg("path", { class: "line", d }), ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : []) };
   }
-  const drawnCables = () => showsCables() ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];
+  const drawnCables = () => shownCables().filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable);
 
   /** The way of one demand: its lines, and the crosses where its traffic is lost, which stand above the marks.
    * An arrow stops short of its node, and each direction of a link keeps to its own side. A failed link has a cross already. */
@@ -364,10 +366,12 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       node.append(...inside);
       return node;
     };
+    // The map of a model has its cables in the outline, and a result names them where they are drawn.
+    const cables = !edit && !(flat() && diagramUsesGrid(now)) && shownCables().some(group => !look.cut(group));
     const key = (name, label) => element("span", {}, element("i", { class: name }), element("span", {}, label));
     const gridHint = drawingFallback && flat() && diagramUsesGrid(now) && now.bundles.length;
     const action = layer && !locked ? edit?.legendAction?.(layer.id, part) : null;
-    const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), ...action ?? []] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
+    const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), ...action ?? []] : [], ...cables ? [key("line cables", text.overlays.cables)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...gridHint ? [element("span", { class: "note" }, text.gridHint)] : [],
       ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note omitted" }, text.omitted(network.omitted))] : []];
     legend.classList.toggle("with-actions", Boolean(action));
