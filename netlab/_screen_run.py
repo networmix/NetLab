@@ -17,7 +17,12 @@ from netlab_model import Model, Number, fraction_text, read_fraction
 from ._combined import PartReading, ReadingGap, combine_readings
 from ._failure_list import messages
 from ._losses import LossKey, _identity, losses
-from ._run_course import TrafficPeriod, _loss_integral, explained, without_time
+from ._run_course import (
+    TrafficPeriod,
+    _loss_integral,
+    explained,
+    spans_without_recovery,
+)
 from ._screen_data import Object
 from ._screen_study import ScreenConflict
 from ._screen_table import _csv_number
@@ -493,6 +498,9 @@ def _period_readings(
         settled = period["settled"]
         duration = _convergence_part(period)
         unfinished = duration.gap if period["unfinished"] else None
+        still = "no_change"
+        if duration.gap is not None and duration.gap.kind == "no_delay":
+            still = "no_delay"
         start, middle, end = (
             period["start"].amount,
             (settled or period["end"]).amount,
@@ -503,9 +511,7 @@ def _period_readings(
                 "during",
                 start,
                 middle,
-                without_time(run, start, end).kind
-                if period.get("no_change")
-                else "no_time",
+                still if period.get("no_change") else "no_time",
             ),
             ("after", middle, end, "no_time"),
         )
@@ -540,6 +546,29 @@ def _convergence_part(period: Object) -> PartReading:
     if period.get("during_outside"):
         return PartReading(None, ReadingGap("not_in_interval"))
     return period["_convergence"]
+
+
+def _convergence_without_recovery(
+    run: TimeRun, left: Fraction, right: Fraction, selected: bool
+) -> PartReading:
+    """The convergence time of a run, or of an interval that has all of one."""
+    unknown = PartReading(None, ReadingGap("not_recorded"))
+    begin, finish = (bound.amount for bound in run.covered)
+    if selected or left == right:
+        return unknown
+    spans, longest = spans_without_recovery(run)
+    if (left, right) == (begin, finish):
+        return longest
+    found = [one for one in spans if one.start < right and left < one.end]
+    if len(found) != 1:
+        return unknown
+    (span,) = found
+    if span.settled is None or not span.start <= left < right:
+        return unknown
+    if span.start < span.settled <= left:
+        return PartReading(None, ReadingGap("not_in_interval"))
+    whole = span.start == left and span.settled <= right
+    return span.reading if whole or span.settled == span.start else unknown
 
 
 def _event_in_selection(
@@ -1307,10 +1336,10 @@ def time_run_view(
         if requested_gap and not any(part.gap == requested_gap for part in parts):
             parts.append(PartReading(None, requested_gap))
     else:
-        parts = [PartReading(None, ReadingGap("not_recorded"))]
+        parts = [_convergence_without_recovery(chosen, left, right, bool(where))]
     convergence = combine_readings(
         "largest",
-        [explained(part, chosen, left, right) for part in parts]
+        [explained(part, chosen) for part in parts]
         or [PartReading(None, ReadingGap("no_time"))],
     )
     duration = convergence.value

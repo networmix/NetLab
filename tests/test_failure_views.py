@@ -442,6 +442,30 @@ def test_a_drop_on_an_unused_link_does_not_move_the_start_of_the_wait(tmp_path):
     assert tuple(instant.amount for instant in answer.events) == (980, 980)
 
 
+def test_a_failure_of_what_is_down_does_not_move_the_wait_for_the_controller(tmp_path):
+    def periods(name, *outages):
+        folder = tmp_path / name
+        folder.mkdir()
+        text = (_MODELS / "controller_late_detection.yaml").read_text()
+        model = yaml.safe_load(text)
+        model["questions"]["timed"]["outages"] = [
+            {"failures": "f0", "start": 980},
+            *outages,
+        ]
+        _publish(folder, model, **_ALL)
+        run = read_run(folder / "failures.run.json")["timed"].time_studies[0].runs[-1]
+        return [
+            (one.start.amount, one.settled.amount, one.end.amount)
+            for one in run.convergence_periods
+        ]
+
+    alone = periods("alone")
+    assert [start for start, *_ in alone] == [0, 980]
+    # The controller reads at 2000 ms, after the same link has failed again.
+    again = {"failures": "f0", "start": 1500, "end": 1700}
+    assert periods("again", again) == alone
+
+
 def test_a_controller_read_without_a_route_change_does_not_extend_convergence(tmp_path):
     model = _tunnel_model(5, 6, 1)
     model["failures"] = {"one-link": {"links": "ac"}, "other": {"links": "cd"}}

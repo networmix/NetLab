@@ -1538,11 +1538,13 @@ each. `coverage` counts for each metric the pairs that have a difference.
 An answer has the status of both sides, `metrics` and, where available, readings by
 case. A reading has `before`, `after`, `delta` and `reason`, and exact values are
 fractions as text with a unit. A value with `"bound": "at_least"` is only a lower bound,
-because a run stopped early or a case has no answer. Check `delta` before you use it: it is null if [the two
-values cannot be subtracted](cli.md#when-there-is-no-difference), and a missing answer
-never counts as zero. `compared_cases` counts the cases in
-which at least one result has a difference, 0 included, as `known` of `total`. The weight of
-a case is not a result.
+because a run stopped early, a case has no answer or a run did not record its routing
+changes. The reading then has `incomplete` with the reason for `before`, for `after` or
+for both, also if that side has no value. Check `delta` before you use it: it is null if
+[the two values cannot be subtracted](cli.md#when-there-is-no-difference), and a missing
+answer never counts as zero. `compared_cases` counts the cases in which at least one
+result has a difference, 0 included, as `known` of `total`. The weight of a case is not a
+result.
 
 A `placement` has the largest reading over its failures as `largest.lost_share`,
 `largest.excused`, `largest.path_stretch` and, if nothing is lost,
@@ -1550,7 +1552,7 @@ A `placement` has the largest reading over its failures as `largest.lost_share`,
 the greatest loss at any moment while routes change, and `largest.end.lost_share`, that
 at the end of the runs whose routes came to rest. `largest.convergence` is the longest
 time from an event until the last change of a route that it caused, and a run in which no
-route changed has none. With several events in a run it needs `recovery` in the record.
+route changed has none. With several events in a run it can need `recovery` in the record.
 Its `cases` are the runs with one failure from start to end. They are matched by what
 fails, or by the number of the draw if the demand is drawn. A run is left out if another
 one of the question fails the same.

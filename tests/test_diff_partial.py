@@ -8,6 +8,7 @@ import yaml
 import netlab
 from netlab import ModelJob, TimeSelection
 from netlab._diff_text import diff_text
+from netlab._run_course import NEEDS_RECOVERY
 from netlab.jobs import _publish, _run_job
 
 pytest.importorskip("netlab_sim")
@@ -220,3 +221,47 @@ def test_a_failure_that_changes_no_route_has_no_convergence(tmp_path, monkeypatc
     (with_routes,) = [one for key, one in found.items() if "'B'" in key]
     (without,) = [one for key, one in found.items() if "'E'" in key]
     assert with_routes["delta"]["exact"] == "0/1" and without is None
+
+
+def test_a_bound_of_convergence_says_why_it_is_only_a_bound(tmp_path, monkeypatch):
+    outages = [{"failures": "node", "start": 200, "end": 400}]
+    missing, late, short = (
+        publish(tmp_path, name, monkeypatch, outages=outages, **kept)
+        for name, kept in {
+            "missing": dict(horizon=600),
+            "late": dict(horizon=600, recovery=True),
+            # Routes change until 450 ms, 50 ms after the end of the outage.
+            "short": dict(horizon=430, recovery=True),
+        }.items()
+    )
+    bound = {"exact": "50/1", "approx": 50.0, "unit": "ms", "bound": "at_least"}
+    no_delta = "a lower bound has no difference"
+    unsettled = "routes still changed at the end of the run"
+    for run, why in ((missing, NEEDS_RECOVERY), (short, unsettled)):
+        answers, text = compared(run, run)
+        assert answers["each"]["metrics"]["largest.convergence"] == dict(
+            before=bound,
+            after=bound,
+            delta=None,
+            reason=no_delta,
+            incomplete={"before": why, "after": why},
+        )
+        line = f"at least 50 ms → at least 50 ms (no delta, {no_delta}; both: {why})"
+        assert line in text
+    # No run of this failure knows its time, so there is no bound either.
+    answers, text = compared(missing, missing)
+    assert answers["all"]["metrics"]["largest.convergence"] == dict(
+        before=None,
+        after=None,
+        delta=None,
+        reason=NEEDS_RECOVERY,
+        incomplete={"before": NEEDS_RECOVERY, "after": NEEDS_RECOVERY},
+    )
+    assert f"unavailable → unavailable (no delta, {NEEDS_RECOVERY})" in text
+    answers, text = compared(late, missing)
+    reading = answers["each"]["metrics"]["largest.convergence"]
+    assert reading["incomplete"] == {"after": NEEDS_RECOVERY}
+    assert (
+        f"50 ms → at least 50 ms (no delta, {no_delta}; after: {NEEDS_RECOVERY})"
+        in (text)
+    )

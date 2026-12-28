@@ -17,7 +17,7 @@ from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from ._draws import Draws, compare_draws, draws_demand, read_draws
-from ._run_course import NEEDS_RECOVERY
+from ._run_course import NEEDS_RECOVERY, convergence_reason
 from ._study_records import StudyRecords
 from .failure_law import _resolved_law
 from .inputs import _init_input_staging, _SourceVersions
@@ -719,7 +719,7 @@ def _no_convergence(runs: Sequence[TimeRun]) -> str:
         if gap.kind == "not_recorded":
             return NEEDS_RECOVERY
         if gap.kind not in ("no_change", "no_delay"):
-            return f"Case {index} did not converge: {gap}"
+            return f"Case {index} did not converge: {convergence_reason([gap])}"
     return "No run took any time to converge"
 
 

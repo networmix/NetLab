@@ -138,9 +138,17 @@ are therefore still known.
 
 `TimeRun.convergence` is the same time for one run, as a
 [reading](python.md#combine-readings-when-some-are-unknown) whose `gap` says why it is
-unknown or only a lower bound. If something happens after the start of the run, such as
-an outage, a repair or planned work, it is known only with `recovery` in the record. A
-failure that lasts through the run does not need it.
+unknown or only a lower bound. Each event has its own time, also if the next event comes
+before its routes are at rest. If link A fails at the start and link B at 25 ms, and each
+route changes 50 ms after its own event, the time is 50 ms and not 75. A change that
+several events led to counts from the latest of them, and a change by a controller from
+the latest event that its cycle had seen.
+
+With `recovery` the record has the cause of each change. Without it the run has only the
+time of its last change, which tells the convergence if a single event came before it. An
+event that changes nothing, such as a failure of a link that is already down, does not
+count, and neither does a change of the demand unless a controller places tunnels. If the
+last change can belong to several events, the gap is `not_recorded`.
 
 Convergence takes time, so the time is never 0. If routes changed as soon as the event
 came, as in a model without detection, SPF and FIB delays, the reading has no value and
@@ -189,18 +197,18 @@ routing recovered:
 - `traffic` has the offered, delivered, excused and lost rates of all demands together
   in each interval.
 - `convergence_periods` divides the run into half-open intervals, each with the events
-  that started it and the loss before and after forwarding settled. A change at the
-  right end belongs to the period of its cause. When a controller cycle changes
-  forwarding, its wait and convergence begin at the latest network event newly
-  visible to that cycle, using when the event occurred. An event during
-  computation or installation joins that period. Earlier periods from the
-  first newly visible event are interrupted. If a newer answer takes over before
-  a router writes its table, the earliest event of a path kept from the earlier
-  answer also counts. An interrupted period,
-  including one cut short by the end of the run, puts all its loss in `lost_before`
-  and has no `settled` or `lost_after` value. If the cycle changes no routes, the
-  periods settle with the IGP. The losses of all periods add up to `TimeRun.lost`
-  and need the delivery. With recorded loads, `peak` has the most
+  that started it and the loss before and after forwarding settled. An event that
+  changes nothing, such as a failure of a link that is already down, neither ends nor
+  begins one. A change at the right end belongs to the period of its cause. When a
+  controller cycle changes forwarding, its wait and convergence begin at the latest
+  network event newly visible to that cycle, using when the event occurred. An event
+  during computation or installation joins that period. Earlier periods from the first
+  newly visible event are interrupted. If a newer answer takes over before a router
+  writes its table, the earliest event of a path kept from the earlier answer also
+  counts. An interrupted period, including one cut short by the end of the run, puts all
+  its loss in `lost_before` and has no `settled` or `lost_after` value. If the cycle
+  changes no routes, the periods settle with the IGP. The losses of all periods add up
+  to `TimeRun.lost` and need the delivery. With recorded loads, `peak` has the most
   utilized direction with its load, capacity and instant.
 
 A static case or time run of a saved record has a `ref`, and `Run.case(ref)` finds it
