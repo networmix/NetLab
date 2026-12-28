@@ -553,8 +553,10 @@ export function mount(host, app) {
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
 
-  /** The time that the part below the tabs is of. The recovery of all demands is of the whole failure. */
-  const said = now => known.failure.time && chosenTab(partsOf(known.failure), app.state) !== "demands" && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(known.axis.text(onAxis(now))))] : [];
+  /** Whether the part below the tabs is of the whole failure: when all demands recovered, and the updates of all FIBs. */
+  const isOfAll = tab => tab === "demands" || tab === "fib" && !app.state.node;
+  /** The time that the part below the tabs is of. */
+  const said = now => known.failure.time && !isOfAll(chosenTab(partsOf(known.failure), app.state)) && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(known.axis.text(onAxis(now))))] : [];
 
   function drawPanel(state, now) {
     scene.panel.replaceChildren(...said(now), ...panel(state, now));
