@@ -4442,6 +4442,7 @@ def check_study_tips(page: Page, *, width: int) -> None:
     page.evaluate("""async () => {
       const { timedComparison } = await import('/static/pages/study/timed.js');
       const { profile } = await import('/static/pages/study/loss.js');
+      const { distribution } = await import('/static/pages/study/cases.js');
       const host = document.createElement('section');
       host.id = 'study-tip-probe';
       const share = (approx, exact = String(approx)) => ({ approx, exact });
@@ -4456,9 +4457,22 @@ def check_study_tips(page: Page, *, width: int) -> None:
         value: share(0.25, '1/4'), gaps: parts, complete: false };
       const metrics = Object.fromEntries(['loss_after', 'loss_during', 'convergence', 'loss'].map(key => [key, measured]));
       const row = { variant_key: 'plan', metrics, stopped: [], series: { loss_after: [], loss_during: [] } };
-      const bars = [{ kinds: ['cable'], width: share(0.5), height: share(0.25), path: share(0.1),
-        offered: { approx: 800, exact: '800/1', unit: 'Gb/s' }, traffic_ratio: share(4 / 3, '4/3') }];
-      host.append(...timedComparison([row], [study], study, () => {}, 'Design', 300, () => null, false),
+      const bars = [{ kinds: ['cable'], width: share(0.25), height: share(0.25), path: share(0.1),
+        offered: { approx: 800, exact: '800/1', unit: 'Gb/s' }, traffic_ratio: share(4 / 3, '4/3') },
+        { kinds: ['site'], width: share(0.25), height: share(0.1),
+          offered: { approx: 600, exact: '600/1', unit: 'Gb/s' }, traffic_ratio: share(1) }];
+      const represented = { used: 1, planned: 1 };
+      const past = { runs: represented, share: share(0.75), unmeasured_weight: share(0), table_query: 'all' };
+      const series = [{ variant: study.variant, variant_key: 'plan', weight_kind: 'chance', runs: represented,
+        points: [], steps: [], measured_weight: share(1), unmeasured_share: share(0), past }];
+      const noFailure = { variant: study.variant, variant_key: 'plan', kinds: [], label: 'No failure',
+        weight_kind: 'chance', share: share(0.75), table_query: 'none' };
+      const found = { distribution: { metric: 'loss', label: 'Loss', display: 'number', curve: 'above',
+        unit: null, limit: null, past: { label: 'Cases losing traffic' }, series },
+        limits: [], metrics: [{ distribution: 'loss', label: 'Loss' }],
+        failure_kinds: [noFailure], participants: { label: 'No failure', focus: noFailure, rows: [] } };
+      host.append(distribution(found, [study], { width: 300, move() {}, table: () => '#' }),
+        ...timedComparison([row], [study], study, () => {}, 'Design', 300, () => null, false),
         profile({ sources: [{ variant: study.variant, runs: { used: 1, planned: 1 },
           profile: { bars, total: share(0.25), answered: share(0.5), unanswered: share(0.5) } }] }, study, 300));
       document.querySelector('main').append(host);
@@ -4469,6 +4483,10 @@ def check_study_tips(page: Page, *, width: int) -> None:
     count = row.get_by_text("1 of 3 failures", exact=True).first
     profile = host.locator(".loss-profile")
     drills = (
+        (
+            host.locator("p [data-tip]").filter(has_text=re.compile(r"^No failure$")),
+            ("Nothing failed in these cases.",),
+        ),
         (
             count,
             (
@@ -4494,6 +4512,14 @@ def check_study_tips(page: Page, *, width: int) -> None:
         for message in messages:
             expect(page.get_by_role("tooltip")).to_contain_text(message)
         page.keyboard.press("Escape")
+    average = profile.locator('svg g[aria-label^="site"]')
+    if width == 390:
+        average.tap()
+    else:
+        average.hover()
+    expect(page.get_by_role("tooltip")).to_contain_text("Loss 10.0%")
+    expect(page.get_by_role("tooltip")).not_to_contain_text("Offered")
+    page.keyboard.press("Escape")
     host.evaluate("el => el.remove()")
 
 
