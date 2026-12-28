@@ -63,7 +63,8 @@ def _run(end, stages=0, targets=0, plans=(), **rows):
         "rate_unit": "Gb/s",
     }
     stated = {"campaign": "sw", "stages": stages, "targets": targets, "plans": plans}
-    row = {"run": run, "convergence": {}, **rows}
+    case = {"down": [], "drop": [], "causes": []}
+    row = {"run": run, "case": case, "convergence": {}, **rows}
     return TimeRun(row, None, _campaigns=(stated,))
 
 
