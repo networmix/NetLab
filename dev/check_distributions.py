@@ -283,8 +283,8 @@ def command(
     return result
 
 
-def check_run(work: Path, model: str, question: str, *, missing_sim: bool = False):
-    result = command(
+def check_run(work: Path, model: str, question: str):
+    command(
         "netlab",
         "run",
         str(MODELS / f"{model}.yaml"),
@@ -293,10 +293,7 @@ def check_run(work: Path, model: str, question: str, *, missing_sim: bool = Fals
         "--output-dir",
         "out",
         cwd=work,
-        expected=1 if missing_sim else 0,
     )
-    if missing_sim:
-        assert "netlab[sim]" in result.stderr, result.stderr
 
     from netlab import read_run
 
@@ -317,7 +314,7 @@ def check_run(work: Path, model: str, question: str, *, missing_sim: bool = Fals
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("archives", "default", "sim"))
+    parser.add_argument("stage", choices=("archives", "default"))
     parser.add_argument("dist", type=Path)
     args = parser.parse_args()
     dist = args.dist.resolve()
@@ -325,11 +322,10 @@ def main() -> None:
     (sdist,) = dist.glob("*.tar.gz")
     assert wheel.name.startswith("netlab-") and sdist.name.startswith("netlab-")
 
-    if args.stage in ("archives", "default"):
-        check_archives(wheel, sdist)
-        if args.stage == "archives":
-            print(f"Checked archive contents: {wheel.name}, {sdist.name}")
-            return
+    check_archives(wheel, sdist)
+    if args.stage == "archives":
+        print(f"Checked archive contents: {wheel.name}, {sdist.name}")
+        return
 
     installed = distribution("netlab")
     check_installed(installed, wheel)
@@ -338,47 +334,38 @@ def main() -> None:
 
     with TemporaryDirectory() as directory:
         work = Path(directory)
-        if args.stage == "default":
-            assert find_spec("netlab_sim") is None, "Simulator was installed by default"
-            completed = check_run(work, "placement_diamond", "healthy")
-            assert completed.status == "completed", completed.issues
-            (case,) = completed["healthy"].cases
-            delivered = case.delivered["d"]
-            assert (delivered.amount, delivered.unit) == (10, "Gb/s"), delivered
-            refused = check_run(work, "timed_outage", "timed", missing_sim=True)
-            assert refused.status == "refused", refused.issues
-            assert [issue["rule"] for issue in refused.issues] == ["missing-sim"]
-            check_public_boundary(installed)
-            check_workspace_sdk()
-            check_installed_ui_files(installed)
-            help_text = command("netlab", "ui", "--help", cwd=work).stdout
-            assert "usage: netlab ui" in help_text and "--no-browser" in help_text, (
-                help_text
-            )
-            refused_ui = command(
-                "netlab", "ui", "--no-browser", "missing.yaml", cwd=work, expected=1
-            )
-            assert not refused_ui.stdout and "unavailable" in refused_ui.stderr, (
-                refused_ui
-            )
-            assets = import_module("netlab_ui.server").load_assets()
-            mime, icon = assets["/static/netlab.svg"]
-            assert mime == "image/svg+xml" and icon
-        else:
-            assert find_spec("netlab_sim") is not None, "Sim extra omitted Sim"
-            completed = check_run(work, "timed_outage", "timed")
-            assert completed.status == "completed", completed.issues
-            (study,) = completed["timed"].time_studies
-            (timed,) = study.runs
-            assert tuple((t.amount, t.unit) for t in timed.covered) == (
-                (0, "s"),
-                (4, "s"),
-            )
-            lost, stable = timed.lost, timed.stable_from
-            assert lost is not None
-            assert (lost.amount, lost.unit) == (4, ("Gb/s", "s")), lost
-            assert stable is not None
-            assert (stable.amount, stable.unit) == (3, "s"), stable
+        completed = check_run(work, "placement_diamond", "healthy")
+        assert completed.status == "completed", completed.issues
+        (case,) = completed["healthy"].cases
+        delivered = case.delivered["d"]
+        assert (delivered.amount, delivered.unit) == (10, "Gb/s"), delivered
+        completed = check_run(work, "timed_outage", "timed")
+        assert completed.status == "completed", completed.issues
+        (study,) = completed["timed"].time_studies
+        (timed,) = study.runs
+        assert tuple((t.amount, t.unit) for t in timed.covered) == (
+            (0, "s"),
+            (4, "s"),
+        )
+        lost, stable = timed.lost, timed.stable_from
+        assert lost is not None
+        assert (lost.amount, lost.unit) == (4, ("Gb/s", "s")), lost
+        assert stable is not None
+        assert (stable.amount, stable.unit) == (3, "s"), stable
+        check_public_boundary(installed)
+        check_workspace_sdk()
+        check_installed_ui_files(installed)
+        help_text = command("netlab", "ui", "--help", cwd=work).stdout
+        assert "usage: netlab ui" in help_text and "--no-browser" in help_text, (
+            help_text
+        )
+        refused_ui = command(
+            "netlab", "ui", "--no-browser", "missing.yaml", cwd=work, expected=1
+        )
+        assert not refused_ui.stdout and "unavailable" in refused_ui.stderr, refused_ui
+        assets = import_module("netlab_ui.server").load_assets()
+        mime, icon = assets["/static/netlab.svg"]
+        assert mime == "image/svg+xml" and icon
     print(f"Verified installed NetLab distribution ({args.stage})")
 
 

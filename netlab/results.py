@@ -828,12 +828,25 @@ class Case:
         return self._live is not None or "fullest" in self._case
 
     @property
-    def _uses_meshes(self) -> bool:
-        """Whether a demand of the question is forwarded by a mesh."""
+    def _has_lsp_plans(self) -> bool:
+        """Whether a mesh forwards a demand of the question, and `plan` can describe it.
+
+        Over BGP a demand takes LSPs in several AS, and no plan is its own.
+        """
         if self._live is not None:
-            return any(kind == "mesh" for kind, _ in self._live.study.scopes)
-        scopes = (row["scope"] for row in self._case.get("scopes", ()))
-        return any(scope["kind"] == "mesh" for scope in scopes)
+            meshes = [name for kind, name in self._live.study.scopes if kind == "mesh"]
+        else:
+            scopes = (row["scope"] for row in self._case.get("scopes", ()))
+            meshes = [row["address"] for row in scopes if row["kind"] == "mesh"]
+        domains = self.model.domains
+        forwarding = (
+            domains.value("forwarding", domains.row(mesh.rpartition("/")[0]))
+            for mesh in meshes
+        )
+        return any(
+            not isinstance(value, Mapping) or value.get("routing") != "bgp"
+            for value in forwarding
+        )
 
     @property
     def has_delay_bounds(self) -> bool:

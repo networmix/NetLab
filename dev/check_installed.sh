@@ -9,7 +9,7 @@
 # Stages:
 #   packages     build and check the NetLab archives, and wheel every dependency
 #   environment  install all of them for the metrics and ui stages
-#   wheel        check the installed wheel, without and with the sim extra
+#   wheel        check the installed wheel, with only its required packages
 #   metrics      verify live metrics and reopen their records
 #   ui           run the UI tests; a skipped test is a failure
 #   node         test the JavaScript from the installed wheel
@@ -103,7 +103,7 @@ case "$2" in
     "$python" -m build --outdir "$packages/dist" .
     "$python" -I "$checkout/dev/check_distributions.py" archives "$packages/dist"
     wheel=("$packages/dist"/netlab-*.whl)
-    requirements=("${wheel[0]}[dev,sim]" "playwright==1.55.0")
+    requirements=("${wheel[0]}[dev]" "playwright==1.55.0")
     if [ "$2" = local-packages ]; then
       # dev/accept.py supplies only the selected source archives. Resolve the
       # remaining dependencies from the index within the project's bounds.
@@ -128,9 +128,7 @@ case "$2" in
     cd "$work"
     install_built "$python" "${wheel[0]}"
     "$python" -I "$checkout/dev/check_distributions.py" default "$packages/dist"
-    install_built "$python" "${wheel[0]}[sim]"
-    "$python" -I "$checkout/dev/check_distributions.py" sim "$packages/dist"
-    # Keep Twine and its dependencies out of both distribution checks above.
+    # Keep Twine and its dependencies out of the distribution check above.
     install_built "$python" twine
     "$python" -m twine check --strict "$packages/dist"/*
     ;;
@@ -193,7 +191,7 @@ PY
     fi
     new_environment "$work/netlab-node"
     python="$work/netlab-node/bin/python"
-    install_built "$python" "${wheel[0]}[sim,geography]"
+    install_built "$python" "${wheel[0]}[geography]"
     installed="$("$python" -I -c 'from sysconfig import get_path; print(get_path("purelib"))')"
     cd "$(mktemp -d "$work/netlab-node-tests.XXXXXX")"
     # The test files import the app through relative paths. Copy the tests so
@@ -224,7 +222,7 @@ PY
     new_environment "$work/netlab-browser"
     python="$work/netlab-browser/bin/python"
     cd "$work"
-    install_built "$python" "${wheel[0]}[sim]" playwright
+    install_built "$python" "${wheel[0]}" playwright
     # Playwright removes old browsers from its folder, so it gets one of its own.
     export PLAYWRIGHT_BROWSERS_PATH="$work/netlab-chromium"
     if [ -n "${CI:-}" ] && [ "$(uname -s)" = Linux ]; then

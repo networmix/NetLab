@@ -1,0 +1,79 @@
+# Two demands cross two AS in opposite order. The network does not always come to rest in
+# the same state after an outage: 10 are then lost for good after that of pm-pn, and 11
+# after that of qm-qn. A work on the idle link to spare is due later.
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes:
+    X: {asn: 901}
+    X2: {asn: 902}
+    Y: {asn: 903}
+    Y2: {asn: 904}
+    pz: {asn: 10}
+    pb: {asn: 10}
+    pc: {asn: 10}
+    pd: {asn: 10}
+    pm: {asn: 10}
+    pn: {asn: 10}
+    spare: {asn: 10}
+    qa: {asn: 20}
+    qb: {asn: 20}
+    qc: {asn: 20}
+    qd: {asn: 20}
+    qm: {asn: 20}
+    qn: {asn: 20}
+  links:
+    X-pz: {ends: [X, pz], capacity: 60, metric: 1}
+    Y-qc: {ends: [Y, qc], capacity: 60, metric: 1}
+    pb-qa: {ends: [pb, qa], capacity: 60, metric: 1}
+    pd-X2: {ends: [pd, X2], capacity: 60, metric: 1}
+    qb-Y2: {ends: [qb, Y2], capacity: 60, metric: 1}
+    qd-pc: {ends: [qd, pc], capacity: 60, metric: 1}
+    pz-pm: {ends: [pz, pm], capacity: 60, metric: 5}
+    pc-pm: {ends: [pc, pm], capacity: 60, metric: 5}
+    pm-pn: {ends: [pm, pn], capacity: 19, metric: 1}
+    pn-pb: {ends: [pn, pb], capacity: 60, metric: 1}
+    pn-pd: {ends: [pn, pd], capacity: 60, metric: 1}
+    pz-pb: {ends: [pz, pb], capacity: 9, metric: 10}
+    pc-pd: {ends: [pc, pd], capacity: 9, metric: 10}
+    qa-qm: {ends: [qa, qm], capacity: 60, metric: 5}
+    qc-qm: {ends: [qc, qm], capacity: 60, metric: 5}
+    qm-qn: {ends: [qm, qn], capacity: 20, metric: 1}
+    qn-qb: {ends: [qn, qb], capacity: 60, metric: 1}
+    qn-qd: {ends: [qn, qd], capacity: 60, metric: 1}
+    qa-qb: {ends: [qa, qb], capacity: 8, metric: 10}
+    qc-qd: {ends: [qc, qd], capacity: 8, metric: 10}
+    pm-spare: {ends: [pm, spare], capacity: 10, metric: 1}
+rules:
+  - {links: '**', set: {delay: 1}}
+  - nodes: '**'
+    set: {detection_time: 20, fib_update_time: 50, local_repair: true, switchover: false}
+domains:
+  wan:
+    nodes: '**'
+    forwarding: {routing: bgp, igp: open_r, admission: none}
+    decision_delay: 10
+    spf_delay: 10
+    controller_delay: 1000
+    controller_period: 30000
+    meshes:
+      all: {demands: '**', count: 1, routing: centralized_te, admission: none}
+demands:
+  u: {source: X, destination: Y2, rate: 15}
+  v: {source: Y, destination: X2, rate: 15}
+failures:
+  outage: {links: pm-pn}
+maintenance:
+  work:
+    select: {links: pm-spare}
+    phases: [{effect: down}]
+    duration: 100000
+    windows: [{start: 300000, end: 550000}]
+    gate: [safe]
+questions:
+  safe: {questions: {check: {type: placement, demands: '**', max_loss: 10}}}
+  timed:
+    type: loss_over_time
+    demands: '**'
+    horizon: 600000
+    outages: [{failures: outage, start: 1, end: 175000}]
+    maintenance: [work]

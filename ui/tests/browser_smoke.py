@@ -1,6 +1,6 @@
 """Smoke-test the installed UI and SDK from outside the checkout.
 
-Run with python -IB after installing the NetLab wheel with the sim extra,
+Run with python -IB after installing the NetLab wheel,
 Python Playwright, and its Chromium browser. Use --section to run one independent section
 (repeat it for several sections), or --part K/N to run one part of the full suite.
 Use --single-process if Chromium cannot

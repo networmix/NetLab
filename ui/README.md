@@ -102,7 +102,7 @@ without errors runs.
 ## Follow a failure over time
 
 The answer above describes the network when all routers have adapted. To see what happens
-until then, install `'netlab[sim]'` and choose **Simulate** on the page of the failure.
+until then, choose **Simulate** on the page of the failure.
 **Simulate** above the list of failures does the same for all 22 at once, and the list then
 has the loss during convergence beside the loss after it.
 

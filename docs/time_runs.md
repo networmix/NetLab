@@ -2,13 +2,11 @@
 
 A `loss_over_time` question follows the network through failures, repairs and planned
 work and gives the traffic lost over a period. NetLab answers it with NetLab-Sim, while
-static questions go to NetGraph. [Install](../README.md#install) `'netlab[sim]'` to run
-time questions. A saved run opens without it.
+static questions go to NetGraph.
 
-If NetLab-Sim is missing, or its version does not fit this NetLab, a run that includes a
-time question is refused before any question is solved. The message gives the place of
-the question and the install command. `pip install -U netlab` alone does not update
-NetLab-Sim. You can still run the static questions of the same model by selecting them.
+If the version of NetLab-Sim does not fit this NetLab, a run that includes a time
+question is refused before any question is solved. The message gives the place of the
+question and the install command.
 
 The [outage example](../tests/data/models/timed_outage.yaml) sends 2 Gb/s over a link
 that is down from 1 s to 3 s. Run it from the root of the repository:
@@ -874,6 +872,10 @@ list several phases itself.
 
 ## Static questions on BGP domains
 
-Only `loss_over_time` computes BGP. A placement or maximum-scale question about the
-domain is refused, and a maintenance `gate` that asks one stops the run. A `max_flow`
-question does not use the routes and is answered.
+A placement or maximum-scale question about the domain gives the state in which such a run
+settles, for each failure and maintenance state, and needs no timers. A maintenance `gate`
+can ask one, and its work does not start if the outcome can depend on earlier failures. Use `loss_over_time` for what is lost on the way there. NetLab-Model
+[describes](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#settled-bgp)
+how the routes settle and which static questions are refused. [Two sites over parallel
+backbone planes](patterns.md#two-sites-over-parallel-backbone-planes) is a complete
+example. A `max_flow` question does not use the routes.

@@ -42,10 +42,8 @@ python -m pip install --upgrade pip
 python -m pip install netlab
 ```
 
-To ask how much traffic is lost over time, while routers react to a failure,
-install `'netlab[sim]'` instead, which adds the simulator NetLab-Sim. To generate
-a map from Census data or a traffic matrix by gravity or random hose, add
-`geography`, as in `'netlab[sim,geography]'`.
+To generate a map from Census data or a traffic matrix by gravity or random hose,
+install `'netlab[geography]'` instead.
 
 ipSpace's `networklab` also installs a command called `netlab`. If you use
 both, keep them in separate environments.
@@ -195,7 +193,7 @@ and the `unit` of rate that the model uses.
   defines each number, and a [study plan][plan] lets you check a comparison again
   later against its original inputs.
 - [Measure the traffic lost over time][time], from a single failure to
-  maintenance and staged releases. This needs `netlab[sim]`.
+  maintenance and staged releases.
 - [Plan for a forecast that can be wrong][uncertain] and find out how often the
   network would lose traffic, and how much.
 - [Model a service at two sites][patterns], a service that depends on a data
@@ -209,7 +207,7 @@ NetLab is built on four packages that can also be used on their own.
 [NetLab-Model][model] defines the language of models and questions,
 [NetGraph][graph] answers the questions about placement and capacity,
 [NetLab-TopoGen][topogen] generates models from recipes, and
-[NetLab-Sim][sim], which the `sim` extra adds, simulates changes over time.
+[NetLab-Sim][sim] simulates changes over time and supplies the BGP rules to NetGraph.
 
 ## Development
 
