@@ -15,7 +15,7 @@ import { comparePicker } from "./compare-picker.js";
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
 import { equipment } from "./equipment.js";
-import { added, limits, tightest } from "./growth.js";
+import { added, limits, sidesKey, tightest } from "./growth.js";
 import { often, profile, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
 import { drawing, growthRow, growthRows, mapTarget, readMap } from "./maps.js";
@@ -327,6 +327,7 @@ export function mount(host, app) {
       }
       room.append(mapped.content);
     }
+    if (!mapped?.drawing) host.querySelector?.(".map-sides")?.remove();
   }
 
   function drawnPage({ state, title, files, answer, waiting, pending, cases, rows, rowError, saveRows, saveCsv, map, runNames, savedNames }) {
@@ -657,7 +658,8 @@ export function mount(host, app) {
     function growth() {
       const rest = variants.filter(one => !one.baseline), after = rest.find(one => one.variant_key === answer.extra_capacity?.after_key) ?? rest[0];
       return [added(answer, choiceOf(rest, after, text.variant, variant => app.move({ tab: "growth", variant }))),
-        element("div", { class: "study-growth-detail" }, mapRoom(true), limits(answer, ref => link({ ...ref, case_index: null })))];
+        element("div", { class: "study-growth-detail" }, mapRoom(true),
+          element("div", {}, limits(answer, ref => link({ ...ref, case_index: null })), map?.view?.boundary ? sidesKey(map.target.row) : ""))];
     }
 
     function loss() {

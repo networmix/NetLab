@@ -2039,7 +2039,7 @@ class Failures:
 
         case = one.case
         assert case is not None and case.scale is not None
-        held = None if case.state else bottleneck(case)
+        held = None if case.state else bottleneck(case, self.topology.wires)
         boundary = None if held is None else held["boundary"]
         if boundary is not None:
             boundary = {
