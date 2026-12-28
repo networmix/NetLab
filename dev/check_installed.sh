@@ -185,8 +185,9 @@ PY
     cd "$(mktemp -d "$work/netlab-node-tests.XXXXXX")"
     # The test files import the app through relative paths. Copy the tests so
     # Node resolves those paths here and loads the package from the wheel.
-    mkdir ui
+    mkdir -p ui tests/data/models
     cp -R "$checkout/ui/tests" ui/tests
+    cp "$checkout/tests/data/models/failover.yaml" tests/data/models/
     ln -s "$installed/netlab_ui" netlab_ui
     ui_node_tests > node-files
     files=()
