@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { Node as Element } from "./document.mjs";
 import { createVisit } from "../../../netlab_ui/static/frame/visit.js";
 import { pairedReadings, quantityName, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
 import { often } from "../../../netlab_ui/static/pages/study/loss.js";
@@ -11,19 +12,14 @@ import { mount, parts } from "../../../netlab_ui/static/pages/study/page.js";
 const script = fileURLToPath(new URL("study_view.py", import.meta.url));
 const answers = JSON.parse(execFileSync(process.env.NETLAB_PYTHON ?? "python3", [script], { encoding: "utf8", maxBuffer: 2 ** 26 }));
 
-class Node {
-  constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, style: {}, parent: null }); }
-  setAttribute(name, value) { this.attributes[name] = value; }
+class Node extends Element {
+  parent = null;
   append(...nodes) { for (const one of nodes) { if (one instanceof Node) one.parent = this; this.children.push(one); } }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
-  addEventListener() {}
   contains() { return false; }
-  matches() { return false; }
-  querySelectorAll() { return []; }
   get list() { return (this.attributes.class ?? "").split(" "); }
   find(wanted) { return this.children.flatMap(one => one instanceof Node ? [...wanted(one) ? [one] : [], ...one.find(wanted)] : []); }
   up(wanted) { return !this.parent || wanted(this.parent) ? this.parent : this.parent.up(wanted); }
-  get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
 }
 globalThis.document = { createElement: tag => new Node(tag), createElementNS: (_, tag) => new Node(tag) };
 globalThis.getComputedStyle = () => ({ paddingLeft: "0", paddingRight: "0" });

@@ -3,7 +3,7 @@
 // Address: record, or file (the model whose newest results open) and stopped (its run that ended before a record),
 // question and study (the list), answer (a question without a list), find (words to look for), all,
 // list, which shows the list also when its only run would open at once, and versus (the record beside it) with its revision.
-import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
+import { button, element, input, keepFocus, placesOf, segmented, select } from "../../frame/controls.js";
 import { exactText, svgElement as svg } from "../../dom.js";
 import { percent, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
@@ -69,6 +69,7 @@ export function mount(host, app) {
   const withVersus = () => ({ versus: app.state.versus, versus_revision: app.state.versus_revision });
   const earlier = element("span", { class: "earlier" }), versus = element("span", { class: "earlier" });
   let asked = null, typing = null, shownBy = null, compared = null, last = null, following = null, picker = null;
+  const places = placesOf(host);
 
   /** The runs of the project, when the address names no record. */
   function runs(rows) {
@@ -447,7 +448,13 @@ export function mount(host, app) {
   const warnings = (list, name = "warnings") => list.length ? more(name, text.warnings(list.length), element("ul", {}, ...list.map(one => element("li", {}, one)))) : "";
 
   /** Draws the page. The lists beside the tabs and the numbers move from the old page to the new one, also with the focus. */
-  const draw = (...shown) => keepFocus(host, () => drawPage(...shown));
+  function draw(...shown) {
+    // What was open in a comparison leaves with it.
+    places.clear();
+    places.read();
+    keepFocus(host, () => drawPage(...shown));
+    places.scroll();
+  }
   function drawPage(view, tables, other) {
     const { list } = view, now = simulated(view), tabs = tabsOf(view).map(one => now !== null && (one.question?.name === now || one.list?.question === now || one.list?.time_questions.includes(now)) ? { ...one, label: `${one.label} · ${text.simulating}` } : one), asked = tabs.find(one => one.question && one.question.name === app.state.answer);
     const shown = asked ?? tabs.find(one => one.list && isShown(one.list, list)) ?? tabs[0], chosen = shown?.list;
@@ -461,11 +468,9 @@ export function mount(host, app) {
       : chosen.several_events ? histories(list, chosen)
       : [comparison(chosen, other), figures(chosen, chosen.units, view, other), ...chosen.failures ? [search(list, chosen), ...table(list, chosen, other)]
         : [element("p", {}, element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.map))]];
-    // What is open stays open while the same record is drawn again.
-    const open = new Set([...host.querySelectorAll("details[open]")].map(one => one.className));
     const below = [warnings([...view.warnings, ...view.notice ? [] : view.issues]), view.questions.length && !view.notice?.empty ? more("answers", text.answers, questions(view)) : ""];
     const drawn = [head(tabs, shown, tables, compares), ...body(), ...below];
-    for (const one of drawn) if (one) for (const each of one.matches("details") ? [one] : one.querySelectorAll("details")) if (open.has(each.className)) each.open = true;
+    places.unfold(drawn);
     host.replaceChildren(recordNotice(app, view.notice), ...told, ...drawn);
     // On a narrow screen the tabs scroll, and the chosen one may stand outside.
     host.querySelector(".head [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });

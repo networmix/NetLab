@@ -3,7 +3,7 @@ import { chooser, exactText } from "../../dom.js";
 import { isLong, momentText, nameText, percent, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, tooltipQuantityText, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
 import { gapText, greatest, lacking, needed } from "../../metrics/reading.js";
-import { button, element, focusOn, input, segmented } from "../../frame/controls.js";
+import { button, element, focusOn, input, placesOf, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { readAddress } from "../../frame/address.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
@@ -367,13 +367,15 @@ function mapData(data, apply, showVolume) {
 
 export function mount(host, app) {
   let map, network, focus, mapError, loaded, several = false;
-  let checked;
+  let checked, placed;
+  const places = placesOf(host);
 
   async function show(state, visit) {
     checked = null;
     const activeControl = host.querySelector(":is(.run-event-sort, .run-moment-nav button):focus");
     const detailsOpen = host.querySelector(".run-details details")?.open ?? (state.tab === "work");
     const back = toList(app, state);
+    places.read();
     host.replaceChildren(back);
     if (!state.record) {
       host.append(element("p", { class: "empty" }, text.none));
@@ -537,6 +539,10 @@ export function mount(host, app) {
       several || state.above ? "" : listLink);
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });
     if (activeControl) focusOn(activeControl, host);
+    const run = JSON.stringify([file.id, data.revision, address]);
+    if (placed !== run) places.clear();
+    placed = run;
+    places.scroll();
     // A folder may list a study in place of its individual runs.
     try {
       const { files } = await visit.request("/results", { model: null });

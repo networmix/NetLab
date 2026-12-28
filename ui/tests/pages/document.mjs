@@ -10,8 +10,16 @@ export class Node {
   querySelector() { return null; }
   querySelectorAll() { return []; }
   replaceChildren(...nodes) { this.children = nodes; }
+  get childNodes() { return this.children.map(one => typeof one === "string" ? { textContent: one } : one); }
+  removeChild(node) { this.children = this.children.filter(one => one !== node); }
+  insertBefore(node, next) { this.removeChild(node); this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, node); }
+  cloneNode() { const node = new this.constructor(this.tag); Object.assign(node.attributes, this.attributes); return node; }
+  get outerHTML() {
+    const attributes = Object.entries(this.attributes).map(([name, value]) => ` ${name}="${value}"`).join("");
+    return `<${this.tag}${attributes}>${this.children.map(one => one.outerHTML ?? String(one)).join("")}</${this.tag}>`;
+  }
   addEventListener(name, run) { this.listeners[name] = run; }
-  matches() { return true; }
+  matches(selector) { return !selector?.startsWith(".") || selector.split(",").some(one => this.attributes.class?.split(" ").includes(one.trim().slice(1))); }
   closest() { return null; }
   hasAttribute(name) { return name in this.attributes; }
   getAttribute(name) { return this.attributes[name] ?? null; }

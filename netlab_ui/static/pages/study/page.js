@@ -3,7 +3,7 @@
 // baseline (instead of the one of the plan), versus (the record beside it), metrics and failed ("all" of them), shows
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
-import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
+import { button, element, keepFocus, placesOf, replaceParts, segmented, select } from "../../frame/controls.js";
 import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
@@ -71,6 +71,7 @@ export function parts(answer, requested) {
 
 export function mount(host, app) {
   let drawn = null, followed = null, width = 0, mapped = null, typing = null;
+  const places = placesOf(host);
   const after = ({ tab, variant }) => tab === "growth" && variant && variant !== "all" ? variant : null;
   const keyOf = state => JSON.stringify([state.record, state.revision, state.axis, state.axis_values, questionKey({ question: state.question, study: state.failures }), state.seed, state.baseline, state.versus, state.versus_revision, state.answer_question, state.unanswered, state.other_question, state.other_variant, state.failed, after(state),
     ...isRowsTab(state.tab) ? [state.tab, state.variant, ...Object.keys(resetRows).map(name => state[name])] : []]);
@@ -184,6 +185,8 @@ export function mount(host, app) {
       await visit(showRows(drawn.answer));
     }
     const before = drawn?.state.record === state.record ? null : drawn?.answer;  // The same study, before its plan stood.
+    // What this page shows of the same address already.
+    const stands = drawn?.key === key && !drawn.pending ? drawn.answer : null;
     let answer = null, took = 0, waited = false;
     // The other run can take long to read, so the page shows this one first.
     while (!(kept && beside) && (!answer || answer.progress.running)) {
@@ -194,16 +197,19 @@ export function mount(host, app) {
         await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
       }
       const began = performance.now();
+      let found;
       try {
-        answer = await visit.request("/screens/variants", query);
+        found = await visit.request("/screens/variants", query);
       } catch (error) {
         if (error.code !== "invalid") throw error;
         return refuse(error.message);
       }
       took = performance.now() - began;
+      const last = answer ?? stands;
+      answer = last && JSON.stringify(found) === JSON.stringify(last) ? last : found;
       if (!behind(before, answer)) {
         const keptRows = drawn?.key === key && drawn.answer.question === answer.question && drawn.answer.study === answer.study;
-        draw({ key, state, title, files, answer, waiting: Boolean(beside), saveCsv,
+        draw({ ...answer === drawn?.answer ? drawn : {}, key, state, title, files, answer, waiting: Boolean(beside), saveCsv,
           rows: keptRows ? drawn.rows : null, saveRows: keptRows ? drawn.saveRows : null });
         await visit(showRows(answer));
       }
@@ -213,7 +219,8 @@ export function mount(host, app) {
       const { files: savedFiles } = await visit.request("/results", { model: null });
       besideModel = savedFiles.find(one => one.name === beside?.name)?.model;
       const nameSaved = differences => draw({ ...drawn, savedFiles, savedNames: savedFileLabels(savedFiles, { stem: true, differences }) });
-      nameSaved();
+      // The names of the same files stand there already, with what differs.
+      if (JSON.stringify(savedFiles) !== JSON.stringify(drawn.savedFiles)) nameSaved();
       nameSavedFiles(visit, savedFiles, nameSaved);
     } catch (error) {
       if (error.name === "AbortError" || error.code === "record_changed") throw error;
@@ -230,8 +237,8 @@ export function mount(host, app) {
       try {
         const file = files.find(one => one.name === map.record) ?? await visit(app.files.find(map.record, visit));
         if (file) {
-          const view = await visit(readMap(map, file.id, visit.request));
-          draw({ ...drawn, map: { target: map, view } });
+          const view = await visit(readMap(map, file.id, visit.request)), found = { target: map, view };
+          if (JSON.stringify(found) !== JSON.stringify(drawn.map)) draw({ ...drawn, map: found });
         }
       } catch (error) {
         if (error.name === "AbortError") throw error;
@@ -242,7 +249,8 @@ export function mount(host, app) {
       if (tab !== "overview" || !visit.record.source?.name) return;
       try {
         const { files: saved } = await visit.request("/results", { model: visit.record.source.name });
-        watchRunLabels(visit, saved, names => draw({ ...drawn, runFiles: saved, runNames: new Map(names) }));
+        const standing = JSON.stringify(saved) === JSON.stringify(drawn.runFiles) ? [...drawn.runNames] : null;
+        watchRunLabels(visit, saved, names => draw({ ...drawn, runFiles: saved, runNames: new Map(names) }), standing);
       } catch (error) {
         if (error.name === "AbortError") throw error;
       }
@@ -308,15 +316,20 @@ export function mount(host, app) {
     const search = 'input[data-action="study-find"]';
     const typed = drawn?.key === next.key ? host.querySelector?.(search)?.value : undefined;
     const growthTable = "[data-growth-overview]";
-    const previous = host.querySelector?.(growthTable);
-    const scrollLeft = previous?.scrollLeft ?? 0;
-    const growthChanged = next.state.variant !== drawn?.state.variant || !previous;
+    const growthChanged = next.state.variant !== drawn?.state.variant || !host.querySelector?.(growthTable);
+    // What the listeners of the page read. A name, a map or a file to save shows in the markup.
+    const keep = ["state", "answer", "rows", "rowError", "cases"].every(name => next[name] === drawn?.[name]);
+    if (next.state.record !== drawn?.state.record) places.clear(); else places.read();
     drawn = next;
     width = host.clientWidth;
-    keepFocus(host, () => host.replaceChildren(...drawnPage(next)));
+    keepFocus(host, () => {
+      const parts = drawnPage(next);
+      places.unfold(parts);
+      replaceParts(host, parts, { keep, holders: ".overview, .overview > div" });
+    });
+    places.scroll();
     const growth = host.querySelector?.(growthTable);
     if (growth) {
-      growth.scrollLeft = scrollLeft;
       const column = growthChanged && next.state.variant && growth.querySelector("thead .chosen");
       if (column) {
         const { left, right } = growth.getBoundingClientRect();
@@ -338,7 +351,7 @@ export function mount(host, app) {
         const content = element("div", {});
         mapped = { source: next.map, content, drawing: drawing(content, next.map.view, next.map.target) };
       }
-      room.append(mapped.content);
+      if (mapped.content.parentNode !== room) room.append(mapped.content);
     }
     if (!mapped?.drawing) host.querySelector?.(".map-sides")?.remove();
   }

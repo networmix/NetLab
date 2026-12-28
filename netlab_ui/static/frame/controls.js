@@ -9,11 +9,16 @@ export function button(label, action, options = {}) {
   return node;
 }
 
-/** Gives the focus to a control, or to the one that stands in its place when its part of the page was drawn again. */
-export function focusOn(old, host = document) {
-  const said = node => node.dataset.action ?? node.getAttribute("aria-label") ?? node.textContent;
-  const same = node => node.tagName === old.tagName && said(node) === said(old);
-  const node = old.isConnected ? old : [...host.querySelectorAll("button, a, input, select, [tabindex]")].find(same);
+const said = node => node.dataset.action ?? node.getAttribute("aria-label") ?? node.textContent;
+const alike = (old, host) => [...host.querySelectorAll("button, a, input, select, summary, [tabindex]")]
+  .filter(node => node.tagName === old.tagName && said(node) === said(old));
+
+/**
+ * Gives the focus to a control, or to the one that stands in its place when its part of the page was drawn again: the
+ * one with the same place `among` those that read alike, such as the cells of a table.
+ */
+export function focusOn(old, host = document, among = 0) {
+  const found = old.isConnected ? [old] : alike(old, host), node = found[among] ?? found[0];
   node?.focus({ preventScroll: true });
   return node;
 }
@@ -31,7 +36,7 @@ export const isRestoringFocus = () => restoringFocus;
  */
 export function keepFocus(host, change) {
   const old = host.contains(document.activeElement) ? document.activeElement : null, place = host.scrollTop;
-  const shown = old?.matches(":focus-visible") && inSight(old);
+  const shown = old?.matches(":focus-visible") && inSight(old), among = old ? alike(old, host).indexOf(old) : 0;
   change();
   if (place > 0 && host.scrollTop !== place) host.scrollTop = place;
   if (!old || document.activeElement === old) return;
@@ -40,9 +45,69 @@ export function keepFocus(host, change) {
   try {
     // A control that the change has moved lost the focus on the way.
     if (old.isConnected) { if (document.activeElement === document.body) old.focus({ preventScroll: true }); return; }
-    const node = focusOn(old, host);
+    const node = focusOn(old, host, among);
     if (node && shown) node.scrollIntoView({ block: "nearest" });
   } finally { restoringFocus = wasRestoring; }
+}
+
+/** The nodes of `selector` with their names. Those of one name are counted. */
+function named(roots, selector, nameOf) {
+  const times = new Map(), nodes = roots.flatMap(root => [...root?.matches?.(selector) ? [root] : [], ...root?.querySelectorAll?.(selector) ?? []]);
+  return nodes.map(node => {
+    const name = nameOf(node), time = times.get(name) ?? 0;
+    times.set(name, time + 1);
+    return [`${name} ${time}`, node];
+  });
+}
+const folds = roots => named(roots, "details", node => node.className || node.querySelector("summary")?.textContent);
+const scrolls = roots => named(roots, ".scroll, .run-scroll", node => node.getAttribute("aria-label")
+  ?? node.querySelector("table")?.getAttribute("aria-label") ?? node.querySelector("thead")?.textContent);
+
+/** What a person has opened and how far each table is scrolled, for the parts that take the place of those of `host`. */
+export function placesOf(host) {
+  const open = new Map(), left = new Map();
+  return {
+    read() {
+      for (const [name, node] of folds([host])) open.set(name, node.open);
+      for (const [name, node] of scrolls([host])) left.set(name, node.scrollLeft);
+    },
+    /** Opens what was open in `parts`, which can still stand outside the page. */
+    unfold(parts) { for (const [name, node] of folds(parts)) if (open.has(name)) node.open = open.get(name); },
+    /** Only a table on the page can scroll. The focus can move it, so this comes after the focus. */
+    scroll() { for (const [name, node] of scrolls([host])) if (left.has(name) && node.scrollLeft !== left.get(name)) node.scrollLeft = left.get(name); },
+    clear() { open.clear(); left.clear(); },
+  };
+}
+
+const markups = new WeakMap();
+const markupOf = part => part.outerHTML ?? part.textContent;
+
+/**
+ * Puts `parts`, elements or "", in the place of the content of `host`. With `keep`, a part that was drawn with the same
+ * markup stays, with everything that a person or the page has changed in it since, and `holders` names the elements
+ * that only hold other parts. The parts that stay keep their listeners, so what these read must be the same too.
+ */
+export function replaceParts(host, parts, { keep = false, holders } = {}) {
+  const old = keep ? [...host.childNodes] : [], holds = node => node.matches?.(holders) ?? false;
+  const shell = node => node.cloneNode(false).outerHTML;
+  function record(node) {
+    markups.set(node, markupOf(node));
+    if (holds(node)) node.childNodes.forEach(record);
+  }
+  const drawn = parts.filter(part => part !== "").map(node => {
+    const markup = markupOf(node);
+    const equal = old.findIndex(one => markups.get(one) === markup);
+    if (equal >= 0) return old.splice(equal, 1)[0];
+    const holder = holds(node) ? old.findIndex(one => holds(one) && shell(one) === shell(node)) : -1;
+    if (holder < 0) { record(node); return node; }
+    const [stays] = old.splice(holder, 1);
+    replaceParts(stays, [...node.childNodes], { keep, holders });
+    markups.set(stays, markup);
+    return stays;
+  });
+  const stay = new Set(drawn);
+  for (const node of [...host.childNodes]) if (!stay.has(node)) host.removeChild(node);
+  drawn.forEach((node, i) => { if (host.childNodes[i] !== node) host.insertBefore(node, host.childNodes[i] ?? null); });
 }
 
 export function field(label, control, help, after) {

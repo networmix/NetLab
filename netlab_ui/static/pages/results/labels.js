@@ -65,14 +65,22 @@ export async function savedDifferences(visit, files) {
 /** Read labels independently of the view that lists the saved files. */
 export function nameSavedFiles(visit, files, draw) {
   savedDifferences(visit, files).then(differences => {
-    if (!visit.signal.aborted) draw(differences);
+    if (differences.size && !visit.signal.aborted) draw(differences);
   }).catch(() => {});
 }
 
-/** Update the names beside the existing view, also after the frame reads a new on-disk revision. */
-export function watchRunLabels(visit, files, draw) {
-  let marked = null, checked = null, differences = new Map(), serial = 0;
-  const paint = () => draw(runLabels(files, marked, differences));
+/**
+ * Update the names beside the existing view, also after the frame reads a new on-disk revision. `standing` are the names
+ * of the same files that the view has already.
+ */
+export function watchRunLabels(visit, files, draw, standing = null) {
+  let marked = null, checked = null, differences = new Map(), serial = 0, painted = standing && JSON.stringify(standing);
+  function paint() {
+    const labels = runLabels(files, marked, differences), said = JSON.stringify(labels);
+    if (said === painted) return;
+    painted = said;
+    draw(labels);
+  }
   async function read() {
     const reading = ++serial;
     try {
@@ -94,6 +102,6 @@ export function watchRunLabels(visit, files, draw) {
     paint();
     void read();
   };
-  paint();
+  if (!standing) paint();
   void read();
 }

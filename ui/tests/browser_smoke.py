@@ -4787,6 +4787,112 @@ def check_held_run(
     print("PASS Tables and Case follow a running study and keep its filter", flush=True)
 
 
+def wait_until(page: Page, done: Callable[[], bool]) -> None:
+    for _ in range(50):
+        if done():
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError("it did not happen in five seconds")
+
+
+@contextmanager
+def held_answers(page: Page, address: str | re.Pattern[str]) -> Iterator[list[Route]]:
+    """Keep the requests to an address without an answer until the block ends."""
+    held: list[Route] = []
+    holding = True
+
+    def hold(route: Route) -> None:
+        if holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(address, hold)
+    yield held
+    assert held, f"nobody asked for {address}"
+    holding = False
+    for route in held:
+        route.continue_()
+
+
+def check_study_redraw(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """What comes late draws nothing that is there again and moves nothing that a person has set."""
+    project = root / "redraw"
+    before = publish_comparison_studies(entrypoint, project)
+    late = re.compile(r"/api/v1/screens/(model-differences|record)$")
+    with workspace(browser, entrypoint, root / "redraw-390", project) as page:
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.evaluate(
+            """() => {
+                window.tables = new Set();
+                new MutationObserver(() => {
+                    const table = document.querySelector(".study-overview-table table");
+                    if (table) window.tables.add(table);
+                }).observe(document, { childList: true, subtree: true });
+            }"""
+        )
+        room = page.locator(".study-overview-table")
+        with held_answers(page, late) as held:
+            screen(page, f"study?record={before}&question=west&failures=mix&seed=12")
+            progress(page, "9 of 9 runs finished")
+            cell = room.locator("tbody .value[data-tip]").nth(4)
+            cell.focus()
+            room.evaluate("el => { el.scrollLeft = 60; }")
+            focused = cell.element_handle()
+            wait_until(page, lambda: len(held) > 1)
+        expect(page.locator(".study-map-room")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        assert room.evaluate("el => el.scrollLeft") == 60
+        assert focused.evaluate("el => el === document.activeElement")
+        assert page.evaluate("window.tables.size") == 1
+
+        # More metrics draws the table at once, and the same answer then comes again. The table and the place
+        # that a person has scrolled it to stay, also when the cell with the focus is out of sight there.
+        metrics = page.locator("[data-action=metrics]")
+        with held_answers(page, "**/api/v1/screens/variants") as held:
+            metrics.press("Enter")
+            expect(metrics).to_have_attribute("aria-expanded", "true")
+            wait_until(page, lambda: len(held) > 0)
+            row = room.locator("tbody tr:has(.value[data-tip])").first
+            last = row.locator(".value[data-tip]").last
+            last.evaluate("el => el.focus({ preventScroll: true })")
+            room.evaluate("el => { el.scrollLeft = 0; }")
+            assert last.evaluate(
+                """el => el.matches(":focus-visible") && el.getBoundingClientRect().right
+                  > el.closest(".study-overview-table").getBoundingClientRect().right"""
+            )
+            shown = room.locator("table").element_handle()
+            focused = last.element_handle()
+        page.wait_for_load_state("networkidle")
+        page.wait_for_timeout(500)
+        assert shown.evaluate("el => el.isConnected")
+        assert focused.evaluate("el => el === document.activeElement")
+        assert room.evaluate("el => el.scrollLeft") == 0
+        room.evaluate("el => { el.scrollLeft = 60; }")
+
+        # The numbers of the other study change the table. It stays where it was, and so does what is open.
+        page.get_by_role("combobox", name="Compare with").select_option(
+            value="after/study.plan.json"
+        )
+        expect(room.locator(".beside").first).to_be_visible()
+        assert room.evaluate("el => el.scrollLeft") == 60
+        choice = page.get_by_role("combobox", name="Its question")
+        choice.select_option(label="west · gone")
+        details = page.locator(".study-network-differences details")
+        details.locator("summary").click()
+        page.get_by_role("combobox", name="Its variant").select_option(index=1)
+        progress(page, "9 of 9 runs finished")
+        page.wait_for_load_state("networkidle")
+        expect(details).to_have_attribute("open", "")
+        assert room.evaluate("el => el.scrollLeft") == 60
+    print(
+        "PASS late names and the map leave the table, its scroll, the focus and what is open",
+        flush=True,
+    )
+
+
 def mixed_study() -> str:
     return Path(__file__).with_name("study-mixed.yaml").read_text(encoding="utf-8")
 
@@ -5427,6 +5533,29 @@ def check_run_event_return(
     def fragment(page: Page) -> tuple[str, dict[str, list[str]]]:
         route, _, query = urlsplit(page.url).fragment.partition("?")
         return route, parse_qs(query)
+
+    # Another order and another page of events are other addresses, and the table stays where a person has scrolled it.
+    with workspace(browser, entrypoint, root / "event-scroll", project) as page:
+        page.set_viewport_size({"width": 230, "height": 844})
+        screen(page, f"study?record={own}&tab=cases")
+        page.locator('main a[href^="#/run?"]:visible').first.click()
+        events = page.locator(".run-events:visible")
+        box = events.locator(".run-scroll")
+        for change in (
+            events.locator(".run-event-sort").first,
+            link(events, "Next"),
+        ):
+            expect(change).to_be_visible()
+            page.wait_for_load_state("networkidle")
+            change.scroll_into_view_if_needed()
+            box.evaluate("el => { el.scrollLeft = 30; }")
+            assert box.evaluate("el => el.scrollLeft") == 30
+            old = box.element_handle()
+            change.evaluate("el => el.click()")
+            page.wait_for_function("el => !el.isConnected", arg=old)
+            expect(box).to_be_visible()
+            assert box.evaluate("el => el.scrollLeft") == 30
+    print("PASS another order or page of events keeps the table's scroll", flush=True)
 
     for width in WIDTHS:
         with workspace(
@@ -7216,7 +7345,7 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     """The explanation of the number with the focus stays when the page scrolls."""
     window = page.viewport_size
     assert window is not None
-    page.locator("table.compare").evaluate("node => { node.dataset.wide = ''; }")
+    page.locator("svg.curves").evaluate("node => { node.dataset.wide = ''; }")
     page.set_viewport_size({"width": 390, "height": 487})
     # The page is drawn again for its width, and the focus then brings the number into sight.
     expect(page.locator("[data-wide]")).to_have_count(0)
@@ -7307,7 +7436,7 @@ def redrawn_in_place(page: Page) -> None:
     window = page.viewport_size
     assert window is not None
     for size in ({"width": 900, "height": 487}, {"width": 890, "height": 487}):
-        page.locator("table.compare").evaluate("node => { node.dataset.wide = ''; }")
+        page.locator("svg.curves").evaluate("node => { node.dataset.wide = ''; }")
         page.set_viewport_size(size)
         expect(page.locator("[data-wide]")).to_have_count(0)
         places = page.locator("main > section:not([hidden])").evaluate(
@@ -7318,7 +7447,7 @@ def redrawn_in_place(page: Page) -> None:
             }"""
         )
     assert places == [60, 60], places
-    page.locator("table.compare").evaluate("node => { node.dataset.wide = ''; }")
+    page.locator("svg.curves").evaluate("node => { node.dataset.wide = ''; }")
     page.set_viewport_size(window)
     expect(page.locator("[data-wide]")).to_have_count(0)
 
@@ -8747,6 +8876,7 @@ SECTIONS = {
     "study-price-scope": check_study_price_scope,
     "study-comparison-scope": check_study_comparison_scope,
     "study-comparison-labels": check_study_comparison_labels,
+    "study-redraw": check_study_redraw,
     "study-equipment-scroll": check_study_equipment_scroll,
     "failure-groups": check_failure_groups,
     "failure-weights": check_failure_weights,
