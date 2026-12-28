@@ -100,7 +100,7 @@ function eventTable(app, state, events, instant, saved, clock, showVolumeReading
     class: `run-event-link${first.at.exact === instant?.at.exact ? " run-at" : ""}`,
   }, element("span", {}, first.label), others.length ? element("span", {}, ` +${others.length}`) : "") : "";
   const rows = events.rows.map((row, index) => [
-    element("td", {}, open(row.events)),
+    element("td", {}, row.initial_loss ? text.start : open(row.events)),
     element("td", {},
       element("a", { class: "run-event-time", title: span([row.start, row.end]),
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
