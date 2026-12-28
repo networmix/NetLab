@@ -27,13 +27,14 @@ function clear(node) {
 
 /**
  * Makes a control an entry of the model. `take()` uses its value, and says what became of it, at once or later: a text
- * when it cannot be used, false when the person has taken it back, and anything else when the model has it.
+ * when it cannot be used, false when the person has taken it back, and anything else when the model has it. A promise that
+ * can still be called off has `drop()`.
  */
 export function entry(node, take) {
   const typed = node.tagName !== "SELECT";
   entries.add(node);
   // The value that the model has, the one that it does not take, and whether another one follows that is being asked about.
-  let held = node.value, refused = null, next = false, turn = 0;  // An answer about a value that was taken back changes nothing.
+  let held = node.value, refused = null, next = false, turn = 0, waits = null;  // An answer about a value that was taken back changes nothing.
   const back = () => { node.value = held; refused = null; clear(node); told(node); };
   const refuse = said => {
     refused = { value: node.value, said };
@@ -47,16 +48,22 @@ export function entry(node, take) {
     else { held = node.value; refused = null; clear(node); told(node); }
   }
   function use() {
-    if ("asking" in node.dataset) { next = true; node.setCustomValidity(text.wait); told(node); return; }
+    // A choice that still waits gives way to the new one.
+    if ("asking" in node.dataset) { next = true; waits?.drop?.(); node.setCustomValidity(text.wait); told(node); return; }
     const said = take();
-    if (!said?.then) { done(said); return; }
+    if (said?.then) wait(said); else done(said);
+  }
+  function wait(said) {
     const asked = node.value, mine = turn;
+    waits = said;
+    if (said.drop) { said.shown = asked; node.dataset.early = ""; }
     node.setCustomValidity(text.wait);
     node.dataset.asking = "";
     told(node);
     said.catch(error => error.message).then(answer => {
       if (turn !== mine) return;
       delete node.dataset.asking;
+      delete node.dataset.early;
       if (node.value === asked) { next = false; done(answer); return; }
       if (answer !== false && typeof answer !== "string") held = asked;
       if (next) { next = false; use(); } else told(node);
@@ -78,8 +85,15 @@ export function entry(node, take) {
     event.preventDefault();
     turn += 1;
     next = false;
+    waits?.drop?.();
     delete node.dataset.asking;
+    delete node.dataset.early;
     back();
+  });
+  node.addEventListener("early", event => {
+    node.value = event.detail.shown;
+    // The choice may not be among those that are offered now.
+    if (node.value === event.detail.shown) wait(event.detail); else node.value = held;
   });
   return node;
 }
@@ -87,9 +101,15 @@ export function entry(node, take) {
 /** Whether the panel waits for an answer about a value, so that it cannot be drawn again. */
 export const asking = host => host.querySelector("[data-asking]") !== null;
 
-/** Gives back the model's value to every field that shows another one, also while it is asked about. Returns the names of the fields. */
-export const takeBack = host => [...host.querySelectorAll("input, textarea, select")]
-  .filter(node => entries.has(node) && !node.dispatchEvent(new Event("back", { cancelable: true }))).map(nameOf);
+/** Shows in a new control the choice for its field that waits for NetLab, as the promise that the field had for it. */
+export const keepWaiting = (node, said) => node.dispatchEvent(new CustomEvent("early", { detail: said }));
+
+/**
+ * Gives back the model's value to every field that shows another one, also while it is asked about. A choice that waits for
+ * its turn stays without `early`. Returns the names of the fields.
+ */
+export const takeBack = (host, early = true) => [...host.querySelectorAll("input, textarea, select")]
+  .filter(node => entries.has(node) && (early || !("early" in node.dataset)) && !node.dispatchEvent(new Event("back", { cancelable: true }))).map(nameOf);
 
 /** Uses the values once more that had to wait for the network. */
 export function takeWaiting(host) {

@@ -143,6 +143,8 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
 
   return {
     get waiting() { return busy || wanted !== null; },
+    /** Whether NetLab has said something about the text on the page. A request that broke off says nothing. */
+    get answered() { return !this.waiting && answered !== null && answered === keyOf(question()); },
     show(here, checking = null) { place = here; watching = null; draft = checking; this.start(); },
     /** The results of this draft also offer to run it. */
     watch(here) { watching = here; this.start(); },

@@ -156,7 +156,9 @@ export function createCard(desk) {
     if (item.nodes.length) {
       const held = [...new Set(item.nodes.map(one => one.asn ?? null))], one = held.length === 1 ? held[0] : null, known = forms.systems();
       const choice = select([...one === null ? [["", held.length > 1 ? text.as.several : text.as.none]] : [], ...known.map(asn => [String(asn), text.as.name(asn)]), ["new", `${text.as.add}…`]], one === null ? "" : String(one));
-      entry(choice, current(() => choice.value === "new" ? forms.newSystem(item.nodes) : forms.setSystem(item.nodes, Number(choice.value))));
+      const key = tupleKey(["asn", ...item.nodes.map(({ id }) => id)]);
+      entry(choice, current(() => choice.value === "new" ? forms.newSystem(item.nodes) : desk.choose(key, () => forms.setSystem(item.nodes, Number(choice.value)))));
+      desk.waitWith(key, choice);
       made.push(field(text.as.title, choice));
     }
     const path = item.kind !== "place" && new Set(item.nodes.map(one => tupleKey(one.path))).size === 1 ? node.path : null;

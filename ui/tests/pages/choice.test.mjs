@@ -15,7 +15,7 @@ const schema = readFields(await languageFields());
 async function page(text, run = text) {
   const draft = new Draft(text), answer = await drawing(run), study = run === text ? {} : { rows: (await studied(text)).rows.map(coordinates => ({ coordinates })) };
   assert.equal(answer.refused, undefined);
-  const desk = { source: { draft }, view: modelView({ ...answer, ...study }, draft), schema, checked: true, editable: true, problems: () => [], repaint() {}, edit(change) { change(draft); desk.checked = false; } };
+  const desk = { source: { draft }, view: modelView({ ...answer, ...study }, draft), schema, checked: true, editable: true, problems: () => [], repaint() {}, waitWith() {}, edit(change) { change(draft); desk.checked = false; } };
   desk.compare = createCompare(desk);
   const record = createRecord(desk), all = (node, test) => node instanceof Node ? [...test(node) ? [node] : [], ...node.children.flatMap(one => all(one, test))] : [];
   return {

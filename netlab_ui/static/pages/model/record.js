@@ -64,9 +64,16 @@ export function createRecord(desk) {
 
   function put(path, value) {
     if (path[0] === "study" && reportBindings.includes(path[1])) return desk.changeBinding(path, value);
+    if (path[0] === "domains" && path.slice(2).join() === "forwarding,routing" && value !== undefined) {
+      const choose = () => read().pair(path.slice(0, 2)) ? desk.edit(draft => changes.routing(draft, { view: desk.view, name: path[1], routing: value })) : text.moved;
+      // Only BGP needs the nodes of the domain, for their AS numbers.
+      const field = path.join("/");
+      if (value === "bgp") return desk.choose(field, choose);
+      desk.unchoose(field);
+      return choose();
+    }
     return desk.edit(draft => {
-      if (path[0] === "domains" && path.slice(2).join() === "forwarding,routing" && value !== undefined) changes.routing(draft, { view: desk.view, name: path[1], routing: value });
-      else if (value === undefined) draft.clear(path); else draft.put(path, value);
+      if (value === undefined) draft.clear(path); else draft.put(path, value);
     });
   }
 
@@ -94,6 +101,8 @@ export function createRecord(desk) {
     const one = (now, change) => control(spec, now, change, namesFor(spec)), count = found(path);
     // The number is that of the variant on the page.
     const varied = desk.compare.varied(value, (now, change, option) => { const each = one(now, next => next === undefined ? words.needValue : change(next)); return count && desk.compare.shows(value, option) ? element("div", {}, each, count) : each; }), node = varied ?? one(value, set), unit = unitFor(spec, path), problems = desk.problems(path);
+    const choice = varied ? null : node.matches("select") ? node : node.querySelector("select");
+    if (choice) desk.waitWith(path.join("/"), choice);
     const name = tip(element("span", { class: "name" }, spec.label), spec.about ?? "", { lines: [spec.standard ?? without(spec)].filter(one => one != null).map(one => [words.default, String(one)]) });
     const more = value === undefined ? "" : button("⋯", event => choose(event.currentTarget, spec.label, [
       ...spec.needed ? [] : [[words.reset, () => set(undefined)]], [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).key.range[0]))], ...desk.compare.items(path, value, spec.label, spec.types),
