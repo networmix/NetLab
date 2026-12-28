@@ -498,16 +498,16 @@ def test_a_line_checks_the_answer_once(tmp_path):
 
 
 def test_a_drawn_line_states_the_verdict_apart_from_its_draws(failover):
-    # The verdict follows the module's violating cases. The healthy reference
+    # The verdict follows the module's violating cases. The control
     # is judged even when no draw lands on it.
     for name, verdict in (
         (
             "reference_lost",
-            "violated in the healthy reference (all 4 draws held): max_loss 0 Gb/s",
+            "violated in the control (all 4 draws held): max_loss 0 Gb/s",
         ),
         (
             "no_draws_lost",
-            "violated in the healthy reference (0 draws): max_loss 0 Gb/s",
+            "violated in the control (0 draws): max_loss 0 Gb/s",
         ),
         ("no_draws", "held in the healthy reference (0 draws)"),
         ("drawn", "held in 4 of 4 draws"),
@@ -531,10 +531,10 @@ def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
     lines = [
         "drawn",
         f"  no_draws        held in the healthy reference (0 draws) · healthy 100 Gb/s · {empty}",
-        "  no_draws_lost   violated in the healthy reference (0 draws): "
-        f"max_loss 0 Gb/s · healthy 100 of 104 Gb/s · {empty}",
-        "  reference_lost  violated in the healthy reference (all 4 draws held): "
-        "max_loss 0 Gb/s · healthy 100 of 104 Gb/s · no case loses traffic (that of failed sites is "
+        "  no_draws_lost   violated in the control (0 draws): "
+        f"max_loss 0 Gb/s · control 100 of 104 Gb/s · {empty}",
+        "  reference_lost  violated in the control (all 4 draws held): "
+        "max_loss 0 Gb/s · control 100 of 104 Gb/s · no case loses traffic (that of failed sites is "
         "excused) · BW@90 0.000 · BAC 0.000",
         "                  traffic lost in 0% of draws",
         "                  max_loss 0 Gb/s broken in 0% of draws",

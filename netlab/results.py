@@ -1144,7 +1144,7 @@ class Case:
         if self._live is None:
             rows = [
                 (row["demand"], row["expansion"], pair)
-                for row in self._case.get("rows", ())
+                for row in self._case["rows"]
                 if (plan := row["result"].get("plan")) is not None
                 # A demand outside the meshes has a reason in place of its pairs.
                 for pair in plan.get("pairs", ())
@@ -2997,7 +2997,7 @@ def _from_record(
     outcomes = {}
     limits = record.get("provenance", {}).get("loads", {}).get("questions", {})
     if model is not None and record["questions"]:
-        from netlab_model import LoadSizeLimit
+        from netlab_model import LoadSizeLimit, answer_view
 
         time_unit = model.units.effective_time
         column = model.questions.column("type")
@@ -3007,7 +3007,8 @@ def _from_record(
             observation = item["observation"]
             inner = None
             if observation is not None:
-                (inner,) = observation["document"]["answers"]
+                (stored,) = observation["document"]["answers"]
+                inner = answer_view(stored)
                 answers[name] = inner
             outcomes[name] = Outcome(
                 name,

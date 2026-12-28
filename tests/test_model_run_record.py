@@ -373,7 +373,7 @@ def test_a_scale_prerequisite_is_searched_on_its_question_grid(tmp_path):
         assert (Fraction(best["scale"]), best["outcome"]) == (scale, "feasible")
         # The placement offers 5 x scale, rounded up to whole units of 1/4096.
         (case,) = _cases(placed)
-        (demand,) = case["demands"]
+        (demand,) = nm.unfold_case(placed, 0, case["index"])["demands"]
         offered = ceil(5 * scale * 4096)
         assert (demand["offered_units"], demand["delivered_units"]) == (
             offered,
@@ -1091,14 +1091,14 @@ def test_reuse_key_rejects_modified_and_partial_records(tmp_path):
     record = json.loads(previous)
     assert key and _deliveries(record, "stale") == [10, 5]
     _, cut = _cases(_answer(record, "stale"))
-    cut["demands"][0]["delivered_units"] = 0
+    cut["readings"]["demand.delivered_units"]["values"][0] = 0
     job.output.write_text(json.dumps(record))
     with pytest.raises(ValueError, match="Question 'stale': answers "):
         read_run(job.output)
-    cut["demands"][0]["delivered_units"] = 5
+    cut["readings"]["demand.delivered_units"]["values"][0] = 5
     job.output.write_text(json.dumps(record))
     assert read_run(job.output).reuse_key == key
-    cut.pop("rows")
+    cut["readings"].pop("leaf.offered_units")
     job.output.write_text(json.dumps(record))
     with pytest.raises(ValueError, match="Question 'stale': answers "):
         read_run(job.output)
@@ -1278,27 +1278,28 @@ def test_resealed_record_requires_requested_readings_at_their_actual_locations(
     assert read_run(job.output)["healthy"].cases[0].delivered["d"].amount == 10
     saved = json.loads(job.output.read_text())
     candidate = tmp_path / "candidate.json"
-    for path in (
-        ("residual",),
-        ("rows", 0, "residual"),
-        ("rows", 0, "min_cut"),
-        ("rows", 0, "edge_reservations"),
-        ("rows", 0, "result", "plan"),
-        ("rows", 0, "result", "by_source"),
-        ("rows", 0, "result", "by_tunnel"),
-        ("rows", 0, "result", "edge_drops"),
-        ("scopes", 0, "loads"),
+    for field in (
+        "case.residual",
+        "leaf.residual",
+        "leaf.min_cut",
+        "leaf.edge_reservations",
+        "delivery.plan",
+        "delivery.by_source",
+        "delivery.by_tunnel",
+        "delivery.edge_drops",
+        "loads",
     ):
         broken = deepcopy(saved)
         (question,) = broken["questions"]
         document = question["observation"]["document"]
         owner = document["answers"][0]["result"]["studies"][0]["cases"][0]
-        for key in path[:-1]:
-            owner = owner[key]
-        del owner[path[-1]]
+        if field == "loads":
+            del owner["scopes"][0]["loads"]
+        else:
+            owner["readings"][field] = {"unavailable": "not_recorded"}
         question["expected"]["answer_sha256"] = _hash(document)
         _write_resealed(candidate, broken)
-        with pytest.raises(ValueError, match=path[-1]):
+        with pytest.raises(ValueError, match=field.rpartition(".")[2]):
             read_run(candidate)
     broken = deepcopy(saved)
     del broken["settings"]["outputs"]["plan"]

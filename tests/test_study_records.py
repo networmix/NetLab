@@ -60,7 +60,7 @@ def test_study_keeps_missing_foreign_damaged_and_version_distinct(study):
     shutil.copytree(folder, moved)
     (moved / "b1.run.json").unlink()
     shutil.copyfile(moved / "a1.run.json", moved / "a2.run.json")
-    (moved / "b2.run.json").write_text('{"schema":"netlab-run/8",')
+    (moved / "b2.run.json").write_text('{"schema":"netlab-run/10",')
     (moved / "a3.run.json").write_text('{"schema":"netlab-run/7"}')
     for source in (moved, moved / "plan.json"):
         observed = read_study(source)
@@ -102,7 +102,7 @@ def test_study_accepts_renames_and_keeps_unassigned_and_duplicate_files(study):
         assert discovered.rows[0].path == moved
         assert discovered.unassigned == ()
     bad = folder / "damaged.run.json"
-    bad.write_text('{"schema":"netlab-run/8",')
+    bad.write_text('{"schema":"netlab-run/10",')
     found = read_study(plan_path, records=[moved, bad])
     assert found.rows[0].path == moved
     assert found.rows[0].status == "ready"
@@ -132,7 +132,7 @@ def test_compare_study_excludes_only_unavailable_pairs(study):
     assert compare(read_study(plan, records=paths)) == full
     assert compare(read_study(paths), report=_REPORT)["rows"] == full["rows"]
     (folder / "b1.run.json").unlink()
-    (folder / "b2.run.json").write_text('{"schema":"netlab-run/8",')
+    (folder / "b2.run.json").write_text('{"schema":"netlab-run/10",')
 
     opened = read_study(plan_path)
     result = compare(opened, processes=2)

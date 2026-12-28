@@ -728,7 +728,9 @@ def demand_units(case: Object) -> list:
     endpoints: dict[str, tuple[set[str], set[str]]] = defaultdict(
         lambda: (set(), set())
     )
-    for leaf in case.get("rows", ()):
+    if "failed" in case or "demands" not in case:
+        return []
+    for leaf in () if "pairs" in case else case["rows"]:
         left, right = endpoints[leaf["demand"]]
         left.update(leaf["sources"])
         right.update(leaf["destinations"])
@@ -740,7 +742,7 @@ def demand_units(case: Object) -> list:
             demand["offered_units"],
             demand["delivered_units"],
         ]
-        for demand in case.get("demands", ())
+        for demand in case["demands"]
         for name in (demand["demand"],)
     ]
 
@@ -1098,7 +1100,8 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         observation = question.get("observation")
         if not observation:
             continue
-        (answer,) = observation["document"]["answers"]
+        assert outcome is not None and outcome._inner is not None
+        answer = outcome._inner
         scales = (
             iter(outcome.cases)
             if outcome is not None and outcome.type == "max_scale"

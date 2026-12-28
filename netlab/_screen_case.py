@@ -100,7 +100,7 @@ def _page(items: Sequence[Object], options: Object, context: str) -> Object:
 
 
 def _volumes(case: Object, quantum: Fraction) -> tuple[Fraction, Fraction]:
-    demands = case.get("demands", ())
+    demands = case["demands"]
     offered = sum((row["offered_units"] for row in demands), 0) * quantum
     delivered = sum((row["delivered_units"] for row in demands), 0) * quantum
     return offered, delivered
@@ -128,11 +128,15 @@ def _static_losses(
         )
     quantum = read_fraction(answer["q"])
     unit = answer["rate_unit"]
-    healthy = {
-        row["demand"]: row["delivered_units"] * quantum
-        for row in cases[0].get("demands", ())
-        if _takes_nothing(study)
-    }
+    reference = cases[0]
+    healthy = (
+        {
+            row["demand"]: row["delivered_units"] * quantum
+            for row in reference["demands"]
+        }
+        if _takes_nothing(study) and "demands" in reference
+        else {}
+    )
     replay = answer["result"]["kind"] == "replay"
 
     def split(amounts: Mapping[str, Fraction]) -> Object:
@@ -604,9 +608,11 @@ def record_case_view(
         quantum = read_fraction(answer["q"])
         case_data = []
         for i, row in enumerate(cases):
-            offered, delivered = _volumes(row, quantum)
             kind = "occurrences" if "occurrences" in row else "chance"
-            lost = Quantity(offered - delivered, unit) if "demands" in row else None
+            lost = None
+            if "demands" in row:
+                offered, delivered = _volumes(row, quantum)
+                lost = Quantity(offered - delivered, unit)
             healthy = i == 0 and _takes_nothing(study)
             case_data.append((healthy, kind, read_fraction(row[kind]), lost, False))
         selection = dict(question=question, study=study["name"], state=study["state"])

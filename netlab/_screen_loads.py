@@ -177,14 +177,15 @@ def _collect(
 
 
 def keep_selected_loads(request: Request, answer: Object) -> None:
-    from netlab_model import Refused
+    from netlab_model import Refused, answer_view, set_selected_loads
     from ngraph import InputError
 
     kind = answer["result"]["kind"]
     if kind not in {"placement", "max_scale"}:
         return
+    view = answer_view(answer)
     retained = False
-    for study_index, study in enumerate(answer["result"]["studies"]):
+    for study_index, study in enumerate(view["result"]["studies"]):
         cases = study["cases"]
         selected = _selection(kind, cases)
         if kind == "max_scale":
@@ -200,9 +201,13 @@ def keep_selected_loads(request: Request, answer: Object) -> None:
             if any("loads" in scope for scope in case.get("scopes", ())):
                 continue
             try:
-                case["selected_loads"] = _collect(request, answer, study_index, index)
+                loads = _collect(request, view, study_index, index)
             except (Refused, InputError, ValueError) as error:
-                case["selected_loads"] = {"unavailable": str(error)}
+                loads = {"unavailable": str(error)}
+            stored = answer["result"]["studies"][study_index]["cases"]
+            set_selected_loads(
+                stored[index], loads, control=stored[0] if index else None
+            )
     if kind == "max_scale" and not retained:
         answer.pop("load_basis", None)
 
