@@ -38,7 +38,7 @@ test("a change names its object, its field and both values", () => {
 test("the Run interval, selected time and round marks keep the clock of the whole run", () => {
   const ms = (approx, exact) => ({ approx, exact, unit: "ms" });
   const axis = timeOnAxis({ covered: [ms(0), ms(120000)], start: ms(35641), end: ms(48013),
-    chart: { positions: [], axis_breaks: [] }, instant: { at: ms(37647) },
+    chart: { positions: [], axis_breaks: [], quiet: [] }, instant: { at: ms(37647) },
     events: { ended: [], rows: [{ start: ms(37647), end: ms(37647.02, "1882351/50"), events: [] }] },
     tracks: [], work: {},
   }, 7);
@@ -49,12 +49,13 @@ test("the Run interval, selected time and round marks keep the clock of the whol
   assert.equal(axis.text(ms(37647.02, "1882351/50")), "37.64702 s");
 });
 
-test("round ticks use the same positions as a compressed schedule", () => {
+test("the axis shows round reading marks through the active part of a compressed schedule", () => {
   const s = approx => ({ approx, unit: "s" });
-  const axis = timeOnAxis({ covered: [s(0), s(200)], start: s(0), end: s(200),
-    chart: { positions: [], axis_breaks: [{ at: s(100), position: { approx: 0.8 } }] },
+  const axis = timeOnAxis({ covered: [s(0), s(172800)], start: s(0), end: s(172800),
+    chart: { positions: [], axis_breaks: [{ at: s(3600), position: { approx: 0.8 } }],
+      quiet: [[{ approx: 0.8 }, { approx: 1 }]] },
     events: { ended: [], rows: [] }, tracks: [], work: {},
-  }, 4);
-  assert.deepEqual(axis.marks.map(mark => mark.text), ["0", "50", "100", "150", "200"]);
-  assert.deepEqual(axis.marks.map(mark => mark.position), [0, 0.4, 0.8, 0.9, 1]);
+  }, 6);
+  assert.deepEqual(axis.marks.map(mark => mark.text), ["0 min", "15 min", "30 min", "45 min", "1 h", "2 d"]);
+  assert.deepEqual(axis.marks.map(mark => Math.round(mark.position * 10)), [0, 2, 4, 6, 8, 10]);
 });

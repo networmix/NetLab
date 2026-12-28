@@ -19,13 +19,19 @@ export function timeOnAxis({ covered, start, end, chart, instant, events, tracks
   const points = [
     [start.approx, 0], ...chart.axis_breaks.map(({ at, position }) => [at.approx, position.approx]), [end.approx, 1],
   ];
-  const marks = clock.ticks(start.approx, end.approx, most).map(mark => {
+  const global = clock.ticks(start.approx, end.approx, most);
+  const local = points.slice(1).flatMap(([end, right], index) => {
+    const [start, left] = points[index], count = Math.floor(most * (right - left));
+    return count && points.length > 2 ? clock.ticks(start, end, count) : [];
+  });
+  const unique = new Map([...global, ...local].map(mark => [mark.at, mark]));
+  const marks = [...unique.values()].sort((a, b) => a.at - b.at).map(mark => {
     const index = points.findIndex(([at]) => at >= mark.at);
     if (index === 0) return { ...mark, position: 0 };
     if (index < 0) return { ...mark, position: 1 };
     const [from, left] = points[index - 1], [to, right] = points[index];
     return { ...mark, position: left + (mark.at - from) / (to - from) * (right - left) };
-  });
+  }).filter(({ position }) => !chart.quiet.some(([left, right]) => left.approx < position && position < right.approx));
   return { ...clock, marks };
 }
 
