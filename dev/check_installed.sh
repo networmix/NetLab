@@ -79,7 +79,8 @@ ui_node_tests() {
       ui/tests/browser_smoke.py|ui/tests/study-mixed.yaml) ;;
       ui/tests/pages/network_view.py|ui/tests/pages/study_view.py) ;;
       ui/tests/pages/dialog.mjs|ui/tests/pages/document.mjs|\
-      ui/tests/pages/netlab.mjs|ui/tests/pages/only.mjs) ;;
+      ui/tests/pages/netlab.mjs|ui/tests/pages/only.mjs|\
+      ui/tests/pages/tips.mjs) ;;
       ui/tests/pages/models/entangled.yaml|ui/tests/pages/models/fibre.yaml|\
       ui/tests/pages/models/sites.yaml) ;;
       *) echo "No installed test stage for $path" >&2; return 1 ;;
