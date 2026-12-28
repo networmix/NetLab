@@ -1899,6 +1899,16 @@ study:
             .replace("  metrics: [delivered]\n", "")
         )
         file.write_text(without_metrics, encoding="utf-8")
+        after_deletion = without_metrics.replace("  - equipment: {}\n", "")
+
+        def checked_last_variant(
+            response: Response, expected: str = after_deletion
+        ) -> bool:
+            if urlsplit(response.url).path != "/api/v1/preview/row":
+                return False
+            asked = response.request.post_data_json
+            return asked["row"] == 1 and asked["text"] == expected
+
         with workspace(
             browser,
             entrypoint,
@@ -1912,14 +1922,16 @@ study:
             expect(chip).to_contain_text("After: Platforms and optics")
             expect(page.locator("[data-action=run]")).to_be_enabled()
             button(page.locator(".model .side"), "Actions").click()
-            page.get_by_role("menuitem", name="Delete", exact=True).click()
+            # This scenario checks the saved boundary. A separate scenario saves
+            # during a check and verifies that the page retries with the new revision.
+            with page.expect_response(checked_last_variant) as checked:
+                page.get_by_role("menuitem", name="Delete", exact=True).click()
+            assert checked.value.ok
             expect(chip).to_contain_text("After: Ports and line cards")
             with page.expect_response("**/api/v1/save") as saved:
                 button(page, "Save").click()
             assert saved.value.ok
-            assert file.read_text(encoding="utf-8") == without_metrics.replace(
-                "  - equipment: {}\n", ""
-            )
+            assert file.read_text(encoding="utf-8") == after_deletion
             print(
                 f"PASS authored recipe boundary without metrics at {width} px",
                 flush=True,
