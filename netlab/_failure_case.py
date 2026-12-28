@@ -685,7 +685,7 @@ class Course:
 
         What a route was is that before the event, and at the start of the run if the
         run begins with it. ``total`` and ``changed`` count the routes, also that of the
-        node to itself.
+        node to itself. It needs no tunnel there, so its meshes have none.
         """
         assert self.recovery is not None
         known = self.recovery
@@ -710,6 +710,8 @@ class Course:
         for mesh, to in sorted(
             {*held, *following}, key=lambda key: (key[1], key[0] or "")
         ):
+            if mesh is not None and to == node:
+                continue
             key = mesh, to
             now, was = held.get(key), first.get(key)
             shown, old = self._hops(node, now), self._hops(node, was)

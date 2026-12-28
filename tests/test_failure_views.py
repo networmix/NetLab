@@ -336,6 +336,19 @@ def _tunnel_model(phase, delay, fib):
     return model
 
 
+def test_a_node_has_no_tunnel_to_itself_in_its_fib(tmp_path):
+    explorer = _publish(tmp_path, _tunnel_model(5, 6, 1), **_ALL)
+    (row,) = explorer.failures()["list"]["rows"]
+    # The tunnel goes from A to D, and the record has the mesh of both for themselves.
+    for node, meshes in (("A", ["all/gold"]), ("D", [])):
+        fib = explorer.failure_moment("static", case=row["case"], at="after", node=node)
+        rows = fib["fib"]["rows"]
+        assert [one["mesh"] for one in rows if one["mesh"]] == meshes
+        (own,) = [one for one in rows if one["to"] == node]
+        assert (own["mesh"], own["local"]) == (None, True)
+        assert fib["fib"]["total"] == len(rows)
+
+
 @pytest.mark.parametrize(
     ("at", "start", "end"), [(0, 0, 40), (3, 3, 40), (8, 0, 40), (12, 0, 12)]
 )
