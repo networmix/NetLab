@@ -995,7 +995,18 @@ def bottleneck_facts(view: Mapping) -> list[dict]:
         *([fact("Bottleneck", name)] if established else [unknown]),
         *([] if established else [fact("Nearest boundary", name)]),
         fact("Capacity", capacity),
-        *([] if established else [fact("Allowed scale", boundary["limit"]["text"])]),
+        *(
+            []
+            if established
+            else [
+                fact(
+                    "Scale across the boundary",
+                    f"up to {boundary['limit']['text']}",
+                    "The capacity of the boundary divided by the traffic that has to "
+                    "cross it, so other links can allow less.",
+                )
+            ]
+        ),
         *(
             fact(f"{label} at scale {at}", text)
             for label, text in zip(("Needed", "Load"), crossing, strict=False)

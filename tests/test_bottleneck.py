@@ -24,7 +24,12 @@ from netlab._map import labels
 from netlab._offers import compare_offers, load_ranges
 from netlab._view_graph import Graph, ref_json
 from netlab._view_sites import SiteMap, city_site
-from netlab._view_summary import _load_rows, boundary_name, load_text
+from netlab._view_summary import (
+    _load_rows,
+    bottleneck_facts,
+    boundary_name,
+    load_text,
+)
 from netlab.results import Quantity
 from netlab.topology import topology
 from netlab.views import (
@@ -262,6 +267,12 @@ def test_equal_split_that_wastes_a_corridor_proves_nothing():
         "nearest: A, out: 20 Gb/s of capacity allow 10",
         "at 4.5: 9 Gb/s must cross",
     ]
+    # A page gives the 10 as a bound of this boundary, not as a scale that fits.
+    facts = {one["label"]: one for one in bottleneck_facts(view)}
+    across = facts["Scale across the boundary"]
+    assert across["value"] == "up to 10"
+    assert "other links can allow less" in across["message"]
+    assert facts["Needed at scale 4.5"]["value"] == "9 Gb/s"
 
 
 def test_a_network_too_large_for_the_exact_search_stays_open(monkeypatch):

@@ -23,7 +23,7 @@ export const text = {
     again: "Check again",
     steps: { changed: () => "", asking: () => "Checking", checking: (n, counted) => `Checking, ${counted?.runs > 1 ? `${counted.checked} of ${counted.runs} failures, ` : ""}${n} s`, ready: () => "" },
     adds: "Changes to the model", exists: name => `Existing question: ${name}`, existsTip: "The model asks this already, so no question is added.", unsaved: "The list has your unsaved changes too, and they are saved with the question.",
-    noModel: name => name ? `Model not found: ${name}` : "Model not found", other: name => `${name} has unsaved changes`, untitled: "The new model", tooLarge: "The model is too large to change here",
+    noModel: name => name ? `Model not found: connect ${name} to this project to continue.` : "Model not found: open the project of this run to continue.", other: name => `${name} has unsaved changes`, untitled: "The new model", tooLarge: "The model is too large to change here",
     one: all => `1 of ${all} equal failures`, oneTip: "Each of these failures leaves the same network, and the simulation follows the most likely one that it can.", model: "Open the model", busy: "Another run is in progress", moved: "The model has changed", outdated: "The model has changed since this form was opened.", dropped: names => `Not used: ${names}`, droppedTip: "Typed before, with no place in the model as it is now.", elsewhere: name => `Open ${name} to undo`, saved: name => `${name} saved`, idle: why => `The run has not started: ${why}`, undo: "Undo", undoing: name => `Undo after the run: ${name}`, undone: name => `${name} restored`,
   },
   more: "More", moreEvents: n => `${many(n, "more event")}`, quiet: "Before the first event", lastChange: "The FIB update that ended the convergence", simulatedTime: "Simulated time", volumeIn: time => `in ${time}`, same: "Same loss",
@@ -36,7 +36,7 @@ export const text = {
   history: { title: n => `Events (${n})`, name: "Events", first: n => `First ${n}` },
   twin: (question, lost) => `${question}: ${lost} lost`,
   scale: {
-    back: "Results", links: "Tightest links", between: "Between places", more: n => `+ ${many(n, "more pair")} of places`,
+    back: "Results", links: "Tightest links", between: n => `Between places (${n.toLocaleString("en-US")})`, more: n => `+ ${many(n, "more pair")} of places`,
   },
   // What the network without this failure still has at that time.
   withoutUntil: {

@@ -506,7 +506,7 @@ def test_case_explains_why_a_scale_search_has_no_loads(tmp_path):
     for replay in (False, True):
         screen = case_screen_view(study, ref=ref, load=lambda _: run, loads=replay)
         assert screen["loads"]["state"] == "No feasible scale"
-        assert screen["loads"]["message"] == "No scale fits at this resolution."
+        assert screen["loads"]["message"] == "No scale fits at this resolution"
     cases = table_view(
         study,
         selection={"question": "most"},

@@ -848,7 +848,7 @@ def test_the_capacity_of_a_boundary_is_compared_with_what_must_cross():
         ("Bottleneck", "Not established"),
         ("Nearest boundary", "A, out"),
         ("Capacity", "10 Gb/s"),
-        ("Allowed scale", "2"),
+        ("Scale across the boundary", "up to 2"),
         ("Needed at scale 1.9", "9.9999999 Gb/s"),
     ]
     held = {

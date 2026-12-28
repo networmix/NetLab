@@ -239,6 +239,8 @@ test("the page of the largest scale starts with the links that limit it, and say
   const said = shown(limitPanel({ ...parts, moment: { demands: null }, scale }));
   assert.match(said, /^BottleneckDenver, inCapacity100 Gb\/sNeeded at scale 1\.28100\.001 Gb\/s\|/);
   assert.match(said, /Chicago → Denverc1c258\.7560/);
+  // Two of the three pairs are listed, and the header counts all.
+  assert.match(said, /Between places \(3\)/);
   assert.match(said, /\+ 1 more pair of places$/);
   assert.deepEqual(limiting({ scale }).map(([id]) => id), ["c1", "c2", "a1"]);
   // The search can stop at its own limit, and then nothing is known to hold the traffic.
@@ -450,7 +452,9 @@ test("Simulate leaves another draft alone, and says why NetLab refuses a questio
   assert.deepEqual(refused.asked, [["/preview/over-time", { id: "7", revision: "r", text: file, name: "a", ...failure.ask, record: refused.visit.record }]]);
   const gone = desk({}, () => assert.fail("nothing is asked"));
   await simulate(gone.app, { ...failure, source: { id: null, row: "a" } }, "A – B", gone.visit);
-  assert.deepEqual(gone.said, ["Model not found"]);
+  assert.deepEqual(gone.said, ["Model not found: open the project of this run to continue."]);
+  await simulate(gone.app, { ...failure, source: { id: null, row: "a", name: "backbone.yaml" } }, "A – B", gone.visit);
+  assert.equal(gone.said.at(-1), "Model not found: connect backbone.yaml to this project to continue.");
 });
 
 const later = () => { const one = {}; one.promise = new Promise((resolve, reject) => Object.assign(one, { resolve, reject })); return one; };

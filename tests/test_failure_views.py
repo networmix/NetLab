@@ -1507,7 +1507,12 @@ def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp
         ),
         dict(label="Nearest boundary", value="A, out", message=None),
         dict(label="Capacity", value="16 Gb/s", message=None),
-        dict(label="Allowed scale", value="2", message=None),
+        dict(
+            label="Scale across the boundary",
+            value="up to 2",
+            message="The capacity of the boundary divided by the traffic that has to "
+            "cross it, so other links can allow less.",
+        ),
         dict(label="Needed at scale 1.25", value="10 Gb/s", message=None),
         dict(label="Load at scale 1.25", value="10 Gb/s", message=None),
     ]
@@ -1530,7 +1535,7 @@ def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp
         "stop": {
             "reason": "no-feasible-scale",
             "state": "No feasible scale",
-            "message": "No scale fits at this resolution.",
+            "message": "No scale fits at this resolution",
         },
         "bottleneck": None,
     }
