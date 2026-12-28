@@ -234,7 +234,8 @@ test("the optics of each kind of link have their own row and price", () => {
   const value = approx => ({ exact: `${approx}/1`, approx }), part = (kind, link_kind, name, price) => ({ kind, link_kind, name, count: value(1), value: value(price) });
   const inventory = [part("optics", "metro", "wide", 11), part("optics", null, "optic", 6), part("optics", "fabric", "wide", 5), part("platforms", null, "box", 7), part("platforms", null, "small", 1)];
   const capex = { status: "ready", variants: [{ variant: "a", variant_key: "a", runs: { used: 1, planned: 1 }, bounds: [{ row: "r" }] }], runs: [{ row: "r", total: value(30), inventory }] };
-  const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a" }] }, { choose() {} });
+  const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a", rows: [{ row: "r", record: "r.run.json" }] }] }, { choose() {} });
+  assert.match(page.find("td").at(-1).attributes.title, /r\.run\.json/);
   const lines = page.find("tr").slice(1).map(row => [row.find("th")[0].textContent, row.find("td")[0].textContent]);
   assert.deepEqual(lines, [["box", "7"], ["small", "1"], ["Optics, optic", "6"], ["Optics, fabric links: wide", "5"], ["Optics, metro links: wide", "11"], ["Total", "30"]]);
 });
@@ -444,12 +445,17 @@ test("a study opens with the bandwidth levels of 99% and more, and otherwise wit
 });
 
 test("a convergence time that needs recorded routes says how to have it", () => {
-  const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } };
+  const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0, record_revision: "rev" } };
   const needs = "Routing changes are not recorded: set recovery: true under study.time_outputs";
   const missing = { ...known, value: null, bound: null, known: 0, positive: 0, reasons: { "routes-not-recorded": 1 }, case_ref: undefined, needs };
-  const row = { variant_key: "a", metrics: { loss_after: known, loss_during: known, loss: known, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
-  const variant = { variant_key: "a", label: "a" };
-  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
+  const zero = { ...known, value: { exact: "0/1", approx: 0 }, positive: 0 };
+  const row = { variant_key: "a", metrics: { loss_after: zero, loss_during: known, loss: known, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
+  const variant = { variant_key: "a", label: "a", rows: [{ revision: "rev", record: "r.run.json", seed: { type: "int", value: "13" } }] };
+  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => "#/case", false);
+  const zeroLink = table.find("a").find(one => one.textContent === "0%");
+  assert.equal(zeroLink.attributes.href, "#/case");
+  assert.match(zeroLink.attributes.title, /Seed 13 · r\.run\.json · Case 0/);
+  assert.doesNotMatch(table.textContent, /up to 0%|r\.run\.json|case 0/i);
   const line = table.find("tr").find(one => one.textContent.startsWith("Convergence time"));
   assert.equal(line.textContent, `Convergence time–${needs}`);
 });

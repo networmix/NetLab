@@ -1786,6 +1786,11 @@ def variants_view(
                 "rows": [
                     {
                         "row": row.row,
+                        **(
+                            {"seed": _coordinate(row.coordinates["seed"])}
+                            if "seed" in row.coordinates
+                            else {}
+                        ),
                         "status": None if record is None else record.status,
                         "revision": record.revision
                         if record is not None and record.identity is not None

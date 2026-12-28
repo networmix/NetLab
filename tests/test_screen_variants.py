@@ -531,7 +531,9 @@ def test_a_choice_of_the_seed_holds_in_every_part(solved):
     assert [one["key"] for one in every["seeds"]] == ["1", str(big)]
     view = variants_view(study, other=study, seed_keys=[str(big)])
     rows = [name for name, given in coordinates.items() if given["seed"] == big]
-    assert [row["row"] for one in view["variants"] for row in one["rows"]] == rows
+    chosen = [row for one in view["variants"] for row in one["rows"]]
+    assert [row["row"] for row in chosen] == rows
+    assert all(row["seed"] == {"type": "int", "value": str(big)} for row in chosen)
     for metric in view["metrics"]:
         assert {len(one["points"]) for one in metric["variants"]} == {1}
     for metric in view["other"]["metrics"]:

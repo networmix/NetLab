@@ -46,10 +46,15 @@ function rankedLoss(series, width, comparison) {
         name ? `${name} · ${words.phase[phase]}` : words.phase[phase]))));
 }
 
-const caseLink = (ref, link) => {
-  const name = text.timed.case(ref.run_index), href = link(ref);
-  return href ? element("a", { href }, name) : name;
-};
+function caseLink(ref, link, variant, label = text.timed.case, exact = null) {
+  if (!ref) return element("span", { title: exact }, label);
+  const run = variant?.rows.find(one => one.revision === ref.record_revision);
+  const seed = run?.seed && text.seedName(run.seed.value);
+  const href = link(ref);
+  const title = [exact, variant?.label, seed, run?.record ?? run?.row, text.timed.caseRecord(ref.run_index)].filter(Boolean).join(" · ");
+  const target = element(href ? "a" : "span", { href, title }, label);
+  return exact && seed ? element("span", {}, target, element("small", {}, seed)) : target;
+}
 
 function stoppedRuns(rows, variants, link) {
   const words = text.timed;
@@ -63,7 +68,7 @@ function stoppedRuns(rows, variants, link) {
       element("ul", {}, ...row.stopped.map(({ count, reason, start, end, horizon, case_ref }) =>
         element("li", {}, words.stopReason(count, reason),
           start ? ` · ${words.covered(show(start), show(end), show(horizon))}` : "",
-          " · ", caseLink(case_ref, link)))))];
+          " · ", caseLink(case_ref, link, variant)))))];
   });
 }
 
@@ -77,7 +82,7 @@ function maximumTexts(key, rows) {
   }), { display: phase ? "percent" : "number", showUnit: !phase });
 }
 
-function reading(key, row, link, value) {
+function reading(key, row, link, value, variant) {
   const words = text.timed, measured = row?.metrics[key];
   if (!row) return ["–"];
   const { value: maximum, bound, known, failure_total: total, positive, reasons } = measured;
@@ -90,12 +95,13 @@ function reading(key, row, link, value) {
   if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
   if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
   if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
+  const shown = phase && bound === "exact" && maximum.approx === 0 ? value
+    : bound === "at_least" ? words.atLeast(value) : words.upTo(value);
   return [element("span", { class: "timed-reading" },
-    element("strong", { title: exactText(maximum) }, bound === "at_least" ? words.atLeast(value) : words.upTo(value)),
+    element("strong", {}, caseLink(measured.case_ref, link, variant, shown, exactText(maximum))),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
     phase ? element("small", {}, words.failures(positive, known)) : "",
-    ...notes,
-    element("small", {}, caseLink(measured.case_ref, link)))];
+    ...notes)];
 }
 
 function worstCases(rows, variants, link) {
@@ -109,11 +115,11 @@ function worstCases(rows, variants, link) {
       return !complete || ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
     });
     return [element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
-      element("p", {}, row.metrics.loss.complete ? words.worst : words.worstRecorded, " · ", caseLink(row.worst.case_ref, link)),
+      element("p", {}, row.metrics.loss.complete ? words.worst : words.worstRecorded, " · ", caseLink(row.worst.case_ref, link, variant)),
       element("dl", { class: "facts" }, ...keys.flatMap(key => [
         element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ?? quantityText(row.worst.readings[key], "number", true)),
       ]), ...different.flatMap(key => [
-        element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link, maximumTexts(key, [row])[0])),
+        element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link, maximumTexts(key, [row])[0], variant)),
       ])))];
   });
 }
@@ -139,7 +145,7 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
   const body = keys.map(key => {
     const compared = variants.map(variant => byVariant.get(variant.variant_key)), values = maximumTexts(key, compared);
     const cells = variants.map((variant, i) =>
-      element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i])));
+      element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i], variant)));
     return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);
   });
   table.append(element("tbody", {}, ...body));

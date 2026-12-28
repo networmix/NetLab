@@ -82,12 +82,12 @@ export function mount(host, app) {
       if (!isStudy(job)) return;
       const file = fileOf(job, (await visit.request("/results", {})).files);
       if (file) { follow(file.name); return; }
-      const running = job.status === "running" || job.status === "cancelling";
+      const reading = job.status === "running" || job.status === "cancelling" || job.rows.some(row => row.record);
       const said = (name, words) => element("p", { class: name, role: "status", "aria-label": text.progress }, words);
-      host.replaceChildren(...running || job.status === "cancelled" ? [said("solving", text.finished(0, job.rows.length))]
+      host.replaceChildren(...reading ? [said("solving", text.readingTab)]
         : [title[0], element("h1", {}, text.current), said(null, job.reason ?? text.noRecord)]);
       visit.opened();
-      if (!running) return;
+      if (!reading) return;
       visit.waits();
       await visit(new Promise(done => { setTimeout(done, pause[0]); }));
     }
@@ -190,8 +190,10 @@ export function mount(host, app) {
         await visit(showRows(answer));
       }
     }
+    let besideModel;
     try {
       const { files: savedFiles } = await visit.request("/results", { model: null });
+      besideModel = savedFiles.find(one => one.name === beside?.name)?.model;
       const nameSaved = differences => draw({ ...drawn, savedNames: savedFileLabels(savedFiles, { stem: true, differences }) });
       nameSaved();
       nameSavedFiles(visit, savedFiles, nameSaved);
@@ -254,7 +256,7 @@ export function mount(host, app) {
         if (gone) return;
         if (!revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
         revision = answer.other_revision;
-        if (revision) visit.compared = { ...beside, revision };
+        if (revision) visit.compared = { ...beside, model: besideModel, revision };
         const { other, ...rest } = answer;
         const { network_comparison, network_differences, ...readings } = other ?? {};
         const waiting = Boolean(answer.progress.running || answer.other_running);
@@ -456,8 +458,15 @@ export function mount(host, app) {
         : other?.scope_reason ?? (other?.no_answers ? waiting ? "" : text.otherNoAnswers
           : other && !other.matching_scopes.length ? text.noMatchingQuestion
           : unmatched ? text.differentQuestion : other?.question && !waiting ? compareCoverage(other) : "");
+      const choices = other ? [
+        other.scopes.length > 1 || other.scopes.length === 1 && !other.question
+          ? pick(text.itsQuestion, [["", text.chooseQuestion], ...other.scopes.map(scope => [questionKey(scope), text.questionScope(scope)])],
+            other.question ? questionKey(other) : "", "other_question") : "",
+        other.variants.length > 1 ? pick(text.itsVariant, [["", text.allVariants], ...other.variants.map(one => [written(one.variant), one.label])],
+          state.other_variant ?? "", "other_variant") : "",
+      ] : [];
       return comparePicker(others.map(one => [one.name, named(one.name)]), state.versus,
-        versus => app.move({ versus, versus_revision: null, other_question: null, other_variant: null }), reason);
+        versus => app.move({ versus, versus_revision: null, other_question: null, other_variant: null }), reason, choices);
     }
 
     function compareCoverage(other) {
@@ -550,12 +559,13 @@ export function mount(host, app) {
       const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.56));
       const split = !unanswered && answer.availability?.some(one => one.steps.length) && room - needed >= 360, table = split ? needed : room;
       const axisLabel = axes.length > 1 ? axes.find(one => one.key === answer.axis)?.label : undefined;
-      const compared = comparison(answer, { wide: true, chosen, every, overview: true, equipmentOnly: unanswered, choose: selectDesign, axisLabel });
+      const compactGrowth = growing && !every && !other && !unanswered;
+      const compared = comparison(answer, { wide: true, chosen, every, overview: true, equipmentOnly: unanswered, compactGrowth, choose: selectDesign, axisLabel });
       const minimum = 118 + 112 * variants.length;
       if (compared) compared.style.minInlineSize = `${minimum}px`;
       const comparisonRoom = compared ? element("div", { class: "scroll study-overview-table",
         tabindex: minimum > table ? 0 : null, role: "region", "aria-label": text.comparison,
-        "data-growth-overview": growing ? "" : null }, compared) : "";
+        "data-growth-overview": compactGrowth ? "" : null }, compared) : "";
       if (unanswered) return [element("p", { class: "note", role: "status" }, currentQuestion.reason), comparisonRoom];
       const own = hasMetrics(answer);
       const heading = current?.question && other ? element("h2", {}, text.studyQuestion(named(state.record), current)) : "";
@@ -581,19 +591,12 @@ export function mount(host, app) {
     function otherStudy(other, every, room) {
       const name = named(state.versus), variant = state.other_variant;
       const chosenOther = other.variants.find(one => written(one.variant) === variant);
-      const empty = [["", text.chooseQuestion]];
-      const controls = element("div", { class: "choices" },
-        pick(text.itsQuestion, [...empty, ...other.scopes.map(scope => [questionKey(scope), text.questionScope(scope)])], other.question ? questionKey(other) : "", "other_question"),
-        other.variants.length > 1 ? pick(text.itsVariant, [["", text.allVariants], ...other.variants.map(one => [written(one.variant), one.label])],
-          variant ?? "", "other_variant") : "",
-      );
       const selected = chosenOther ? [chosenOther] : other.variants;
       const otherMetrics = other.declared_metrics.map(metric => ({
         ...metric, variants: metric.variants.filter(cell => selected.some(one => same(one.variant, cell.variant))),
       }));
       return element("section", { class: "other-study" },
         element("h2", {}, other.question ? text.studyQuestion(name, other) : name),
-        controls,
         !other.question ? "" : other.declared
           ? comparison({ ...other, other: null, metrics: otherMetrics, variants: selected },
             { wide: least(selected) <= room, every, chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }) })
@@ -643,9 +646,9 @@ export function mount(host, app) {
     function growthOverview() {
       const rows = growthRows(answer, chosen, answer.question);
       const run = growthRow(rows, state.growth_run);
-      const boundary = map?.target?.row?.row === run?.row ? map?.view?.boundary : null;
+      const view = map?.target?.row?.row === run?.row ? map?.view : null;
       return [element("div", { class: "study-growth-detail" }, mapRoom(true),
-        tightest(rows, run, boundary, growth_run => app.move({ growth_run }), ref => link({ ...ref, case_index: null })))];
+        tightest(rows, run, view?.boundary, view?.network, growth_run => app.move({ growth_run }), ref => link({ ...ref, case_index: null })))];
     }
 
     function growth() {

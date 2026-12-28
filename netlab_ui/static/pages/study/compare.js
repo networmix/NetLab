@@ -109,7 +109,7 @@ function offeredOf(load) {
 }
 
 /** The comparison of `answer`. `choose` gets the variant whose name was pressed. */
-export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false, axisLabel = text.variant }) {
+export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false, compactGrowth = false, axisLabel = text.variant }) {
   const { variants } = answer, at = one => variants.findIndex(each => same(each.variant, one)), baseline = variants.find(one => one.baseline)?.label;
   const others = new Map((answer.other?.metrics ?? []).map(one => [one.metric, one]));
   const nameButton = (one, i) => element("span", { class: "variant" }, swatch(i),
@@ -166,7 +166,9 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     const groups = new Map();
     for (const row of [...ordered, ...extra.map(metricRow)]) {
       const question = overview && row.question !== answer.descriptive?.question ? row.question : null;
-      const label = question ? [text.groups[id], question].filter(Boolean).join(" · ") : text.groups[id];
+      const group = text.groups[id];
+      const separate = question && question.toLowerCase() !== group.toLowerCase();
+      const label = separate ? `${group} · ${question}` : compactGrowth && (id === "growth" || id === "price") ? null : group;
       if (!groups.has(label)) groups.set(label, []);
       groups.get(label).push(row);
     }
@@ -178,17 +180,22 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     const fields = variants.map(one => new Map(growth[one.variant_key]?.map(field => [field.key, field])));
     const rates = new Set(fields.flatMap(one => one.get("added_limit")?.value?.unit ?? []));
     const rate = rates.size === 1 ? [...rates][0] : null;
-    const finance = Object.keys(labels).flatMap(key => {
+    const gains = fields.some(one => {
+      const gain = one.get("added_limit")?.value?.approx;
+      return gain != null && gain !== 0;
+    });
+    const finance = (gains ? Object.keys(labels) : []).flatMap(key => {
       if (!fields.some(one => one.has(key))) return [];
       return [{ key, name: () => labels[key](rate), cells: variants.map((of, i) => {
         const field = fields[i].get(key), reading = field?.value;
         const unit = key === "capex_per_added_limit" && !rate ? fields[i].get("added_limit")?.value?.unit : null;
         const value = field?.text ?? quantityText(reading, "number", !rate);
-        return { of, i, value: element("strong", { title: reading ? exactText(reading) : null }, value,
-          unit && reading ? ` per ${unit}` : ""),
+        const exact = reading ? exactText(reading) : null;
+        const notes = field?.notes.map(noteOf) ?? [];
+        return { of, i, value: tip(element("strong", { title: notes.length ? null : exact }, value,
+          unit && reading ? ` per ${unit}` : ""), notes.length ? [exact, ...notes].filter(Boolean).join(" · ") : ""),
           partial: field ? over({ used: field.pairs.usable, planned: field.pairs.planned }, text.effect.few) : "",
-          effect: "", dots: "",
-          beside: field?.notes.length ? tip(element("span", { class: "note" }, text.growth.details), field.notes.map(noteOf).join(" · ")) : "" };
+          effect: "", dots: "", beside: "" };
       }) }];
     });
     if (finance.length) groups.push([null, finance]);
