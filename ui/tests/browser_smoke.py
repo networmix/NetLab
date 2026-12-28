@@ -3860,9 +3860,8 @@ def check_results_words(
             expect(
                 page.get_by_role("heading", name="Under cuts", exact=True)
             ).to_be_visible()
-            expect(page.get_by_text(re.compile("^Lost traffic without"))).to_have_count(
-                2
-            )
+            healthy = page.get_by_text(re.compile("Lost traffic without failures 0%"))
+            expect(healthy).to_have_count(2)
             fits(page)
     print("PASS Results capitals and exact deadline names at both widths", flush=True)
 
