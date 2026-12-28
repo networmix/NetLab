@@ -12,7 +12,7 @@ import { readTupleKey, tupleKey } from "../../identity.js";
 import { percent } from "../../quantity.js";
 import { nameSavedFiles, savedFileLabels, watchRunLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
-import { comparison, least, leftOut, pairedReadings, readingTable, updateNetworkDifferences } from "./compare.js";
+import { comparison, least, leftOut, pairedReadings, readingTable, shownBeside, updateNetworkDifferences } from "./compare.js";
 import { comparePicker, savedRunSelect } from "./compare-picker.js";
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
@@ -635,11 +635,11 @@ export function mount(host, app) {
       const selected = chosenOther ? [chosenOther] : other.variants;
       if (!other.question) return "";
       const compared = new Map(other.metrics.map(metric => [metric.metric, metric.variants ?? []]));
-      const shownBeside = (metric, cell) => compared.get(metric.metric)?.some(one =>
-        one.shown && (one.beside ?? one.comparable) && same(one.other, cell.variant));
+      const alreadyShown = (metric, cell) => compared.get(metric.metric)?.some(one =>
+        shownBeside(metric.metric, one) && same(one.other, cell.variant));
       const otherMetrics = other.declared_metrics.map(metric => ({
         ...metric, variants: metric.variants.filter(cell => selected.some(one => same(one.variant, cell.variant))),
-      })).filter(metric => metric.variants.some(cell => !shownBeside(metric, cell) && cell.points.some(point => point.value)));
+      })).filter(metric => metric.variants.some(cell => !alreadyShown(metric, cell) && cell.points.some(point => point.value)));
       const body = other.declared
         ? otherMetrics.length ? comparison({ ...other, other: null, metrics: otherMetrics, variants: selected },
           { wide: least(selected) <= room, every, chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }) }) : ""
@@ -718,7 +718,7 @@ export function mount(host, app) {
       const lines = answer.other?.timed_series ?? [];
       const beside = lines.find(one => one.own_variants.some(variant => same(variant, chosen.variant)));
       const ranked = beside && { series: beside.series, name: named(state.versus), ownName: named(state.record) };
-      return timedComparison(answer.timed_overview, variants, chosen, selectDesign, answer.axis, roomOf(), link, every, ranked, lines);
+      return timedComparison(answer.timed_overview, variants, chosen, selectDesign, answer.axis, roomOf(), link, every, ranked, answer.other);
     }
 
     function mapRoom(growth) {

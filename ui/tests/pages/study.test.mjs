@@ -626,6 +626,26 @@ test("a loss without a difference keeps its reference and moves the offers to th
   assert.match(line.attributes["data-comparison"], /10 Gb\/s.*8 Gb\/s/);
 });
 
+test("a probability from another basis keeps its value, and an absent reading leaves a tooltip", () => {
+  const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };
+  const cell = { variant, median: { approx: 1 }, points: [point("first", true)], runs };
+  const metric = { ...share, metric: "draw_losses.loss_probability", variants: [cell] };
+  const options = { wide: true, every: true, choose() {} };
+  const make = reference => comparison({
+    variants: [{ variant, label: "a" }], metrics: [metric], other: { metrics: [reference] },
+  }, options).find("tr").find(row => row.attributes["data-metric"] === metric.metric);
+  const reference = { metric: metric.metric, variants: [{
+    ...cell, median: { approx: 19 / 22, exact: "19/22" }, shown: true, beside: false,
+    reason: "The readings use different probability bases.",
+  }] };
+  const alongside = make(reference).find("span").find(node => node.attributes.class === "beside");
+  assert.equal(alongside.textContent, "vs 86.4%");
+  assert.equal(alongside.dataset.tip, "");
+  const missing = make({ metric: metric.metric, reason: "The other run has no such metric" });
+  assert.doesNotMatch(missing.textContent, /vs/);
+  assert.equal(missing.find("strong")[0].dataset.tip, "");
+});
+
 test("a study opens with the bandwidth levels of 99% and more, and otherwise with its highest one", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };
   const shown = (...levels) => comparison({ variants: [{ variant, label: "a", baseline: false }], metrics: ["bac.area", ...levels.map(one => `bac.bw_at_${one}`)].map(metric => (
@@ -687,10 +707,34 @@ test("the losses over time of two studies stand beside each other with one decim
   const share = approx => ({ value: { approx, unit: null }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } });
   const row = { variant_key: "a", metrics: Object.fromEntries(["loss_after", "loss_during", "loss_simulated", "loss_at_end", "loss", "convergence"].map(key => [key, share(0.2251)])), stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
   const value = { type: "str", value: "a" }, variant = { variant_key: "a", variant: value, label: "a", rows: [] };
-  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false, null, [{ own_variants: [value], phases: { loss_after: share(0.2254), loss_during: share(0.2251) } }]);
+  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false, null,
+    { timed_series: [{ own_variants: [value], phases: { loss_after: share(0.2254), loss_during: share(0.2251) } }] });
   const line = name => table.find("tr").find(one => one.textContent.startsWith(name)).textContent;
   assert.match(line("Lost traffic after convergence"), /up to 22\.5%.*vs 22\.5%/);
   assert.match(line("Lost traffic during convergence"), /up to 22\.5%.*vs 22\.5%/);
+});
+
+test("a recorded zero lost volume is distinct from a missing reference", () => {
+  const volume = approx => ({
+    value: { exact: String(approx), approx, unit: ["Gb/s", "s"] },
+    bound: "exact", known: 1, failure_total: 1, reasons: {}, gaps: [],
+  });
+  const row = { variant_key: "a", metrics: Object.fromEntries(
+    ["loss_after", "loss_during", "loss_simulated", "loss_at_end", "loss", "convergence"].map(key => [key, volume(8)])
+  ), stopped: [], series: { loss_after: [], loss_during: [] } };
+  const value = { type: "str", value: "a" }, variant = { variant_key: "a", variant: value, label: "a", rows: [] };
+  const reading = lost_volume => {
+    const other = { offered_differs: true, timed_series: [{ own_variants: [value], lost_volume }] };
+    const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false, null, other);
+    return table.find("tr").find(one => one.textContent.startsWith("Lost volume"));
+  };
+  const alongside = reading(volume(0)).find("span").find(node => node.attributes.class === "beside");
+  assert.equal(alongside.textContent, "vs 0 Gb");
+  assert.equal(alongside.dataset.tip, "");
+  const missing = reading(null);
+  assert.doesNotMatch(missing.textContent, /vs/);
+  const hint = missing.find("span").find(node => node.attributes.title?.includes("The other run has no matching reading."));
+  assert.equal(hint?.dataset.tip, "");
 });
 
 test("timed comparisons share the quantity unit and use the longest run's clock", () => {

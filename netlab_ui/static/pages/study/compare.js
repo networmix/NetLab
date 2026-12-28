@@ -72,16 +72,24 @@ function effectOf(effect, metric, baseline, compact, cell, showSupport, format) 
     ...notes.map(note => element("small", { class: "compare-support" }, note))) : value;
 }
 
+const probability = "draw_losses.loss_probability";
+const compares = other => other.beside ?? other.comparable;
+
+/** Probability readings keep their own bases even when their difference has no meaning. */
+export function shownBeside(metric, other) {
+  return Boolean(other?.median && other.shown !== false && (compares(other) || metric === probability));
+}
+
 function besideOf(metric, cell, other, format, medians) {
-  if (!other || other.shown === false || !(other.beside ?? other.comparable) || !other.median) return "";
-  const change = other.difference;
-  const exact = format && other.median.exact ? tooltipQuantityText(other.median) : other.text;
+  if (!shownBeside(metric.metric, other)) return "";
+  const change = compares(other) ? other.difference : null;
+  const exact = other.median.exact ? (metric.share ? tooltipShareText : tooltipQuantityText)(other.median) : other.text;
   const lines = metric.share && cell.median ? exactShares([text.thisRun, { value: cell.median }], [text.otherRun, { value: other.median }], Boolean(change))
-    : [[text.otherRun, exact], ...change ? [[text.difference, change.text]] : []];
+    : [[text.otherRun, exact], ...change ? [[text.difference, change.exact_text ?? change.text]] : []];
   const shown = change && changeText(change, metric, format, other.median.unit);
   return tip(element("span", { class: "beside" }, text.vs(medians.get(other.median) ?? medianOf(metric, other)),
     ...shown ? [" ", element("span", { class: "effect" }, `(${shown})`)] : [],
-    over(other.runs)), null, { lines });
+    over(other.runs)), change ? null : other.reason, { lines });
 }
 
 /** The parts of one cell: the median, the effect, the other run and the single runs. */
@@ -91,8 +99,11 @@ function cellOf(metric, cell, { baseline, other, range, overview, format, median
   const unwritten = !overview && cell.effect && !cell.comparison_reason && !changeText(cell.effect, metric, format, cell.median?.unit);
   if (unwritten) lines.push(...effectLines(cell.effect, metric, baseline));
   lines.push(...cell.points.map(point => [placeOf(point), [format && point.value?.exact ? tooltipQuantityText(point.value) : point.text ?? "–", limitsText(point.limits), !point.included && point.reason].filter(Boolean).join(" · ")]));
-  const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
-  const value = tip(element("strong", { class: "value" }, medians.get(cell.median) ?? medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
+  const match = other?.variants?.find(one => same(one.variant, cell.variant));
+  const missing = other && metric.metric === probability && !shownBeside(metric.metric, match);
+  const value = tip(element("strong", { class: "value" }, medians.get(cell.median) ?? medianOf(metric, cell, { compact: overview })),
+    missing ? [text.noOtherReading, match?.shown !== false && (match?.reason ?? other.reason)].filter(Boolean).join(" ") : null,
+    { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
   const limit = !metric.limits?.length && limitsText(cell.limits);
   const incompleteMedian = metric.variants.length > 1 && cell.runs.used < cell.runs.planned;
   const pairs = cell.baseline_ratio_pairs ?? cell.effect?.pairs;
@@ -102,7 +113,7 @@ function cellOf(metric, cell, { baseline, other, range, overview, format, median
   const median = incompleteMedian ? element("span", {}, value,
     element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned))) : value;
   return { value: median, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect,
-    beside: besideOf(metric, cell, beside, format, medians), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
+    beside: besideOf(metric, cell, match, format, medians), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
     dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
 
@@ -130,9 +141,9 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   const units = metric => metric.units.length ? element("small", {}, ` ${metric.units.join(", ")}`) : "";
   const metrics = equipmentOnly ? [] : answer.metrics.filter(has);
   const metricRow = metric => {
-    const range = rangeOf(metric), other = others.get(metric.metric);
+    const range = rangeOf(metric), other = others.get(metric.metric) ?? (answer.other && { reason: answer.other.scope_reason });
     const timed = metric.question_type === "loss_over_time" && !metric.share && metric.units.length;
-    const reference = (other?.variants ?? []).filter(cell => (cell.beside ?? cell.comparable) && cell.shown !== false);
+    const reference = (other?.variants ?? []).filter(cell => shownBeside(metric.metric, cell));
     const quantityFormat = timed ? readableReadingFormatter([...metric.variants, ...reference].map(cell => cell.median)) : null;
     // Quantities of a row share a unit.
     const amounts = timed ? [...metric.variants, ...reference].map(cell => cell.median).filter(one => one?.approx != null) : [];

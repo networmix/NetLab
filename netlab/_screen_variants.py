@@ -1384,6 +1384,9 @@ def _other_run(
                             _coordinate(value) for _, value in references[address]
                         ],
                         "series": overview["series"],
+                        "lost_volume": overview["metrics"]["loss"]
+                        if address in selected
+                        else None,
                         "phases": {
                             key: overview["metrics"][key]
                             for key in (
