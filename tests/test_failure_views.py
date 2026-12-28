@@ -1231,7 +1231,7 @@ def test_a_failure_that_no_run_followed_says_what_to_ask(tmp_path, small):
     ]
     assert (view["stretch_share"], view["source"]["row"]) == (0.99, "failures")
     growth = explorer.failure("growth", case=0)
-    assert growth["case"] == 0
+    assert growth["is_healthy"] and growth["row"]["case"] == 0
     assert growth["scale"] == explorer.failure("growth")["scale"]
     # These questions have failures, but not at this address.
     for question, asked in (("static", {"study": 9}), ("timed", {"case": 0})):
