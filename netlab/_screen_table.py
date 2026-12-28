@@ -2702,7 +2702,7 @@ def table_view(
 
     def wire(row: Object) -> Object:
         result = _wire(row, called)
-        if point := points.get(row.get("row")):
+        if point := points.get(row.get("row", "")):
             result["point"] = point
         if cell_text:
             result["cell_text"] = {

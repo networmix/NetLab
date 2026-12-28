@@ -455,6 +455,12 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   cases at or below each volume when runs stop early or some volumes are missing.
   Each variant has its own area on a common scale. Numeric bounds round down for
   a proven minimum and up for a possible maximum.
+- **Studies with several axes**: if you compare the variants of one axis and the study also
+  varies another, such as the traffic, each number of a single run names the run by the
+  coordinates that differ, such as `cut one · load high`. This holds for the readings in
+  Overview, the largest losses, the equipment, the page of a case and the CSV of Cases,
+  Demands and Equipment. See [Compare variants in a
+  study](ui/README.md#compare-variants-in-a-study).
 - **Two studies side by side**: **Compare with** sets a second study beside the first. It
   says what differs between the networks and gives a difference where the questions, the
   seeds and the traffic are the same, or else the reason why there is none. See [See what a

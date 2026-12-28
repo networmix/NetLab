@@ -548,6 +548,13 @@ The `p99 complete` column is `false` when path stretch p99 is missing or incompl
 The `p99 reason` column explains why. A reading that does not apply, such as `scale`
 for this question, stays empty.
 
+The tables `case_summary` and `demand_summary` have one row for a failure or a demand of a
+variant, over all its runs. The largest loss is that of one run, which the last column
+names by the coordinates in which the runs differ: `loss_share point` or `most point`, with
+a text such as `load high · seed 2`. It is empty if the variant has one run. In
+`equipment_summary` each row is of one run, and the columns that begin with `coordinate:`
+have its coordinates.
+
 Names are written to CSV unchanged. A spreadsheet can take a name that starts with `=`
 for a formula, so import such columns as text.
 

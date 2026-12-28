@@ -394,9 +394,9 @@ def _csv_coordinates(
     }
 
 
-def _source_row(row: Object) -> str | None:
-    """The run that a row shows, or that its largest loss is of."""
-    return row["row"] if "row" in row else (row["most_case"] or {}).get("row")
+def _source_row(row: Object) -> str:
+    """The run that a row shows, or that its largest loss is of. Empty without one."""
+    return row["row"] if "row" in row else (row["most_case"] or {}).get("row", "")
 
 
 def _failed_elements(causes: Sequence[Object]) -> list[Object]:
@@ -548,12 +548,12 @@ def study_table(
             )
             # The largest loss is of one run, where the variant has several.
             largest = "most" if table == "demand_summary" else "loss_share"
+            whole = {} if timed else study.point_names(selection, axis, seed=True)
             if not timed:
                 columns += (Column(f"{largest} point", ""),)
-                whole = study.point_names(selection, axis, seed=True)
             for row, item in zip(rows, exported, strict=True):
-                if not timed and (source := _source_row(row)) is not None:
-                    item[f"{largest} point"] = whole[source] or None
+                if not timed:
+                    item[f"{largest} point"] = whole.get(_source_row(row)) or None
                 variant = _key(row["variant"])
                 item.update(
                     coordinates.get(variant, {}),
