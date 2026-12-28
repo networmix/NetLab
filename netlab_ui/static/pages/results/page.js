@@ -350,13 +350,15 @@ export function mount(host, app) {
       ...excused > 0 ? [metric("excused", readable({ value: { approx: excused, unit: units.rate } }, { largest: true }))] : []);
   }
 
+  /** A link by its two nodes, and by its own name too where several links join them. */
+  const named = (ends, { label }) => label ? `${ends} · ${label}` : ends;
   /** The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero. */
   function fullestFigure({ fullest, utilization }, metric) {
     if (!utilization?.gaps.length && !fullest) return [];
-    return [metric("utilization", lossText(utilization), { below: fullest?.share > 0 ? text.between(fullest.from, fullest.to) : null })];
+    return [metric("utilization", lossText(utilization), { below: fullest?.share > 0 ? named(text.between(fullest.from, fullest.to), fullest) : null })];
   }
   /** The fullest link of a failure. Others as full are counted by direction, so the arrow gives the direction of this one. */
-  const fullestLink = ({ from, to, share, ties }) => !share ? "–" : ties ? text.tied(text.flow(from, to), ties) : text.between(from, to);
+  const fullestLink = link => !link.share ? "–" : link.ties ? text.tied(named(text.flow(link.from, link.to), link), link.ties) : named(text.between(link.from, link.to), link);
 
   const opens = (list, row) => app.href("case", { record: app.state.record, question: list.question, study: list.study || null, ...list.time_only ? { run: row.case } : { case: row.case }, ...withVersus() });
 
