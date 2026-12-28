@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from itertools import groupby
 from json import dumps
-from operator import itemgetter
 from typing import TYPE_CHECKING, Any
-
-from netlab_model import FailureEffects
 
 from ._time_work import element_name
 
@@ -78,79 +74,7 @@ class FailureSpan:
     stop_changed: bool = False
 
 
-@dataclass(frozen=True, slots=True)
-class UnmaskedStart:
-    at: Fraction | None
-    same_element: bool = False
-
-
-def _restored(
-    cause: Object | None,
-    element: Object,
-    before: Object,
-    change: Object,
-    effects: FailureEffects | None,
-    model: Model | None,
-) -> bool:
-    """Whether the failure's own target took part in the batch's change."""
-    if not change:
-        return False
-    targets: list[tuple[str, object]] = []
-    wires: list[object] = []
-    if "node" in element:
-        targets.append(("nodes", element["node"]))
-    elif "link" in element:
-        section = "edges" if "from" in element else "links"
-        targets.append((section, element))
-        if section == "links":
-            wires.append(element)
-    elif (
-        {"domain", "physical"} & element.keys()
-        and model is not None
-        and effects is not None
-        and cause
-    ):
-        choice = effects.resolve(cause, expand_groups=effects.expands(cause["failure"]))
-        if choice is not None:
-            targets.extend(("nodes", node) for node in choice.action.nodes)
-            for row, _, _ in choice.action.wire_rows:
-                wire = model.links.reference(row)
-                wires.append(wire)
-                targets.append(("links", wire))
-                targets.extend(
-                    ("edges", model.links.reference(row, node))
-                    for node in effects.ends(row)
-                )
-    if "circuits" in change and (wires or "physical" in element):
-        wire_keys = {dumps(wire, sort_keys=True) for wire in wires}
-
-        def circuits(state: Object) -> list[Object]:
-            return [
-                row
-                for row in state.get("circuits", ())
-                if dumps(row["link"], sort_keys=True) in wire_keys
-                or row["carrier"] == element.get("physical")
-            ]
-
-        if circuits(before) != circuits(change):
-            return True
-    for section, target in targets:
-        key = dumps(target, sort_keys=True)
-        for field in ("down", "drop"):
-            if field not in change:
-                continue
-            old = any(
-                dumps(value, sort_keys=True) == key for value in before[field][section]
-            )
-            new = any(
-                dumps(value, sort_keys=True) == key for value in change[field][section]
-            )
-            if old != new:
-                return True
-    return False
-
-
-def failure_spans(row: Object, model: Model | None = None) -> list[FailureSpan]:
+def failure_spans(row: Object) -> list[FailureSpan]:
     """Each outage and failure of a run with its start and end, or None if it lasts."""
     from netlab_model import read_fraction
 
@@ -158,40 +82,16 @@ def failure_spans(row: Object, model: Model | None = None) -> list[FailureSpan]:
     active: dict[str, int] = {}
     events = row["events"]
     changes = _changes(events)
-    case = row["case"]
-    state = {
-        "down": case["down"],
-        "drop": case["drop"],
-        "circuits": case.get("circuits", ()),
-    }
-    before: dict[tuple[str, int], Object] = {}
-    effects: FailureEffects | None = None
     for event in events:
-        if "change" in event:
-            before[event["instant"], event["position"]] = state
-            state = state | event["change"]
         kind = event["kind"]
         if kind not in ("outage_start", "outage_end", "failed", "repaired"):
             continue
         key = dumps([event["element"], event.get("cause")], sort_keys=True)
         at = read_fraction(event["instant"])
-        change = batch_change(event, changes)
+        changed = bool(batch_change(event, changes))
         if kind in ("outage_end", "repaired"):
             if (place := active.pop(key, None)) is not None:
-                span = found[place]
-                if (
-                    model is not None
-                    and effects is None
-                    and {"domain", "physical"} & event["element"].keys()
-                ):
-                    effects = FailureEffects(model)
-                previous = before.get(
-                    (event["instant"], event.get("batch", event["position"])), state
-                )
-                restored = _restored(
-                    span.cause, event["element"], previous, change, effects, model
-                )
-                found[place] = replace(span, stop=at, stop_changed=restored)
+                found[place] = replace(found[place], stop=at, stop_changed=changed)
         elif kind == "failed" or "cause" in event:
             cause = (
                 _failure(event, changes)
@@ -199,138 +99,185 @@ def failure_spans(row: Object, model: Model | None = None) -> list[FailureSpan]:
                 else event["cause"]["cause"]
             )
             active[key] = len(found)
-            found.append(FailureSpan(cause, at, bool(change)))
+            found.append(FailureSpan(cause, at, changed))
     return found
 
 
-def _same_element_starts(
-    spans: Sequence[FailureSpan],
-    work_down: Sequence[tuple[Mapping[str, object], Fraction, Fraction]],
-    covered: Fraction,
-) -> tuple[dict[int, UnmaskedStart], dict[int, Fraction]]:
-    """Find the release and the origin of each uninterrupted outage."""
-    intervals: list[tuple[Fraction, Fraction, str, str, int | None]] = [
-        (start, stop, dumps(element, sort_keys=True), "down", None)
-        for element, start, stop in work_down
-        if start < stop
-    ]
-    intervals.extend(
-        (
-            span.start,
-            covered if span.stop is None else span.stop,
-            dumps(span.cause["element"], sort_keys=True),
-            span.cause["effect"],
-            index,
-        )
-        for index, span in enumerate(spans)
-        if span.cause is not None
-    )
-    intervals.sort(key=itemgetter(0))
-    ongoing: dict[tuple[str, str], tuple[Fraction, Fraction]] = {}
-    starts: dict[int, UnmaskedStart] = {}
-    origins: dict[int, Fraction] = {}
-    for at, batch in groupby(intervals, key=itemgetter(0)):
-        simultaneous = list(batch)
-        for _, stop, element, effect, index in simultaneous:
-            if index is None:
-                continue
-            previous = ongoing.get((element, effect))
-            _, release = ongoing.get((element, "down"), (at, at))
-            if previous is not None and previous[1] >= at:
-                origin, same_stop = previous
-                origins[index] = origin
-                release = max(same_stop, release)
-            if index in origins or release > at:
-                starts[index] = UnmaskedStart(
-                    release if release < stop else None, same_element=True
+# A missing carrier means the whole direction of a link without circuit carriers.
+_Device = tuple[str, int]
+_Direction = tuple[str, int, int, int | None]
+_Thing = tuple[_Device | _Direction, str]
+Holder = tuple[str, str]
+_Target = frozenset[_Thing]
+
+
+class FailureTargets:
+    """Resolve causes to things individually held out of service."""
+
+    def __init__(self, model: Model) -> None:
+        from netlab_model import FailureEffects
+
+        self.model = model
+        self.effects = FailureEffects(model)
+        self.targets: dict[str, _Target | None] = {}
+
+    def get(self, cause: Mapping[str, object], *, work: bool = False) -> _Target | None:
+        study = str(cause["failure"])
+        expand = not work and self.effects.expands(study)
+        key = dumps((cause["effect"], cause["element"], expand), sort_keys=True)
+        if key in self.targets:
+            return self.targets[key]
+        choice = self.effects.resolve(cause, expand_groups=expand)
+        if choice is None or not choice.action.resolved:
+            self.targets[key] = None
+            return None
+        action = choice.action
+        things: set[_Device | _Direction] = {("node", row) for row in action.node_rows}
+        physical: set[int] | None = None
+        for row, left, right in action.wire_rows:
+            groups = self.model.links.circuit_carriers(row)
+            if any(0 < share < 1 for share in (left, right)) and physical is None:
+                # The action carries a fraction, which cannot distinguish equally sized carriers.
+                shared = self.effects.shared(
+                    ((choice.section, choice.row),), expand_groups=expand
                 )
-        for _, stop, element, effect, _ in simultaneous:
-            key = element, effect
-            origin, prior_stop = ongoing.get(key, (at, at))
-            ongoing[key] = (
-                (at, stop) if prior_stop < at else (origin, max(prior_stop, stop))
-            )
-    return starts, origins
+                physical = set(shared.physical) | shared.partial.keys()
+            for side, share in enumerate((left, right)):
+                if not share:
+                    continue
+                if not groups:
+                    things.add(("link", row, side, None))
+                    continue
+                things.update(
+                    ("link", row, side, group.named)
+                    for group in groups
+                    if share == 1 or physical is not None and group.named in physical
+                )
+        # Down holds the forwarding resource out of the topology as well as preventing traffic.
+        layers = ("traffic", "routing") if action.effect == "down" else ("traffic",)
+        target = frozenset((thing, layer) for thing in things for layer in layers)
+        self.targets[key] = target
+        return target
 
 
-def unmasked_starts(
-    row: Object,
-    model: Model,
-    spans: Sequence[FailureSpan],
-    work_down: Sequence[tuple[Mapping[str, object], Fraction, Fraction]],
-    covered: Fraction,
-) -> dict[int, UnmaskedStart]:
-    """Find when a failure starts acting after an element or endpoint is released."""
-    from netlab_model import read_fraction
+@dataclass(frozen=True, slots=True)
+class Hold:
+    holder: Holder
+    target: _Target
+    start: Fraction
+    stop: Fraction | None
+    element: str
 
-    starts, origins = _same_element_starts(spans, work_down, covered)
-    if not any(span.cause and "link" in span.cause["element"] for span in spans):
-        return starts
-    down, drop = row["case"]["down"], row["case"]["drop"]
-    states = {Fraction(0): (down, drop)}
-    for event in row["events"]:
-        change = event.get("change", {})
-        if "down" in change or "drop" in change:
-            down, drop = change.get("down", down), change.get("drop", drop)
-            states[read_fraction(event["instant"])] = down, drop
-    instants = sorted(states)
-    nodes = [set(states[at][0]["nodes"]) for at in instants]
-    if not any(nodes):
-        return starts
 
-    links = model.links
-    visibility: dict[tuple[str, str, Fraction], tuple[int, Fraction | None]] = {}
-    for index, span in enumerate(spans):
-        if span.cause is None or "link" not in (element := span.cause["element"]):
-            continue
-        unmasked = starts.get(index)
-        start = span.start if unmasked is None else unmasked.at
-        if start is None:
-            continue
-        origin = origins.get(index, start)
-        # A node lost in the same batch already covers the new link failure.
-        at_origin = bisect_right(instants, origin) - 1
-        if not nodes[at_origin]:
-            continue
-        ends = element.get("ends")
-        if "to" in element:
-            ends = element["from"], element["to"]
-        name = element["link"]
-        link = (
-            links.row(name)
-            if ends is None
-            else int(links.link_rows([(name, *ends)])[0])
-        )
-        endpoints = {links.column(end).value_at(link) for end in ("end_a", "end_b")}
-        if not endpoints & nodes[at_origin] or not links.column("forwards").value_at(
-            link
-        ):
-            continue
-        effect = span.cause["effect"]
-        key = dumps(element, sort_keys=True), effect, origin
-        targets = "edges" if "from" in element else "links"
-        side = 0 if effect == "down" else 1
-        # The first visible moment belongs to the whole outage across handoffs.
-        examined, effective = visibility.get(key, (at_origin + 1, None))
-        if effective is None:
-            stop = (
-                len(instants) if span.stop is None else bisect_left(instants, span.stop)
-            )
-            effective = next(
-                (
-                    instants[later]
-                    for later in range(examined, stop)
-                    if not endpoints & nodes[later]
-                    and element in states[instants[later]][side][targets]
-                ),
-                None,
-            )
-            visibility[key] = max(examined, stop), effective
-        if effective is None or (span.stop is not None and effective >= span.stop):
-            starts[index] = UnmaskedStart(None)
-        elif effective >= start:
-            starts[index] = UnmaskedStart(effective)
-    return starts
+@dataclass(frozen=True, slots=True)
+class _HoldingChange:
+    thing: _Thing
+    before: frozenset[Holder]
+    after: frozenset[Holder]
+
+
+def _next_holders(indexes: set[int], spans: Sequence[Hold]) -> set[int]:
+    """Select wider targets first, or the earliest interval of each equal target."""
+    by_target: dict[_Target, tuple[Fraction, set[int]]] = {}
+    for index in indexes:
+        hold = spans[index]
+        start, first = by_target.get(hold.target, (hold.start, set()))
+        if hold.start <= start:
+            selected = first if hold.start == start else set()
+            selected.add(index)
+            by_target[hold.target] = hold.start, selected
+    return {
+        index
+        for target, (_, first) in by_target.items()
+        if not any(target < other for other in by_target)
+        for index in first
+    }
+
+
+class HoldingChanges:
+    """Track changed things and their current holders within a convergence period."""
+
+    def __init__(self, spans: Sequence[Hold], changed: set[Fraction]) -> None:
+        starts: dict[Fraction, list[int]] = defaultdict(list)
+        stops: dict[Fraction, list[int]] = defaultdict(list)
+        for index, hold in enumerate(spans):
+            if hold.stop is None or hold.start < hold.stop:
+                starts[hold.start].append(index)
+                if hold.stop is not None:
+                    stops[hold.stop].append(index)
+        active: dict[_Thing, set[int]] = defaultdict(set)
+        owners: dict[_Thing, set[int]] = {}
+        self.changes: dict[Fraction, list[_HoldingChange]] = defaultdict(list)
+        self.entries: dict[Fraction, set[Holder]] = defaultdict(set)
+        for at in sorted(starts.keys() | stops.keys()):
+            touched: set[_Thing] = set()
+            for index in stops.get(at, ()):
+                for thing in spans[index].target:
+                    active[thing].remove(index)
+                    touched.add(thing)
+            for index in starts.get(at, ()):
+                for thing in spans[index].target:
+                    active[thing].add(index)
+                    touched.add(thing)
+            for thing in touched:
+                previous = owners.get(thing, set())
+                incumbent = {spans[index].target for index in previous}
+                surviving = {
+                    index for index in active[thing] if spans[index].target in incumbent
+                }
+                # Keep active holders and first hand off to another outage of the same element.
+                current = previous & active[thing]
+                for index in previous - active[thing]:
+                    same = {
+                        other
+                        for other in surviving
+                        if spans[other].holder[0] == spans[index].holder[0]
+                        and spans[other].element == spans[index].element
+                    }
+                    current |= _next_holders(same, spans)
+                current = current or _next_holders(surviving or active[thing], spans)
+                if previous != current:
+                    before = frozenset(spans[index].holder for index in previous)
+                    after = frozenset(spans[index].holder for index in current)
+                    if before != after:
+                        if (before and after) or at in changed:
+                            self.changes[at].append(
+                                _HoldingChange(thing, before, after)
+                            )
+                            if not before or not after:
+                                self.entries[at].update(before | after)
+                if current:
+                    owners[thing] = current
+                else:
+                    owners.pop(thing, None)
+                    del active[thing]
+        self._holding: dict[_Thing, frozenset[Holder]] = {}
+        self._joined: Counter[Holder] = Counter()
+        self._repairs: set[Holder] = set()
+
+    def advance(self, instant: Fraction, *, new_period: bool) -> None:
+        if new_period:
+            self._holding.clear()
+            self._joined.clear()
+            self._repairs.clear()
+        for change in self.changes.get(instant, ()):
+            previous = self._holding.pop(change.thing, ())
+            for holder in previous:
+                self._joined[holder] -= 1
+                if not self._joined[holder]:
+                    del self._joined[holder]
+            if not change.after:
+                self._repairs.update(change.before)
+            elif not change.before or previous:
+                self._holding[change.thing] = change.after
+                self._joined.update(change.after)
+
+    def participants(self) -> tuple[set[str], set[str]]:
+        failures: set[str] = set()
+        operations: set[str] = set()
+        for kind, key in self._joined.keys() | self._repairs:
+            (failures if kind == "failure" else operations).add(key)
+        return failures, operations
 
 
 def time_causes(row: Object) -> tuple[Object, ...]:
