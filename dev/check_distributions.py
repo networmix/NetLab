@@ -374,11 +374,11 @@ def main() -> None:
                 (0, "s"),
                 (4, "s"),
             )
-            lost, convergence = timed.lost, timed.convergence
+            lost, stable = timed.lost, timed.stable_from
             assert lost is not None
             assert (lost.amount, lost.unit) == (4, ("Gb/s", "s")), lost
-            assert convergence is not None
-            assert (convergence.amount, convergence.unit) == (3, "s"), convergence
+            assert stable is not None
+            assert (stable.amount, stable.unit) == (3, "s"), stable
     print(f"Verified installed NetLab distribution ({args.stage})")
 
 
