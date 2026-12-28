@@ -979,9 +979,9 @@ test("a run that was stopped before its first record shows its count, above the 
   const job = { id: "j", status: "cancelled", model: "net.yaml", rows: [{ name: "a" }, { name: "b" }] }, project = { job, rows: [] };
   const files = [{ name: "results-1/1.run.json", kind: "run", model: "net.yaml", status: "completed", changed: 0 }];
   const shown = (stopped, files) => results({}, { state: { record: undefined, file: "net.yaml", stopped }, project, files });
-  assert.equal((await shown("j", [])).host.textContent, "0 of 2 runs finished");
+  assert.equal((await shown("j", [])).host.textContent, "Stopped · 0 of 2 runs finished");
   const { host, moves } = await shown("j", files);
-  assert.match(host.textContent, /^0 of 2 runs finished.*net\.yaml/);
+  assert.match(host.textContent, /^Stopped · 0 of 2 runs finished.*net\.yaml/);
   assert.deepEqual([tagged(host, "tr").length, moves], [2, []]);
   // Once the server has another run, the address leads to the newest results again.
   assert.deepEqual((await shown("before", files)).moves[0][0], { file: null, stopped: null, record: "results-1/1.run.json" });

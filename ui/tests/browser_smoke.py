@@ -6972,7 +6972,7 @@ def check_stopped_run(
             results = page.locator("header").get_by_role("link", name="Results")
             # A page that was left keeps its last words, and nobody sees them.
             none = main.locator(".page:not([hidden])").get_by_text(
-                "0 of 60 runs finished", exact=True
+                "Stopped · 0 of 60 runs finished", exact=True
             )
 
             model_file(page, name)
@@ -6999,9 +6999,12 @@ def check_stopped_run(
             page.route("**/api/v1/results", keep_results)
             run.click()
             expect(page).to_have_url(re.compile(r"#/study"))
-            some = re.compile(r"\b[1-9]\d* of 60 runs finished")
+            some = re.compile(r"^Stopped · [1-9]\d* of 60 runs finished")
             header = page.locator("header").get_by_role("status", name="Progress")
-            expect(header).to_have_text(some, timeout=JOB_WAIT)
+            expect(header).to_have_text(
+                re.compile(r"^Running · [1-9]\d* of 60 runs finished"),
+                timeout=JOB_WAIT,
+            )
             assert list(project.glob("results-*/*.run.json"))
             stop.click()
             expect(run).to_be_enabled(timeout=JOB_WAIT)
@@ -7018,7 +7021,10 @@ def check_stopped_run(
             # The results of one row look finished, so a line tells of the others.
             link(page, "Model").click()
             run.click()
-            expect(header).to_have_text(some, timeout=JOB_WAIT)
+            expect(header).to_have_text(
+                re.compile(r"^Running · [1-9]\d* of 60 runs finished"),
+                timeout=JOB_WAIT,
+            )
             expect(page).to_have_url(re.compile(r"#/study\?record=.*run\.json"))
             first = opened_record(page)
             screen(page, f"results?record={first}")
@@ -7032,6 +7038,138 @@ def check_stopped_run(
             expect(study).to_have_text(some, timeout=JOB_WAIT)
             expect(notice).to_be_hidden()
     print("PASS a stopped run shows what is ready at both widths", flush=True)
+
+
+def check_study_terminal_progress(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Study counts publications during reading and shows their outcomes afterwards."""
+    project = root / "terminal-study"
+    results = project / "results-study"
+    results.mkdir(parents=True)
+    source = project / "study.yaml"
+    source.write_text(
+        HELD_STUDY.partition("study:\n")[0].replace("$draws", "20"), encoding="utf-8"
+    )
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "axis": "choice",
+        "baseline": "ready",
+    }
+    jobs = [
+        ModelJob(
+            name,
+            source,
+            results / f"{name}.run.json",
+            workers=1,
+            timeout=timeout,
+            coordinates={"choice": name},
+            **readings(report),
+        )
+        for name, timeout in (("ready", None), ("slow", 0.00001), ("unpublished", None))
+    ]
+    batch = run_jobs(jobs, report=report)
+    assert batch.study and batch["ready"].status == "completed"
+    assert batch["slow"].status == "timeout", batch["slow"].reason
+    plan = results / "study.plan.json"
+    write_plan(plan, batch.study)
+    (results / "unpublished.run.json").unlink()
+    plan_name = plan.relative_to(project).as_posix()
+    reason = "The study could not publish its plan."
+
+    def check(width: int, status: str, label: str) -> None:
+        listed = read = False
+
+        def project_job(route: Route) -> None:
+            reply = route.fetch()
+            job = {
+                "id": "test-job",
+                "model": "study.yaml",
+                "location": "results-study",
+                "status": status,
+                "reason": reason if status == "failed" else None,
+                "rows": [
+                    {
+                        "id": name,
+                        "state": "published",
+                        "record": {"path": f"results-study/{name}.run.json"},
+                    }
+                    for name in ("ready", "slow")
+                ]
+                + [{"id": "unpublished", "state": "cancelled", "record": None}],
+            }
+            route.fulfill(response=reply, json={**reply.json(), "job": job})
+
+        def record_listing(route: Route) -> None:
+            reply = route.fetch()
+            listing = reply.json()
+            files = [
+                one for one in listing["files"] if listed and one["name"] == plan_name
+            ]
+            route.fulfill(response=reply, json={**listing, "files": files})
+
+        def read_record(route: Route) -> None:
+            reply = route.fetch()
+            answer = reply.json()
+            if not read:
+                answer["progress"].update(running=True, ready=0)
+                answer["run_status"].update(completed=0, timeout=0, missing=3)
+            route.fulfill(response=reply, json=answer)
+
+        def prepare(page: Page) -> None:
+            page.route("**/api/v1/project", project_job)
+            page.route("**/api/v1/results", record_listing)
+            page.route("**/api/v1/screens/variants", read_record)
+            if status == "cancelling":
+                page.route(
+                    "**/api/v1/jobs/test-job/events",
+                    lambda route: route.fulfill(
+                        content_type="text/event-stream", body=""
+                    ),
+                )
+
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"study-{status}-{width}",
+            project,
+            prepare=prepare,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            screen(page, "study?file=study.yaml")
+            bar = page.get_by_role("status", name="Study progress")
+            stopping = status == "cancelling"
+            prefix = label if stopping else f"{label} · 2 of 3 runs finished"
+            details = f" · {reason}" if status == "failed" else ""
+            if stopping:
+                header = page.locator("header").get_by_role("status", name="Progress")
+                expect(header).to_have_text("Stopping")
+            expect(bar).to_have_text(prefix + details)
+            listed = True
+            nav = page.locator(".page.study nav[data-completed]")
+            expect(nav).to_have_attribute("data-running", "true")
+            expect(nav).to_have_attribute("data-completed", "0")
+            expect(bar).to_have_text(prefix + details)
+            if stopping:
+                return
+            read = True
+            expect(nav).to_have_attribute("data-running", "false")
+            expect(nav).to_have_attribute("data-completed", "1")
+            expect(bar).to_have_text(prefix + " · 1 timed out" + details)
+            fits(page)
+
+    for status, label in (
+        ("cancelled", "Stopped"),
+        ("failed", "Failed"),
+        ("cancelling", "Stopping"),
+    ):
+        for width in WIDTHS:
+            check(width, status, label)
+    print(
+        "PASS Study keeps outcomes after Stopped and Failed and omits the count while Stopping",
+        flush=True,
+    )
 
 
 def check_run_leads_to_results(
@@ -7066,7 +7204,7 @@ def check_run_leads_to_results(
             page.route("**/api/v1/results", none_yet)
             model_file(page, name)
             run.click()
-            some = re.compile(r"^\d+ of 20 runs finished$")
+            some = re.compile(r"^Running · \d+ of 20 runs finished$")
             expect(study).to_have_text(some, timeout=JOB_WAIT)
             expect(results).to_have_attribute("aria-current", "page")
             expect(page.locator("footer")).not_to_contain_text("Loading")
@@ -9013,6 +9151,7 @@ SECTIONS = {
     "busy-server": check_busy_server,
     "old-numbers": check_old_numbers,
     "stopped-run": check_stopped_run,
+    "study-terminal-progress": check_study_terminal_progress,
     "run-leads": check_run_leads_to_results,
     "single-results": check_single_results,
     "workbench": check_workbench,

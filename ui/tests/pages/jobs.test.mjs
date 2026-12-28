@@ -154,10 +154,15 @@ test("a completed job reports the statuses of its published records", () => {
   assert.equal(jobMessage(job, outcome(job)), "1 finished · 1 refused");
 });
 
-test("a stopped run says how much of it is there, and never that it has finished", () => {
+test("a stopped run names its state before the count of available runs", () => {
   const stopped = (...rows) => { const job = state(1, "cancelled", ...rows); return jobMessage(job, outcome(job)); };
   const left = n => row(n, { state: "cancelled" }), ready = { ...done(1), status: "completed" };
-  assert.deepEqual([stopped(left(1), left(2)), stopped(ready, left(2)), stopped(left(1))], ["0 of 2 runs finished", "1 of 2 runs finished", "0 of 1 run finished"]);
+  assert.deepEqual([stopped(left(1), left(2)), stopped(ready, left(2)), stopped(left(1))], ["Stopped · 0 of 2 runs finished", "Stopped · 1 of 2 runs finished", "Stopped · 0 of 1 run finished"]);
+});
+
+test("a failed batch names its state before the recorded reason", () => {
+  const job = { ...state(1, "failed", row(1)), reason: "The result folder was removed." };
+  assert.equal(jobMessage(job, outcome(job)), "Failed · The result folder was removed.");
 });
 
 test("only the study of a run shows how much of it is ready", () => {

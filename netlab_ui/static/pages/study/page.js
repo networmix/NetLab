@@ -3,6 +3,7 @@
 // baseline (instead of the one of the plan), versus (the record beside it), metrics and failed ("all" of them), shows
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
+import { active, jobState } from "../../frame/jobs.js";
 import { button, element, keepFocus, placesOf, replaceParts, segmented, select } from "../../frame/controls.js";
 import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
@@ -42,6 +43,11 @@ function readQuestionKey(key) {
   return typeof question === "string" && (typeof study === "string" || study === null) ? { question, study } : null;
 }
 const questionAddress = ({ question, study }) => ({ question, failures: study });
+
+function jobProgress(job, status, counts = []) {
+  if (job.status === "cancelling") return status;
+  return [status, text.finished(...finished(job)), ...counts, job.status === "failed" ? job.reason : null].filter(Boolean).join(" · ");
+}
 
 /** One level up: from a demand to the list, from a variant to the study, and from the study to the results. */
 export const up = state => state.demand ? { page: "study", state: listOf(state) } : state.variant ? { page: "study", state: without(state, "variant") }
@@ -87,18 +93,17 @@ export function mount(host, app) {
       const { job } = await visit.request("/project");
       if (model && !(isStudy(job) && job.model === model)) { app.open("results", { file: model }, { replace: true }); return; }
       if (!isStudy(job)) return;
-      const active = job.status === "running" || job.status === "cancelling";
+      const running = active(job), state = jobState(job);
       const said = (name, words) => element("p", { class: name, role: "status", "aria-label": text.progress }, words);
-      const progress = () => said("solving", text.finished(...finished(job)));
+      const progress = () => state ? said(running ? "solving" : "stopped", jobProgress(job, state))
+        : said("note", job.reason ?? text.noRecord);
       // The job knows its runs, and the list of the records can take longer.
-      if (active) { host.replaceChildren(progress()); visit.opened(); }
+      if (running) { host.replaceChildren(progress()); visit.opened(); }
       const file = fileOf(job, (await visit.request("/results", {})).files);
       if (file) { follow(file.name); return; }
       if (job.id !== lastJob) { lastJob = job.id; checked = 0; }
-      const reading = active || (++checked < finalListings && job.rows.some(row => row.record));
-      host.replaceChildren(...reading ? [progress(),
-        !active && job.reason ? element("p", { class: "note", role: "status" }, job.reason) : ""]
-        : [title[0], element("h1", {}, text.current), said(null, job.reason ?? text.noRecord)]);
+      const reading = running || (++checked < finalListings && job.rows.some(row => row.record));
+      host.replaceChildren(...reading ? [progress()] : [title[0], element("h1", {}, text.current), progress()]);
       visit.opened();
       if (!reading) return;
       visit.waits();
@@ -408,9 +413,13 @@ export function mount(host, app) {
         record: state.record, ...tableOf(pending ? state : { ...state, question: answer.question, failures: answer.study }),
       }) }, text.tables));
     const runs = variants.flatMap(one => one.rows);
-    const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
-    const solving = app.running && holds(app.job, state.record);
-    const said = solving ? text.finished(...finished(app.job)) : running ? text.reading(progress.ready, progress.total)
+    const job = holds(app.job, state.record) ? app.job : null;
+    const solving = active(job), status = jobState(job);
+    const counts = Object.entries(text.runStatus).flatMap(([kind, label]) => {
+      if (status && (solving || progress.running || kind === "missing")) return [];
+      return runStatus[kind] ? [`${runStatus[kind]} ${label}`] : [];
+    });
+    const said = status ? jobProgress(job, status, counts) : running ? text.reading(progress.ready, progress.total)
       : [text.finished(...finished(null, answer)), ...counts].join(" · ");
     const questions = answer.study_questions ?? [];
     const scope = pending && state.question ? { question: state.question, study: state.failures } : answer;
@@ -435,7 +444,8 @@ export function mount(host, app) {
     return [element("div", { class: "study-navigation" }, questionTabs(), nav, grown,
         axisPickers(), isRowsTab(tab) ? designPicker() : "",
         element("div", { class: "study-run-controls" }, tab === "overview" ? runPicker() : "", compareControl())),
-      readError ? problem(readError) : solving || running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
+      readError ? problem(readError) : "",
+      status || !readError && (running || counts.length || waiting) ? element("p", { class: solving ? "solving" : status ? "stopped" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" && (pending || reading || !answer.other) ? ` · ${text.readingOther}` : "") : "",
       !pending && !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
       networkError && (tab !== "overview" || pending || reading || unanswered || !variants.length || answer.missing_selection) ? problem(networkError) : "",

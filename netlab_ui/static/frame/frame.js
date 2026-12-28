@@ -130,7 +130,7 @@ export async function openFrame(root, { transport, files, pages }) {
       if (refusal === job.id) clearNotice();
       // What is ready of a stopped run is its study, whatever one row was asked for.
       const cancelled = job.status === "cancelled", target = cancelled ? null : next, found = outcome(job, target), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
-      if (cancelled ? tellsHowMuch(job, stage) : job.status === "completed" && opened) return;
+      if ((cancelled || job.status === "failed") && tellsHowMuch(job, stage) || job.status === "completed" && opened) return;
       // A run that was stopped before its first record has only its count to show.
       if (cancelled && !found && here === location.hash && !draft.changed && stage.shown?.page === "model") {
         go("results", { file: draft.file, stopped: job.id });
@@ -409,10 +409,12 @@ export async function openFrame(root, { transport, files, pages }) {
   }
   function progress(file) {
     const [done, total] = jobs.progress;
-    const said = jobs.stopping ? text.run.stopping : jobs.preparing ? text.run.preparing : total > 1 ? text.run.ready(done, total) : text.run.running;
-    const source = jobs.source && jobs.source !== file ? text.run.forFile(jobs.source) : "";
+    const state = jobs.stopping ? text.run.stopping : jobs.preparing ? text.run.preparing : text.run.running;
+    const rows = jobs.running && !jobs.stopping && total > 1 ? text.run.ready(done, total) : "";
+    const source = jobs.source !== file ? jobs.source : "";
     showSeconds();
-    return element("span", { class: "progress" }, element("span", { role: "status", "aria-label": text.run.progress }, source, said),
+    return element("span", { class: "progress" }, element("span", { role: "status", "aria-label": text.run.progress },
+      [state, rows, source].filter(Boolean).join(" · ")),
       ...jobs.preparing ? [] : [", ", runSeconds]);
   }
 

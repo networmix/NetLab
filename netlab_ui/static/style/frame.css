@@ -71,6 +71,7 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .skip:not(:focus) { opacity: 0; pointer-events: none; }
 .notice { position: fixed; z-index: 20; bottom: 46px; left: 50%; transform: translateX(-50%); display: flex; gap: var(--space-3); align-items: center; width: max-content; max-width: min(640px, 100vw - 32px); padding: var(--space-2) var(--space-4); background: var(--warn-light); border: 1px solid var(--warn-line); border-radius: var(--round-panel); box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .notice .close { margin-left: auto; }
+.page:is(.study, .results) .stopped { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--round); background: var(--danger-light); font-weight: 600; overflow-wrap: anywhere; }
 .run-status-notice { padding: var(--space-3) var(--space-4); overflow-wrap: anywhere; }
 .run-status-notice > :first-child { margin-block-start: 0; }
 .run-status-notice > :last-child { margin-block-end: 0; }
