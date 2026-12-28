@@ -4459,6 +4459,9 @@ def check_old_numbers(
         path = project / f"{name}.run.json"
         run_jobs([ModelJob("net", model, path, workers=1)])
         os.utime(path, (at * 1000, at * 1000))
+    timed = project / "timed.yaml"
+    timed.write_text(KEYBOARD_MODEL, encoding="utf-8")
+    run_jobs([ModelJob("timed", timed, project / "timed.run.json", workers=1)])
 
     def second_question(page: Page) -> None:
         button(page, "One node fails (3)").click()
@@ -4506,6 +4509,41 @@ def check_old_numbers(
             route.fallback()
         else:
             held.append(route)
+
+    def later_then_loss(page: Page) -> None:
+        """The time and the tab are two choices, and the second does not wait for the answer to the first."""
+        nonlocal held
+        screen(page, "case?record=timed.run.json&question=timed&run=1&at=0&tab=path")
+        case = page.locator("main > section:not([hidden])")
+        when, panel = case.locator(".when output"), case.locator(".side-body")
+        map_paint = case.locator(".map-room .wire.failed")
+        loss = case.get_by_role("link", name="Loss", exact=True)
+        whole = case.locator(".figures").inner_text()
+        expect(panel).to_be_visible()
+        expect(map_paint).to_have_count(1)
+        before = when.inner_text()
+        held = []
+        page.route(record, hold)
+        with page.expect_request(record):
+            button(case, "Later").click()
+        expect(when).not_to_have_text(before)
+        after = when.inner_text()
+        expect(panel).to_be_hidden()
+        expect(map_paint).to_have_count(0)
+        # The numbers of the whole failure do not depend on the time.
+        expect(case.locator(".figures")).to_be_visible()
+        assert case.locator(".figures").inner_text() == whole
+        with page.expect_request(record):
+            loss.click()
+        waiting, held = held, None
+        for route in waiting:
+            route.continue_()
+        expect(panel.locator(".moment")).to_contain_text(after)
+        expect(panel).to_be_visible()
+        expect(when).to_have_text(after)
+        expect(loss).to_have_attribute("aria-current", "true")
+        assert "at=0&" not in page.url and "tab=loss" in page.url, page.url
+        page.unroute(record, hold)
 
     record, table = "**/api/v1/screens/record", "**/api/v1/screens/table"
     variants = "**/api/v1/screens/variants"
@@ -4639,6 +4677,7 @@ def check_old_numbers(
                             expect(shown.locator(one).first).to_be_visible()
                 expect(page.locator("[data-old]")).to_have_count(0)
                 page.unroute(answer, hold)
+            later_then_loss(page)
     print("PASS what a page says of a choice leaves with it", flush=True)
 
 

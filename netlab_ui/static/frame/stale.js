@@ -9,11 +9,16 @@ function leave(node, focus) {
   else node.dataset.old = "";
 }
 
-/** Marks the numbers that another choice made. They keep their place, so that nothing moves. */
+/** Marks what another choice made. It keeps its place, so that nothing moves. */
+export function leaveNow(node, selector) {
+  for (const one of node.querySelectorAll(selector)) leave(one, document.activeElement);
+}
+
+/** Marks what depends on a name that has another value now. */
 export function leaveNumbers(node, numbers, before, now) {
   for (const [selector, names] of numbers) {
     if (names.every(name => (before[name] ?? null) === (now[name] ?? null))) continue;
-    for (const one of node.querySelectorAll(selector)) leave(one, document.activeElement);
+    leaveNow(node, selector);
   }
 }
 
