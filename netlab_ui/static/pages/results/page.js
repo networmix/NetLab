@@ -98,10 +98,9 @@ export function mount(host, app) {
   const runName = one => one.draw ? text.runs.drawn(one.case, one.draw.number === null ? text.runs.mean : text.runs.draw(one.draw.number)) : text.runs.name(one.case);
   const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
-  const atCase = (value, witness, lines = []) => {
-    const name = witness ? caseName(witness) : "";
-    return witness || lines.length ? tip(element("span", {}, value), witness?.tied ? text.tied(name, witness.tied) : name, { lines }) : value;
-  };
+  const atName = witness => witness.tied ? text.tied(caseName(witness), witness.tied) : caseName(witness);
+  const atCase = (value, witness, lines = []) => witness || lines.length
+    ? tip(element("span", {}, value), witness ? atName(witness) : "", { lines }) : value;
   /** A measured value in a unit that is easy to read, the same as that of the one `beside` it. The tooltip has it in the unit of the model. */
   const readable = (reading, { largest = false, beside = null } = {}) => {
     const { value: quantity, bound } = reading, [value] = readableReadingFormatter([quantity, beside?.value])([reading]);
@@ -329,7 +328,7 @@ export function mount(host, app) {
     const beside = Object.fromEntries(Object.values(figuresOf).map(name => [name, told[name] ?? measured(pairs[name]?.after)]));
     const own = { after, during, simulated, healthy: calm, fullest: utilization };
     const spared = excused > 0 ? measured(pairs.excused?.before ?? { approx: excused, unit: units.rate }) : null;
-    const theirText = { convergence: found => settled(found, units.time, convergence), excused: found => readable(found, { largest: true, beside: spared }), stretch: found => stretchText(found.value), healthy: found => readingText(found) };
+    const theirText = { convergence: found => settled({ ...found, at_case: null }, units.time, convergence), excused: found => readable(found, { largest: true, beside: spared }), stretch: found => stretchText(found.value), healthy: found => readingText(found) };
     /** What the second record says of itself. Its reasons stand at its number, because this record can have others. */
     function theirs(name) {
       const found = beside[name], more = told[name] ? unknown(found, name === "during" || name === "convergence" ? "during" : "after", { convergence: text.restIn, fullest: text.idleIn }[name]) : [];
@@ -337,8 +336,12 @@ export function mount(host, app) {
     }
     const metric = (id, value, options) => {
       const name = figuresOf[id], node = plainMetric(id, value, options), reason = pairs[name]?.reason;
-      if (told[name] || pairs[name]) node.append(element("small", { class: "vs" }, `${other.name}: `, tip(theirs(name), whyApart(second, other.name) ?? (reason ? text.noDifference(reason) : ""),
-        { lines: exactShares([text.ownRun, own[name]], [other.name, beside[name]], !second.reason && !reason) })));
+      if (told[name] || pairs[name]) {
+        const witness = told[name]?.at_case, why = whyApart(second, other.name) ?? (reason ? text.noDifference(reason) : "");
+        const lines = exactShares([text.ownRun, own[name]], [other.name, beside[name]], !second.reason && !reason);
+        if (witness) lines.push([text.witness, atName(witness)]);
+        node.append(element("small", { class: "vs" }, `${other.name}: `, tip(theirs(name), why, { lines })));
+      }
       return node;
     };
     const loss = (id, found, phase, counts) => {
@@ -400,22 +403,24 @@ export function mount(host, app) {
   };
 
   function table(list, view, other) {
-    const { rows } = list, base = Math.max(0, ...rows.map(row => row.base.approx)), apiece = view.summary.after.base === null && base > 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
-    const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), whyNot = whyApart(second, other?.name);
+    const second = besideOf(list, other);
+    const { rows } = list, base = Math.max(0, ...rows.map(row => row.base.approx)), apiece = view.summary.after.base === null && base > 0, timed = rows.some(row => row.during), traffic = rows.some(row => row.draw?.traffic);
+    const full = !second?.show_losses && (rows.some(row => row.fullest) || Boolean(second?.theirs?.fullest?.value));
+    const matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), whyNot = whyApart(second, other?.name);
     const said = second && new Map(second.rows.map(row => [row.case, full ? row.their_fullest : row.their_after]));
     const beside = new Map(rows.map(row => [row, said?.get(row.case) ?? measured(matched?.get(row.case)?.after)]));
     /** What the second record says itself of a failure, with the reason why the two have no difference. */
     function theirs(row) {
       if (!second) return [];
-      const own = said.get(row.case), pair = matched.get(row.case), alike = own && !(full && pair?.before && pair.after);
+      const own = said.get(row.case), pair = matched.get(row.case), alike = own && !(pair?.before && pair.after);
       return [element("td", { class: `number other${own && numberOf(own) === null ? " why" : ""}` },
         own || pair ? tip(element("span", {}, beside.get(row) ? readingText(beside.get(row)) : "–"), whyNot ?? (pair?.reason && !alike ? text.noDifference(pair.reason) : ""),
           { lines: exactShares([text.ownRun, row.readings[full ? "utilization" : "after"]], [other.name, beside.get(row)], !whyNot && !pair?.reason) }) : "–")];
     }
     const theirName = second ? [element("th", { class: "number other" }, tip(element("span", {}, other.name), other.about))] : [];
-    // No scale stands where nothing was recorded, because it would look like no loss.
-    const bars = full || rows.some(row => [row.readings.after, row.readings.during].some(one => numberOf(one) !== null));
     const most = Math.max(base, ...rows.flatMap(row => [row.after?.share ?? 0, row.during?.share ?? 0])), marks = ticks(Math.max(most, 0.001), 5).filter(one => one <= 1), end = Math.max(marks.at(-1), most);
+    // The bars show this record. Where only the other one lost traffic, the two columns are enough.
+    const bars = full || (!second || most > 0) && rows.some(row => [row.readings.after, row.readings.during].some(one => numberOf(one) !== null));
     const line = row => {
       const link = element("a", { href: opens(list, row) }, caseName(row));
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
@@ -516,20 +521,23 @@ export function mount(host, app) {
   }
 
   /** The comparison that the page has already read for this address, or null. Without a revision the address asks for a new one. */
-  const comparedFor = ({ revision, versus: name, versus_revision: version }) => name && compared?.key === JSON.stringify([revision, name])
-    && version === compared.other.reply.other_revision ? compared.other : null;
+  const comparisonKey = (state, revision) => JSON.stringify([state.record, revision, state.versus]);
+  const comparedFor = (state, revision) => state.versus && compared?.key === comparisonKey(state, revision)
+    && state.versus_revision === compared.file.revision ? compared : null;
 
   /** Reads the second record after this one is on the screen, because comparing them can take some seconds. */
-  async function compare(view, tables, file, state, visit) {
-    const show = other => { last = { view, tables, other, state, visit }; draw(view, tables, other); };
+  async function compare(view, tables, file, state, visit, read, known) {
+    const show = (other, shown = view) => { last = { view: shown, tables, other, state, visit }; draw(shown, tables, other); };
     const beside = await visit(listOthers(view.source, state.record, state, visit).catch(error => { if (state.versus) throw error; versus.replaceChildren(); return null; }));
     if (!state.versus) return;
     if (!beside) { app.say(text.lostOther); show(null); return; }
+    if (known) return;
     const about = { name: beside.label, about: beside.about };
-    if (!comparedFor(state)) show({ ...about, waiting: true });
+    show({ ...about, waiting: true });
     let reply;
     try {
-      reply = await visit.request("/screens/compare", { id: file.id, revision: file.revision, other: beside.id, ...state.versus_revision ? { other_revision: state.versus_revision } : {} });
+      reply = await visit.request("/screens/compare", { id: file.id, revision: file.revision, other: beside.id,
+        ...state.versus_revision ? { other_revision: state.versus_revision } : {} });
     } catch (error) {
       if (error.name === "AbortError" || isRecordChange(error)) throw error;
       show({ ...about, problem: error.message });
@@ -537,8 +545,9 @@ export function mount(host, app) {
     }
     if (!state.versus_revision) visit.pin({ versus_revision: reply.other_revision });
     visit.compared = { ...beside, revision: reply.other_revision };
-    compared = { key: JSON.stringify([file.revision, state.versus]), other: { ...about, reply } };
-    show(compared.other);
+    const other = { ...about, reply }, reference = visit.compared;
+    compared = { key: comparisonKey(state, file.revision), file: reference, other };
+    show(other, view.list && besideOf(view.list, other)?.show_losses ? await visit(read(reference)) : view);
   }
 
   /**
@@ -562,6 +571,8 @@ export function mount(host, app) {
   async function show(state, visit) {
     const { record, question, study, find, all } = state;
     clearTimeout(typing);
+    const file = visit.record, known = comparedFor(state, file?.revision);
+    if (known) visit.compared = known.file;
     if (state.revision !== asked) { host.replaceChildren(); versus.replaceChildren(); last = null; }
     asked = state.revision;
     // This record stays as it is beside another one. The numbers and warnings of the comparison before go at once, and
@@ -569,10 +580,9 @@ export function mount(host, app) {
     if (last && ["versus", "versus_revision"].some(name => (last.state[name] ?? null) !== (state[name] ?? null))) {
       if (picker) picker.value = state.versus ?? "";
       shownBy = visit;
-      last = { ...last, other: comparedFor(state), state, visit };
+      last = { ...last, other: known?.other, state, visit };
       draw(last.view, last.tables, last.other);
     }
-    const file = visit.record;
     // The newest results of the open model, or its study that is still computed. Results of another model are never shown
     // for it. Without an open model the page has all results of the folder, each with its model.
     const model = state.file ?? app.draft.file ?? null, job = app.job, computed = app.running && isStudy(job) && job.model === model;
@@ -627,21 +637,22 @@ export function mount(host, app) {
     const tables = element("a", { href: app.href("tables", { record }) }, text.tables);
     if (!host.firstChild) host.append(element("div", { class: "head" }, element("div", { class: "beside" }, tables)));
     // One run is no list: it opens itself, unless the person looks for something here or comes back to it.
-    const view = await visit.request("/screens/record", {
+    const read = reference => visit.request("/screens/record", {
       id: file.id, revision: file.revision, view: "failures", limit: all ? every : first, ...find ? { query: find } : {}, ...question ? { question, study: Number(study ?? 0) } : {},
       ...find || state.list || state.answer ? {} : { open_run: true },
+      ...reference ? { compare: { id: reference.id, revision: reference.revision } } : {},
     });
+    const view = await visit(read(known?.file));
     if (view.only_run) {
       app.open("run", { record, ...view.only_run, study: view.only_run.study || null }, { replace: true });
       return;
     }
-    const known = comparedFor(state);
-    last = { view, tables, other: known, state, visit };
-    draw(view, tables, known);
+    last = { view, tables, other: known?.other, state, visit };
+    draw(view, tables, last.other);
     follow(last);
     // The results are on the screen already, so what stops the list does not take them away.
     await visit(listEarlier(view.source, record, visit).catch(() => earlier.replaceChildren()));
-    await visit(compare(view, tables, file, state, visit));
+    await visit(compare(view, tables, file, state, visit, read, known));
   }
   const list = ["question", "study", "answer", "list", "overview"];
   return { show, numbers: [

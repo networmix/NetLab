@@ -2375,6 +2375,9 @@ def compared_failures(before: Run, after: Run) -> dict:
     ``their_after`` and the share of its fullest link as ``their_fullest``, also if other
     failures lost traffic. All have their gaps as in `RunExplorer.failures`. If a time window
     is incomplete, ``stopped`` counts the runs of each side that ended early.
+    ``show_losses`` says whether either side lost traffic. In that case ``loss_order``
+    maps case positions to ranks by the greater loss after convergence in either run.
+    Cases with equal readings keep the order of the first record.
     """
     from ._failure_compare import compared_failures
 
@@ -2496,6 +2499,7 @@ class RunExplorer:
         query: str = "",
         limit: int = 50,
         open_run: bool = False,
+        loss_orders: Mapping[tuple[str, int], Mapping[int, int]] | None = None,
     ) -> dict:
         """Return every question with its answer, and one list of failures.
 
@@ -2536,7 +2540,9 @@ class RunExplorer:
         loss, the rows start with the fullest link instead, and ``fullest`` in
         ``summary`` is that of the first. ``over_limit`` tells whether it breaks the
         ``utilization_limit`` of the question, and ``utilization`` in ``summary`` is the
-        greatest share with what is unknown of it. With ``several_events``
+        greatest share with what is unknown of it. ``loss_orders`` can give the case
+        ranks from a comparison, by question and study, before the row limit applies.
+        With ``several_events``
         the rows of a list are runs with a history of events. ``stretch`` is the 99th
         percentile of the path stretch of a case.
 
@@ -2573,7 +2579,11 @@ class RunExplorer:
                 }
         return {
             **self._failure_reader().results(
-                question=question, study=study, query=query, limit=limit
+                question=question,
+                study=study,
+                query=query,
+                limit=limit,
+                loss_orders=loss_orders,
             ),
             **status,
         }

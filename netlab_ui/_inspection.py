@@ -1378,6 +1378,15 @@ def _case_view(explorer: Any, options: dict) -> dict:
     from netlab.views import ScreenConflict
 
     if (view := options.pop("view", None)) is not None:
+        if (
+            view == "failures"
+            and (path := options.pop("loss_order_file", None)) is not None
+        ):
+            with Path(path).open(encoding="utf-8") as file:
+                options["loss_orders"] = {
+                    (question, study): {int(case): rank for case, rank in order.items()}
+                    for question, study, order in json.load(file)
+                }
         return getattr(explorer, view)(**options)
     try:
         if "time_run" in options:
