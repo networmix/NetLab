@@ -1829,6 +1829,14 @@ study: {vars: {design: {lasting: {end: 100}, repaired: {end: 12}}}}
             (row["variant_label"], row.get("several_events", False)) for row in rows
         } == {("design lasting", False), ("design repaired", True)}
 
+    overview = variants_view(study, question="timed", use_study_question=True)
+    labels = {row["variant_key"]: row["label"] for row in overview["variants"]}
+    for reading in (lambda row: row["metrics"]["loss"], lambda row: row["worst"]):
+        assert {
+            (labels[row["variant_key"]], reading(row).get("several_events", False))
+            for row in overview["timed_overview"]
+        } == {("design lasting", False), ("design repaired", True)}
+
 
 def test_failure_combination_is_distinct_from_participant_exposure(tmp_path):
     source = MODEL.with_name("placement_diamond.yaml")

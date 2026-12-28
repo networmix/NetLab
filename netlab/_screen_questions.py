@@ -321,6 +321,9 @@ def describe(
     """Retain the actual row and study of every reading, with no cross-run reduction."""
     if scope is None:
         return []
+    from .views import _coordinate
+
+    planned = study.report.get("coordinates", {})
     result = []
     for variant in variants:
         rows = []
@@ -335,9 +338,15 @@ def describe(
             reason = facts.get("reason") or facts.get("demand_reason")
             if not readings and reason is None:
                 reason = missing_reading(study, name, row, "reading for this question")
+            coordinates = planned.get(name, row.coordinates if row is not None else {})
             rows.append(
                 {
                     "row": name,
+                    **(
+                        {"seed": _coordinate(coordinates["seed"])}
+                        if "seed" in coordinates
+                        else {}
+                    ),
                     "readings": readings,
                     "reason": reason,
                 }
@@ -455,6 +464,8 @@ def pair_readings(
                                 "variant": variant["label"],
                                 "row": row["row"],
                                 "other_row": match["row"],
+                                "seed": row.get("seed"),
+                                "other_seed": match.get("seed"),
                                 "own": left,
                                 "other": beside,
                                 "keys": shared,

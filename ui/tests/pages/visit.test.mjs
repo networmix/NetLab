@@ -80,6 +80,27 @@ for (const { id, section } of pages) {
 }
 const files = app => app.files.project.rows.map(row => row.name);
 
+test("Study stops checking an unavailable finished job and leaves its reason visible", async () => {
+  const host = new Node("section"), reason = "Output directory changed: results";
+  const job = { id: "job", status: "failed", reason, location: "results",
+    rows: [{ record: "results/1.run.json" }, { record: null }] };
+  let requests = 0, waits = 0;
+  const visit = createVisit(async path => {
+    if (path === "/project") return { job };
+    assert.equal(path, "/results");
+    requests += 1;
+    return { files: [] };
+  });
+  visit.waits = () => {
+    assert.match(host.textContent, /Output directory changed/);
+    assert.ok(++waits < 5, "a finished job has a bounded wait");
+  };
+  await mounts.get("study")(host, { href: () => "#" }).show({}, visit);
+  assert.ok(requests > 1 && requests <= 5, "the listing has a limited time to catch up");
+  assert.match(host.textContent, /Output directory changed/);
+  assert.doesNotMatch(host.textContent, /Reading…|0 of/);
+});
+
 test("a saved plan opens from Results without listing all the files of its folder", async () => {
   const plan = { name: "results/plan.json", id: "plan", kind: "plan" };
   const project = { files: [], inventory: [], examples: [], rows: [] };

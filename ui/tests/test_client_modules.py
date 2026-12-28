@@ -28,7 +28,7 @@ KEYWORDS = set(
     void while with yield""".split()
 )
 BUILT_IN = set(
-    """AbortController AbortSignal Array BigInt Boolean CSS CustomEvent DOMException Date Element
+    """AbortController AbortSignal Array BigInt Blob Boolean CSS CustomEvent DOMException Date Element
     Error Event EventTarget FormData Infinity Int32Array Intl JSON Map Math Number
     Object Promise RangeError MutationObserver ResizeObserver Set String SyntaxError TextDecoderStream
     TextEncoder TypeError URL URLSearchParams WeakMap WeakSet Worker WorkerGlobalScope

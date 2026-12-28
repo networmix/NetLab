@@ -49,14 +49,15 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
       element("span", { class: "equipment-reading" }, number(reading.approx, 12), element("span", { class: "equipment-scale" }, bar)));
   };
   const total = column => {
+    const run = variants.find(one => one.variant_key === column.variant_key)?.rows.find(one => one.row === column.run?.row);
     const own = column.run?.total;
     const source = own?.exact ? exactText(own) : "";
     const rate = column.run?.per_rate;
     const perRate = rate?.exact ? [exactText(rate), rate.question, rate.study].filter(Boolean).join(" · ") : "";
     const basis = column.bounds.length > 1 || perRate && column.runs.used > 1 ? words.at(column.run?.point) : "";
-    return element("td", { class: "number", title: [source, perRate, basis].filter(Boolean).join(" · ") },
+    return element("td", { class: "number", title: [source, perRate, basis, run?.record ?? run?.row].filter(Boolean).join(" · ") },
       own?.approx == null ? "–" : number(own.approx, 12),
-      column.run && column.runs.planned > 1 ? element("small", { class: "few" }, words.run(column.run.row)) : "",
+      run?.seed && column.runs.planned > 1 ? element("small", { class: "few" }, text.seedName(run.seed.value)) : "",
       over(column.runs));
   };
   const layout = element("table", { class: "rows equipment-totals", "aria-label": words[kind] },

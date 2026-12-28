@@ -88,6 +88,7 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .sheet::backdrop { background: var(--backdrop); }
 
 .tip { position: fixed; z-index: 30; display: grid; gap: var(--space-1); max-width: min(320px, 100vw - 16px); padding: var(--space-3); border-radius: var(--round-panel); background: var(--dark); color: var(--on-dark); box-shadow: var(--shadow); }
+.tip-scroll { max-height: 50vh; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
 .tip p { margin: 0; }
 .tip .quiet { justify-self: start; color: var(--on-dark-accent); }
 
