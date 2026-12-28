@@ -4768,7 +4768,11 @@ def check_old_numbers(
         expect(when).to_have_text(before)
         expect(panel).to_be_visible()
         expect(map_paint).to_have_count(1)
-        whole = case.locator(".figures").inner_text()
+        highest = case.locator(".figures [data-metric=utilization]")
+        whole = case.locator(".figures > :not([data-metric=utilization])")
+        said = whole.all_inner_texts()
+        assert said
+        expect(highest.locator("output")).to_contain_text("%")
         versions = page.get_by_role("region", name="Recorded input versions")
         expect(versions).to_be_visible()
         page.evaluate(
@@ -4791,9 +4795,10 @@ def check_old_numbers(
         after = when.inner_text()
         expect(panel).to_be_hidden()
         expect(map_paint).to_have_count(0)
-        # The numbers of the whole failure do not depend on the time.
+        # The numbers of the whole failure do not depend on the time. The fullest link does.
         expect(case.locator(".figures")).to_be_visible()
-        assert case.locator(".figures").inner_text() == whole
+        assert whole.all_inner_texts() == said
+        expect(highest.locator("output")).to_have_text("…")
         with page.expect_request(record):
             loss.click()
         waiting, held = held, None
@@ -4801,6 +4806,7 @@ def check_old_numbers(
             route.continue_()
         expect(panel.locator(".moment")).to_contain_text(after)
         expect(panel).to_be_visible()
+        expect(highest.locator("output")).to_contain_text("%")
         expect(when).to_have_text(after)
         expect(loss).to_have_attribute("aria-current", "true")
         assert "at=0&" not in page.url and "tab=loss" in page.url, page.url
