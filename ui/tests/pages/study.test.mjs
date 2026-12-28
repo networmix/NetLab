@@ -8,7 +8,7 @@ import { curves, stepAt, tickLabels } from "../../../netlab_ui/static/pages/stud
 import { comparison, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
-import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
+import { parts, tableOf, theirVariant } from "../../../netlab_ui/static/pages/study/page.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
 import { often, profile } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, finished, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
@@ -204,6 +204,14 @@ test("the right edge is the end of the curve, with its last value", () => {
   box.replaceChildren = (...nodes) => { box.children = nodes; };
   move({ clientX: 600 });
   assert.match(box.textContent, /99\.9%.*a 10\.0%$/);
+});
+
+test("the chosen variant of the other run is found by its type and value", () => {
+  const variants = [["int", "50"], ["float", 50], ["str", "50"], ["bool", true]].map(([type, value]) => ({ variant: { type, value } }));
+  for (const one of variants) assert.equal(theirVariant({ variants, selected_variant: one.variant }, {}), one);
+  // Python writes the float as 50.0, and an address of the page as 50.
+  for (const other_variant of ['["float",50.0]', '["float",50]']) assert.equal(theirVariant({ variants, selected_variant: null }, { other_variant }), variants[1]);
+  for (const state of [{}, { other_variant: "" }, { other_variant: null }]) assert.ok(!theirVariant({ variants, selected_variant: null }, state));
 });
 
 test("a curve beside several variants has the color of none", () => {

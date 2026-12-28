@@ -28,6 +28,7 @@ export const text = {
   badAddress: {
     variant: "A Study address must give the variant type and value together.",
     baseline: "A Study address must give the baseline type and value together.",
+    other_variant: "A Study address must give the type and value of the other run's variant together.",
   },
   title: "Study", back: "Results", none: "No study is open", current: "Current study", noRecord: "The run ended without a record", parts: "Parts of the study",
   noSelectedRecords: count => `0 of ${count} runs · ${count === 1 ? "Run record missing" : "Run records missing"} for this selection`,

@@ -1268,6 +1268,36 @@ def _sent(value):
     )
 
 
+@pytest.mark.parametrize(
+    "names",
+    [(50.0, 100.0), (50, 50.0), (1e22, 0.5), (-0.0, 1), (1, True), ("50.0", 50.0)],
+)
+def test_the_variant_of_the_other_run_is_chosen_by_type_and_value(solved, names):
+    study = _recalled(
+        solved,
+        [{"size": name, "seed": seed} for name in names for seed in (1, 2)],
+        "size",
+    )
+    for one in variants_view(study)["variants"]:
+        # A browser writes 50.0 as 50, and Python does not.
+        asked = [one["variant"]["type"], one["variant"]["value"]]
+        for text in (json.dumps(asked), json.dumps(_sent(asked))):
+            other = variants_view(study, other=study, other_variant=text)["other"]
+            assert other["selected_variant"] == one["variant"]
+            assert [line["variant"] for line in other["availability"]] == [
+                one["variant"]
+            ], text
+
+
+def test_a_variant_of_the_other_run_needs_its_type(solved):
+    *_, study = solved
+    for text in ("thin", '["thin"]', '["int",50]', '{"type":"str"}'):
+        with pytest.raises(ValueError):
+            variants_view(study, other=study, other_variant=text)
+    every = variants_view(study, other=study, other_variant="")["other"]
+    assert every["selected_variant"] is None and len(every["availability"]) == 2
+
+
 def test_study_selects_an_exact_value_on_a_second_axis(solved):
     big = 2**60 + 1
     study = _recalled(

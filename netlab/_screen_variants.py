@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import pairwise
-from json import dumps
+from json import dumps, loads
 from typing import TYPE_CHECKING, Any
 
 from ._combined import PartReading, ReadingGap, combine_readings
@@ -1097,20 +1097,15 @@ def _other_run(
     own_variants = _question_variants(study, groups, axis)
     all_variants = _question_variants(other, theirs, other_axis)
     same_axis = axis == other_axis
+    wanted = _read_variant(variant) if variant else None
     if variant is None and not same_axis and "baseline" in report:
-        base = _typed(report["baseline"])
-        variant = next(
-            (
-                _variant_address(item)
-                for item in all_variants
-                if _cell_key(item["variant"]) == _cell_key(_coordinate(base[1]))
-            ),
-            None,
-        )
+        base = _coordinate(report["baseline"])
+        if any(_cell_key(item["variant"]) == _cell_key(base) for item in all_variants):
+            wanted = base
     their_variants = [
         item
         for item in all_variants
-        if not variant or _variant_address(item) == variant
+        if wanted is None or _cell_key(item["variant"]) == _cell_key(wanted)
     ]
     chosen_keys = {
         name: other_keys[name] for item in their_variants for name in item["names"]
@@ -1579,7 +1574,7 @@ def _other_run(
         "offered_differs": offered_differs,
         "declared": declared_here,
         "variants": all_variants,
-        "selected_variant": variant or None,
+        "selected_variant": wanted,
         "descriptions": descriptions if not declared_here else [],
         "paired": [] if declared_pair else paired,
         "reading_notes": reading_notes,
@@ -1600,11 +1595,20 @@ def _other_run(
     }
 
 
-def _variant_address(variant: Mapping) -> str:
-    from ._screen_study import _key
+def _read_variant(text: str) -> Object:
+    """Read a variant that an address names as the JSON pair of its type and value.
 
-    address = variant["variant"]
-    return _key([address["type"], address["value"]])
+    A browser writes 50.0 as 50, so only what the text says can be compared.
+    """
+    from .views import _coordinate, decode_coordinate
+
+    try:
+        pair = loads(text)
+    except ValueError:
+        pair = None
+    if not isinstance(pair, list) or len(pair) != 2:
+        raise ValueError("A variant of the other run needs its type and its value")
+    return _coordinate(decode_coordinate({"type": pair[0], "value": pair[1]}))
 
 
 def _questions(study: ScreenStudy) -> list[Object]:
@@ -1770,7 +1774,9 @@ def variants_view(
     compares, in the same form as ``baseline``. Left out, ``before`` is the baseline and
     ``after`` the first other variant.
 
-    ``other`` is another run. ``other_scope`` selects its question and failure
+    ``other`` is another run. ``other_variant`` selects one of its variants by the JSON
+    pair of its type and value, such as ``["str","wide"]`` or ``["int","50"]``, and an empty
+    text selects all. ``selected_variant`` of the answer names it. ``other_scope`` selects its question and failure
     study together, as listed in ``other.scopes``. Its selected variants have their own
     readings. Matching metrics show each run's own estimate and, where meaningful,
     the change between the estimates without a paired interval. Networks, failure

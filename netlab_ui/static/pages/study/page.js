@@ -35,6 +35,11 @@ const finalListings = 5;  // Let the checked listing catch up with the end of a 
 const tableEndpoint = "/screens/table";
 const resetRows = { demand: null, demand_variant: null, list: null, find: null, snapshot: null, cursor: null, sort: null, order: null };
 const resetQuestion = { ...resetRows, metric: null, limit: null, kind: null, objects: null, growth_run: null, answer_question: null };
+/** The variant of the other run that the answer took, or the address names. */
+export const theirVariant = (other, state) => {
+  const wanted = other.selected_variant ?? readKey(state.other_variant);
+  return wanted && other.variants.find(one => same(one.variant, wanted));
+};
 const questionKey = one => tupleKey([one.question, one.study ?? null]);
 function readQuestionKey(key) {
   const pair = readTupleKey(key);
@@ -126,8 +131,8 @@ export function mount(host, app) {
       host.replaceChildren(...title, element("p", { class: "empty", role: "alert" }, said));
       return said;
     }
-    for (const field of ["variant", "baseline"]) {
-      if (state[field] === undefined || (field === "variant" && state.variant === "all") || readKey(state[field])) continue;
+    for (const field of ["variant", "baseline", "other_variant"]) {
+      if (state[field] === undefined || (field === "variant" && state.variant === "all") || (field === "other_variant" && !state.other_variant) || readKey(state[field])) continue;
       return refuse(text.badAddress[field]);
     }
     const key = keyOf(state), kept = drawn?.key === key && !drawn.pending && !drawn.answer.other_revision;
@@ -522,7 +527,7 @@ export function mount(host, app) {
     function designPicker() {
       if (variants.length < 2) return "";
       const demandDesign = variants.find(one => one.variant_key === state.demand_variant);
-      const current = demandDesign ? written(demandDesign.variant) : state.variant ?? written(chosen.variant);
+      const current = demandDesign ? written(demandDesign.variant) : state.variant === "all" ? "all" : written(chosen.variant);
       const control = select([["all", text.allVariants], ...variants.map(one => [written(one.variant), one.label])], current);
       control.addEventListener("change", () => app.move({ variant: control.value, demand_variant: null, list: null, snapshot: null, cursor: null }));
       return element("label", { class: "picker study-design" }, element("span", {}, text.variant), control);
@@ -536,12 +541,13 @@ export function mount(host, app) {
         : seed && other && !other.seeds.some(one => one.key === seed.key) ? text.noSeed(seed.value, named(state.versus))
         : other?.no_answers ? waiting ? "" : text.otherNoAnswers
         : other && !other.question ? text.chooseComparableQuestion : "";
+      const theirs = other && theirVariant(other, state);
       const choices = other ? [
         other.scopes.length > 0
           ? pick(text.itsQuestion, [["", text.chooseQuestion], ...other.scopes.map(scope => [questionKey(scope), text.questionScope(scope)])],
             other.question ? questionKey(other) : "", "other_question") : "",
         other.variants.length > 1 ? pick(text.itsVariant, [["", text.allVariants], ...other.variants.map(one => [written(one.variant), one.label])],
-          other.selected_variant ?? state.other_variant ?? "", "other_variant") : "",
+          theirs ? written(theirs.variant) : "", "other_variant") : "",
       ] : [];
       return comparePicker(others.map(one => [one.name, named(one.name)]), state.versus,
         versus => app.move({ versus, versus_revision: null, other_question: null, other_variant: null }), reason, choices, { saved: true });
@@ -560,7 +566,7 @@ export function mount(host, app) {
     }
 
     function pickers() {
-      const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], pending && state.baseline || (base ? written(base.variant) : ""));
+      const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], pending && state.baseline ? written(readKey(state.baseline)) : base ? written(base.variant) : "");
       baseline.addEventListener("change", () => app.move({ baseline: baseline.value }));
       const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
       const compares = tab === "overview" && state.metrics === "all" && variants.length;
@@ -640,8 +646,7 @@ export function mount(host, app) {
     }
 
     function otherStudy(other, every, room) {
-      const variant = other.selected_variant ?? state.other_variant;
-      const chosenOther = other.variants.find(one => written(one.variant) === variant);
+      const chosenOther = theirVariant(other, state);
       const selected = chosenOther ? [chosenOther] : other.variants;
       if (!other.question) return "";
       const compared = new Map(other.metrics.map(metric => [metric.metric, metric.variants ?? []]));

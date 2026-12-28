@@ -99,19 +99,24 @@ def _key(value: object) -> str:
     )
 
 
-def _coordinate_selection(selection: Mapping[str, Any]) -> dict[str, str]:
+def _coordinate_selection(selection: Mapping[str, Any]) -> dict[str, tuple[type, Any]]:
     """The exact, typed value that the screen selects for each secondary axis."""
     values = selection.get("coordinate_values")
     if not values:
         return {}
     from .views import decode_coordinates
 
-    return {name: _key(value) for name, value in decode_coordinates(values).items()}
+    return {
+        name: (type(value), value) for name, value in decode_coordinates(values).items()
+    }
 
 
-def _in_coordinates(row: Mapping[str, Any], selection: Mapping[str, str]) -> bool:
+def _in_coordinates(
+    row: Mapping[str, Any], selection: Mapping[str, tuple[type, Any]]
+) -> bool:
     return all(
-        name in row and _key(row[name]) == value for name, value in selection.items()
+        name in row and (type(row[name]), row[name]) == value
+        for name, value in selection.items()
     )
 
 

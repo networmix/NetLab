@@ -1728,7 +1728,8 @@ the first study from the second, so 8 of 10 Gb/s is `×0.8`.
 
 With a common axis, each variant uses the reference with the same typed value. A
 single reference variant can stand beside several variants. Set `other_variant` to
-choose it explicitly. When the axes differ and the reference plan names a baseline,
+choose it explicitly, as the JSON pair of its type and value: `["str","wide"]`,
+`["int","50"]` or `["float",0.5]`. When the axes differ and the reference plan names a baseline,
 that baseline is the initial reference.
 
 Each number estimates its own network, failure law and samples. When the metrics
