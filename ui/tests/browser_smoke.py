@@ -6066,7 +6066,7 @@ def check_held_run(
         tooltip = page.get_by_role("tooltip")
 
         def explained() -> bool:
-            # Readings above it can still arrive and move the row from under the mouse.
+            # The room of the map comes in above it and moves the row from under the mouse.
             page.mouse.move(0, 0)
             reason.hover()
             page.wait_for_timeout(500)
