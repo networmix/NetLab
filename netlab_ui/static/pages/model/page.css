@@ -115,6 +115,9 @@
 .popup.wide { width: min(380px, 100% - 16px); }
 .popup .segmented { margin-bottom: var(--space-3); }
 .model .map-card { grid-area: 2 / 1 / -1 / 3; inset: var(--space-3) var(--space-3) auto auto; max-height: calc(100% - 2 * var(--space-3)); overflow-wrap: anywhere; }
+@media (min-width: 840px) {
+  .model .map-card.at-left { grid-column-start: 2; inset-inline: var(--space-3) auto; }
+}
 .model .map-card-title { display: flex; justify-content: space-between; align-items: start; gap: var(--space-2); margin-bottom: var(--space-3); }
 .model .map-card-title h3 { margin: 0; align-self: center; }
 .model .times-card { grid-area: 1 / 1 / -1 / -1; inset: 0 0 0 auto; max-height: 100%; width: min(520px, 100%); border-radius: 0; }

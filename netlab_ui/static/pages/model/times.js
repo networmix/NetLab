@@ -116,7 +116,7 @@ export function askTimes(desk, failures) {
     const { values, problem } = times;
     if (problem) return problem;
     if (desk.source.text !== asked) return text.moved;
-    return desk.change(draft => write(draft, values));
+    return desk.forms.changeCard(draft => write(draft, values));
   });
   desk.forms.card(words.title, body, { times: true });
 }

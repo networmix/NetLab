@@ -1,6 +1,6 @@
 // The forms that open on the map: a new place, link or cable, a copy of a place, and what a change of a part that
 // repeats should reach. `desk` is the page: see page.js.
-import { button, element, field, form, input, select } from "../../frame/controls.js";
+import { button, element, field, focusOn, form, input, select } from "../../frame/controls.js";
 import { changes } from "../../editing/changes.js";
 import { addCopy, copyOf, keepers, obstacle, patterns, separate, setInCopy, share } from "../../editing/copies.js";
 import { kilometres } from "../../editing/levels.js";
@@ -24,27 +24,49 @@ export function routeName(way) {
 export const routeOptions = ways => ways.map((way, i) => [String(i), routeName(way)]);
 
 export function createForms(desk) {
-  let open = null, settle = null, returnFocus = null;
+  let open = null, settle = null, activeCard = null;
   const cancel = () => button(text.cancel, leave);
   /** Ends the open form: with null when its change is made, with false when the person has gone back, else with the reason. */
-  function close(said = text.moved) {
-    const node = open, end = settle, from = returnFocus, focused = node?.contains(document.activeElement);
-    open = settle = returnFocus = null;
+  function close(said = text.moved, returnToOrigin = true) {
+    const node = open, end = settle, card = activeCard, focused = node?.contains(document.activeElement) || document.activeElement === document.body;
+    open = settle = activeCard = null;
     node?.remove();
-    if (focused && (said === false || said === null)) from?.focus({ preventScroll: true });
+    if (card && focused && returnToOrigin && (said === false || said === null)) {
+      if (card.origin && !(said === null && card.entry)) focusOn(card.origin, desk.page);
+      if (document.activeElement === document.body) desk.focusAfterCard();
+    }
     end?.(said);
     desk.app.refresh();
   }
   /** Closes a form without its change. The field that opened it shows the value of the model again. */
   const leave = () => close(false);
+  const dirtyCard = () => activeCard?.entries.some(({ field, value }) => held(field) !== value) || Boolean(activeCard?.entry);
+  const held = field => field.matches('[type="radio"], [type="checkbox"]') ? field.checked : field.value;
+
+  /** Keeps a changed card while a person looks at the map. A pristine card can be dismissed. */
+  function look() {
+    if (!activeCard) return false;
+    if (!dirtyCard()) leave();
+    return true;
+  }
+
+  /** Leaves one object or view, with a way back to the unpublished values. */
+  function depart() {
+    if (!activeCard) { close(); return; }
+    const shown = activeCard;
+    const restore = dirtyCard() ? shown.restore() : null;
+    close(false, false);
+    if (restore) desk.lostCard(shown.title, restore);
+  }
 
   /** Opens a form beside a point of the drawing, or in its corner. Resolves as `close` says. */
   function display(node, mount) {
-    close();
+    if (activeCard) depart();
+    else close();
     open = node;
     mount();
     node.addEventListener("keydown", event => { if (event.key === "Escape") { event.stopPropagation(); leave(); } });
-    (node.querySelector("[data-first]") ?? node.querySelector("input, select, button:not(.close)"))?.focus();
+    (node.querySelector("[data-first]") ?? node.querySelector("input:not(:disabled), select:not(:disabled), button:not(.close)"))?.focus();
     return new Promise(done => { settle = done; });
   }
   function show(node, point) {
@@ -56,18 +78,55 @@ export function createForms(desk) {
     });
   }
   /** Opens a card that can use the full height of the workspace on a phone. */
-  function card(title, body, { times = false } = {}) {
-    const heading = element(times ? "h2" : "h3", times ? { tabindex: -1, "data-first": "" } : {}, title);
+  function card(title, body, { times = false, entry = null, origin = entry ?? document.activeElement, initial = null } = {}) {
+    const heading = element(times ? "h2" : "h3", { tabindex: -1 }, title);
     const closeButton = button("×", leave, { class: "close", title: text.close, "aria-label": text.close });
     const node = element("section", { class: times ? "popup map-card times-card" : "popup map-card wide", role: "dialog", "aria-label": title },
       element("div", { class: "map-card-title" }, heading, closeButton), body);
-    const place = desk.app.place, gone = () => { if (node === open) close(); };
+    const fields = [...body.querySelectorAll("input, select, textarea")];
+    initial ??= fields.map(held);
+    const entries = fields.map((field, i) => ({ field, value: initial[i] }));
+    const panelFields = () => [...desk.side.querySelectorAll("input")].filter(field => field.getAttribute("aria-label") === entry?.getAttribute("aria-label"));
+    const index = entry ? panelFields().indexOf(entry) : -1;
+    const back = desk.cardContext();
+    const restore = () => {
+      const values = entries.map(({ field }) => held(field)), value = entry?.value;
+      return () => back(() => {
+        if (entry) {
+          const field = panelFields()[index];
+          if (!field) return false;
+          field.value = value;
+          field.dispatchEvent(new Event("again"));
+          const choices = activeCard?.entries;
+          if (!choices) return false;
+          for (const [i, choice] of choices.entries()) choice.field.checked = values[i];
+          open.querySelector("form").dispatchEvent(new Event("change"));
+        } else card(title, body, { times, origin, initial });
+        return true;
+      });
+    };
+    const target = times ? null : desk.map.chosen;
+    const place = desk.app.place, gone = () => { if (node === open) depart(); };
     place?.addEventListener("abort", gone, { once: true });
     return display(node, () => {
-      returnFocus = document.activeElement;
+      activeCard = { title, origin, entry, entries, restore, target };
       desk.page.append(node);
+      position();
     }).finally(() => place?.removeEventListener("abort", gone));
   }
+  function position() {
+    if (!activeCard?.target) return;
+    const mark = desk.map.bounds(activeCard.target);
+    const box = open.getBoundingClientRect(), left = open.classList.contains("at-left");
+    const area = desk.map.node.getBoundingClientRect(), right = left ? area.right : box.right;
+    open.classList.toggle("at-left", Boolean(mark && mark.left < right && mark.right > right - box.width && mark.top < box.bottom && mark.bottom > box.top));
+  }
+
+  /** A submitted card can be left while its check is in flight. Its answer then cannot change the model. */
+  const changeCard = (change, options) => {
+    const card = open;
+    return desk.change(change, { ...options, current: () => open === card });
+  };
   const popup = (title, children, submit, action, className = "popup", ready = undefined) => form(className, [title ? element("h3", {}, title) : "", ...children], submit, [cancel()], action, ready);
   const note = said => element("p", { class: "note" }, said);
 
@@ -93,7 +152,7 @@ export function createForms(desk) {
    * Asks whether a change goes to one copy of a blueprint or to all, and makes it. A single copy needs no question.
    * Resolves with why it is not possible, with false when the person has gone back, and with null when it is made.
    */
-  function scope(copy, { title, submit = text.change, all, only, keeps = [], apart = false, renamed = null, deleting = null }) {
+  function scope(copy, { title, submit = text.change, all, only, keeps = [], apart = false, renamed = null, deleting = null, entry = null }) {
     if (copy.all.length < 2) return desk.change(all, { renamed, deleted: deleting?.name });
     const words = text.copy, choice = (value, label, help) => element("label", { class: "choice" }, element("input", { type: "radio", name: "scope", value, checked: value === "all" ? "" : null }),
       element("span", {}, label, help ? element("small", {}, help) : ""));
@@ -103,7 +162,7 @@ export function createForms(desk) {
     const every = () => node.querySelector("[name=scope]:checked").value === "all";
     const node = form("model", [...flags, references], submit, [cancel()], () => {
       if (deleting && (before !== desk.source.draft || view !== desk.view || !desk.checked)) return text.moved;
-      return desk.change(every() ? all : only, { renamed, apart: apart && (!every() || Boolean(deleting)), deleted: deleting?.name });
+      return changeCard(every() ? all : only, { renamed, apart: apart && (!every() || Boolean(deleting)), deleted: deleting?.name });
     });
     if (deleting) {
       const button = node.querySelector("button[type=submit]");
@@ -116,7 +175,7 @@ export function createForms(desk) {
       node.addEventListener("change", reveal);
       reveal();
     }
-    return card(title, node);
+    return card(title, node, { entry });
   }
   /** The same for a button, which has no place for a refusal. */
   async function ask(copy, change) {
@@ -126,7 +185,7 @@ export function createForms(desk) {
   }
 
   /** Changes a number of a record, after a question when the record stands in a blueprint. Says the same as `scope`. */
-  function changeNumber(id, path, name, value, title) {
+  function changeNumber(id, path, name, value, title, entry) {
     const copy = path[0] === "blueprints" ? copyOf(desk.view, desk.source.draft, id) : null;
     if (!copy) { desk.edit(draft => draft.set([...path, name], number(value))); return null; }
     const direct = path.length === 4;  // A record inside a holder of the blueprint cannot be a parameter of the copy.
@@ -134,7 +193,7 @@ export function createForms(desk) {
       if (direct) setInCopy(draft, { copy, path, field: name, value, only: true });
       else draft.set([...separate(draft, copy).inside, ...path.slice(2), name], number(value));
     };
-    return scope(copy, { title, all: draft => { setInCopy(draft, { copy, path, field: name, value, only: false }); }, only: inOne, keeps: direct ? keepers(desk.view, desk.source.draft, copy, path, name) : [], apart: !direct });
+    return scope(copy, { title, entry, all: draft => { setInCopy(draft, { copy, path, field: name, value, only: false }); }, only: inOne, keeps: direct ? keepers(desk.view, desk.source.draft, copy, path, name) : [], apart: !direct });
   }
 
   function newPlace(spot, city) {
@@ -315,7 +374,7 @@ export function createForms(desk) {
       if (!whole && !called) return text.needName;
       if (!whole && draft.pair(["blueprints", called])) return text.taken(called);
       desk.whole();
-      return desk.change(one => {
+      return changeCard(one => {
         const path = whole ? copy.holder.path : share(one, view, { place: item.placeId, nodes: item.nodes, template: called }).path;
         if (city) changes.place(one, { name, lat: city.lat, lon: city.lon, nodes: [] });
         addCopy(one, { path, place: name, taken: new Set(Object.keys(one.value(["network", "nodes"]))) });
@@ -337,5 +396,5 @@ export function createForms(desk) {
     }));
   }
 
-  return { close, leave, card, get open() { return open !== null; }, get cardOpen() { return returnFocus !== null; }, refused, remove, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
+  return { close, leave, depart, look, position, card, changeCard, get open() { return open !== null; }, get cardOpen() { return activeCard !== null; }, refused, remove, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
 }

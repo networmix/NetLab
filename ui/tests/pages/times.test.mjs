@@ -101,13 +101,13 @@ test("the times card previews the exact edits and keeps the model until Use", as
     assert.equal(title, "Times for the simulation");
     assert.deepEqual(options, { times: true });
     form = body;
-  } };
-  askTimes({ source: { text, draft }, view, forms, change: edit => {
+  }, changeCard: edit => {
     const next = new Draft(text);
     edit(next);
     written = next.file;
     return null;
-  } }, ["one"]);
+  } };
+  askTimes({ source: { text, draft }, view, forms }, ["one"]);
   assert.match(form.querySelector("pre").textContent, /decision_delay: 0\.1/);
   const link = form.querySelector("pre").children.find(one => one.textContent.includes("ab: {ends:"));
   assert.deepEqual(link.querySelectorAll("mark").map(one => one.textContent), [", delay: 0.01"]);
