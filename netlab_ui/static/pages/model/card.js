@@ -2,6 +2,7 @@
 import { tupleKey } from "../../identity.js";
 import { drawingAddress } from "../../map/path.js";
 import { button, choose, element, field, input, keepFocus, select } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { copyOf, separate } from "../../editing/copies.js";
 import { changes } from "../../editing/changes.js";
 import { Draft } from "../../editing/draft.js";
@@ -177,7 +178,7 @@ export function createCard(desk) {
     return [...made, element("div", { class: "buttons" },
       item.inner ? button(text.place.open, () => desk.go(opened(desk.map.index, item.path))) : "",
       item.kind === "place" && node ? button(text.copy.go, () => forms.copyPlace(item)) : "",
-      shared ? button(text.copy.separate, () => desk.edit(draft => { separate(draft, copy); }, { apart: true }), { title: text.copy.apart(copy.holder.id) }) : "",
+      shared ? tip(button(text.copy.separate, () => desk.edit(draft => { separate(draft, copy); }, { apart: true })), text.copy.apart(copy.holder.id)) : "",
       removeItem(item))];
   }
 

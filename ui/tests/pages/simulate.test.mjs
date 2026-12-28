@@ -325,7 +325,7 @@ test("a model without times gets the form of times with its proposed values, and
   await one.follow();
   await turn();
   const labels = one.sheet().querySelectorAll("label").map(label => label.textContent);
-  assert.deepEqual(labels, ["Failure detectionsdetection_time", "SPF delaysspf_delay", "FIB updatesfib_update_time", "Simulated timeshorizon", "Local repairlocal_repair"]);
+  assert.deepEqual(labels, ["Failure detectionExamplesdetection_time", "SPF delayExamplesspf_delay", "FIB updateExamplesfib_update_time", "Simulated timeExampleshorizon", "Local repairExamplelocal_repair"]);
   assert.deepEqual(one.drawings.map(({ text, inputs }) => [text, inputs]), [[plain, [{ id: "t", revision: "t1" }]]]);
   assert.deepEqual([one.sent, one.disk.a.text], [[], plain], "nothing is written before the person agrees");
   one.sheet().querySelectorAll("input")[3].value = "90";
@@ -344,6 +344,17 @@ test("a model without times gets the form of times with its proposed values, and
 
 const again = async one => { await one.sheet().querySelectorAll("button").find(node => node.textContent === "Check again").send("click"); await turn(); };
 const boxes = one => one.sheet().querySelectorAll("input").map(node => node.value);
+
+test("the changes to the model name the admission that the simulation turns off", async () => {
+  const [domain] = drawn.domains;
+  domain.admission = "controlled";
+  try {
+    const one = await page(plain, {});
+    await one.follow();
+    await turn();
+    assert.match(one.sheet().textContent, /Changes to the modelAdmissionnetcontrolled → none−? ?\+?/);
+  } finally { domain.admission = "none"; }
+});
 
 test("what was typed goes over into the form about the text that the file has now", async () => {
   const one = await page(plain, { path: null }), open = text => one.app.draft.open({ id: "a" }, "a.yaml", { opened() {}, request: async () => { Object.assign(one.disk.a, { text, turn: one.disk.a.turn + 1 }); return { text, revision: `a${one.disk.a.turn}` }; } });
@@ -400,7 +411,7 @@ test("a time that only the simulator misses opens the same form, and a question 
   await turn();
   const sheet = one.sheet(), lines = sheet.querySelectorAll("label");
   assert.equal(document.body.children.length, 1);
-  assert.deepEqual(lines.map(line => [line.textContent, line.hidden]).slice(-2), [["Simulated timeFrom the modelshorizon", true], ["Local repairlocal_repair", false]]);
+  assert.deepEqual(lines.map(line => [line.textContent, line.hidden]).slice(-2), [["Simulated timeFrom the modelshorizon", true], ["Local repairExamplelocal_repair", false]]);
   // The simulator still misses it, so the reason is shown and the form stays.
   assert.match(sheet.querySelectorAll("p").map(line => line.textContent).join(), /a: write local_repair/);
   assert.equal(one.checked.at(-1).match(/horizon: 6/g).length, 1);

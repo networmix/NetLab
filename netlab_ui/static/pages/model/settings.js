@@ -1,6 +1,7 @@
 // All settings of the model on one page, to compare them with a description. The names, the units and the choices are
 // those of the panel, and the name of a part opens it there.
 import { button, element } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { kindOf } from "../../editing/schema.js";
 import { fieldsFor, stepOf, steps, stepsOf } from "../../editing/steps.js";
 import { axesOf, axisOf, placesOf, valueIn, variableOf } from "../../editing/vary.js";
@@ -14,7 +15,7 @@ const words = text.record, isMap = value => value !== null && typeof value === "
 const longRule = 40;  // A longer default is a rule for several cases. It stands in the tooltip of the field.
 const exact = value => Number(value.toPrecision(12)), number = value => exact(value).toLocaleString("en-US", { maximumFractionDigits: 12 });
 
-/** The parts of a model: [{ title, address, rows }], and the equipment as { title, table }. A row is [name, value] or [name, value, true] for a value that is not in the file. A value is a text, or [option, value] for each variant. */
+/** The parts of a model: [{ title, address, rows }], and the equipment as { title, table }. A row is [name, value], or [name, value, about] for a value that is not in the file: `about` is true for a default, and the rule that holds without a value. A value is a text, or [option, value] for each variant. */
 export function settingsOf(draft, view, schema, checked) {
   const places = new Map(view.places.map(one => [one.id, one.label ?? one.id])), root = draft.value([]) ?? {};
   const place = id => places.get(id) ?? places.get(id.split("/")[0]) ?? id;
@@ -45,15 +46,18 @@ export function settingsOf(draft, view, schema, checked) {
   /** What a variable stands for in every run, or undefined where that differs. */
   const settled = value => { const variable = variableOf(value); return variable ? draft.value(["vars", variable]) : value; };
 
-  /** The default of a field in the record `beside`, or null where there is none to list. */
+  /** The default of a field in the record `beside`, as [value, about] of a row, or null where there is none to list. */
   function defaultOf(spec, beside) {
-    if (spec.standard != null) return said(spec, spec.standard);
+    if (spec.standard != null) return [said(spec, spec.standard), true];
     // "equal under shortest_paths or pinned": a routing that the rule does not name does not read the field. One that it
     // names with a condition, as in "other shortest_paths", leaves the default open here.
     const cases = spec.without?.split(", ").map(one => one.split(" under "));
-    if (cases?.every(one => one.length === 2)) return cases.find(([, names]) => names.split(" or ").includes(settled(beside.routing)))?.[0] ?? null;
+    if (cases?.every(one => one.length === 2)) {
+      const [found] = cases.find(([, names]) => names.split(" or ").includes(settled(beside.routing))) ?? [];
+      return found ? [found, true] : null;
+    }
     const rule = without(spec);
-    return rule?.length < longRule ? rule : null;
+    return rule?.length < longRule ? [words.unset, rule] : null;
   }
 
   /** What a record states, and the usual fields that it leaves at their defaults. */
@@ -63,7 +67,7 @@ export function settingsOf(draft, view, schema, checked) {
       const now = has[spec.name], inner = spec.inner ?? schema.inside(spec);
       if (spec.types.includes("record") && inner.length && isMap(now)) found.push(...rows(inner, now));
       else if (now !== undefined) found.push([spec.label, said(spec, now)]);
-      else if (spec.common) { const standard = defaultOf(spec, has); if (standard !== null) found.push([spec.label, standard, true]); }
+      else if (spec.common) { const standard = defaultOf(spec, has); if (standard !== null) found.push([spec.label, ...standard]); }
     }
     for (const [name, one] of Object.entries(has)) {
       if (known.has(name)) continue;
@@ -122,7 +126,7 @@ export function settingsOf(draft, view, schema, checked) {
 export function paintSettings(host, parts, open) {
   const value = one => Array.isArray(one) ? element("span", { class: "options" }, ...one.map(([name, each]) => element("span", {}, element("small", {}, name), " ", value(each)))) : one, top = host.scrollTop;
   const link = (title, address) => button(title, () => open(address), { class: "quiet", "data-address": address });
-  const list = rows => element("dl", {}, ...rows.flatMap(([name, one, standard]) => [element("dt", {}, name), element("dd", { class: standard ? "standard" : null }, value(one), ...standard && one !== text.settings.standard ? [" ", element("small", {}, text.settings.standard)] : [])]));
+  const list = rows => element("dl", {}, ...rows.flatMap(([name, one, standard]) => [element("dt", {}, name), element("dd", { class: standard ? "standard" : null }, typeof standard === "string" ? tip(element("span", {}, one), "", { lines: [[words.default, standard]] }) : value(one), ...standard === true && one !== text.settings.standard ? [" ", element("small", {}, text.settings.standard)] : [])]));
   const table = ({ columns, rows }) => element("table", {}, element("thead", {}, element("tr", {}, element("td", {}), ...columns.map(([label, unit]) => element("th", { scope: "col" }, label, unit ? element("small", {}, ` ${unit}`) : "")))),
     element("tbody", {}, ...rows.map(([name, address, all]) => element("tr", {}, element("th", { scope: "row" }, link(name, address)), ...all.map(one => element("td", {}, value(one)))))));
   host.replaceChildren(element("div", {}, ...parts.length ? parts.map(one => element("section", { class: one.table ? "whole" : null }, element("h3", {}, one.address ? link(one.title, one.address) : one.title), one.table ? table(one.table) : list(one.rows))) : [element("p", { class: "note" }, text.settings.empty)]));

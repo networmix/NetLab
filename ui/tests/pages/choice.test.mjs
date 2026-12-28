@@ -127,7 +127,7 @@ test("names and a condition stand together, and a change of one keeps the other"
   card.pick("Which of them", "By zone");
   assert.deepEqual(value("one"), { nodes: ["n0", "n1"], match: { "attrs.rack": "red" }, any: 1 }, "nothing changes before a value is chosen");
   assert.deepEqual([open("one").chosen("Which of them"), open("one").chips(), open("one").counts()], ["By zone", [["west", null, false], ["east", null, false]], ["1 node"]]);
-  assert.deepEqual(open("one").notes(), ["Choose a value to replace {attrs.rack: red}."]);
+  assert.deepEqual(open("one").notes(), ["Choose a value"]);
   open("one").pick("Which of them", "By rack");
   assert.deepEqual([open("one").chips(), open("one").notes()], [[["red", null, true], ["blue", null, false]], []], "the condition of the file is still there");
   open("one").pick("Which of them", "By zone");
@@ -144,7 +144,7 @@ test("names and a condition stand together, and a change of one keeps the other"
   open("one").pick("Which of them", "Names");
   assert.deepEqual(value("one"), { nodes: ["n0", "n2"], any: 1 });
   open("named").pick("Which of them", "By rack");
-  assert.deepEqual([value("named"), open("named").notes()], [{ nodes: ["n0", "n1"], any: 1 }, ["Choose a value to add a condition."]]);
+  assert.deepEqual([value("named"), open("named").notes()], [{ nodes: ["n0", "n1"], any: 1 }, ["Choose a value"]]);
   assert.equal(open("flag").chosen("Which of them"), "By new", "another record");
   assert.equal(open("named").chosen("Which of them"), "Names", "a list that was only opened ends with the panel");
   open("named").pick("Which of them", "By rack");

@@ -41,7 +41,7 @@ export function addFailure(draft, view, kind) {
   return addEntry(draft, "failures", `one-${kind}`, anyOne(kind, { cables, places }));
 }
 
-const called = { placement: "lost-traffic", max_scale: "growth", max_flow: "max-flow", loss_over_time: "recovery" };
+const called = { placement: "lost-traffic", max_scale: "growth", max_flow: "max-flow", loss_over_time: "time" };
 
 /** A question about the newest failures of the file, if it has any. */
 export function addQuestion(draft, view, type) {

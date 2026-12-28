@@ -186,8 +186,8 @@ export function sidePanel(title, body, { onClose, close = "Close" } = {}) {
   return node;
 }
 
-/** The lines to add or replace before a form changes a model. */
-export function changePreview(label, lines) {
+/** The lines to add or replace before a form changes a model. `rows` names the changes that the person did not ask for. */
+export function changePreview(label, lines, rows = []) {
   const content = ({ text, ranges = [] }) => {
     const parts = [];
     let at = 0;
@@ -197,7 +197,7 @@ export function changePreview(label, lines) {
     }
     return [...parts, text.slice(at)];
   };
-  return lines.length ? [element("h3", {}, label),
+  return lines.length ? [element("h3", {}, label), ...rows,
     element("pre", { class: "yaml-changes", tabindex: 0, "aria-label": label }, ...lines.map(one =>
       element("div", { class: one.added ? "new" : "old" }, element("span", { class: "line" }, `${one.added ? "+" : "−"} ${one.number}`), ...content(one))))
   ] : [];

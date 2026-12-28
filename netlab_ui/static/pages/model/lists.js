@@ -1,5 +1,6 @@
 // The panel with all places, nodes, links, cables or demands of a kind, to find one by its name.
 import { button, element, input } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { cableName, linksOver } from "../../editing/routes.js";
 import { text } from "./text.js";
 
@@ -46,6 +47,6 @@ export function createLists(desk) {
     };
     box.addEventListener("input", fill);
     fill();
-    return [title, left ? element("p", { class: "note" }, text.notListed(left)) : "", box, rows];
+    return [title, left ? element("p", { class: "note" }, tip(element("span", {}, text.notListed(left)), text.notListedTip)) : "", box, rows];
   };
 }

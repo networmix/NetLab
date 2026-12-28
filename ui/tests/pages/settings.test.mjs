@@ -31,7 +31,7 @@ test("every part is listed with its values in the words and units of the panel",
 test("a field that the file leaves out has the default that NetLab-Model states", async () => {
   const text = source.replace(", failures: mix, iterations: 2500, seed: 1", ""), draft = new Draft(text), parts = settingsOf(draft, modelView(await drawing(text), draft), schema, true);
   const asked = at(parts, "questions/q");
-  assert.deepEqual([asked.Failures, asked["Random cases"], asked["Random seed"], asked["Traffic scale"]], [["the healthy case only", true], ["an exact study", true], ["an exact study", true], ["1", true]]);
+  assert.deepEqual([asked.Failures, asked["Random cases"], asked["Random seed"], asked["Traffic scale"]], [["Not set", "the healthy case only"], ["Not set", "an exact study"], ["Not set", "an exact study"], ["1", true]]);
   assert.deepEqual(at(parts, "domains/net").Allocation, ["equal", true], "a rule for some routings is said for the one that is chosen");
   assert.deepEqual([at(parts, "domains/net")["Source allocation"], at(parts, "demands/d").Priority], [undefined, undefined], "a rule for several cases is in the tooltip of the field");
   // Without a mode this demand is accepted, but another one may be refused: that is no default.

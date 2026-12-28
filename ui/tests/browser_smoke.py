@@ -2420,7 +2420,7 @@ def model_words(page: Page, width: int) -> None:
     which.select_option(label="By role")
     expect(side.locator(".chip")).to_have_text(["leaf", "core"])
     expect(side.locator(".chip[aria-pressed=true]")).to_have_count(0)
-    expect(side.locator(".note")).to_have_text("Choose a value to add a condition.")
+    expect(side.locator(".note")).to_have_text("Choose a value")
     expect(side.locator(".found-count")).to_have_text("2 nodes")
     side.locator(".chip", has_text="core").click()
     expect(side.locator(".note")).to_have_count(0)
@@ -2548,6 +2548,93 @@ def model_names(page: Page, file: Path) -> None:
         old = new
 
 
+def check_model_short_texts(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """What a simulation changes besides its times is a row, and its reason a tooltip by mouse, touch and key."""
+    project = root / "model-short-texts"
+    project.mkdir()
+    (project / "tunnels.yaml").write_text(
+        """network:
+  nodes: {a: {}, b: {}, c: {}}
+  links:
+    ab: {ends: [a, b], capacity: 10, delay: 0.01}
+    bc: {ends: [b, c], capacity: 10, delay: 0.01}
+rules: [{nodes: a, set: {switchover: true}}]
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: shortest_paths}
+    meshes: {gold: {demands: d, count: 2, routing: centralized_te}}
+demands: {d: {source: a, destination: c, rate: 4}}
+failures: {one: {links: '**', any: 1}}
+questions: {lost: {type: placement, demands: d}}
+""",
+        encoding="utf-8",
+    )
+
+    def explains(name: Locator, reason: str, touch: bool) -> None:
+        name.scroll_into_view_if_needed()
+        if touch:
+            name.tap()
+        else:
+            name.hover()
+        expect(name.page.get_by_role("tooltip")).to_have_text(reason)
+
+    for width in WIDTHS:
+        phone = width == 390
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-short-texts-{width}",
+            project,
+            touch=phone,
+            address="/#/model",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, "tunnels.yaml")
+            expect(page.locator("footer")).to_contain_text("No errors")
+            tooltip = page.get_by_role("tooltip")
+
+            page.goto(page.url.split("#")[0] + "#/model?view=settings")
+            failures = page.locator(".settings dt").filter(has_text="Failures")
+            unset = failures.locator("xpath=following-sibling::dd[1]//span")
+            expect(unset).to_have_text("Not set")
+            explains(unset, "Default the healthy case only", phone)
+            page.goto(page.url.split("#")[0] + "#/model?left=outline")
+            page.locator("[data-section=questions] .plus").click()
+            page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+            card, rows = page.locator(".times-card"), page.locator(".change-row")
+            expect(rows).to_have_count(2)
+            expect(rows.first).to_have_text(
+                re.compile("^Tunnel head switchover.*on, not set → off$")
+            )
+            expect(rows.last).to_have_text(
+                re.compile("^Admission.*net, net / gold.*not set → none$")
+            )
+            heads = "Tunnel heads do not switch over by themselves in a simulation."
+            explains(rows.first.locator("[data-tip]"), heads, phone)
+            # A name inside a label explains itself to a finger and does not lead to the field.
+            example = card.locator(".time-row small [data-tip]").last
+            entered = "The model does not have this value, so enter your own."
+            explains(example, entered, phone)
+            rows.last.locator("[data-tip]").focus()
+            page.keyboard.press("Shift+Tab")
+            expect(tooltip).to_have_text(heads)
+            fits(page)
+            detection = card.get_by_label("Failure detection")
+            detection.fill("x")
+            expect(rows).to_have_count(0)
+            detection.fill("2")
+            expect(rows).to_have_count(2)
+            button(card, "Use").click()
+            expect(page.locator("footer")).to_contain_text("No errors")
+            expect(page.locator("[data-section=questions]")).to_contain_text(
+                "Lost traffic during convergence"
+            )
+    print("PASS changes beside the times are rows that explain themselves", flush=True)
+
+
 def check_show_whole_network(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -2642,7 +2729,7 @@ def model_history(page: Page, file: Path) -> None:
     expect(marked).to_have_count(1)
     page.locator("[data-action=file]").click()
     page.get_by_role("menuitem", name="steps.yaml", exact=True).click()
-    expect(page.get_by_text("What you typed in")).to_be_visible()
+    expect(page.get_by_text("Not taken: ")).to_be_visible()
     expect(marked).to_have_count(0)
 
 
@@ -2895,9 +2982,7 @@ demands: {gold: {source: A, destination: C, rate: 6}}
                 page.wait_for_timeout(50)
             assert held, "The draft did not ask for a drawing"
             held.pop(0).continue_()
-            expect(page.locator("footer.status")).to_contain_text(
-                "Drawing from before the error"
-            )
+            expect(page.locator("footer.status")).to_contain_text("Previous drawing")
             expect(links.locator("small")).to_have_count(0)
             expect(side).to_contain_text("Unavailable for this draft")
             expect(side.locator(".menu-list")).to_have_count(0)
@@ -7519,9 +7604,9 @@ def check_workbench(
     ) as page:
         page.locator("button[data-action=file]").click()
         page.get_by_role("menuitem", name="large.yaml", exact=True).click()
-        size = "This file has 2.1 MB, and the editor takes at most 2.1 MB."
+        size = re.compile(r"^2\.09\d\d MB, limit 2\.0972 MB$")
         expect(page.get_by_text(size)).to_be_visible()
-        expect(page.get_by_text("NetLab accepts this model.")).to_be_visible()
+        expect(page.get_by_text("✓ No errors", exact=True)).to_be_visible()
         expect(button(page, "Save")).to_be_hidden()
         # Another program breaks the file while the person looks at the results.
         page.get_by_role("link", name="Results", exact=True).click()
@@ -7699,17 +7784,13 @@ def walk_model(page: Page) -> None:
     expect(button(page, "Save")).to_be_disabled()
 
     finder = page.get_by_placeholder(re.compile("^Find a city"))
-    hint = page.get_by_text(re.compile("^Find a city or click the map"))
-    expect(hint).to_be_hidden()
     finder.focus()
     page.keyboard.type("Denver")
     expect(page.get_by_role("button", name=re.compile("^Denver.*Add"))).to_be_visible()
     page.keyboard.press("Enter")
     expect(page.locator("form.new-place :focus")).to_have_count(1)
-    expect(hint).to_be_visible()
     page.keyboard.press("Escape")
     expect(finder).to_be_focused()
-    expect(hint).to_be_hidden()
 
     layers = button(page, "Layers")
     press(layers)
@@ -8116,7 +8197,7 @@ def check_draft_recovery(
             )
             expect(page.locator(".model-editor-status")).to_be_hidden()
             expect(page.locator("footer.status")).not_to_contain_text("1 error")
-            stale = page.get_by_text("Drawing from before the error", exact=True)
+            stale = page.locator("footer.status").get_by_text("Previous drawing")
             expect(stale).to_be_visible()
             if width == 390:
                 link(page, "Model").click()
@@ -9331,6 +9412,7 @@ SECTIONS = {
     "model-slips": check_model_slips,
     "model-early-choice": check_model_early_choice,
     "model-link-card": check_model_link_card,
+    "model-short-texts": check_model_short_texts,
     "show-whole-network": check_show_whole_network,
     "recipe-card": check_recipe_card,
     "deletion-notice": check_deletion_notice,

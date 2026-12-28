@@ -82,9 +82,9 @@ test("the form says what a change means, and names the field that has no time", 
   const enter = (times, name, value) => { const box = times.lines[name].querySelector("input"); box.value = value; box.send("input"); };
   const note = (times, name) => times.lines[name].querySelector("small").textContent;
   const known = await form(spf(7)), varied = await form(study, [{}, {}]);
-  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["", "From the model", "From the model: $wait"]);
+  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["Example", "From the model", "From the model: $wait"]);
   for (const one of [known, varied]) { enter(one, "compute", "8"); enter(one, "notice", "2"); }
-  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["Entered here", "Entered here, 7 in the model", "Entered here in place of $wait for all 2 runs of the study"]);
+  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["Entered here", "Entered here, 7 in the model", "Replaces $wait in 2 runs"]);
   enter(varied, "compute", "3.0");
   assert.equal(note(varied, "compute"), "From the model: $wait");
   for (const [name, value, problem] of [["compute", "1e309", "SPF delay: enter a number of zero or more."], ["compute", "-1", "SPF delay: enter a number of zero or more."], ["follow", "0", "Simulated time: enter a number above zero."]]) {
@@ -156,14 +156,33 @@ test("a value from another file cannot be changed here", async () => {
   const draft = new Draft(spf(7)), view = modelView(await drawing(spf(7)), draft);
   view.times.spf_delay.stated[0] = { ...view.times.spf_delay.stated[0], paths: [], files: ["part.yaml"] };
   const { lines } = timesForm(draft, view), box = lines.compute.querySelector("input");
-  assert.deepEqual([box.disabled, lines.compute.querySelector("small").textContent], [true, "From part.yaml, to change there"]);
+  assert.deepEqual([box.disabled, lines.compute.querySelector("small").textContent], [true, "From part.yaml"]);
   // After a recipe NetLab does not name the file of a value.
   const text = `${spf(7)}recipe: [{add: {file: part.yaml}}, {geography: {file: metros.yaml}}]\n`.replace(", spf_delay: 7", "");
   assert.deepEqual(timesOf(new Draft(text), modelView(await drawing(spf(7)), new Draft(text))).about("compute"), { known: true, others: 0, expression: null, file: "the recipe (part.yaml)", fixed: true });
 });
 
-test("the form warns before it turns off the switchover of tunnel heads", async () => {
-  const text = spf(7), draft = new Draft(text.replace("spf_delay: 7", "meshes: {gold: {demands: d}}, spf_delay: 7")), view = modelView(await drawing(text), new Draft(text));
-  const warns = value => { view.times.switchover = { stated: [{ value, count: 2, paths: [], files: [] }], without: [] }; return timesForm(draft, view).nodes.some(node => /^Tunnel heads/.test(node.textContent)); };
-  assert.deepEqual([warns(true), warns(false)], [true, false]);
+test("the list of changes names what a simulation changes besides its times", async () => {
+  const text = spf(7).replace("spf_delay: 7", "meshes: {gold: {demands: d}, silver: {demands: d, admission: none}}, spf_delay: 7"), draft = new Draft(text), view = modelView(await drawing(spf(7)), draft);
+  const rows = (switchover, admission = "none") => {
+    let form;
+    view.times.switchover = switchover;
+    view.domains = view.domains.map(one => ({ ...one, admission }));
+    askTimes({ source: { text, draft }, view, forms: { card(title, body) { form = body; } } }, ["one"]);
+    const preview = form.children.find(one => one.attributes?.class === "times-preview");
+    assert.equal(preview.children[0].textContent, "Changes to the model");
+    const box = form.querySelector("input");
+    return { said: () => preview.children.filter(one => one.dataset.change || one.attributes["data-change"]).map(one => one.children.map(part => part.textContent)), enter(value) { box.value = value; return box.send("input"); } };
+  };
+  const heads = value => ({ value, count: 2, paths: [], files: [] });
+  const gold = ["Admissionnet / gold", "not set → none"];
+  assert.deepEqual(rows({ stated: [heads(true)], without: [] }).said(), [["Tunnel head switchover", "on → off"], gold]);
+  assert.deepEqual(rows({ stated: [heads(true)], without: ["b"] }).said()[0], ["Tunnel head switchover", "on, not set → off"]);
+  assert.deepEqual(rows({ stated: [heads(false)], without: [] }).said(), [gold], "what is off already does not change");
+  const both = rows({ stated: [heads(false)], without: [] }, "controlled");
+  assert.deepEqual(both.said(), [["Admissionnet", "controlled → none"], gold]);
+  await both.enter("x");
+  assert.deepEqual(both.said(), [], "nothing changes while a time is missing");
+  await both.enter("2");
+  assert.equal(both.said().length, 2);
 });

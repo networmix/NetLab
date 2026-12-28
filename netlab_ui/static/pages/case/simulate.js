@@ -30,7 +30,7 @@ function preview({ answer, next, step }, needs, disk, unsaved) {
   return [
     times.length ? element("div", { role: "group", "aria-label": words.times }, ...times.map(one => timeRow(one, answer.question))) : "",
     (step === "checking" || step === "ready") && typeof answer.convergence === "number" ? element("div", { class: "figures" }, metric("convergence", greatest(time(answer.convergence, answer.times?.[0]?.unit), answer.convergence))) : "",
-    ...changePreview(words.adds, lines),
+    ...changePreview(words.adds, lines, needs?.besides),
     answer.exists ? element("p", {}, words.exists(answer.question)) : "",
     unsaved ? element("p", { class: "note" }, words.unsaved) : "",
   ];
