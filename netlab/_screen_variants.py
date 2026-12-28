@@ -1409,6 +1409,9 @@ def _other_run(
                     **line,
                     "other_variant": line["variant"],
                     "variant": own_curves[counterpart]["variant"],
+                    "own_variants": [
+                        _coordinate(value) for _, value in references[address]
+                    ],
                     "label": next(
                         item["label"]
                         for item in their_variants

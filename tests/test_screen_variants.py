@@ -1189,6 +1189,20 @@ def test_choosing_the_second_variant_keeps_all_matches(solved):
         assert [line["shown"] for line in metric["variants"]] == [False, True]
 
 
+def test_a_curve_names_every_variant_that_it_stands_beside(solved, tmp_path):
+    *_, study = solved
+    both = [_coordinate("thin"), _coordinate("wide")]
+    matched = variants_view(study, other=study)["other"]["availability"]
+    assert [line["own_variants"] for line in matched] == [[one] for one in both]
+    jobs, batch = linked_study(
+        tmp_path / "names", variants={"old": (6, 4), "new": (10, 10)}, baseline="old"
+    )
+    renamed = _screen(batch.study, jobs)
+    view = variants_view(study, other=renamed, other_variant='["str","new"]')
+    (line,) = view["other"]["availability"]
+    assert line["own_variants"] == both
+
+
 def _sent(value):
     """What a browser sends back: it reads 20.0 as 20."""
     whole = json.dumps(value)

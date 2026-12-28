@@ -145,6 +145,7 @@
 .curves .curve { fill: none; stroke-linejoin: round; }
 .curves .thin { opacity: .4; }
 .curves .other { stroke-width: 2; stroke-dasharray: 5 4; }
+.curves .shared { stroke: var(--muted); }
 .curves .band { opacity: .16; }
 .loss-keys .loss-key { display: inline-block; width: 20px; margin-inline-end: var(--space-1); border-bottom: 2px solid currentColor; vertical-align: middle; }
 .loss-keys .loss-key.upper { border-bottom-style: dashed; }

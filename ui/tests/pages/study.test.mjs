@@ -212,6 +212,14 @@ test("a curve ends with the value that holds at the right edge", () => {
   }
 });
 
+test("a curve beside several variants has the color of none", () => {
+  const steps = [[0.9, 1, 1, 1], [1, 0.5, 0.5, 0.5]];
+  const other = shared => curves([{ name: "a", at: 0, steps }, { name: "b", at: 1, steps, other: true, shared }], [], 600)
+    .find("path").find(one => one.attributes.class.startsWith("curve other")).attributes;
+  assert.deepEqual([other(true).class, other(true).stroke], ["curve other shared", undefined]);
+  assert.deepEqual([other(false).class, other(false).stroke], ["curve other", "var(--variant-2)"]);
+});
+
 test("the curves of single seeds are thin, and one seed is only the curve of its variant", () => {
   const share = approx => ({ exact: String(approx), approx, unit: null }), points = [{ curve_share: share(0), value: share(0.5) }, { curve_share: share(1), value: share(0.25) }];
   const one = seed => ({ variant: "a", variant_key: "a", seed, weight_kind: "chance", runs: { used: 1, planned: 1 }, points, measured_weight: share(1), unmeasured_share: share(0), past: { runs: { used: 1, planned: 1 }, share: share(0.5), unmeasured_weight: share(0), table_query: "all" } });

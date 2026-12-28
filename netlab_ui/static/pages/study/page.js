@@ -617,7 +617,7 @@ export function mount(host, app) {
     function curve(found, variants, levels, room, { chosen, choose, overlaid, other, dashedOnly = false }) {
       const lines = (values, other) => (values ?? []).map(one => ({ ...one, other, at: variants.findIndex(each => same(each.variant, one.variant)) })).filter(one => one.at >= 0)
         .map(one => ({ ...one, name: one.label ?? variants[one.at].label, baseline: variants[one.at].baseline, chosen: variants[one.at] === chosen }));
-      const own = lines(found, dashedOnly), beside = lines(overlaid, true);
+      const own = lines(found, dashedOnly), beside = lines(overlaid, true).map(one => ({ ...one, shared: one.own_variants.length > 1 }));
       const all = [...own, ...beside];
       if (!all.some(one => one.steps.length)) return "";
       const off = Math.max(...all.map(one => one.error));
