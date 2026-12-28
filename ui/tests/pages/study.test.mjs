@@ -196,6 +196,22 @@ test("the reading of a curve writes shares as the table above it does", () => {
   assert.match(box.textContent, /a 95\.61%b 95\.64%c 98\.5%$/);
 });
 
+test("a curve ends with the value that holds at the right edge", () => {
+  const ends = path => path.attributes.d.slice(1).split("L").map(point => point.split(" ").map(Number));
+  // The last step but one begins at the edge itself, or beside it by the rounding of a sum.
+  for (const edge of [0.999, 0.999 - 1e-13, 0.999 + 1e-13]) {
+    const steps = [[0.9, 1, 1, 1], [edge, 0.8, 0.8, 0.8], [1, 0.1, 0.1, 0.1]];
+    const chart = curves([{ name: "a", at: 0, steps, chosen: true }], [0.99, 0.999], 600);
+    const [path] = chart.find("path").filter(one => one.attributes.class === "curve");
+    const drawn = ends(path), low = Math.max(...drawn.map(([, y]) => y));
+    assert.equal(stepAt(steps, 0.999)[2], 0.8);
+    assert.equal(drawn.filter(([, y]) => y === low).length, 2, "one level line at 80%");
+    assert.equal(drawn.at(-1)[1], low);
+    const labels = chart.find("text").filter(one => one.attributes.class === "axis").map(one => one.textContent);
+    assert.equal(labels[0], "80%", "the scale has no value that is not drawn");
+  }
+});
+
 test("the curves of single seeds are thin, and one seed is only the curve of its variant", () => {
   const share = approx => ({ exact: String(approx), approx, unit: null }), points = [{ curve_share: share(0), value: share(0.5) }, { curve_share: share(1), value: share(0.25) }];
   const one = seed => ({ variant: "a", variant_key: "a", seed, weight_kind: "chance", runs: { used: 1, planned: 1 }, points, measured_weight: share(1), unmeasured_share: share(0), past: { runs: { used: 1, planned: 1 }, share: share(0.5), unmeasured_weight: share(0), table_query: "all" } });

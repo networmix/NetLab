@@ -11,8 +11,9 @@ const high = 264, right = 12, top = 12, base = top + high;
 export const percent = (share, digits = 6) => `${Number((100 * share).toPrecision(digits))}%`;
 const nines = share => -Math.log10(1 - share);
 
+const holds = (step, share) => step[0] >= share - 1e-12;
 /** The step [cases, low, median, high] that holds at a share of the cases. */
-export const stepAt = (steps, share) => steps.find(([cases]) => cases >= share - 1e-12) ?? steps.at(-1);
+export const stepAt = (steps, share) => steps.find(step => holds(step, share)) ?? steps.at(-1);
 
 /** Round marks between two values. */
 function marks(low, upper) {
@@ -51,13 +52,14 @@ export function curves(lines, levels, width, { title = text.curve.title, number 
   // The scale begins where the first curve falls, and each nine has the same room.
   const full = Math.min(...known.map(({ steps }) => { const at = steps.findIndex(step => Math.abs(step[1] - steps[0][1]) > 1e-9); return at > 0 ? steps[at - 1][0] : at < 0 ? 0.95 : 0; }));
   const start = [0.95, 0.9, 0.8, 0.5, 0].find(share => share <= full + 1e-9) ?? 0, end = Math.max(0.999, ...levels.filter(level => level < 1));
-  const values = [...known, ...thin].flatMap(({ steps }) => steps.filter(([cases], i) => cases >= start && (i ? steps[i - 1][0] : 0) <= end).flatMap(step => step.slice(1))).concat(limit ?? []);
+  const values = [...known, ...thin].flatMap(({ steps }) => steps.filter((step, i) => step[0] >= start && !(i && holds(steps[i - 1], end))).flatMap(step => step.slice(1))).concat(limit ?? []);
   const scale = marks(Math.min(...values), Math.max(...values)), y = value => base - (value - scale[0]) / (scale.at(-1) - scale[0]) * high;
   const labels = tickLabels(scale, tick), left = axisWidth(labels), inner = width - left - right;
   const x = share => left + (nines(Math.min(end, Math.max(start, share))) - nines(start)) / (nines(end) - nines(start)) * inner;
   const path = (steps, column) => steps.reduce((made, step, i) => {
     const from = i ? steps[i - 1][0] : 0;
-    if (step[0] < start || from > end) return made;
+    // The curve ends with the value at the right edge. A step that begins there belongs to more cases.
+    if (step[0] < start || i && holds(steps[i - 1], end)) return made;
     return [...made, `${x(from).toFixed(1)} ${y(step[column]).toFixed(1)}`, `${x(step[0]).toFixed(1)} ${y(step[column]).toFixed(1)}`];
   }, []);
   const words = text.curve;

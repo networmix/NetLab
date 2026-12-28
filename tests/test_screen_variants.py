@@ -416,6 +416,18 @@ def test_a_curve_steps_where_the_delivery_does(solved):
     assert wide["steps"] == [pytest.approx([0.9, 1, 1, 1]), pytest.approx([1, 0, 0, 0])]
 
 
+def test_a_curve_and_the_table_agree_at_every_level(solved):
+    *_, study = solved
+    view = variants_view(study)
+    assert view["bw_levels"] == [0.5, 0.9]
+    for level in view["bw_levels"]:
+        cells = _metric(view, f"bac.bw_at_{100 * level:g}")["variants"]
+        for line, cell in zip(view["availability"], cells, strict=True):
+            assert line["variant"] == cell["variant"]
+            held = next(step for step in line["steps"] if step[0] >= level - 1e-12)
+            assert held[2] == pytest.approx(cell["median"]["approx"])
+
+
 @pytest.mark.parametrize("seed", range(5))
 def test_a_thinned_curve_keeps_its_jumps_and_levels(seed):
     chance, levels, limit = Random(seed), (0.9, 0.99), 40
