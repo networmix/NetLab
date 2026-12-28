@@ -960,6 +960,8 @@ export function createWork(host, app) {
     if (answer.proof) onRun(modelVisit).catch(error => { if (onModel() && error.name !== "AbortError") app.say(error.message); });
   }
 
+  /** Whether this page has the text of the open model. Another page can read the file again, and this one takes it when it is shown. */
+  const inStep = () => onModel() || opening === draft.opening && source.text === draft.text;
   function runAction(answer = seen.answer, problem = runProblem(answer)) {
     const label = text.run.label(shownRows().length);
     if (onModel() && !unfinished() && (queuedRun || checking())) return {
@@ -1037,8 +1039,9 @@ export function createWork(host, app) {
     },
     restoreRunText: content => desk.write(content),
     drawing: () => drawing.hidden ? null : drawing, closed,
-    watchRun: signal => check.watch(signal),
-    runAction,
+    watchRun: signal => { if (inStep()) check.watch(signal); },
+    /** For the other pages: null while this page has another text than the open model. */
+    runAction: () => inStep() ? runAction() : null,
     menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: onCopy, disabled: !kept.ready }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],
     actions() {
       const { answer } = seen, problem = runProblem(answer);
