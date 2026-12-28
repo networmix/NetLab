@@ -25,7 +25,7 @@ import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
-import { needed, numberOf, readingText } from "../../metrics/reading.js";
+import { needed, numberOf, readingText, sharesOf } from "../../metrics/reading.js";
 import { amount, exactNumber, ticks, time, volumeExactly } from "../../metrics/values.js";
 import { momentText, percent, quantityText, readableReadingFormatter, runClock } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
@@ -343,22 +343,25 @@ export function mount(host, app) {
   }
 
   /** The value of a figure. Words that stand where there is no number are small. */
-  const figure = (reading, options) => numberOf(reading) === null ? element("small", {}, readingText(reading, options)) : readingText(reading, options);
+  const figure = (reading, shown) => numberOf(reading) === null ? element("small", {}, shown) : shown;
   function figures(now) {
     const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, readings } = row, last = simulated ?? after;
     if (row.failure && !course) return element("p", { class: "note", role: "status" }, row.failure);
     const placed = highest(now), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
-    const placedLoss = row.failure ? element("small", { class: "placement-reason" }, row.failure) : figure(readings.after);
+    // Different losses that stand beside each other never read alike.
+    const calm = base > 0 ? [reference.reading] : [], shares = sharesOf([readings.after, readings.during, ...differs(row) ? [readings.simulated] : [], ...calm]);
+    const share = reading => figure(reading, shares.get(reading));
+    const placedLoss = row.failure ? element("small", { class: "placement-reason" }, row.failure) : share(readings.after);
     if (whole && !row.failure) return element("div", { class: "figures" }, metric(least, placedLoss), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
       readingText(course.volume, { format: volumes(), unit: [units.rate, units.time] }))) : "";
     const settled = metric("loss_after", row.failure || row.traffic_changes === false ? placedLoss : tip(element("span", {}, placedLoss), placedTraffic(row.traffic_changes)));
-    const during = stands() && !course ? "" : metric("loss_before", known.failure.ask && (!row.failure || !course) ? known.follow = followButton() : figure(readings.during));
+    const during = stands() && !course ? "" : metric("loss_before", known.failure.ask && (!row.failure || !course) ? known.follow = followButton() : share(readings.during));
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
-      differs(row) ? metric("loss_simulated", figure(readings.simulated)) : "",
-      course ? metric("convergence", figure(readings.convergence, { write: one => time(one, units.time), unit: units.time }), { below: needed(readings.convergence) }) : "", base > 0 ? metric(least, percent(base)) : "",
+      differs(row) ? metric("loss_simulated", share(readings.simulated)) : "",
+      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) }) : "", ...calm.map(one => metric(least, share(one))),
       course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk ? frequency(known.walk?.often) : "");
   }
   /** Up to where a run that was stopped has the numbers above. */
@@ -432,7 +435,7 @@ export function mount(host, app) {
     // Without a run the case itself is the network after convergence.
     const when = whole || !course && now !== "before" ? null : inWords(now);
     if (!one) return metric("utilization", "…", { below: when });
-    return one.utilization ? metric("utilization", figure(one.utilization), { below: fullestName(one.fullest, when) }) : "";
+    return one.utilization ? metric("utilization", figure(one.utilization, readingText(one.utilization)), { below: fullestName(one.fullest, when) }) : "";
   }
   /** The moment that is shown, as it stands after a name. */
   function inWords(now) {

@@ -457,9 +457,9 @@ and with `random_failures` over time.
   work](docs/time_runs.md#divide-the-loss-among-failures-and-work).
 - **Failures of a run**: `RunExplorer.failures`, `failure` and `failure_moment` list the
   failures with the loss during and after convergence, and give the loads, the paths and the
-  forwarding table of a node at any time of one failure. What a run did not record is
-  `None`. `failure_demands`, `record_links`, `record_map` and `record_status` read large
-  records in parts. See [List
+  forwarding table of a node at any time of one failure. The value of a reading has
+  `exact`, `approx` and `unit`. What a run did not record is `None`. `failure_demands`,
+  `record_links`, `record_map` and `record_status` read large records in parts. See [List
   failures](docs/python.md#list-failures-and-follow-one-over-time).
 - **Records of a folder**: `read_header` gives the row, the status and the model file of a
   record without reading its answers, in the same short time for a record of any size. See

@@ -706,6 +706,24 @@ test("Case opens a failed calculation without figures and keeps the next address
   assert.match(host.textContent, /Loss details are unavailable because the calculation gave no result/);
 });
 
+test("the losses of a case that stand beside each other read alike only if they are equal", async () => {
+  const shown = async (after, during, without) => {
+    const host = new Node("section"), app = { state: { record: "a.run.json", question: "lost", case: "1" }, href: writeAddress, say() {} }, visit = async work => work;
+    const loss = share => ({ share, lost: share, offered: 1, excused: 0, interval: null }), one = lost("a-b", after);
+    const row = { ...one, after: loss(after), during: loss(during), readings: { ...one.readings, after: exact(after), during: exact(during) }, traffic_changes: false };
+    Object.assign(visit, { record: { kind: "run", id: "a", revision: "one" }, request: async (_path, body) => {
+      if (body.view === "record_status") return { notice: null };
+      if (body.view === "failure") return { ...list("lost", "link", 1), row, rank: 0, list: { question: "lost", study: 0 }, time: null, reference: { kind: "healthy", loss: loss(without), reading: exact(without), course: [], until: null } };
+      if (body.view === "failure_moment") return { phase: "after", nodes: null, node_list: { names: ["A", "B"], total: 2 } };
+      throw new Error("No drawing in this test");
+    } });
+    await casePage(host, app).show(app.state, visit);
+    return classed(host, "metric").map(one => [one.attributes["data-metric"], one.children[1].textContent]);
+  };
+  assert.deepEqual(await shown(0.2254, 0.5, 0.2251), [["loss_after", "22.54%"], ["loss_before", "50.0%"], ["loss_healthy", "22.51%"]]);
+  assert.deepEqual(await shown(0.2254, 0.5, 0.2254), [["loss_after", "22.5%"], ["loss_before", "50.0%"], ["loss_healthy", "22.5%"]]);
+});
+
 test("times and rates stand in a readable unit, and a failure says how much of it was simulated", async () => {
   const links = list("lost", "link", 2, { time_questions: ["lost"], units: { rate: "Gb/s", time: "ms" }, summary: { ...list("lost", "link", 2).summary, convergence: read(2050, 2, { same: false }), excused: 0.174 } });
   const row = { ...lost("a-b", 0.25), during: { share: 0.5, interval: { start: 0, end: 50 } }, timed_sets: { timed: 1, total: 2 } };

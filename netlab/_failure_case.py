@@ -975,6 +975,7 @@ class Reference:
         return {
             "kind": self.name,
             "loss": None if loss is None else loss.view(),
+            "reading": None if loss is None else reading_view(loss.reading),
             "course": course,
             "until": until,
         }

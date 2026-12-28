@@ -260,6 +260,8 @@ def test_a_case_is_compared_with_the_same_moment_without_its_failure(solve):
     # The run without failures has that outage too, and is read at the same times.
     second = explorer.failure("timed", run=case, at="150")["reference"]
     assert (second["kind"], second["until"]) == ("outages", None)
+    exact = Fraction(second["reading"]["value"]["exact"])
+    assert float(exact) == second["loss"]["share"] > 0
     control = next(one for one in run["timed"].time_studies[0].runs if one.control)
     said = {
         row.start.amount: float(
