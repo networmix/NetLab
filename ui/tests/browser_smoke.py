@@ -9394,6 +9394,19 @@ SECTIONS = {
     "refresh": check_refresh,
 }
 
+# Rounded seconds from the installed smoke logs. Sections without a measurement
+# here, including new sections, use the same default estimate.
+LONG_SECTION_SECONDS = {
+    "results": 150,
+    "busy-server": 60,
+    "map-credits": 50,
+    "model-actions": 50,
+    "old-numbers": 50,
+    "record-status": 50,
+    "run-event-return": 50,
+    "record-header": 40,
+}
+
 
 def smoke_part(value: str) -> tuple[int, int]:
     match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", value)
@@ -9407,10 +9420,18 @@ def smoke_part(value: str) -> tuple[int, int]:
 
 
 def section_parts(total: int) -> list[list[str]]:
-    names = list(SECTIONS)
-    parts = [names[offset::total] for offset in range(total)]
+    positions = {name: index for index, name in enumerate(SECTIONS)}
+    seconds = {name: LONG_SECTION_SECONDS.get(name, 20) for name in SECTIONS}
+    parts: list[list[str]] = [[] for _ in range(total)]
+    part_seconds = [0] * total
+    for name in sorted(SECTIONS, key=seconds.__getitem__, reverse=True):
+        index = min(range(total), key=part_seconds.__getitem__)
+        parts[index].append(name)
+        part_seconds[index] += seconds[name]
+    for part in parts:
+        part.sort(key=positions.__getitem__)
     if not all(parts) or sorted(name for part in parts for name in part) != sorted(
-        names
+        SECTIONS
     ):
         raise ValueError("browser parts must contain every section exactly once")
     return parts

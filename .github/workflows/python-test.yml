@@ -157,6 +157,10 @@ jobs:
         if: matrix.part == 'node'
         timeout-minutes: 10
         run: bash dev/check_installed.sh "$RUNNER_TEMP" node
+      - name: Prepare the installed UI and Chromium
+        if: matrix.part != 'node'
+        timeout-minutes: 10
+        run: bash dev/check_installed.sh "$RUNNER_TEMP" browser-environment
       - name: Smoke-test installed NetLab UI with Chromium
         if: matrix.part != 'node'
         timeout-minutes: 10
@@ -165,7 +169,6 @@ jobs:
         run: |
           set -o pipefail
           total=$(python -c 'from dev.accept import BROWSER_PART_COUNT; print(BROWSER_PART_COUNT)')
-          bash dev/check_installed.sh "$RUNNER_TEMP" browser-environment
           bash dev/check_installed.sh "$RUNNER_TEMP" browser --part "$PART/$total" | tee "$RUNNER_TEMP/browser.log"
       - uses: actions/upload-artifact@v4
         if: matrix.part != 'node'
