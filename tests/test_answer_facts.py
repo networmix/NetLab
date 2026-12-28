@@ -12,7 +12,7 @@ import netlab
 from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run_jobs
 from netlab._view_summary import answer_text, broken_limits
 from netlab.results import Case
-from netlab.views import RunExplorer
+from netlab.views import RunExplorer, summary_view
 
 from .answer_facts import answer_line_items, numbers_left_out
 
@@ -379,7 +379,7 @@ EXAMPLES = [
                 ("loss_healthy", "1/23", None, None),
                 ("Largest loss", "11", "Gb/s", "at_least"),
                 ("Largest loss: share", "11/23", None, None),
-                ("Largest loss: count", "3 of 5", "cases answered", None),
+                ("Largest loss: count", "2 of 4", "cases answered", None),
                 ("Largest loss: case", "4", None, None),
                 ("Delivered in this case", "12", "Gb/s", None),
                 ("Delivered in this case: of", "23", "Gb/s", None),
@@ -387,7 +387,7 @@ EXAMPLES = [
             ],
             [
                 ("LSP plans below demand", "2", None, None),
-                ("LSP plans below demand: count", "3 of 5", "cases answered", None),
+                ("LSP plans below demand: count", "2 of 4", "cases answered", None),
                 ("LSP plans below demand: case", "4", None, None),
                 ("Planned in this case for one", "7", "Gb/s", None),
                 ("Planned in this case for one: of", "12", "Gb/s", None),
@@ -611,7 +611,7 @@ def test_a_record_with_cases_without_an_answer_bounds_the_largest_loss(tmp_path)
     assert "worst answered 12 (lost 48%), case 4" in placed["text"]
     (largest,) = [one for one in placed["facts"] if one["label"] == "Largest loss"]
     assert (largest["value"]["exact"], largest["bound"]) == ("11/1", "at_least")
-    assert largest["count"] == {"count": 3, "total": 5, "kind": "cases answered"}
+    assert largest["count"] == {"count": 2, "total": 4, "kind": "cases answered"}
     # What the case with this loss delivered is no bound.
     (here,) = [
         one for one in placed["facts"] if one["label"] == "Delivered in this case"
@@ -679,3 +679,47 @@ def test_a_record_keeps_the_plans_beside_a_demand_without_lsps(tmp_path):
         assert short["text"].startswith("plan below demand: one, ")
         reference = result["fit"].static_studies[0].judged_cases[0]
         assert [plan.demand for plan in reference.lsp_plans] == ["one", "two"]
+
+
+def test_a_record_without_an_answer_in_any_case_with_a_failure_says_so(tmp_path):
+    path = tmp_path / "none.run.json"
+    run_jobs([ModelJob("none", _model("crossing_tunnels"), path, workers=1)])
+    record = read_run(path)
+    line = answer_text(record["fit"], REPORT)["studies"][0]["text"][0]
+    assert line["text"].startswith("healthy 2 of 3 Gb/s · 0 of 2 cases answered · no")
+    (study,) = summary_view(record)["questions"][0]["studies"]
+    assert (study["complete"], study["worst"]) == (False, None)
+    (largest,) = [fact for fact in line["facts"] if fact["label"] == "Largest loss"]
+    assert largest["value"] == "Not calculated"
+    assert largest["count"] == {"count": 0, "total": 2, "kind": "cases answered"}
+
+
+@pytest.mark.parametrize(
+    ("lost", "said", "value", "bound", "count"),
+    [
+        ((1,), "worst answered 0, case 2", "0/1", "at_most", 2),
+        ((1, 2, 3), "0 of 3 cases answered", None, None, 0),
+    ],
+    ids=["one", "all"],
+)
+def test_a_flow_tells_how_many_cases_have_an_answer(
+    monkeypatch, lost, said, value, bound, count
+):
+    """No calculation of a flow fails in one case today, so the cases lose it here."""
+    model = _model("failover")
+    question = model["questions"]["flow_cut"]
+    model["failures"] = {"each": {"links": list(model["network"]["links"])[:3]}}
+    model["failures"]["each"]["any"] = 1
+    model["questions"] = {"flow": {**question, "failures": "each"}}
+    outcome = netlab.run(build_model(model), workers=1)["flow"]
+    failure = SimpleNamespace(message="no route")
+    given = property(lambda case: failure if case.index in lost else None)
+    monkeypatch.setattr(Case, "failure", given)
+    (line,) = answer_text(outcome, REPORT)["text"]
+    assert line["text"] == f"least of 3 pairs: healthy 33 Gb/s · {said}"
+    *_, worst = line["facts"]
+    assert worst["label"] == "Least flow in the worst case"
+    shown = worst["value"]
+    assert (shown["exact"] if value else shown) == (value or "Not calculated")
+    assert worst["bound"] == bound
+    assert worst["count"] == {"count": count, "total": 3, "kind": "cases answered"}

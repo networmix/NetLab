@@ -839,7 +839,8 @@ that a line says has a field, so a client does not have to work it out from the 
 
 A placement question has an entry in `studies` for each failure study. It states
 `verdict`, `loses_traffic`, `excuses_traffic` and `complete`, which is false if some
-cases have no answer, so that the worst case is known only among the others.
+cases have no answer, so that the worst case is known only among the others. If none of
+the cases with a failure has an answer, the line says `0 of 2 cases answered`.
 
 `short_plans` names the demands whose LSPs are planned with less than was asked for.
 This is not itself a loss. It is about the case with the largest gap, `ref`, and has up

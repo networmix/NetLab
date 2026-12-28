@@ -593,6 +593,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   use the replay as the healthy reference. The screens say `Cause not recorded` and give
   only the total, because a table does not tell the loss without a path from the loss for
   lack of capacity.
+- **Failures without an answer**: if none of the cases with a failure could be calculated,
+  the summary gave the healthy delivery and only the reason why there is no BAC. It now
+  also says `0 of 2 cases answered`.
 - **Loads of a scale search in Python**: `netlab.run` with `StaticSelection(loads=True)`
   left out the loads of a `max_scale` question. They are now those at the largest scale
   found.
