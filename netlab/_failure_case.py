@@ -2429,12 +2429,15 @@ class Failures:
                 )
             },
         }
+        refusal = self.run._why_no_loads(case)
+        recompute = recompute and refusal is None
         loads = self._case_loads(case) if case.has_loads or recompute else None
         return view | {
             **self._filled(case_fullest(case), utilization(case)),
             "loads": loads,
             "loads_recorded": case.has_loads,
-            "can_compute_loads": loads is None,
+            "can_compute_loads": loads is None and refusal is None,
+            "no_loads_reason": refusal,
             "placement_loads": None,
             "down": self._down(
                 self.topology.with_case(case), case.causes, self._sets(one)
@@ -2796,9 +2799,13 @@ class Failures:
                 if share is not None and share.gap is not None:
                     view |= self._filled(case_fullest(one.case), utilization(one.case))
                 if view["loads"] is None:
+                    refusal = self.run._why_no_loads(one.case)
                     view["placement_loads"] = {
                         "question": listed.question,
-                        "loads": self._case_loads(one.case) if loads else None,
+                        "loads": self._case_loads(one.case)
+                        if loads and refusal is None
+                        else None,
+                        "no_loads_reason": refusal,
                     }
         else:
             view = self._static(static, loads, demands)
@@ -2862,6 +2869,7 @@ class Failures:
             "loads": loads,
             "loads_recorded": loads is not None,
             "can_compute_loads": False,
+            "no_loads_reason": None,
             "placement_loads": None,
             "down": self._down(moment.overlay(self.topology), moment.causes),
         }

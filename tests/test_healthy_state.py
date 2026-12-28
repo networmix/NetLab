@@ -14,7 +14,13 @@ from netlab._diff_text import diff_text
 from netlab._time_failures import _failure, time_causes
 from netlab._view_summary import _element_text, case_lines, time_run_lines
 from netlab.cli import main
-from netlab.views import ScreenStudy, case_screen_view, summary_view, table_view
+from netlab.views import (
+    RunExplorer,
+    ScreenStudy,
+    case_screen_view,
+    summary_view,
+    table_view,
+)
 from tests.test_jobs import DIAMOND, _snap
 
 METRICS = ("alpha_star", "delivered", "bac", "cost_power")
@@ -290,6 +296,17 @@ def test_replay_names_the_missing_placement_in_case(replayed):
         screen["loads"]["message"]
         == "Link loads are unavailable because this case has no computed placement."
     )
+
+
+def test_a_replay_says_that_its_loads_cannot_be_computed_before_it_is_asked(replayed):
+    explorer = RunExplorer(replayed)
+    (case,) = replayed["plan"].cases
+    with pytest.raises(ValueError, match="no computed placement") as refused:
+        replayed.loads_of(case)
+    for loads in (False, True):
+        view = explorer.failure_moment("plan", case=0, at="after", loads=loads)
+        assert (view["loads"], view["can_compute_loads"]) == (None, False)
+        assert view["no_loads_reason"] in str(refused.value)
 
 
 @pytest.mark.parametrize("group_by", [[], ["kind"]])

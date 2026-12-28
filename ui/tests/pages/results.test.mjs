@@ -218,6 +218,17 @@ test("the links of a case start with all that failed", () => {
   assert.match(said, /A → B51050.0%/);
 });
 
+test("loads are computed on demand only where they can be, and otherwise the case says why not", () => {
+  const down = { wires: [] }, why = "This case has no placement.", asks = moment => {
+    const drawn = linksPanel({ ...parts, moment: { down, loads: null, ...moment }, chosen: () => false });
+    return [drawn.filter(one => one.tag === "button").map(one => shown([one])), shown(drawn).includes(why)];
+  };
+  assert.deepEqual(asks({ can_compute_loads: true, no_loads_reason: null }), [["Compute loads"], false]);
+  assert.deepEqual(asks({ can_compute_loads: false, no_loads_reason: why }), [[], true]);
+  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: null } }), [["Show loads"], false]);
+  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: why } }), [[], true]);
+});
+
 test("the page of the largest scale starts with the links that limit it, and says when none is found", () => {
   const corridor = (from, to, wires, load) => ({ ends: [to, from], from, to, wires, load: { approx: load }, capacity: { approx: 60 } });
   const boundary = { capacity: { approx: 100, unit: "Gb/s" }, corridor_count: 3, corridors: [corridor("Chicago", "Denver", [["c1", "chi", "den"], ["c2", "chi", "den"]], 58.75), corridor("Atlanta", "Denver", [["a1", "atl", "den"]], 0)] };
