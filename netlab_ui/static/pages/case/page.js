@@ -6,7 +6,7 @@
 // tab, node (its forwarding table), node_group (a list of nodes), place (its nodes), cable (its links),
 // demand and demand_part (the path of one expansion), whole_demand (the sum of its expansions),
 // failure_group (its elements are marked), wire (the selected link identity),
-// layer (the color of the map), hide and stacked (what lies over the map),
+// layer (the color of the map), show and stacked (what lies over the map),
 // loads (compute them), late (find the demands that miss a limit of the delay), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study), run_above (the parent of Run when this Case shows one of its events),
 // versus with its revision (the record that Results sets beside this one).
@@ -20,6 +20,7 @@ import { exactText, svgElement } from "../../dom.js";
 import { tip } from "../../frame/tips.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
+import { chosenOverlays, resultOverlays } from "../../map/layers.js";
 import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
@@ -43,7 +44,7 @@ import { createTimeline } from "./timeline.js";
 const few = 12, every = 1000;  // A table that is short needs no search.
 const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
 const object = ["node", "node_group", "wire", "wire_group", "place", "cable"];
-const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_demand", "failure_group", "layer", "hide", "stacked", "loads", "late", "find", "all", "above", "run_above", "case_walk", "link_offset"];
+const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_demand", "failure_group", "layer", "show", "stacked", "loads", "late", "find", "all", "above", "run_above", "case_walk", "link_offset"];
 
 /** The metric of what is lost without this failure, by what else there is then. */
 const references = { before: "loss_before_event", outages: "loss_outages", works: "loss_works", outages_works: "loss_outages_works" };
@@ -78,7 +79,7 @@ const ofFailure = ".case-top > :not(.case-way, .run-status-notice), .case-way > 
 const ofPanel = ["tab", ...object, "demand", "demand_part", "whole_demand", "find", "all", "late", "loads", "link_offset"];
 const leaving = 150;  // As long as the numbers before stay in style/frame.css, so that a fast answer does not blink.
 /** What stays chosen on the way to the next failure. */
-const kept = ["above", "tab", "layer", "hide", "stacked", ...object, "demand", "demand_part", "whole_demand", "find", "all", ...compared];
+const kept = ["above", "tab", "layer", "show", "stacked", ...object, "demand", "demand_part", "whole_demand", "find", "all", ...compared];
 const nameOf = (causes, names) => causes.map(one => causeName(names.cause(one))).join(" + ");
 const withNames = (row, names) => ({ ...row, causes: row.causes.map(names.cause) });
 /** The name of an event in a draw of the demand has the number of the draw. */
@@ -576,8 +577,8 @@ export function mount(host, app) {
     map.show(shows);
     // The path and the loads color the map by themselves. The colors of the network come only when they are chosen.
     const plain = !state.layer && !shows.path && !shows.loads;
-    looks = { plain, layer: state.layer ?? null, hide: state.hide ?? null, stacked: state.stacked ?? null };
-    map.overlays({ hidden: state.hide?.split(",") ?? [], stacked: state.stacked === "1" });
+    looks = { plain, layer: state.layer ?? null, show: state.show ?? null, stacked: state.stacked ?? null };
+    map.overlays(resultOverlays(state));
     map.layer(plain || state.layer === "none" ? null : state.layer);
     map.select(chosenObject(state));
   }
@@ -714,9 +715,9 @@ export function mount(host, app) {
             ...network.cables.map(one => ({ address: one.id, ends: one.ends, segments: one.segments }))],
         };
         finder = createFinder({ network: known.network, names: known.names, choose: change => move(change.node ? { ...change, tab: nodeTab() } : change), demands: (query, limit) => shown.request("/screens/record", { id: known.id, revision: known.revision, view: "failure_demands", ...asks(app.state), query, limit }) });
-        map = createMap(element("div", {}), { network, legendBelow: true,
+        map = createMap(element("div", {}), { network, layers: resultOverlays(state), legendBelow: true,
           drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
-          const next = { layer: color === null ? looks.plain ? null : "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
+          const next = { layer: color === null ? looks.plain ? null : "none" : color ?? null, ...chosenOverlays({ hidden, stacked }) };
           if (Object.entries(next).some(([key, value]) => value !== looks[key])) app.move(next, { replace: true });
         } });
       } catch (error) {

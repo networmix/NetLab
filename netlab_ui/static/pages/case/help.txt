@@ -6,6 +6,7 @@ A case is the network with some elements down, or with none.
 - The arrows beside the title go to the next failure in the order of the list.
 - The field below the map finds nodes, places, links, cables and demands of the whole network, also a demand that loses nothing.
 - Click a place to list its nodes, or double-click it to open it on the map. A link names its cables, and a cable the links that it carries.
+- The map draws a cable that failed. Layers shows the others too.
 - A network with too many objects to draw has a table of its links in place of the map.
 ## Time
 - Before failure, During convergence and After convergence are parts of one time axis. An answer without time has no middle part. After convergence is absent if the run ended before it, or if the next event came as soon as the routes were at rest.

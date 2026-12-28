@@ -9,6 +9,7 @@ import { recordNotice, recordStatus } from "../../frame/record.js";
 import { readAddress } from "../../frame/address.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
+import { resultOverlays } from "../../map/layers.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf } from "../../map/network.js";
 import { nameSavedFiles, savedFileLabels } from "../results/labels.js";
@@ -545,7 +546,7 @@ export function mount(host, app) {
     if (!map && !mapError) {
       try {
         network = recordNetworkOf(await visit.request("/screens/record", { id: file.id, revision: data.revision, view: "record_map" }));
-        map = createMap(element("div", {}), { network, layers: isSchedule ? {} : { color: null },
+        map = createMap(element("div", {}), { network, layers: { ...resultOverlays(), ...isSchedule ? {} : { color: null } },
           shortFailureCounts: isSchedule, legendBelow: isSchedule,
           drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected => focus?.(selected) });
       } catch (error) {
