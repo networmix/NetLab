@@ -353,16 +353,16 @@ export function mount(host, app) {
     const share = reading => figure(reading, shares.get(reading));
     const placedLoss = row.failure ? element("small", { class: "placement-reason" }, row.failure) : share(readings.after);
     if (whole && !row.failure) return element("div", { class: "figures" }, metric(least, placedLoss), placed);
-    // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it,
-    // and so does a simulated case of a study, which had this volume in its list.
+    // While traffic is still lost at the end, the volume grows with the time of the simulation, which stands below it. An event of
+    // a run begins with it, and so does a simulated case of a study, which had this volume in its list.
     const amiss = numberOf(course?.volume), first = course?.whole_run || ofStudyOverTime(), lost = (ofStudyOverTime() ? amiss !== null : amiss > 0 && !(last?.lost > 0)) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
-      readingText(course.volume, { format: volumes(), unit: [units.rate, units.time] }))) : "";
+      readingText(course.volume, { format: volumes(), unit: [units.rate, units.time] })), { below: course.whole_run ? null : text.volumeIn(lasts(course.duration)) }) : "";
     const settled = metric("loss_after", row.failure || row.traffic_changes === false ? placedLoss : tip(element("span", {}, placedLoss), placedTraffic(row.traffic_changes)));
     const during = stands() && !course ? "" : metric("loss_before", known.failure.ask && (!row.failure || !course) ? known.follow = followButton() : share(readings.during));
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...first ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", share(readings.simulated)) : "",
-      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) }) : "", ...course && !course.whole_run ? [] : calm.map(one => metric(least, share(one))),
+      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) }) : "", ...ofStudyOverTime() ? [] : calm.map(one => metric(least, share(one))),
       first ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk && !ofStudyOverTime() ? frequency(known.walk?.often) : "");
   }
   /** Whether this is a simulated case out of the list of a study, not an event of a run. */
@@ -392,7 +392,7 @@ export function mount(host, app) {
     const span = ({ start, end }) => text.span(known.axis.text(start), known.axis.text(end));
     const often = ofStudyOverTime() ? known.walk?.often : null;
     const facts = [
-      ...course && !course.whole_run && reference?.loss?.share > 0 ? [[metricName(calmName(reference.kind)), readingText(reference.reading)]] : [],
+      ...ofStudyOverTime() && reference?.loss?.share > 0 ? [[metricName(calmName(reference.kind)), readingText(reference.reading)]] : [],
       ...often ? [[tip(element("span", {}, text.often.title), text.often.tip), oftenText(often)]] : [],
       ...weight ? [[tip(element("span", {}, text.weight.title), text.weight.tip), [weight.kind === "occurrences" ? text.weight.draws(weight.amount, weight.total) : percent(weight.share), weight.study].filter(Boolean).join(" ")]] : [],
       ...row.stretch ? [[metricName("case_stretch", { share }), text.times(row.stretch)]] : [],

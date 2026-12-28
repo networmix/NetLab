@@ -719,7 +719,7 @@ test("a simulated case from the list of a study begins with its lost volume", as
   const shown = async (time, own) => {
     const host = new Node("section"), app = { state: { record: "a.run.json", revision: "one", question: "lost", case: "1", ...own }, href: writeAddress, files: { find: async () => ({ kind: "plan", id: "p" }) }, say() {} }, visit = async work => work;
     const row = { ...lost("a-b", 0.225), after: loss(0.225), during: loss(0.324), simulated: loss(0.248), readings: { after: exact(0.225), during: exact(0.324), simulated: exact(0.248), peak: exact(1), convergence: { value: { approx: 12, unit: "s" }, bound: "exact", gap: null } }, traffic_changes: false };
-    const course = !time ? null : { start: 0, end: 60, duration: 60, horizon: 60, complete: true, whole_run: null, volume: { value: number(4836), bound: "exact", gap: null }, works: [], last_updates: [], course: [], history: { total: 0, rows: [] }, events: [], instants: [] };
+    const course = !time ? null : { start: 0, end: 60, duration: 60, horizon: 60, complete: true, ...own.course, whole_run: null, volume: { value: number(4836), bound: "exact", gap: null }, works: [], last_updates: [], course: [], history: { total: 0, rows: [] }, events: [], instants: [] };
     Object.assign(visit, { record: { kind: "run", id: "a", revision: "one" }, request: async (path, body) => {
       if (path === "/screens/table") return { offset: 0, total: 1, next: null, previous: null, case_records: {}, rows: [{ case_ref: { record_revision: "one", question: "lost", study_index: 0, case_index: 1 }, variant_label: "50", occurrences: number(1), total_occurrences: number(22) }] };
       if (body.view === "record_status") return { notice: null };
@@ -729,14 +729,19 @@ test("a simulated case from the list of a study begins with its lost volume", as
     } });
     await casePage(host, app).show(app.state, visit);
     const more = classed(host, "more")[0];
-    return [classed(host, "metric").map(one => one.attributes["data-metric"] ?? one.attributes["aria-label"]), more ? tagged(more, "dt").map(one => one.textContent) : []];
+    return [classed(host, "metric").map(one => one.attributes["data-metric"] ?? one.attributes["aria-label"]), more ? tagged(more, "dt").map(one => one.textContent) : [], classed(host, "metric")[0].textContent];
   };
   const walk = { above, case_walk: JSON.stringify(["lost", null, null, 0]) };
-  const [first, below] = await shown(true, walk);
+  const [first, below, volume] = await shown(true, walk);
   assert.deepEqual(first, ["lost_volume", "loss_before", "loss_after", "loss_simulated", "convergence"]);
   assert.deepEqual(below.slice(0, 2), ["Lost traffic without failures", "Frequency"]);
-  // From Results the loss comes first, and a case without a simulation keeps how often it comes up.
-  assert.equal((await shown(true, {}))[0][0], "loss_after");
+  // The volume grows until the simulation ends, not until convergence. One that was stopped has the time that it reached.
+  assert.match(volume, /^Lost volume.*in 60 s$/);
+  assert.match((await shown(true, { ...walk, course: { complete: false, duration: 20 } }))[2], /in 20 s$/);
+  // From Results the loss comes first, with that of the network without failures in front.
+  const [direct, more] = await shown(true, {});
+  assert.deepEqual([direct[0], direct.includes("loss_healthy"), more.includes("Lost traffic without failures")], ["loss_after", true, false]);
+  // A case without a simulation keeps how often it comes up.
   assert.ok((await shown(false, walk))[0].includes("Frequency"));
 });
 
