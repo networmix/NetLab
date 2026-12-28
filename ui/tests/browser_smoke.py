@@ -2942,6 +2942,10 @@ def check_simulate_rows(
     main += (
         domain[0].replace("domains:", "      domains:").replace("\n  ", "\n        ")
     )
+    # Five places get the same setting.
+    gold = "gold: {demands: d, count: 2, routing: centralized_te}"
+    names = ("gold", "silver", "bronze", "iron")
+    meshes = unset.replace(gold, ", ".join(gold.replace("gold", one) for one in names))
     heads, admission = "[data-change=switchover]", "[data-change=admission]"
 
     def add_times(page: Page) -> None:
@@ -2961,6 +2965,7 @@ def check_simulate_rows(
             ("main", main),
             ("whole-part", whole_part),
             ("whole", whole),
+            ("meshes", meshes),
         ):
             (project / f"{name}.yaml").write_text(text, encoding="utf-8")
         with workspace(
@@ -3008,6 +3013,36 @@ def check_simulate_rows(
             expect(horizon).to_contain_text("60 in the model · time-a, time-b")
             expect(card.locator(".yaml-changes")).to_contain_text("horizon: 90")
             expect(card.locator("h3").last).to_have_text("Changes to the draft")
+            button(card, "Cancel").click()
+
+            # More than three changes of a setting open, and each place has its values.
+            model_file(page, "meshes.yaml")
+            expect(footer).to_contain_text("No errors")
+            add_times(page)
+            row = card.locator(admission)
+            expect(row.locator("summary")).to_have_text(
+                re.compile("Admission.*5 changes")
+            )
+            expect(row.locator(".change-row")).to_have_count(0)
+            row.locator("summary").click()
+            places = ["net", *(f"net / {name}" for name in names)]
+            each = [re.compile(f"^{re.escape(one)}not set → none$") for one in places]
+            expect(row.locator(".change-row")).to_have_text(each)
+            fits(page)
+            if width == 1280:
+                explains(
+                    row.locator("summary"),
+                    re.compile("^Traffic that does not fit is dropped"),
+                    touch=False,
+                )
+            explains(
+                row.locator(".change-row [data-tip]").last,
+                re.compile("^Traffic that does not fit is dropped"),
+                width == 390,
+            )
+            # It stays open when another value draws the list again.
+            card.get_by_label("Failure detection").fill("2")
+            expect(row.locator(".change-row")).to_have_text(each)
             button(card, "Cancel").click()
 
             # What the file of another node says is not told of these.
@@ -3101,7 +3136,12 @@ def check_simulate_rows(
                 width == 390,
             )
             times = dialog.get_by_role("group", name="Times of the simulation")
-            expect(times.get_by_text("Not saved")).to_have_count(6)
+            expect(times.get_by_text("From the draft")).to_have_count(6)
+            explains(
+                times.get_by_text("From the draft").first,
+                "The draft has changes that are not saved.",
+                width == 390,
+            )
             expect(times).not_to_contain_text("From the model")
             assert file.read_text(encoding="utf-8") == model
             expect(save).to_be_enabled(timeout=JOB_WAIT)

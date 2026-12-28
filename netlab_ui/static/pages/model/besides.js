@@ -74,19 +74,8 @@ const placeOf = path => path[0] === "units" ? "" : path.includes("time_outputs")
 const placesOf = ({ path, who }) => { const [names, ...more] = Object.values(who ?? {}); return path[0] === "rules" && names && !more.length ? [names].flat().map(one => typeof one === "string" ? one : flow(one)) : [placeOf(path)].filter(Boolean); };
 
 /**
- * Whether a time is in one text and not, or not so, in the other: `fresh(field, value, question)`. The simulated time is
- * that of the question.
- */
-export function unsaved(disk, next) {
-  const all = differences(stated(disk), stated(next)).filter(one => one.after !== undefined);
-  return (field, value, question = null) => all.some(({ path, after }) => nameOf(path) === field && (field !== "horizon" || path[1] === question)
-    // An expression can have any value.
-    && (Number.isNaN(Number(after)) || Number(after) === Number(value)));
-}
-
-/**
  * The differences between the text that is saved, `disk`, and the one that will be, `next`, as
- * [{ name, label, before, after, where, reason, fields }]. `draft` is the text on the page before the form, when it
+ * [{ name, label, before, after, where, reason, fields }]. `fields` has those of each new entry by its name. `draft` is the text on the page before the form, when it
  * differs from the saved one. `asked(name, difference)` tells whether the form names this very place at a field: what it
  * writes there needs no row, but what the draft had changed there before does. `known(name, difference)` gives the values
  * that the very objects of a place have in the network while the text does not state them there, null for none, or
@@ -99,9 +88,9 @@ export function besides({ disk, draft = disk, next, asked = () => false, known =
     const { path, before, after } = one, mine = was.all.get(key(path))?.value !== before, end = path.findIndex((_, i) => isRecord(path.slice(0, i + 1))) + 1, record = path.slice(0, end);
     if (end && has(old, record) !== has(now, record)) {
       const kind = record.at(-2), said = after === undefined ? "removed" : "added", id = `${kind} ${said}`;
-      const row = rows.get(id) ?? { name: kind, label: text.changes.kinds[kind] ?? text.outline[kind], reasons: [], before: [], after: [text.changes.said[said]], where: new Set(), fields: [] };
+      const row = rows.get(id) ?? { name: kind, label: text.changes.kinds[kind] ?? text.outline[kind], reasons: [], before: [], after: [text.changes.said[said]], where: new Set(), fields: new Map() };
       row.where.add(record.at(-1));
-      row.fields.push([path.slice(end).join("."), after ?? before]);
+      row.fields.set(record.at(-1), [...row.fields.get(record.at(-1)) ?? [], [path.slice(end).join("."), after ?? before]]);
       rows.set(id, row);
       continue;
     }
@@ -113,31 +102,48 @@ export function besides({ disk, draft = disk, next, asked = () => false, known =
     const unknown = before === undefined && !effective && (old.external || names.has(name)), first = path[0] === "domains" && !has(old, path.slice(0, 2));
     const earlier = before !== undefined ? [before] : effective ? effective.filter(value => value !== after).map(value => value ?? text.changes.unset) : unknown ? [] : [text.changes.unset];
     // One row has the places with one value before and one after, so that no place seems to have that of another.
-    const id = key([name, earlier, after ?? null]), row = rows.get(id) ?? { name, label: labelOf(name, path), before: earlier, after: [after ?? text.changes.unset], where: new Set(), fields: [], paths: [], reasons: [words.reasons[name] ?? (mine ? words.unsaved : first ? words.newDomain : ""), unknown ? words.unknown : ""] };
+    const id = key([name, earlier, after ?? null]), row = rows.get(id) ?? { name, label: labelOf(name, path), before: earlier, after: [after ?? text.changes.unset], where: new Set(), fields: new Map(), paths: [], reasons: [words.reasons[name] ?? (mine ? words.unsaved : first ? words.newDomain : ""), unknown ? words.unknown : ""] };
     for (const place of placesOf(one)) row.where.add(place);
     row.paths.push(path);
     rows.set(id, row);
   }
   // What can change the answers without time stands first.
   const rank = ({ name }) => ["switchover", "admission"].includes(name) ? 0 : 1;
-  return few([...rows.values()]).sort((a, b) => rank(a) - rank(b)).map(({ paths = [], reasons, ...one }) => {
+  return [...rows.values()].sort((a, b) => rank(a) - rank(b)).map(({ paths = [], reasons, ...one }) => {
     const beside = one.name === "admission" && paths.some(path => same.has(key([...path.slice(0, -1), "routing"])));
     return { ...one, where: [...one.where], reason: [...reasons, beside ? words.withRouting : ""].filter(Boolean).join(" ") };
   });
 }
 
-/** A setting with many values gets one row with all of them, but places without a known value stay apart. */
-function few(rows) {
-  return [...Map.groupBy(rows, one => key([one.name, one.fields.length ? one.after : "", one.before.length > 0])).values()].flatMap(all => all.length <= most ? all : [{
-    ...all[0], before: [...new Set(all.flatMap(one => one.before))], after: [...new Set(all.flatMap(one => one.after))], where: new Set(all.flatMap(one => [...one.where])), paths: all.flatMap(one => one.paths),
-  }]);
+const said = value => value === "true" ? words.on : value === "false" ? words.off : value;
+const written = ({ before, after, fields }) => fields.size ? after.join(", ") : words.from(before.map(said).join(", "), after.map(said).join(", "));
+/** The first names of a list. When there are more, its tooltip has all. */
+export const firstOf = (names, lead = "") => tip(element("span", {}, [...names.slice(0, most), ...names.length > most ? [words.more(names.length - most)] : []].join(", ")), lead || names.length > most ? `${lead}${names.join(", ")}` : "", { scroll: true });
+
+/** One change of a setting: its places with the value before and after. */
+function changeRow(one) {
+  const { name, label, before, after, where, reason, fields } = one;
+  return element("div", { class: "change-row", "data-change": name },
+    element("span", {}, tip(element("span", {}, label), reason, { lines: where.length === 1 ? linesOf(fields.get(where[0])) : [] }), where.length ? element("small", {}, where.join(", ")) : ""),
+    element("span", {}, !fields.size && [...before, ...after].some(value => value.length > longest) ? words.other : written(one)));
+}
+const linesOf = (fields = []) => fields.map(([field, value]) => [text.words(field), value]);
+
+/** More changes of a setting than a list can show. The row opens, and each place stands there with its own values. */
+function openingRow(all, places, open) {
+  const [{ name, label, after, reason, fields }] = all, id = key([name, fields.size ? after : null]), inside = element("div", {});
+  const fill = () => inside.replaceChildren(...all.flatMap(one => one.where.map(place => element("div", { class: "change-row" },
+    tip(element("span", {}, place), one.reason, { lines: linesOf(one.fields.get(place)) }), element("span", {}, written(one))))));
+  const row = element("details", { class: "change-row", "data-change": name, open: open.has(id) ? "" : null },
+    tip(element("summary", {}, label, element("small", {}, words.count(places, fields.size ? after[0] : null))), all.every(one => one.reason === reason) ? reason : ""), inside);
+  // A list can be long, so it is made when a person opens it, and it stays open when the form draws its rows again.
+  if (open.has(id)) fill();
+  row.addEventListener("toggle", () => { if (row.open) { open.add(id); if (!inside.children.length) fill(); } else open.delete(id); });
+  return row;
 }
 
-const some = all => [...all.slice(0, most), ...all.length > most ? [words.more(all.length - most)] : []].join(", ");
-const said = value => value === "true" ? words.on : value === "false" ? words.off : value;
-/** The first names of a list. When there are more, its tooltip has all. */
-export const firstOf = (names, lead = "") => names.length ? tip(element("span", {}, some(names)), lead || names.length > most ? `${lead}${names.join(", ")}` : "", { scroll: true }) : "";
-/** The same as rows for the list of changes. The lines below them have what is too long for a row. */
-export const changeRows = texts => besides(texts).map(({ name, label, before, after, where, reason, fields }) => element("div", { class: "change-row", "data-change": name },
-  element("span", {}, tip(element("span", {}, label), reason, { lines: where.length === 1 ? fields.map(([field, value]) => [text.words(field), value]) : [] }), where.length ? element("small", {}, firstOf(where)) : ""),
-  element("span", {}, fields.length ? after.join(", ") : [...before, ...after].some(one => one.length > longest) ? words.other : words.from(some(before.map(said)), some(after.map(said))))));
+/** The same as rows for the list of changes. `open` keeps for a form which rows a person has opened. */
+export const changeRows = ({ open = new Set(), ...texts }) => [...Map.groupBy(besides(texts), one => key([one.name, one.fields.size ? one.after : null])).values()].flatMap(all => {
+  const places = all.reduce((sum, one) => sum + Math.max(1, one.where.length), 0);
+  return places > most ? [openingRow(all, places, open)] : all.map(changeRow);
+});

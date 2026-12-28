@@ -93,6 +93,9 @@ textarea { width: 100%; font: var(--text-small)/20px var(--mono); }
 @media (max-width: 599px) { .time-row { grid-template-columns: minmax(0, 1fr) 88px 24px; } .time-row code { display: none; } }
 .change-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-3); margin-bottom: var(--space-2); }
 .change-row small { display: block; overflow-wrap: anywhere; }
+details.change-row { display: block; }
+details.change-row > summary { cursor: pointer; }
+details.change-row .change-row { margin: var(--space-1) 0 0 var(--space-3); overflow-wrap: anywhere; }
 .yaml-changes { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round); font: var(--text-small)/1.5 var(--mono); }
 .times-preview .yaml-changes { max-block-size: min(28vh, 15rem); }
 .yaml-changes mark { background: var(--accent-light); color: inherit; }

@@ -3,7 +3,7 @@
 import { button, changePreview, element, form, sidePanel } from "../../frame/controls.js";
 import { changedLines, Draft } from "../../editing/draft.js";
 import { modelView } from "../../editing/view.js";
-import { changeRows, unsaved } from "../model/besides.js";
+import { changeRows } from "../model/besides.js";
 import { timesForm } from "../model/times.js";
 import { metric } from "../../metrics/metric.js";
 import { greatest } from "../../metrics/reading.js";
@@ -19,22 +19,22 @@ const words = text.simulate;
 const few = 3;  // So many places are named in a row.
 const settings = { outputs: { loads: true, cost_distribution: true, reference_cost: true }, time_outputs: { ...readings, tables_at: [] } };
 
-/** A time that the form does not ask for, as a row of the same form. What is not of the question alone names its places, and `fresh` tells what the file does not have. */
-function timeRow({ field, label, value, unit, stated, targets, count }, question, fresh) {
+/** A time that the form does not ask for, as a row of the same form. What is not of the question alone names its places. `unsaved` tells that the draft has changes. */
+function timeRow({ field, label, value, unit, stated, targets, count }, question, unsaved) {
   const where = count === 1 && targets[0] === question ? null : count > few ? words.many(count) : targets.join(", ");
-  return element("div", { class: "time-row" }, element("span", { title: where && targets.join(", ") }, label, element("small", {}, [!stated ? words.standard : fresh(field, value, question) ? words.fresh : words.file, where].filter(Boolean).join(" · "))),
+  return element("div", { class: "time-row" }, element("span", { title: where && targets.join(", ") }, label, element("small", {}, !stated ? words.standard : unsaved ? tip(element("span", {}, words.draft), words.draftTip) : words.file, where ? ` · ${where}` : "")),
     element("output", {}, value === null ? words.missing : typeof value === "number" ? time(value) : String(value)), element("span", {}, typeof value === "number" ? unit : ""), element("code", {}, field));
 }
 
 /** What the run will take besides the times of the form, and the lines that differ from the file on `disk`. */
-function preview({ answer, next, step }, needs, disk, before) {
-  const lines = changedLines(disk, next.file), fresh = unsaved(disk, next.file), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
+function preview({ answer, next, step }, needs, disk, before, open) {
+  const unsaved = before !== disk, lines = changedLines(disk, next.file), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
   const times = (answer.times ?? []).filter(one => !asked.includes(one.field));
-  const [heading, ...list] = changePreview(words.adds, lines, changeRows({ disk, draft: before, next: next.file, ...needs?.changes }));
+  const [heading, ...list] = changePreview(words.adds, lines, changeRows({ open, disk, draft: before, next: next.file, ...needs?.changes }));
   return [
-    times.length ? element("div", { role: "group", "aria-label": words.times }, ...times.map(one => timeRow(one, answer.question, fresh))) : "",
+    times.length ? element("div", { role: "group", "aria-label": words.times }, ...times.map(one => timeRow(one, answer.question, unsaved))) : "",
     (step === "checking" || step === "ready") && typeof answer.convergence === "number" ? element("div", { class: "figures" }, metric("convergence", greatest(time(answer.convergence, answer.times?.[0]?.unit), answer.convergence))) : "",
-    ...heading ? [tip(heading, before !== disk ? words.unsaved : null), ...list] : [],
+    ...heading ? [tip(heading, unsaved ? words.unsaved : null), ...list] : [],
     answer.exists ? note(words.exists(answer.question), words.existsTip) : "",
   ];
 }
@@ -85,6 +85,7 @@ async function agree(app, mine, { row, all, done }) {
 export async function simulate(app, { ask, source, still, started = () => {}, equal = 0 }, title, visit, { times = false, typed = null, instead = () => true } = {}) {
   if (!still() || !await visit(openModel(app, source, visit))) return;
   const { draft, files } = app, { signal } = files, { id, file, text: before, saved: disk } = draft;
+  const open = new Set();
   let body, first, needs = null;
   try {
     const request = { id, revision: draft.revision, text: before, name: source.row, ...ask };
@@ -93,7 +94,7 @@ export async function simulate(app, { ask, source, still, started = () => {}, eq
     body = { ...request, ...first.read };
     if (first.missing || times) {
       const drawn = await visit.request("/preview/drawing", { id, revision: draft.revision, text: before, row: first.row, ...first.read }), read = new Draft(before);
-      needs = timesForm(read, modelView(drawn, read), typed, { fresh: unsaved(disk, before) });
+      needs = timesForm(read, modelView(drawn, read), typed, { unsaved: before !== disk });
     }
   } catch (error) {
     if (error.name === "AbortError") throw error;
@@ -172,7 +173,7 @@ export async function simulate(app, { ask, source, still, started = () => {}, eq
     const count = async () => { tell(); try { const said = await app.request("/preview/over-time/check/state", {}, { signal: over.signal }); if (proposal.state === state) { counted = said; tell(); } } catch { /* The check itself tells what went wrong. */ } };
     clearInterval(clock);
     if (state.code === "times" && !needs) { again({ times: true }); return; }
-    shown.replaceChildren(...preview(state, needs, disk, before));
+    shown.replaceChildren(...preview(state, needs, disk, before, open));
     if (needs) needs.lines.follow.hidden = Boolean(state.answer.exists);
     // A question that the file has keeps its own simulated time.
     const names = [...needs?.dropped ?? [], ...needs && state.answer.exists ? needs.typed.changed.filter(one => one.name === "follow").map(one => `${one.label}: ${one.value} ${needs.typed.unit}`) : []];

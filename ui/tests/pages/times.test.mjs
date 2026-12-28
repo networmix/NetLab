@@ -284,10 +284,24 @@ test("a value before that is not known says why", () => {
   assert.deepEqual(rows.map(({ reason }) => reason.endsWith(why)), [false, true]);
 });
 
-test("a setting with many values has one row, and the tooltip has every name", () => {
-  const text = change => `rules: [${[1, 2, 3, 4, 5].map(n => `{nodes: n${n}, set: {detection_time: ${n * change}}}`).join(", ")}]\n`;
-  const [row, ...more] = changeRows({ disk: text(1), next: text(10) });
-  assert.deepEqual([more.length, row.children[1].textContent, row.querySelector("small").textContent], [0, "1, 2, 3, + 2 more → 10, 20, 30, + 2 more", "n1, n2, n3, + 2 more"]);
+test("more than three changes of a setting stand in a row that opens, each with its own values", async () => {
+  const text = values => `questions:\n${values.map((value, i) => `  time-${"abcd"[i]}: {type: loss_over_time, horizon: ${value}}\n`).join("")}`;
+  const texts = { disk: text([50, 40, 30, 20]), next: text([54, 23, 32, 41]), open: new Set() }, [row, ...more] = changeRows(texts);
+  const inside = row => row.children[1].children.map(one => one.children.map(part => part.textContent));
+  assert.deepEqual([more.length, row.tagName, row.children[0].textContent, inside(row)], [0, "details", "Simulated time4 changes", []]);
+  row.open = true;
+  row.send("toggle");
+  const all = [["time-a", "50 → 54"], ["time-b", "40 → 23"], ["time-c", "30 → 32"], ["time-d", "20 → 41"]];
+  assert.deepEqual(inside(row), all);
+  assert.deepEqual(inside(changeRows(texts)[0]), all, "the row stays open when the list is drawn again");
+  // Three stand in the list as they are.
+  assert.deepEqual(changeRows({ disk: text([50, 40, 30]), next: text([54, 23, 32]) }).map(one => one.children.map(part => part.textContent)), [["Simulated timetime-a", "50 → 54"], ["Simulated timetime-b", "40 → 23"], ["Simulated timetime-c", "30 → 32"]]);
+});
+
+test("places without a known value stand in the same row that opens, and each says why", () => {
+  const rule = (nodes, on) => `{nodes: ${nodes}, set: {switchover: ${on}}}`, open = new Set(['["switchover",null]']);
+  const [row] = changeRows({ open, disk: `rules: [${rule("a", true)}]\n`, next: `rules: [${rule("a", false)}, ${rule("[b, c, d]", false)}]\n` });
+  assert.deepEqual(row.children[1].children.map(one => one.children.map(part => part.textContent)), [["a", "on → off"], ["b", "→ off"], ["c", "→ off"], ["d", "→ off"]]);
 });
 
 test("Times writes no unit that another file of the model states, and tells why the routing stands in its rule", async () => {

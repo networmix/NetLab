@@ -61,20 +61,21 @@ export function timesOf(draft, view) {
 /**
  * The fields for these times. Model shows them in a card of their own, and Case in Simulate. `before` is what a person has
  * typed in the same form for another text: a field that is still here keeps it, and `dropped` names the others. With
- * `whole` the form is about all questions of the model and names those that get its simulated time. `fresh(field, value)`
- * tells whether a value is in the draft only.
+ * `whole` the form is about all questions of the model and names those that get its simulated time. `unsaved`
+ * tells that the draft has changes that are not saved, so that its values are not called those of the model.
  */
-export function timesForm(draft, view, before = null, { whole = false, fresh = () => false } = {}) {
+export function timesForm(draft, view, before = null, { whole = false, unsaved = false } = {}) {
   const { unit, start, about, repair, setAdmission, facts, sharing, shows } = timesOf(draft, view), above = ["follow", "delay"];
   const known = holds(view), kind = name => name === "follow" ? "question" : ["compute", "decide", "period", "apply"].includes(name) ? "domain" : "node";
   const title = name => name === "delay" ? words.missing(facts.undelayed.length) : words[name];
   function control(name, node, was, value) {
-    const { known, others, expression, file, fixed } = about(name), had = words.has(was), unsaved = known && fresh(words.fields[name] ?? name, was);
+    const { known, others, expression, file, fixed } = about(name), had = words.has(was);
     node.disabled = fixed;
     const source = () => {
       if (value(node) !== value({ value: was, checked: was })) return expression ? words.replaces(expression, view.rows.length) : known ? words.changed(had, unsaved) : words.entered;
-      if (fixed) return tip(element("span", {}, words.fixed(file)), words.fixedTip(file));
-      return known ? words.stated(expression, unsaved) : tip(element("span", {}, words.example), words.exampleTip);
+      if (fixed) return tip(element("span", {}, file ? words.fixed(file) : words.stated(null, unsaved)), [words.fixedTip(file), !file && unsaved ? words.draftTip : ""].filter(Boolean).join(" "));
+      if (known) return tip(element("span", {}, words.stated(expression, unsaved)), unsaved ? words.draftTip : "");
+      return tip(element("span", {}, words.example), words.exampleTip);
     };
     const say = () => [source(), ...whole && name === "follow" && sharing.length ? [" · ", firstOf(sharing, words.sharing)] : [], ...others ? [" · ", words.own(others, kind(name))] : []], note = element("small", {}, ...say());
     node.addEventListener("input", () => { note.replaceChildren(...say()); });
@@ -156,13 +157,13 @@ const holds = view => (name, { path, who }) => {
 /** Opens the form. Each of `failures` gets a question, if it has none yet. */
 export function askTimes(desk, failures) {
   const times = timesForm(desk.source.draft, desk.view, null, { whole: true }), asked = desk.source.text;
-  const preview = element("div", { class: "times-preview" }), write = (target, values) => times.write(target, values, failures);
+  const open = new Set(), preview = element("div", { class: "times-preview" }), write = (target, values) => times.write(target, values, failures);
   function showChanges() {
     const values = times.values;
     if (!values) { preview.replaceChildren(); return; }
     const next = new Draft(asked);
     write(next, values);
-    preview.replaceChildren(...changePreview(words.preview, addedLines(next), changeRows({ disk: asked, next: next.text, ...times.changes })));
+    preview.replaceChildren(...changePreview(words.preview, addedLines(next), changeRows({ open, disk: asked, next: next.text, ...times.changes })));
   }
   showChanges();
   for (const control of times.controls) control.addEventListener("input", showChanges);
