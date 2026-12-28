@@ -4,7 +4,7 @@
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
 import { active, jobState } from "../../frame/jobs.js";
-import { button, element, keepFocus, placesOf, replaceParts, segmented, select } from "../../frame/controls.js";
+import { button, element, keepFocus, placesOf, readingPlace, replaceParts, segmented, select } from "../../frame/controls.js";
 import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
@@ -83,6 +83,7 @@ export function parts(answer, requested) {
 
 export function mount(host, app) {
   let drawn = null, followed = null, width = 0, mapped = null, typing = null;
+  let paging = null;
   const places = placesOf(host);
   const after = ({ tab, variant }) => tab === "growth" && variant && variant !== "all" ? variant : null;
   const keyOf = state => JSON.stringify([state.record, state.revision, state.axis, state.axis_values, questionKey({ question: state.question, study: state.failures }), state.seed, state.baseline, state.versus, state.versus_revision, state.answer_question, state.unanswered, state.other_question, state.other_variant, state.failed, after(state),
@@ -125,6 +126,7 @@ export function mount(host, app) {
 
   async function show(state, visit) {
     clearTimeout(typing);
+    paging = null;
     const title = [upLink(app, up({ record: state.record }), text.back), element("h1", {}, state.record ? text.title : text.none)];
     function refuse(said) {
       drawn = null;
@@ -136,6 +138,11 @@ export function mount(host, app) {
       return refuse(text.badAddress[field]);
     }
     const key = keyOf(state), kept = drawn?.key === key && !drawn.pending && !drawn.answer.other_revision;
+    if (state.tab === "demands" && state.cursor && state.cursor !== drawn?.state.cursor && drawn?.rows
+      && state.snapshot === drawn.rows.snapshot
+      && keyOf({ ...state, cursor: drawn.state.cursor, snapshot: drawn.state.snapshot }) === drawn.key) {
+      paging = { state, place: readingPlace(host, visit.signal) };
+    }
     const distributionChanged = state.tab === "distribution" && ["tab", "limit", "metric", "kind", "objects"].some(name => state[name] !== drawn?.state[name]);
     if (kept) draw({ ...drawn, state, title, saveCsv: null, saveRows: null, cases: distributionChanged ? null : drawn.cases,
       readStopped: false, readError: null, networkStopped: false, networkError: null, distributionError: null,
@@ -363,8 +370,14 @@ export function mount(host, app) {
     keepFocus(host, () => {
       const parts = drawnPage(next);
       places.unfold(parts);
+      if (paging?.state === next.state) paging.place.clear();
       replaceParts(host, parts, { keep, holders: ".overview, .overview > div" });
+      if (paging?.state === next.state && !next.rows && !next.rowError) paging.place.wait();
     });
+    if (paging?.state === next.state && (next.rows || next.rowError)) {
+      paging.place.restore();
+      paging = null;
+    }
     places.scroll();
     const growth = host.querySelector?.(growthTable);
     if (growth) {

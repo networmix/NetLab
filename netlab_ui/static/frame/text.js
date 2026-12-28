@@ -10,7 +10,7 @@ export const text = {
   leftUnsaved: "Nothing was saved, because the page or window was closed.",
   left: "The run has not started, because its page or window was closed.",
   close: "Close", saved: "Saved", unsaved: "Not saved", loading: "Loading",
-  waits: { busy: "Waiting for NetLab", "record-reading": "Reading the saved results" },
+  waits: { reading: "Reading…", busy: "Waiting for NetLab", "record-reading": "Reading the saved results" },
   busyHelp: "NetLab is finishing an earlier reading.",
   start: {
     noKey: "Open the address that netlab ui printed.", ended: "This session has ended. Run netlab ui again.",

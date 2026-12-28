@@ -749,6 +749,89 @@ def check_tables_opening(
     print("PASS Tables offer columns once the record is read", flush=True)
 
 
+def check_demands_paging(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    def hold_page(current: Locator, waiting: list):
+        def hold(route: Route) -> None:
+            try:
+                if route.request.post_data_json.get("cursor") and not waiting:
+                    waiting.append(
+                        current.evaluate("""node => new Promise(done => {
+                        requestAnimationFrame(() => requestAnimationFrame(() => done([
+                            node.scrollTop,
+                            !node.querySelector('.study-list tbody tr, .screen-table tbody:not([data-old]) tr'),
+                        ])));
+                    })""")
+                    )
+            finally:
+                route.continue_()
+
+        return hold
+
+    demands = "\n".join(
+        f"  demand{i:03}: {{source: A, destination: B, rate: 3}}" for i in range(211)
+    )
+    model = MODEL.replace("  trial: {source: A, destination: B, rate: 3}", demands)
+    model = model.replace("demands: trial", "demands: '**'").replace(
+        "capacity: 10", "capacity: $capacity"
+    )
+    plan = publish_study(
+        entrypoint,
+        root / "demands-paging",
+        model + "study:\n  vars: {capacity: [1000, 1001]}\n",
+    )
+    for width in WIDTHS:
+        for owner, params, count in (
+            ("study", "tab=demands", 50),
+            ("tables", "table=demands", 100),
+        ):
+            address = f"/#/{owner}?record={plan.name}&{params}"
+            with workspace(
+                browser,
+                entrypoint,
+                root / f"demands-{owner}-{width}",
+                plan.parent,
+                address=address,
+            ) as page:
+                page.set_viewport_size({"width": width, "height": 844})
+                current = page.locator(f".page.{owner}")
+                rows = current.locator(
+                    ".study-list tbody tr"
+                    if owner == "study"
+                    else ".screen-table tbody tr"
+                )
+                next_page = button(current, "Next")
+                previous = button(current, "Previous")
+                expect(rows).to_have_count(count)
+                expect(next_page).to_be_enabled()
+                old = rows.first.inner_text()
+                next_page.evaluate(
+                    "(el, block) => el.scrollIntoView({block})",
+                    "center" if owner == "study" else "start",
+                )
+                top = current.evaluate("el => el.scrollTop")
+                assert top > 0, (owner, width, top)
+                waiting = []
+
+                page.route("**/api/v1/screens/table", hold_page(current, waiting))
+                next_page.click()
+                expect(previous).to_be_enabled()
+                expect(rows.first).not_to_have_text(old)
+                expect(rows.first).to_be_visible()
+                expect(next_page).to_be_focused()
+                expect(next_page).to_be_in_viewport()
+                after, max_top = current.evaluate(
+                    "el => [el.scrollTop, el.scrollHeight - el.clientHeight]"
+                )
+                assert abs(after - min(top, max_top)) <= 1, (owner, width, top, after)
+                assert waiting == [[top, True]], (owner, width, top, waiting, after)
+                print(
+                    f"PASS {owner} Demands Next at {width} px: {top} → {waiting[0][0]} → {after}",
+                    flush=True,
+                )
+
+
 ACTIONS_MODEL = """\
 network: {nodes: {pod: {blueprint: Pod}}}
 domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
@@ -5814,6 +5897,77 @@ def check_run_event_return(
             assert box.evaluate("el => el.scrollLeft") == 30
     print("PASS another order or page of events keeps the table's scroll", flush=True)
 
+    def check_sort_at_width(
+        page: Page, width: int
+    ) -> tuple[int, int, int, int, int, bool, bool]:
+        page.set_viewport_size({"width": width, "height": 844})
+        screen(page, f"study?record={own}&tab=cases")
+        page.locator('main a[href^="#/run?"]:visible').first.click()
+        run = page.locator(".page.run")
+        order = run.locator('[data-action="run-sort-time"]')
+        limits = button(run, "Time range")
+        expect(order).to_be_visible()
+        limits.click()
+        order.evaluate("el => el.scrollIntoView({block: 'center'})")
+        before = run.evaluate("el => el.scrollTop")
+        assert before > 0, (width, before)
+
+        during: list[int] = []
+        wanted = before
+
+        def hold_sort(route: Route) -> None:
+            nonlocal wanted
+            body = route.request.post_data_json
+            try:
+                if body.get("event_order") == "time" and not body.get(
+                    "map_losses_only"
+                ):
+                    # Let the pending answer's layout paint before sending the request.
+                    during.append(
+                        run.evaluate("""el => new Promise(done => {
+                        requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop)));
+                    })""")
+                    )
+                    expect(
+                        run.locator(".figures, .run-map, .run-details")
+                    ).to_have_count(0)
+                    reading = run.locator(".reading-here")
+                    expect(reading).to_have_text("Reading…")
+                    expect(reading).to_be_in_viewport()
+                    if width == 390:
+                        wanted = run.evaluate(
+                            "el => { el.scrollTop -= 120; return el.scrollTop; }"
+                        )
+                        assert wanted < before
+                        expect(reading).to_be_in_viewport()
+            finally:
+                route.fallback()
+
+        page.route("**/api/v1/screens/run", hold_sort)
+        order.click()
+        expect(order.locator("..")).to_have_attribute("aria-sort", "ascending")
+        (pending,) = during
+        after = run.evaluate("el => el.scrollTop")
+        focused = order.evaluate("el => el === document.activeElement")
+        opened = limits.get_attribute("aria-expanded") == "true"
+        expect(run.locator(".reading-here")).to_have_count(0)
+        print(
+            f"Time at {width} px: scroll {before} → {pending} → {wanted} → {after}, focus {focused}, range open {opened}",
+            flush=True,
+        )
+        return width, before, pending, wanted, after, focused, opened
+
+    positions = []
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"sort-scroll-{width}", project
+        ) as page:
+            positions.append(check_sort_at_width(page, width))
+    assert all(
+        before == pending and wanted == after and focused and opened
+        for _, before, pending, wanted, after, focused, opened in positions
+    ), positions
+
     for width in WIDTHS:
         with workspace(
             browser,
@@ -9466,6 +9620,7 @@ SECTIONS = {
     "results-words": check_results_words,
     "tables": check_tables_address,
     "tables-opening": check_tables_opening,
+    "demands-paging": check_demands_paging,
     "run-map": check_run_map,
     "run-return": check_run_return,
     "run-scroll": check_run_scroll,

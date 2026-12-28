@@ -2,7 +2,7 @@
 import { dataTable } from "../../data-table.js";
 import { chooser, exactText, redraw } from "../../dom.js";
 import { absent, nameText, numberFormat, quantityText, unitText } from "../../quantity.js";
-import { button, element, input } from "../../frame/controls.js";
+import { button, element, input, readingPlace } from "../../frame/controls.js";
 import { isRecordChange, recordNotice, recordNotices, recordReason, recordStatus } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { upLink } from "../../frame/tabs.js";
@@ -132,7 +132,11 @@ export function mount(host, app) {
     // Which table opens by itself, and with it the columns, depends on the records. Link loads come with their rows.
     if (!reading || (scope.linkLoads ? some && answer.available > 0 : some || scope.state.table)) {
       scope.shown = null;
+      const { state } = scope;
+      const place = state.cursor && state.snapshot && answer.table === host.dataset.table &&
+        state.record === host.dataset.record && state.revision === host.dataset.revision ? readingPlace(host) : null;
       draw(scope, answer, reading);
+      place?.restore();
       scope.shown = { answer, body: scope.body };
       host.dataset.record = scope.state.record;
       host.dataset.revision = scope.state.revision;
@@ -293,11 +297,11 @@ export function mount(host, app) {
       answer.missing_omitted ? element("p", { class: "note" }, text.missingMore(count(answer.missing_omitted))) : "") : "";
     const page = cursor => app.move({ cursor, snapshot: answer.snapshot });
     const pagination = element("div", { class: "tables-paging", "aria-label": text.pages },
-      button(text.previous, () => page(answer.previous), { disabled: answer.previous && !answer.progress.running ? null : "" }),
+      button(text.previous, () => page(answer.previous), { "data-focus": "tables-previous", disabled: answer.previous && !answer.progress.running ? null : "" }),
       element("span", { role: "status" }, rows.length
         ? text.page(count(answer.offset + 1), count(answer.offset + rows.length), count(answer.total))
         : stateNote(answer.message ? answer : table, text.empty)),
-      button(text.next, () => page(answer.next), { disabled: answer.next && !answer.progress.running ? null : "" }));
+      button(text.next, () => page(answer.next), { "data-focus": "tables-next", disabled: answer.next && !answer.progress.running ? null : "" }));
     const lead = columns.find(one => one.key === "case")?.key ?? columns.find(one => one.key === "row")?.key
       ?? columns.find(one => one.kind === "dimension")?.key;
     const footer = !grouped && rows.length ? answer.summary : undefined;

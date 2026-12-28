@@ -4,7 +4,7 @@ import { isLong, momentText, nameText, percent, quantityReadingTexts, quantityTe
 import { notRecorded } from "../../metrics/text.js";
 import { metric } from "../../metrics/metric.js";
 import { greatest, lacking, lackingTip } from "../../metrics/reading.js";
-import { button, element, focusOn, input, placesOf, segmented } from "../../frame/controls.js";
+import { button, element, input, placesOf, readingPlace, replaceParts, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { readAddress } from "../../frame/address.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
@@ -64,14 +64,19 @@ export const up = (state, owner) => state.from || state.to || state.at || state.
   ? { page: "run", state: without(state, "from", "to", "at", "participant", "participant_by", "offset", "breakdown_offset", "node") }
   : list(state, owner);
 
-function disclosure(label, content, closeLabel = label) {
-  content.hidden = true;
-  const toggle = button(label, () => {
-    content.hidden = !content.hidden;
-    toggle.textContent = content.hidden ? label : closeLabel;
-    toggle.setAttribute("aria-expanded", String(!content.hidden));
-  }, { class: "quiet", "aria-expanded": "false" });
-  return element("div", {}, toggle, content);
+function disclosure(key, label, content, closeLabel = label) {
+  const toggle = button(label, () => { fold.open = !fold.open; }, { class: "quiet", "data-focus": key });
+  const fold = element("div", { "data-fold": key }, toggle, content);
+  Object.defineProperty(fold, "open", {
+    get: () => !content.hidden,
+    set: open => {
+      content.hidden = !open;
+      toggle.textContent = open ? closeLabel : label;
+      toggle.setAttribute("aria-expanded", String(open));
+    },
+  });
+  fold.open = false;
+  return fold;
 }
 
 function grid(label, headers, rows, current = -1) {
@@ -212,7 +217,7 @@ function lossBreakdown(app, state, data, showVolume) {
         failures || works ? element("span", {}, text.alone) : "",
         failures ? tip(element("span", {}, text.lost), text.involvedLoss) : element("span", {}, text.lost)),
       list(figures.slice(0, 6)),
-      figures.length > 6 ? disclosure(text.more(figures.length - 6), list(figures.slice(6)), text.fewer) : "")
+      figures.length > 6 ? disclosure("run-participants", text.more(figures.length - 6), list(figures.slice(6)), text.fewer) : "")
       : unknown?.approx > 0 ? "" : element("p", { class: "note" }, stateNote(text.noParticipantLoss, text.noParticipantLossHelp)),
     participant_by === undefined ? "" : element("p", {}, `${text.breakdown[participant_by]} · ${participant_label ?? nameText(participant)}`, " ",
       element("a", { href: app.href("run", clear) }, text.wholeSelection)),
@@ -264,7 +269,7 @@ function schedule(data, choose, clock, showVolume) {
       button(`${span([lane.start, lane.stop], clock)} · ${lane.text}`, () => choose(lane.start.exact), { class: "quiet", title: exactly([lane.start, lane.stop]) })));
     const lines = Object.keys(trackCauses).map(cause => [cause, lanes.filter(lane => trackMarks[lane.kind].cause === cause)]);
     return element("div", { class: "run-track" },
-      disclosure(name, element("ul", { class: "run-items" }, ...readings)),
+      disclosure(`run-track-${name}`, name, element("ul", { class: "run-items" }, ...readings)),
       element("div", { class: "run-track-lanes" }, ...lines.filter(([, items]) => items.length)
         .map(([kind, items]) => bars(items, undefined, kind, clock))));
   });
@@ -397,15 +402,21 @@ function mapData(data, apply, showVolume) {
 
 export function mount(host, app) {
   let map, network, focus, mapError, loaded, several = false;
-  let checked, placed;
+  let checked, drawnAt = null;
   const places = placesOf(host);
 
   async function show(state, visit) {
     checked = null;
-    const activeControl = host.querySelector(":is(.run-event-sort, .run-moment-nav button):focus");
-    const detailsOpen = host.querySelector(".run-details details")?.open ?? (state.tab === "work");
+    const file = visit.record;
+    const project = app.files?.signal;
+    // An address without a revision can reopen the same checked file on a new place.
+    const staying = drawnAt && (drawnAt.place === app.place || project && drawnAt.project === project &&
+      drawnAt.file.id === file?.id && drawnAt.file.revision === file.revision);
+    drawnAt = null;
+    const place = staying ? readingPlace(host, visit.signal) : null;
+    const detailsOpen = (staying ? host.querySelector(".run-details details")?.open : undefined) ?? (state.tab === "work");
     const back = toList(app, state);
-    places.read();
+    if (staying) places.read(); else places.clear();
     host.replaceChildren(back);
     if (!state.record) {
       host.append(element("p", { class: "empty" }, text.none));
@@ -413,7 +424,7 @@ export function mount(host, app) {
     }
     const loading = element("p", { role: "status" }, text.loading);
     host.append(loading);
-    const file = visit.record;
+    place?.wait();
     const read = await visit(whileReading(visit, async () => {
       const notice = await visit(recordStatus(visit));
       if (notice?.empty) return { notice };
@@ -423,7 +434,7 @@ export function mount(host, app) {
         element("section", { class: `run-time run-history ${state.by && state.by !== "element" ? "" : "run-failure-axis"}` }, plotSize));
       host.append(layout);
       const width = Math.floor(plotSize.clientWidth);
-      host.replaceChildren(back, loading);
+      host.removeChild(layout);
       const request = {
         id: file.id, question: state.question, study: query(state.study), run: query(state.run),
         start: state.from, end: state.to, at: state.at, revision: file.revision, offset: query(state.offset), work_offset: query(state.work_offset),
@@ -434,7 +445,7 @@ export function mount(host, app) {
       };
       const data = await visit.request("/screens/run", request);
       return { data, notice, request, width };
-    }, reason => readingEnds(loading, reason)));
+    }, reason => readingEnds(loading, reason)).finally(() => place?.clear()));
     if (!read) return;
     const { data, notice, request, width } = read;
     if (notice?.empty) {
@@ -537,7 +548,7 @@ export function mount(host, app) {
       return metric("convergence", combinedText(reading, shown, { largest: reading.complete }));
     };
     const interval = zoomed ? span([data.start, data.end], clock) : "";
-    host.replaceChildren(element("div", { class: "run-head" }, lead, questions, compare),
+    const parts = [element("div", { class: "run-head" }, lead, questions, compare),
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" },
         stateNote(text.incomplete(...readableQuantities([data.covered[1], data.horizon])), data.incomplete_window)),
@@ -568,20 +579,20 @@ export function mount(host, app) {
           !isSchedule && showBreakdown ? lossBreakdown(app, pinned, data.breakdown, showVolume) : "",
           lossLegend(data.chart, showVolume,
             !isSchedule && data.breakdown?.by === "element" && data.breakdown.rows.some(row => row.bands.length)),
-          data.traffic_saved ? disclosure(text.range, element("div", {},
+          data.traffic_saved ? disclosure("run-time-range", text.range, element("div", {},
             range(data, zoom),
             element("dl", { class: "run-values" }, value(text.covered, moments(data.covered, clock)),
               precise(text.peak, data.chart.peak, readableQuantities([data.chart.peak])[0]),
               data.stable_from == null ? value(text.stable, gapNote(data.stable_reason)) : precise(text.stable, data.stable_from, clock(data.stable_from))))) : ""),
         mapRoom, isSchedule ? annotations : "", isSchedule && showBreakdown ? element("div", { class: "run-schedule-loss" },
           lossChoices(), lossBreakdown(app, pinned, data.breakdown, showVolume)) : "", detail),
-      several || state.above ? "" : listLink);
+      several || state.above ? "" : listLink];
+    places.unfold(parts);
+    replaceParts(host, parts);
+    place?.restore();
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });
-    if (activeControl) focusOn(activeControl, host);
-    const run = JSON.stringify([file.id, data.revision, address]);
-    if (placed !== run) places.clear();
-    placed = run;
     places.scroll();
+    drawnAt = { place: app.place, project, file };
     // A folder may list a study in place of its individual runs.
     try {
       const { files } = await visit.request("/results", { model: null });
