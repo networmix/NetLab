@@ -108,6 +108,21 @@ These items are not scheduled. Each entry says what the item is and why it waits
   It found the same changed link. Check that the retained form preserves the other kinds
   of differences and measure the cost on the first opening of a study.
 - **Two Case tabs while Study prepares another record.** With both slots in use by Case, preparation can evict the older reader. The next request in that tab then opens its record again.
+- **Reuse a checked Study summary from publication through export.** [Project](../netlab/jobs.py)
+  the Study summary and checked Model from the sealed Run into the private
+  [summary cache](../netlab/_screen_cache.py) when the row is published. Key the
+  summary by the published file digest, plan receipt, effective report and
+  summarizer version. Keep checked reading for a missing or invalid entry.
+  At first reading, one 49 MiB Interconnect Wire record spent 4.29 CPU seconds
+  checking Model and 2.20 checking answers that publication already checked,
+  out of 13.40 CPU seconds for reading and summary. The 20 records totalled
+  869 MiB, and the final readings arrived after 80 seconds on an otherwise idle
+  machine with three readers. A private entry needs no public record, plan, API
+  or export change. A portable index needs a versioned manifest, digest
+  commitments for records and summaries, and export and import support. Allow
+  the fast path only for evidence from trusted publication or checked import.
+  Measure the publication cost and cold opening before making summaries
+  portable. The measured row's summary occupied 9.2 MiB.
 - **On-disk Case cache (closed).** Materializing every case was too expensive in time and space, and sharing cached inputs with the live projection would duplicate the effective model and its failure and topology queries.
 - **Large models on real geography**. Exercise geography generation from Census and road data
   on large models. Retain the inputs for reproducible failure and path analyses on a real
