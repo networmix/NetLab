@@ -1220,10 +1220,7 @@ class Failures:
                 "causes": causes,
                 "fullest": fullest if any(fullest.values()) else None,
                 "utilization_limit": limit,
-                # Without any loss the reader asks for it, and a record can lack it.
-                "utilization": None
-                if losing
-                else combined(listed.rows, ["utilization"]).view(),
+                "has_losses": losing,
                 "kind": kind_of([causes[one.position] for one in listed.rows])
                 if listed.varies == "failure"
                 else listed.varies,
@@ -1337,6 +1334,34 @@ class Failures:
             self._steady[question] = found is not None and found.at is None
         return self._steady[question] or one.timed.offers_as_first(when)
 
+    def _case_name(self, listed: FailureList, one: Failure, named: dict) -> dict:
+        return {
+            "case": one.position,
+            "causes": named["causes"][one.position],
+            "cause_sets": self._sets(one),
+            "draw": self._draw(listed, one),
+            "standing": self._standing(listed, one),
+        }
+
+    def _largest_with_case(
+        self, listed: FailureList, rows: list[Failure], named: dict, name: str
+    ) -> dict:
+        """The greatest measured reading, with the failure that supplied it."""
+        found = combined(rows, [name])
+        at = (
+            next(
+                one
+                for one in rows
+                if (part := one.part(name)) is not None and part.value == found.value
+            )
+            if found.value
+            else None
+        )
+        return {
+            **found.view(),
+            "at_case": self._case_name(listed, at, named) if at else None,
+        }
+
     def _row(self, listed: FailureList, one: Failure, named: dict) -> dict:
         from .views import json_value
 
@@ -1347,12 +1372,8 @@ class Failures:
         if fullest is not None:
             names.append("utilization")
         return {
-            "case": one.position,
+            **self._case_name(listed, one, named),
             "failure": one.refusal,
-            "causes": named["causes"][one.position],
-            "cause_sets": self._sets(one),
-            "draw": self._draw(listed, one),
-            "standing": self._standing(listed, one),
             "after": None if after is None else after.view(),
             "during": None if during is None else during.view(),
             "simulated": None if simulated is None else simulated.view(),
@@ -1419,7 +1440,7 @@ class Failures:
             ]
             bases = {base for _, base, _ in shares}
             view[name] = {
-                **combined(listed.rows, [name]).view(),
+                **self._largest_with_case(listed, listed.rows, named, name),
                 "losing": sum(share > 0 for share, _, _ in shares),
                 # What is lost without the failure, if that is the same for every row.
                 "base": json_value(bases.pop()) if len(bases) == 1 else None,
@@ -1435,7 +1456,11 @@ class Failures:
         )
         timed = [one.timed for one in listed.rows if one.timed is not None]
         lasted = {one.convergence.value for one in timed}
-        excused = [one.after.excused for one in listed.rows if one.after is not None]
+        excused = max(
+            (one for one in listed.rows if one.after is not None and one.after.excused),
+            key=lambda one: one.after.excused if one.after is not None else Fraction(0),
+            default=None,
+        )
         # In the order of the rows, so that the first of equal shares is the page's first.
         filled = named["fullest"] or {}
         fullest = [found for one in listed.rows if (found := filled.get(one.position))]
@@ -1448,29 +1473,32 @@ class Failures:
         )
         return {
             **view,
-            "peak": combined(listed.rows, ["peak"]).view(),
+            "peak": self._largest_with_case(listed, listed.rows, named, "peak"),
             "loss_recorded": all(recorded) if recorded else None,
             "stretch": None
             if longest is None
             else {
                 "share": STRETCH_SHARE,
                 "most": _number(cast(Fraction, longest.stretch)),
-                "case": longest.position,
-                "causes": named["causes"][longest.position],
-                "cause_sets": self._sets(longest),
-                "draw": self._draw(listed, longest),
-                "standing": self._standing(listed, longest),
+                **self._case_name(listed, longest, named),
             },
             "convergence": {
-                **combined(listed.rows, ["convergence"]).view(),
+                **self._largest_with_case(listed, listed.rows, named, "convergence"),
                 "same": len(lasted) == 1,
             }
             if timed
             else None,
-            "excused": _number(max(excused, default=Fraction(0))),
+            "excused": 0
+            if excused is None or excused.after is None
+            else _number(excused.after.excused),
+            "excused_case": self._case_name(listed, excused, named)
+            if excused
+            else None,
             "fullest": max(fullest, key=lambda one: one["share"], default=None),
             "utilization_limit": named["utilization_limit"],
-            "utilization": named["utilization"],
+            "utilization": None
+            if named["has_losses"]
+            else self._largest_with_case(listed, listed.rows, named, "utilization"),
         }
 
     def _apart(self, lists: Sequence[FailureList]) -> dict[tuple[str, int], list[dict]]:
@@ -1798,7 +1826,6 @@ class Failures:
             if (not numbers or {one.draw} == numbers)
             and all(word in self._words(listed, one, named) for word in words)
         ]
-        rest = [part for one in found[limit:] if (part := one.part("peak")) is not None]
         view["list"] = {
             "question": listed.question,
             "study": listed.study,
@@ -1809,7 +1836,9 @@ class Failures:
             else self._row(listed, listed.healthy, named),
             "rows": [self._row(listed, one, named) for one in found[:limit]],
             "found": len(found),
-            "rest": combine_readings("largest", rest).view() if rest else None,
+            "rest": self._largest_with_case(listed, found[limit:], named, "peak")
+            if len(found) > limit
+            else None,
         }
         return view
 

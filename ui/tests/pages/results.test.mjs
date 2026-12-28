@@ -848,7 +848,7 @@ test("a loss of which a part is unknown is a lower bound, and no loss in a part 
 
 test("the failures that are not shown say what is known of them", async () => {
   const one = list("late", "link", 9);
-  const said = async rest => classed((await results({ questions: [question("late")], lists: [one], list: { ...one, rows: [lost("a-b", 0.5)], found: 7, rest } })).host, "note").map(node => node.children[0].textContent ?? node.children[0]);
+  const said = async rest => classed((await results({ questions: [question("late")], lists: [one], list: { ...one, rows: [lost("a-b", 0.5)], found: 7, rest } })).host, "note").map(node => node.children.slice(0, -1).map(part => part.textContent ?? part).join(""));
   assert.deepEqual(await said(read(0.25, 6)), ["6 more failures, up to 25.0% "]);
   assert.deepEqual(await said(read(0.25, 2, { bound: "at_least", total: 6, gaps: [{ kind: "stopped", count: 4 }] })), ["6 more failures, at least 25.0% "]);
   assert.deepEqual(await said(read(0, 6)), ["6 more failures, without loss "]);

@@ -98,11 +98,15 @@ export function mount(host, app) {
   const runName = one => one.draw ? text.runs.drawn(one.case, one.draw.number === null ? text.runs.mean : text.runs.draw(one.draw.number)) : text.runs.name(one.case);
   const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
+  const atCase = (value, witness, lines = []) => witness || lines.length
+    ? tip(element("span", {}, value), witness ? caseName(witness) : "", { lines }) : value;
   /** A measured value in a unit that is easy to read, the same as that of the one `beside` it. The tooltip has it in the unit of the model. */
   const readable = (reading, { largest = false, beside = null } = {}) => {
     const { value: quantity, bound } = reading, [value] = readableReadingFormatter([quantity, beside?.value])([reading]);
-    return element("span", { title: time(quantity.approx, quantity.unit) },
-      bound === "at_least" ? text.atLeast(value) : bound === "at_most" ? text.upTo(value) : largest ? greatest(value, quantity.approx) : value);
+    const display = bound === "at_least" ? text.atLeast(value) : bound === "at_most" ? text.upTo(value) : largest ? greatest(value, quantity.approx) : value;
+    const precise = time(quantity.approx, quantity.unit);
+    return reading.at_case ? atCase(display, reading.at_case, [[text.readingValue, precise]])
+      : element("span", { title: precise }, display);
   };
   const settled = (time, unit, beside) => {
     const [own, other] = [time, beside].map(one => numberOf(one) === null ? null : { ...one, value: { ...one.value, unit } });
@@ -183,7 +187,7 @@ export function mount(host, app) {
     const scales = own.length ? [] : largest(question);
     return [...words(question.text), ...scales, ...own.flatMap(list => {
       const { after, during, convergence } = list.summary, joined = list.time_questions.includes(question.name), shown = isShown(list, chosen);
-      const lost = (reading, said) => numberOf(reading) === null ? "" : said(lossText(reading)), over = joined && during.gaps.length + during.known > 0;
+      const lost = (reading, said) => numberOf(reading) === null ? "" : atCase(said(lossText(reading)), reading.at_case), over = joined && during.gaps.length + during.known > 0;
       const said = (list.several_events ? [lost(list.summary.peak, text.runs.lost)] : joined && list.question !== question.name ? [lost(during, text.moving), over && convergence ? settled(convergence, list.units.time) : ""]
         : joined ? [lost(after, text.loss), over ? lost(during, text.during) : ""] : []).filter(Boolean).flatMap((one, i) => [i ? ", " : " ", one]);
       // The words are of the question that the list belongs to, and not of one that only joins it.
@@ -211,7 +215,8 @@ export function mount(host, app) {
   function rest(list, one) {
     const left = list.found - list.rows.length;
     const most = left && (numberOf(list.rest) === null ? unknown(list.rest, "after")[0] ?? lacking(list.rest) : numberOf(list.rest) ? lossText(list.rest) : text.noLoss);
-    return left ? element("p", { class: "note rest" }, `${text.rest(left, most[0].toLowerCase() + most.slice(1), one)} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "";
+    return left ? element("p", { class: "note rest" }, text.rest(left, one), atCase(most[0].toLowerCase() + most.slice(1), list.rest.at_case),
+      " ", element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "";
   }
 
   /** What has no answer, and the limits that an answer breaks. Nobody has to open anything to see them. */
@@ -337,7 +342,7 @@ export function mount(host, app) {
     const loss = (id, found, phase, counts) => {
       const count = counts && numberOf(found) !== null ? [found.base?.approx !== 0 ? text.change(found.higher, found.lower, found.total, one) : text.lossIn(found.losing, found.total, one)] : [];
       const lines = id === "loss_after" ? exactEnd(found, simulated) : [];
-      return metric(id, lines.length ? tip(element("span", {}, lossText(found)), null, { lines }) : lossText(found), { below: [...count, ...unknown(found, phase)].join(" · ") || null });
+      return metric(id, atCase(lossText(found), found.at_case, lines), { below: [...count, ...unknown(found, phase)].join(" · ") || null });
     };
     const [run, count] = list.ask ? simulateAll(view, list) : [];
     const before = () => run && !part ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : loss("loss_before", during, "during", !part);
@@ -349,9 +354,9 @@ export function mount(host, app) {
       ...part ? [element("div", { class: "part", role: "group", "aria-label": text.part(runs.timed, runs.total) }, element("div", { class: "figures" }, ...timed), element("small", {}, text.part(runs.timed, runs.total), ...run ? [" ", run] : []))] : timed,
       ...calm ? [metric(calmMetric(list), readingText(calm))] : [],
       // The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero.
-      ...utilization?.gaps.length || fullest ? [metric("utilization", lossText(utilization), { below: fullest?.share > 0 ? named(text.between(fullest.from, fullest.to), fullest) : null })] : [],
-      ...stretch ? [metric("case_stretch", stretchText(pairs.stretch?.before ?? { approx: stretch.most }), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
-      ...spared ? [metric("excused", readable(spared, { largest: true, beside: beside.excused }))] : []);
+      ...utilization?.gaps.length || fullest ? [metric("utilization", atCase(lossText(utilization), utilization.at_case), { below: fullest?.share > 0 ? named(text.between(fullest.from, fullest.to), fullest) : null })] : [],
+      ...stretch ? [metric("case_stretch", atCase(stretchText(pairs.stretch?.before ?? { approx: stretch.most }), stretch.most > 1 ? stretch : null), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
+      ...spared ? [metric("excused", readable({ ...spared, at_case: summary.excused_case }, { largest: true, beside: beside.excused }))] : []);
   }
 
   /** A link by its two nodes, and by its own name too where several links join them. */
