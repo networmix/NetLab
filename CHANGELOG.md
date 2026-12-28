@@ -429,8 +429,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Simulate** follows one failure over time from its page, or all failures of a question
   from Results. It asks for the times that the model lacks, says of each value whether it
   is an example, from the model or entered, and lists the lines of the file that will
-  change before it saves them. Above the lines it names what changes besides the times,
-  such as the admission of a domain, with the reason in a tooltip. When all the shortest-path timings are known,
+  change before it saves them. Above the lines it names every setting that changes besides
+  the times, such as the admission of a domain, with the reason in a tooltip. The comparison is
+  with the saved file, so it also names earlier changes that are not saved yet. When all the shortest-path timings are known,
   it shows a convergence upper bound even if the timings differ by router.
   Undo restores the text.
 - **Run** shows the lost traffic of a run over time above the times when each element was

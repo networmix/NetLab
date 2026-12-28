@@ -6,7 +6,8 @@ import { changedLines, Draft } from "../../../netlab_ui/static/editing/draft.js"
 import { modelView } from "../../../netlab_ui/static/editing/view.js";
 import "./dialog.mjs";
 import { askTimes, timesForm, timesOf } from "../../../netlab_ui/static/pages/model/times.js";
-import { drawing } from "./netlab.mjs";
+import { besides } from "../../../netlab_ui/static/pages/model/besides.js";
+import { check, drawing, generated } from "./netlab.mjs";
 
 const model = routing => `network: {nodes: {a: {asn: 1}, b: {asn: 1}}, links: {ab: {ends: [a, b], capacity: 10}, ba: {ends: [b, a], capacity: 10, delay: 3}}}
 domains: {net: {nodes: '**', forwarding: {routing: ${routing}, admission: none}}}
@@ -162,27 +163,84 @@ test("a value from another file cannot be changed here", async () => {
   assert.deepEqual(timesOf(new Draft(text), modelView(await drawing(spf(7)), new Draft(text))).about("compute"), { known: true, others: 0, expression: null, file: "the recipe (part.yaml)", fixed: true });
 });
 
-test("the list of changes names what a simulation changes besides its times", async () => {
-  const text = spf(7).replace("spf_delay: 7", "meshes: {gold: {demands: d}, silver: {demands: d, admission: none}}, spf_delay: 7"), draft = new Draft(text), view = modelView(await drawing(spf(7)), draft);
-  const rows = (switchover, admission = "none") => {
-    let form;
-    view.times.switchover = switchover;
-    view.domains = view.domains.map(one => ({ ...one, admission }));
-    askTimes({ source: { text, draft }, view, forms: { card(title, body) { form = body; } } }, ["one"]);
-    const preview = form.children.find(one => one.attributes?.class === "times-preview");
-    assert.equal(preview.children[0].textContent, "Changes to the model");
-    const box = form.querySelector("input");
-    return { said: () => preview.children.filter(one => one.dataset.change || one.attributes["data-change"]).map(one => one.children.map(part => part.textContent)), enter(value) { box.value = value; return box.send("input"); } };
+/** The form of times for a text, with its rows of changes, and what it writes. */
+async function opened(text, change = () => {}) {
+  const draft = new Draft(text), view = await (draft.stepped ? generated : check)(text);
+  assert.equal(view.refused, undefined, `${view.refused}\n${text}`);
+  let form, next;
+  change(view);
+  askTimes({ source: { text, draft }, view, forms: { card(title, body) { form = body; }, changeCard(write) { next = new Draft(text); write(next); return null; } } }, ["one"]);
+  const list = () => form.children.find(one => one.attributes?.class === "times-preview").children;
+  return {
+    title: () => list()[0].textContent,
+    rows: () => Object.fromEntries(list().filter(one => one.attributes["data-change"]).map(one => [one.attributes["data-change"], one.children.map(part => part.textContent)])),
+    asked: form.querySelectorAll("code").map(one => one.textContent),
+    enter(value) { const box = form.querySelector("input"); box.value = value; return box.send("input"); },
+    async write() { await form.send("submit"); return next.text; },
   };
-  const heads = value => ({ value, count: 2, paths: [], files: [] });
-  const gold = ["Admissionnet / gold", "not set → none"];
-  assert.deepEqual(rows({ stated: [heads(true)], without: [] }).said(), [["Tunnel head switchover", "on → off"], gold]);
-  assert.deepEqual(rows({ stated: [heads(true)], without: ["b"] }).said()[0], ["Tunnel head switchover", "on, not set → off"]);
-  assert.deepEqual(rows({ stated: [heads(false)], without: [] }).said(), [gold], "what is off already does not change");
-  const both = rows({ stated: [heads(false)], without: [] }, "controlled");
-  assert.deepEqual(both.said(), [["Admissionnet", "controlled → none"], gold]);
+}
+const heads = "Tunnel head switchover", tunnels = spf(7).replace("spf_delay: 7", "meshes: {gold: {demands: d, count: 2, routing: centralized_te}, silver: {demands: d, count: 2, routing: centralized_te, admission: none}}, spf_delay: 7");
+const stating = (stated, without = [], admission = "none") => view => {
+  view.times.switchover = { stated: stated.map(value => ({ value, count: 2, paths: [["rules", 0, "set", "switchover"]], files: [] })), without };
+  view.domains = view.domains.map(one => ({ ...one, admission }));
+};
+
+test("the list of changes names what a simulation changes besides its times", async () => {
+  const on = `${tunnels}rules: [{nodes: a, set: {switchover: true}}]\n`;
+  const all = await opened(on, stating([true]));
+  assert.equal(all.title(), "Changes to the model");
+  assert.deepEqual([all.rows().switchover, all.rows().admission], [[`${heads}a`, "on → off"], ["Admissionnet / gold", "not set → none"]]);
+  assert.deepEqual((await opened(on, stating([true], ["b"]))).rows().switchover, [`${heads}a, b`, "on, not set → off"]);
+  assert.equal((await opened(on.replace("true", "false"), stating([false]))).rows().switchover, undefined, "what is off already does not change");
+  const both = await opened(tunnels.replace(", admission: none}}}\n", "}}}\n"), stating([], [], "controlled"));
+  assert.deepEqual(both.rows().admission, ["Admissionnet / gold, net", "not set, controlled → none"]);
   await both.enter("x");
-  assert.deepEqual(both.said(), [], "nothing changes while a time is missing");
+  assert.deepEqual(both.rows(), {}, "nothing changes while a time is missing");
   await both.enter("2");
-  assert.equal(both.said().length, 2);
+  assert.ok(both.rows().admission);
+});
+
+test("a switchover that no node states, and an empty section of meshes, get their row", async () => {
+  for (const text of [tunnels, spf(7).replace("spf_delay: 7", "meshes: {}, spf_delay: 7")]) {
+    const one = await opened(text);
+    assert.deepEqual(one.rows().switchover, [`${heads}**`, "not set → off"]);
+    assert.match(await one.write(), /switchover: false/);
+  }
+});
+
+test("the first domain that the form makes is in the list with its admission", async () => {
+  const one = await opened(model("shortest_paths").replace(/domains: .*\n/, "").replace(/questions: .*\n/, ""));
+  assert.deepEqual([one.rows().routing, one.rows().admission], [["Routingnet", "not set → shortest_paths"], ["Admissionnet", "not set → none"]]);
+  assert.match(await one.write(), /admission: none/);
+});
+
+test("a file that cannot be read is compared as one that states nothing", () => {
+  for (const disk of ["", "- 1\n", "a: *gone\n"]) {
+    const rows = besides({ disk, next: "units: {time: s}\nquestions: {one: {type: placement}}\n" });
+    assert.deepEqual(rows.map(({ name, after }) => [name, after]), [['["units","time"]', ["s"]], ["questions", ["added"]]], disk);
+  }
+});
+
+/** Every key of a text with its value, as often as it is there, without regard to its place. */
+function keys(text) {
+  const found = [], walk = value => { for (const [name, one] of Object.entries(value ?? {})) if (one && typeof one === "object") walk(one); else if (!/^\d+$/.test(name)) found.push(`${name}=${one}`); };
+  walk(new Draft(text).value([]));
+  return found;
+}
+
+test("every setting that the form writes has a field or a row", async () => {
+  const bgp = model("bgp").replace(", delay: 3", ""), bare = model("shortest_paths");
+  const texts = {
+    tunnels, bgp, bare, "no domain": bare.replace(/domains: .*\n/, "").replace(/questions: .*\n/, ""), "no failures": bare.replace(/failures: .*\n/, "").replace(", failures: one", ""),
+    controlled: bare.replace(", admission: none", ""), group: bare.replace(/domains: \{net: (.*)\}\n/, "domains: {eu: {domains: {net: $1}}}\n"), "in a recipe": `recipe:\n  - add:\n${tunnels.replace(/^/gm, "      ").trimEnd()}\n`,
+  };
+  for (const [name, text] of Object.entries(texts)) {
+    const one = await opened(text), rows = one.rows(), left = keys(text), after = await one.write();
+    const fresh = keys(after).filter(said => { const at = left.indexOf(said); if (at >= 0) left.splice(at, 1); return at < 0; }).map(said => said.split("=")[0]);
+    assert.ok(fresh.length > 4, name);
+    // The question is one row with its fields in the tooltip, and the nodes of a rule are the place in a row.
+    const question = rows.questions ? ["type", "demands", "failures"] : [], named = [...one.asked, ...question, ...Object.keys(rows).map(said => said.startsWith("[") ? JSON.parse(said).at(-1) : said)];
+    const places = Object.values(rows).map(([label]) => label).join();
+    assert.deepEqual(fresh.filter(said => !named.includes(said) && !(said === "nodes" && places.includes("**")) && said !== "nodes"), [], `${name}\n${after}`);
+  }
 });

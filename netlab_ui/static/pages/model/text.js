@@ -97,9 +97,17 @@ export const text = {
   times: {
     title: "Times for the simulation", open: "Times…", example: "Example", exampleTip: "The model does not have this value, so enter your own.", stated: expression => expression ? `From the model: ${expression}` : "From the model", entered: "Entered here", has: value => value === true ? "on" : value === false ? "off" : value, changed: had => `Entered here, ${had} in the model`,
     replaces: (expression, runs) => `Replaces ${expression}${runs > 1 ? ` in ${runs} runs` : ""}`, fixed: file => file ? `From ${file}` : "From the model", fixedTip: file => file ? `Change it in ${file}.` : "Change it in YAML.",
-    switchover: ["Tunnel head switchover", "Tunnel heads do not switch over by themselves in a simulation."], notice: "Failure detection", compute: "SPF delay", decide: "BGP decision process", period: "Controller period", apply: "Controller delay", install: "FIB update",
-    follow: "Simulated time", repair: "Local repair", on: "on", off: "off", missing: n => `Link delay, ${count(n, "link")} without it`, own: (n, one) => `${count(n, one)} with another value`, from: (before, after) => `${before} → ${after}`, go: "Use", preview: "Changes to the model",
-    admission: ["Admission", "Traffic that does not fit is dropped at the full link, so answers without time can change too."], need: (label, above) => `${label}: enter a number${above ? " above zero" : " of zero or more"}.`,
+    /** The settings behind the fields of the form. */
+    fields: { notice: "detection_time", compute: "spf_delay", decide: "decision_delay", period: "controller_period", apply: "controller_delay", install: "fib_update_time", repair: "local_repair", follow: "horizon" },
+    /** What a form changes besides its times, and why. */
+    named: { switchover: "Tunnel head switchover", admission: "Admission", '["units","time"]': "Time unit", '["units","resolution"]': "Rate resolution", time_outputs: "Kept over time" },
+    reasons: {
+      switchover: "Tunnel heads do not switch over by themselves in a simulation.", admission: "Traffic that does not fit is dropped at the full link, so answers without time can change too.",
+      '["units","time"]': "The times in the file have this unit.", '["units","resolution"]': "A simulation counts rates in steps of this size, and rounds capacity down and offered traffic up.", time_outputs: "The pages of a failure show these readings.",
+    },
+    newDomain: "Traffic needs a domain that routes it, so the model gets its first one.", unsaved: "You changed this before, and it is not saved yet.", other: "changed", notice: "Failure detection", compute: "SPF delay", decide: "BGP decision process", period: "Controller period", apply: "Controller delay", install: "FIB update",
+    follow: "Simulated time", repair: "Local repair", on: "on", off: "off", missing: n => `Link delay, ${count(n, "link")} without it`, own: (n, one) => `${count(n, one)} with another value`, from: (before, after) => `${before} → ${after}`.trim(), go: "Use", preview: "Changes to the model",
+    need: (label, above) => `${label}: enter a number${above ? " above zero" : " of zero or more"}.`,
   },
   warnings: { title: "To check", count: n => `To check: ${n}`, tip: "Settings that NetLab takes but that look like a slip.", show: "Show", position: (line, column) => `Line ${line}, column ${column}` },
   changes: {

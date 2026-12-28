@@ -2548,14 +2548,8 @@ def model_names(page: Page, file: Path) -> None:
         old = new
 
 
-def check_model_short_texts(
-    browser: Browser | BrowserType, entrypoint: Path, root: Path
-) -> None:
-    """What a simulation changes besides its times is a row, and its reason a tooltip by mouse, touch and key."""
-    project = root / "model-short-texts"
-    project.mkdir()
-    (project / "tunnels.yaml").write_text(
-        """network:
+TUNNELS_MODEL = """\
+network:
   nodes: {a: {}, b: {}, c: {}}
   links:
     ab: {ends: [a, b], capacity: 10, delay: 0.01}
@@ -2569,9 +2563,16 @@ domains:
 demands: {d: {source: a, destination: c, rate: 4}}
 failures: {one: {links: '**', any: 1}}
 questions: {lost: {type: placement, demands: d}}
-""",
-        encoding="utf-8",
-    )
+"""
+
+
+def check_model_short_texts(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """What a simulation changes besides its times is a row, and its reason a tooltip by mouse, touch and key."""
+    project = root / "model-short-texts"
+    project.mkdir()
+    (project / "tunnels.yaml").write_text(TUNNELS_MODEL, encoding="utf-8")
 
     for width in WIDTHS:
         phone = width == 390
@@ -2608,20 +2609,33 @@ questions: {lost: {type: placement, demands: d}}
             page.locator("[data-section=questions] .plus").click()
             page.get_by_role("menuitem", name="Lost traffic during convergence").click()
             card, rows = page.locator(".times-card"), page.locator(".change-row")
-            expect(rows).to_have_count(2)
-            expect(rows.first).to_have_text(
+            switchover = page.locator("[data-change=switchover]")
+            admission = page.locator("[data-change=admission]")
+            expect(switchover).to_have_text(
                 re.compile("^Tunnel head switchover.*on, not set → off$")
             )
-            expect(rows.last).to_have_text(
+            expect(admission).to_have_text(
                 re.compile("^Admission.*net, net / gold.*not set → none$")
             )
+            expect(rows.filter(has_text="Rate resolution")).to_contain_text(
+                "not set → 0.0009765625"
+            )
+            expect(page.locator("[data-change=questions]")).to_have_text(
+                re.compile("^Question.*added$")
+            )
             heads = "Tunnel heads do not switch over by themselves in a simulation."
-            explains(rows.first.locator("[data-tip]"), heads, phone)
+            explains(switchover.locator("[data-tip]"), heads, phone)
+            explains(
+                admission.locator("[data-tip]"),
+                "Traffic that does not fit is dropped at the full link, "
+                "so answers without time can change too.",
+                phone,
+            )
             # A name inside a label explains itself to a finger and does not lead to the field.
             example = card.locator(".time-row small [data-tip]").last
             entered = "The model does not have this value, so enter your own."
             explains(example, entered, phone)
-            rows.last.locator("[data-tip]").focus()
+            admission.locator("[data-tip]").focus()
             page.keyboard.press("Shift+Tab")
             expect(tooltip).to_have_text(heads)
             fits(page)
@@ -2629,13 +2643,105 @@ questions: {lost: {type: placement, demands: d}}
             detection.fill("x")
             expect(rows).to_have_count(0)
             detection.fill("2")
-            expect(rows).to_have_count(2)
+            expect(switchover).to_be_visible()
             button(card, "Use").click()
             expect(page.locator("footer")).to_contain_text("No errors")
             expect(page.locator("[data-section=questions]")).to_contain_text(
                 "Lost traffic during convergence"
             )
     print("PASS changes beside the times are rows that explain themselves", flush=True)
+
+
+def check_simulate_rows(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Every setting that is saved with the times has a row, also one that the draft had changed before."""
+    lost = "lost: {type: placement, demands: d}"
+    model = TUNNELS_MODEL.replace(lost, lost.replace("d}", "d, failures: one}"))
+    unset = model.replace("rules: [{nodes: a, set: {switchover: true}}]\n", "")
+    assert lost not in model and "rules" not in unset
+    bare = re.sub(r"domains:\n(  .*\n)+", "", unset)
+    bare = re.sub(r"questions: .*\n", "", bare)
+    heads, admission = "[data-change=switchover]", "[data-change=admission]"
+
+    def add_times(page: Page) -> None:
+        page.goto(page.url.split("#")[0] + "#/model?left=outline")
+        page.locator("[data-section=questions] .plus").click()
+        page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+
+    for width in WIDTHS:
+        project = root / f"simulate-rows-{width}"
+        project.mkdir()
+        for name, text in (("draft", model), ("unset", unset), ("bare", bare)):
+            (project / f"{name}.yaml").write_text(text, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"simulate-rows-ui-{width}",
+            project,
+            touch=width == 390,
+            allow_refusal=lambda path, status, body: error_code(body) == "cancelled",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            footer, card = page.locator("footer"), page.locator(".times-card")
+            simulate = button(
+                page.get_by_role(
+                    "group", name="Lost traffic during convergence", exact=True
+                ),
+                "Simulate",
+            )
+            dialog = page.get_by_role("dialog")
+            save = button(dialog, "Save and simulate")
+
+            # A model without a domain gets its first one.
+            model_file(page, "bare.yaml")
+            expect(footer).to_contain_text("No errors")
+            add_times(page)
+            expect(card.locator(admission)).to_contain_text("not set → none")
+            expect(card.locator("[data-change=routing]")).to_contain_text(
+                "not set → shortest_paths"
+            )
+            button(card, "Cancel").click()
+
+            # No node states the switchover.
+            run_model(page, "unset.yaml")
+            expect(simulate).to_be_enabled(timeout=JOB_WAIT)
+            simulate.click()
+            expect(dialog.locator(heads)).to_contain_text("not set → off")
+            expect(dialog.locator(admission)).to_contain_text("not set → none")
+            fits(page)
+            page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
+            add_times(page)
+            expect(card.locator(heads)).to_contain_text("not set → off")
+            button(card, "Cancel").click()
+
+            # Times changes the draft, and Simulate is what saves it.
+            file = project / "draft.yaml"
+            run_model(page, file.name)
+            expect(simulate).to_be_enabled(timeout=JOB_WAIT)
+            results = page.url.split("#")[1]
+            add_times(page)
+            button(card, "Use").click()
+            expect(footer).to_contain_text("Not saved")
+            expect(footer).to_contain_text("No errors")
+            page.evaluate("to => { location.hash = to; }", results)
+            simulate.click()
+            expect(dialog.locator(heads)).to_contain_text("→ off")
+            expect(dialog.locator(admission)).to_contain_text("→ none")
+            expect(dialog.locator("[data-change=detection_time]")).to_contain_text("1")
+            explains(
+                dialog.locator(heads).locator("[data-tip]"),
+                "Tunnel heads do not switch over by themselves in a simulation.",
+                width == 390,
+            )
+            assert file.read_text(encoding="utf-8") == model
+            expect(save).to_be_enabled(timeout=JOB_WAIT)
+            with page.expect_response("**/api/v1/save") as saved:
+                save.click()
+            assert saved.value.ok
+            assert "switchover: true" not in file.read_text(encoding="utf-8")
+    print("PASS every setting that Simulate saves has a row", flush=True)
 
 
 def check_show_whole_network(
@@ -3789,12 +3895,20 @@ def delivery_limit(page: Page, limit: str = "50") -> None:
 
 def explains(name: Locator, reason: str | re.Pattern[str], touch: bool) -> None:
     """The tooltip of a name says the reason, by touch or by mouse."""
-    name.scroll_into_view_if_needed()
+    tooltip = name.page.get_by_role("tooltip")
+    # The tooltip of the name before may lie over this one.
+    if not touch:
+        name.page.mouse.move(0, 0)
+    elif tooltip.count():
+        name.page.keyboard.press("Escape")
+        expect(tooltip).to_have_count(0)
     if touch:
-        name.tap()
+        name.scroll_into_view_if_needed()
+        # Playwright takes a name in the label of a field that cannot change for disabled.
+        name.tap(force=True)
     else:
         name.hover()
-    expect(name.page.get_by_role("tooltip")).to_have_text(reason)
+    expect(tooltip).to_have_text(reason)
 
 
 def fits(page: Page) -> None:
@@ -9428,6 +9542,7 @@ SECTIONS = {
     "model-early-choice": check_model_early_choice,
     "model-link-card": check_model_link_card,
     "model-short-texts": check_model_short_texts,
+    "simulate-rows": check_simulate_rows,
     "show-whole-network": check_show_whole_network,
     "recipe-card": check_recipe_card,
     "deletion-notice": check_deletion_notice,

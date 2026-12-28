@@ -345,6 +345,9 @@ test("a model without times gets the form of times with its proposed values, and
 const again = async one => { await one.sheet().querySelectorAll("button").find(node => node.textContent === "Check again").send("click"); await turn(); };
 const boxes = one => one.sheet().querySelectorAll("input").map(node => node.value);
 
+/** The rows above the lines of the list of changes, by what they are about. */
+const rowsOf = sheet => Object.fromEntries(sheet.querySelectorAll("div").filter(one => one.attributes["data-change"]).map(one => [one.attributes["data-change"], one.children.map(part => part.textContent)]));
+
 test("the changes to the model name the admission that the simulation turns off", async () => {
   const [domain] = drawn.domains;
   domain.admission = "controlled";
@@ -352,8 +355,27 @@ test("the changes to the model name the admission that the simulation turns off"
     const one = await page(plain, {});
     await one.follow();
     await turn();
-    assert.match(one.sheet().textContent, /Changes to the modelAdmissionnetcontrolled → none−? ?\+?/);
+    assert.deepEqual(rowsOf(one.sheet()).admission, ["Admissionnet", "controlled → none"]);
   } finally { domain.admission = "none"; }
+});
+
+test("what the draft has changed before is named too when Simulate saves it", async () => {
+  const one = await page(`${filled}rules: [{nodes: a, set: {switchover: true}}]\n`, {});
+  one.app.draft.edit(one.app.draft.text.replace("switchover: true", "switchover: false").replace("spf_delay: 1", "spf_delay: 2, forwarding: {admission: none}"));
+  await one.follow();
+  await turn();
+  const rows = rowsOf(one.sheet());
+  assert.deepEqual(rows, { spf_delay: ["SPF delaynet", "1 → 2"], admission: ["Admissionnet", "not set → none"], switchover: ["Tunnel head switchovera", "on → off"] });
+  await one.press();
+  assert.match(one.disk.a.text, /switchover: false/);
+});
+
+test("a time that the draft has changed before has a row beside its field", async () => {
+  const one = await page(plain, {});
+  one.app.draft.edit(`${plain}rules: [{nodes: a, set: {detection_time: 3}}]\n`);
+  await one.follow();
+  await turn();
+  assert.deepEqual(rowsOf(one.sheet()).detection_time, ["Failure detectiona", "not set → 3"]);
 });
 
 test("what was typed goes over into the form about the text that the file has now", async () => {

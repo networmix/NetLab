@@ -3,6 +3,7 @@
 import { button, changePreview, element, form, sidePanel } from "../../frame/controls.js";
 import { changedLines, Draft } from "../../editing/draft.js";
 import { modelView } from "../../editing/view.js";
+import { changeRows } from "../model/besides.js";
 import { timesForm } from "../model/times.js";
 import { metric } from "../../metrics/metric.js";
 import { greatest } from "../../metrics/reading.js";
@@ -24,13 +25,13 @@ function timeRow({ field, label, value, unit, stated, targets, count }, question
 }
 
 /** What the run will take besides the times of the form, and the lines that differ from the file on `disk`. */
-function preview({ answer, next, step }, needs, disk, unsaved) {
-  const lines = changedLines(disk, next.file), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
+function preview({ answer, next, step }, needs, disk, before) {
+  const unsaved = before !== disk, lines = changedLines(disk, next.file), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
   const times = (answer.times ?? []).filter(one => !asked.includes(one.field));
   return [
     times.length ? element("div", { role: "group", "aria-label": words.times }, ...times.map(one => timeRow(one, answer.question))) : "",
     (step === "checking" || step === "ready") && typeof answer.convergence === "number" ? element("div", { class: "figures" }, metric("convergence", greatest(time(answer.convergence, answer.times?.[0]?.unit), answer.convergence))) : "",
-    ...changePreview(words.adds, lines, needs?.besides),
+    ...changePreview(words.adds, lines, changeRows({ disk, draft: before, next: next.file, ...needs?.changes })),
     answer.exists ? element("p", {}, words.exists(answer.question)) : "",
     unsaved ? element("p", { class: "note" }, words.unsaved) : "",
   ];
@@ -80,7 +81,7 @@ async function agree(app, mine, { row, all, done }) {
  */
 export async function simulate(app, { ask, source, still, started = () => {} }, title, visit, { times = false, typed = null, instead = () => true } = {}) {
   if (!still() || !await visit(openModel(app, source, visit))) return;
-  const { draft, files } = app, { signal } = files, { id, file, text: before, saved: disk } = draft, unsaved = before !== disk;
+  const { draft, files } = app, { signal } = files, { id, file, text: before, saved: disk } = draft;
   let body, first, needs = null;
   try {
     const request = { id, revision: draft.revision, text: before, name: source.row, ...ask };
@@ -168,7 +169,7 @@ export async function simulate(app, { ask, source, still, started = () => {} }, 
     const count = async () => { tell(); try { const said = await app.request("/preview/over-time/check/state", {}, { signal: over.signal }); if (proposal.state === state) { counted = said; tell(); } } catch { /* The check itself tells what went wrong. */ } };
     clearInterval(clock);
     if (state.code === "times" && !needs) { again({ times: true }); return; }
-    shown.replaceChildren(...preview(state, needs, disk, unsaved));
+    shown.replaceChildren(...preview(state, needs, disk, before));
     if (needs) needs.lines.follow.hidden = Boolean(state.answer.exists);
     // A question that the file has keeps its own simulated time.
     const names = [...needs?.dropped ?? [], ...needs && state.answer.exists ? needs.typed.changed.filter(one => one.name === "follow").map(one => `${one.label}: ${one.value} ${needs.typed.unit}`) : []];
