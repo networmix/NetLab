@@ -1804,6 +1804,118 @@ def check_model_slips(
     )
 
 
+COPIES_MODEL = """\
+units: {rate: Gb/s}
+blueprints:
+  Site:
+    params: {up.capacity: 100}
+    nodes: {core: {count: 3}, edge: {}}
+    links: {up: {ends: [edge, core]}}
+network:
+  nodes:
+    north: {blueprint: Site}
+    south: {blueprint: Site}
+    west: {blueprint: Site}
+"""
+
+CABLE_MODEL = """\
+units: {rate: Gb/s, time: ms, length: km}
+physical:
+  Boston: {attrs.lat: 42.36, attrs.lon: -71.06}
+  NewYork: {attrs.lat: 40.71, attrs.lon: -74.01}
+  Chicago: {attrs.lat: 41.88, attrs.lon: -87.63}
+  east: {ends: [Boston, NewYork], length: 306, attrs.kind: fibre}
+  west: {ends: [NewYork, Chicago], length: 1145, attrs.kind: fibre}
+  whole: {segments: [east, west]}
+network:
+  nodes: {b: {location: Boston}, c: {location: Chicago}}
+  links: {b-c: {ends: [b, c], capacity: 100, via: whole}}
+"""
+
+
+def check_model_link_card(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """A change in copies says how many links it reaches. A phone shows the card of a link without scrolling."""
+    project = root / "model-link-card"
+    project.mkdir()
+    (project / "copies.yaml").write_text(COPIES_MODEL, encoding="utf-8")
+    (project / "cable.yaml").write_text(CABLE_MODEL, encoding="utf-8")
+
+    def open_link(page: Page) -> None:
+        wire = page.locator("svg.drawing .wire")
+        expect(wire).to_have_count(1)
+        wire.press("Enter")
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-link-card-{width}",
+            project,
+            touch=width == 390,
+            address="/#/model",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, "copies.yaml")
+            south = page.locator(".drawing [data-key]").filter(
+                has=page.locator("title", has_text="south")
+            )
+            south.dblclick()
+            side, form = page.locator(".side"), page.locator(".map-card")
+
+            def change(name: str, value: int, side: Locator = side) -> None:
+                box = side.get_by_label(name, exact=True)
+                box.fill(str(value))
+                box.press("Tab")
+
+            open_link(page)
+            change("Capacity", 400)
+            expect(form.locator("h2, h3")).to_have_text("Change capacity")
+            expect(form.locator(".choice")).to_have_text(
+                ["All 3 copies · 9 links", "Only south · 3 links"]
+            )
+            fits(page)
+            form.get_by_label("Only south").check()
+            button(form, "Change").click()
+            expect(page.locator("footer")).to_contain_text("No errors")
+            change("Capacity", 200)
+            expect(form.locator(".choice").first).to_have_text(
+                re.compile("^All 3 copies · 6 links.*south")
+            )
+            button(form, "Cancel").click()
+            change("Delay", 5)
+            expect(form.locator("h2, h3")).to_have_text("Change delay")
+            button(form, "Cancel").click()
+
+            address = page.url.split("#")[0]
+            page = page.context.new_page()
+            page.set_viewport_size({"width": width, "height": 844})
+            page.goto(f"{address}#/model?file=cable.yaml")
+            side = page.locator(".side")
+            open_link(page)
+            route = side.get_by_label("Route")
+            expect(route.locator("option:checked")).to_contain_text("NewYork")
+            for height in (844, 667) if width == 390 else (844,):
+                page.set_viewport_size({"width": width, "height": height})
+                fits(page)
+                frame = side.bounding_box()
+                assert frame
+                # A low phone shows the delay beside the capacity, and the route after scrolling.
+                second = route if height == 844 else side.get_by_label("Delay")
+                for field in (side.get_by_label("Capacity", exact=True), second):
+                    box = field.bounding_box()
+                    assert box and frame["y"] <= box["y"], (height, frame, box)
+                    end = box["y"] + box["height"]
+                    assert end <= frame["y"] + frame["height"], (height, frame, box)
+                canvas = page.locator(".network .canvas").bounding_box()
+                assert canvas and canvas["height"] >= 60, (height, canvas)
+    print(
+        "PASS the card of a link says what a change reaches and fits a phone",
+        flush=True,
+    )
+
+
 def check_model_early_choice(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -8858,6 +8970,7 @@ SECTIONS = {
     "model-warning-places": check_model_warning_places,
     "model-slips": check_model_slips,
     "model-early-choice": check_model_early_choice,
+    "model-link-card": check_model_link_card,
     "show-whole-network": check_show_whole_network,
     "recipe-card": check_recipe_card,
     "deletion-notice": check_deletion_notice,

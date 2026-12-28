@@ -162,6 +162,10 @@
   .model .work:not(.with-text, .with-outline):has(> .side:not([hidden])) {
     grid-template-rows: auto minmax(0, 2fr) minmax(0, 1fr);
   }
+  /* The card of a link shows its capacity, delay and route without scrolling. The map gives way, and keeps room for its legend and buttons. */
+  .model .work:not(.with-text, .with-outline):has(> .side:not([hidden]) .one-link) {
+    grid-template-rows: auto minmax(15.5rem, 1fr) fit-content(17rem);
+  }
   .model .work:not(.with-text, .with-outline):has(> .side .start) {
     grid-template-rows: auto minmax(0, 1fr) min(17rem, 47%);
   }
@@ -190,6 +194,13 @@
 .model .may-vary { display: grid; grid-template-columns: minmax(0, 1fr) var(--control-small); gap: var(--space-1); align-items: end; }
 .model .may-vary .more { min-width: 0; padding: 0; border-color: transparent; }
 .model .pair:has(.may-vary) { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 839px) {
+  .model .pair:not(:has(.varied)) { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); }
+  .model .pair > * { flex: 4 1 7rem; min-width: 0; }
+  .model .pair > :first-child { flex: 5 1 9rem; }
+  .model .pair > .entry { flex-basis: 100%; }
+  .model .pair > .may-vary { grid-template-columns: minmax(0, 1fr) var(--control-least); }
+}
 .model .views > select { max-width: 180px; }
 .model .variant + .variant { margin-top: var(--space-1); }
 .model .start { display: grid; gap: var(--space-2); }

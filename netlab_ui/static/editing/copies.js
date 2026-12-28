@@ -60,6 +60,16 @@ export function keepers(view, draft, copy, path, field) {
   return copy.all.filter(id => draft.value([...holderPath(view, id), "params", key]) != null);
 }
 
+/**
+ * The nodes or links on the page that a change of the record at a path reaches: in `all` copies but those of `keeps`,
+ * which have their own value, and in `only` this one.
+ */
+export function reached(view, { copy, path, keeps }) {
+  const same = view[path.at(-2)].filter(one => tupleKey(one.path) === tupleKey(path));
+  const inside = (one, id) => (one.a ?? one.id).startsWith(`${id}/`);
+  return { all: same.filter(one => !keeps.some(id => inside(one, id))), only: same.filter(one => inside(one, copy.holder.id)) };
+}
+
 /** Gives one copy a blueprint of its own, so that later changes do not reach the others. */
 export function separate(draft, copy) {
   const pair = draft.pair(["blueprints", copy.template]), all = draft.pair(["blueprints"]).value;

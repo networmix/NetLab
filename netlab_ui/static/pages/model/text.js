@@ -29,7 +29,7 @@ export const text = {
   },
   status: {
     linksShown: (shown, total) => `${shown.toLocaleString("en-US")} of ${count(total, "link")} shown`,
-    visibleLinks: n => `${count(n, "link")} shown`,
+    shown: { nodes: n => `${count(n, "node")} shown`, links: n => `${count(n, "link")} shown` },
     capacityChangeCount: (n, exact, coverage) => `Capacity changes: ${exact ? count(n, "link") : n ? `at least ${count(n, "link")}` : "–"} · ${coverage}`,
     drawingPending: "Checking this draft", drawingUnavailable: "Unavailable for this draft",
     nodes: n => count(n, "node"), links: n => count(n, "link"), check: seconds => `Checking, ${seconds} s`, previous: "Previous drawing", previousTip: "This drawing is from before the latest change.", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: name => `After: ${name}`, whole: "Show the whole network", before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}`,
@@ -58,9 +58,9 @@ export const text = {
     move: (node, place) => `Move ${node} to ${place}`, routes: "New routes", moveGo: "Move",
   },
   copy: {
-    delete: name => `Delete ${name}`, rename: (from, to) => `Rename ${from} to ${to}`, changeField: (field, name) => `Change ${field.toLowerCase()} for ${name}`,
+    delete: name => `Delete ${name}`, rename: (from, to) => `Rename ${from} to ${to}`, changeField: field => `Change ${field.toLowerCase()}`, changeCount: name => `Change copies of ${name}`,
     addNode: name => `Add node ${name}`, addLink: ends => `Add link ${ends}`,
-    all: n => `All ${n} copies`, only: name => `Only ${name}`, keeps: names => `Not changed: ${names}, set separately`,
+    all: (n, reach) => [`All ${n} copies`, reach].filter(Boolean).join(" · "), only: (name, reach) => [`Only ${name}`, reach].filter(Boolean).join(" · "), keeps: names => `Not changed: ${names}, set separately`,
     apart: name => `Later changes to the other copies will not reach ${name}.`, separate: "Make separate", every: (name, n) => `every ${name} (${n})`,
     pattern: "Connect", each: n => `Each with each (${count(n, "link")})`, pairs: n => `Same numbers (${count(n, "link")})`,
     title: name => `Copy ${name}`, go: "Copy", where: "To", hint: "City or empty place", template: "Blueprint name", help: "Links to other places are not copied.",

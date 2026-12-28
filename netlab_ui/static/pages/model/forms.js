@@ -2,7 +2,7 @@
 // repeats should reach. `desk` is the page: see page.js.
 import { button, element, field, focusOn, form, input, select } from "../../frame/controls.js";
 import { changes } from "../../editing/changes.js";
-import { addCopy, copyOf, keepers, obstacle, patterns, separate, setInCopy, share } from "../../editing/copies.js";
+import { addCopy, copyOf, keepers, obstacle, patterns, reached, separate, setInCopy, share } from "../../editing/copies.js";
 import { kilometres } from "../../editing/levels.js";
 import { addCable, cableName, setRoute } from "../../editing/routes.js";
 import { number } from "../../editing/yaml.js";
@@ -150,15 +150,16 @@ export function createForms(desk) {
 
   /**
    * Asks whether a change goes to one copy of a blueprint or to all, and makes it. A single copy needs no question.
+   * `reach` has what each answer changes, in words.
    * Resolves with why it is not possible, with false when the person has gone back, and with null when it is made.
    */
-  function scope(copy, { title, submit = text.change, all, only, keeps = [], apart = false, renamed = null, deleting = null, entry = null }) {
+  function scope(copy, { title, submit = text.change, all, only, reach = {}, keeps = [], apart = false, renamed = null, deleting = null, entry = null }) {
     if (copy.all.length < 2) return desk.change(all, { renamed, deleted: deleting?.name });
     const words = text.copy, choice = (value, label, help) => element("label", { class: "choice" }, element("input", { type: "radio", name: "scope", value, checked: value === "all" ? "" : null }),
       element("span", {}, label, help ? element("small", {}, help) : ""));
     const before = desk.source.draft, view = desk.view, references = element("div");
-    const flags = [choice("all", words.all(copy.all.length), keeps.length ? words.keeps(text.list(keeps)) : null),
-      copy.alone ? choice("only", words.only(copy.holder.id), apart ? words.apart(copy.holder.id) : null) : ""];
+    const flags = [choice("all", words.all(copy.all.length, reach.all), keeps.length ? words.keeps(text.list(keeps)) : null),
+      copy.alone ? choice("only", words.only(copy.holder.id, reach.only), apart ? words.apart(copy.holder.id) : null) : ""];
     const every = () => node.querySelector("[name=scope]:checked").value === "all";
     const node = form("model", [...flags, references], submit, [cancel()], () => {
       if (deleting && (before !== desk.source.draft || view !== desk.view || !desk.checked)) return text.moved;
@@ -193,7 +194,9 @@ export function createForms(desk) {
       if (direct) setInCopy(draft, { copy, path, field: name, value, only: true });
       else draft.set([...separate(draft, copy).inside, ...path.slice(2), name], number(value));
     };
-    return scope(copy, { title, entry, all: draft => { setInCopy(draft, { copy, path, field: name, value, only: false }); }, only: inOne, keeps: direct ? keepers(desk.view, desk.source.draft, copy, path, name) : [], apart: !direct });
+    const keeps = direct ? keepers(desk.view, desk.source.draft, copy, path, name) : [], found = reached(desk.view, { copy, path, keeps });
+    const kind = path.at(-2), said = all => (desk.view.omitted[kind === "links" ? "wires" : "nodes"] ? text.status.shown : text.status)[kind](all.length);
+    return scope(copy, { title, entry, reach: { all: said(found.all), only: said(found.only) }, all: draft => { setInCopy(draft, { copy, path, field: name, value, only: false }); }, only: inOne, keeps, apart: !direct });
   }
 
   function newPlace(spot, city) {
