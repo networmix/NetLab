@@ -13,7 +13,7 @@ from fractions import Fraction
 from math import inf
 from typing import TYPE_CHECKING, Any
 
-from ._combined import PartReading, combine_readings
+from ._combined import CombinedReading, PartReading, combine_readings
 from ._comparison import row_reason
 from ._limits import delay_percentile, limit_label, limit_unit
 from ._time_work import element_name
@@ -1086,7 +1086,7 @@ def _loss_state(run: TimeRun) -> dict[str, bool | None]:
         "loses_traffic": covered and run.lost is not None and run.lost.amount > 0,
         "offers_traffic": offers,
         "excuses_traffic": excuses,
-        "stable": run.convergence is not None,
+        "stable": run.stable_from is not None,
     }
 
 
@@ -1114,10 +1114,27 @@ def loss_text(run: TimeRun) -> str:
         if horizon == f"{_number(run.horizon.amount)} {time}":
             reached = _number(end)
         return f"{text} by {reached} of {horizon}, then {run.status}"
-    if run.convergence is None:
+    if run.stable_from is None:
         return f"{text} by {_time_text(end, time)}, no stable interval"
-    stable = f", stable from {_time_text(run.convergence.amount, time)}"
+    stable = f", stable from {_time_text(run.stable_from.amount, time)}"
     return text + (stable if loses else "")
+
+
+def bounded(found: CombinedReading) -> dict | None:
+    """A reading as JSON, with ``bound`` if its true value can only be larger."""
+    if found.value is None:
+        return None
+    bound = {"bound": found.bound} if found.bound == "at_least" else {}
+    return json_value(found.value) | bound
+
+
+def convergence_view(run: TimeRun) -> dict:
+    """The time of convergence of a run, and why it is unknown or only a bound."""
+    part = run.convergence
+    return {
+        "convergence": bounded(combine_readings("largest", [part])),
+        "convergence_reason": None if part.gap is None else str(part.gap),
+    }
 
 
 def loss_time(run: TimeRun) -> dict | None:
@@ -1388,7 +1405,8 @@ def answer_readings(
                         if loss and loss["kind"] == "all"
                         else None
                     ),
-                    "convergence": json_value(run.convergence),
+                    "convergence": convergence_view(run)["convergence"],
+                    "stable_from": json_value(run.stable_from),
                 },
             }
         ]
@@ -1532,7 +1550,8 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
             "role": role,
             **state,
             **_fields(run, "status", "complete", "covered", "horizon"),
-            **_fields(run, "lost", "convergence"),
+            **_fields(run, "lost", "stable_from"),
+            **convergence_view(run),
             "causes": causes,
             "causes_omitted": omitted,
         },

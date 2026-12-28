@@ -24,6 +24,7 @@ from ._screen_groups import (
 )
 from ._screen_questions import QuestionScope, scope_facts
 from .metrics.distributions import common_points, middle_value
+from .metrics.time import NEEDS_RECOVERY
 from .results import Quantity
 from .run_record import STATUSES
 
@@ -405,6 +406,8 @@ def _time_overview(
             "positive": sum(value > 0 for value, _ in recorded),
             "reasons": dict(reasons),
         }
+        if "routes-not-recorded" in reasons:
+            metrics[key]["needs"] = NEEDS_RECOVERY
         if maximum.position is not None:
             metrics[key]["case_ref"] = rows[maximum.position].ref.view()
         if key == "loss" and recorded:

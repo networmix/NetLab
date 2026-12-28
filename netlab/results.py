@@ -50,7 +50,7 @@ if TYPE_CHECKING:
         TimeStudy as ModelTimeStudy,
     )
 
-    from ._combined import ReadingGap
+    from ._combined import PartReading, ReadingGap
     from ._recovery import Recovery
     from ._run_course import ConvergencePeriod, TrafficPeriod
     from ._time_work import (
@@ -1957,7 +1957,22 @@ class TimeRun:
         }
 
     @property
-    def convergence(self) -> Quantity | None:
+    def convergence(self) -> PartReading:
+        """The longest time from an event until the last change of a route it caused.
+
+        A run that stopped early gives a lower bound. With several events the time is
+        known only if the run kept its ``recovery``. A gap says what is missing.
+        """
+        from ._failure_list import Followed
+
+        question = self._row["context"]["question"]
+        return self._keep(
+            "convergence", lambda run: Followed(question, 0, 0, run).convergence
+        )
+
+    @property
+    def stable_from(self) -> Quantity | None:
+        """The start of the final stable interval, or None if the run has none."""
         from netlab_model import read_fraction
 
         start = self._row["convergence"].get("start")
@@ -2128,7 +2143,11 @@ class TimeRun:
 
 @dataclass(frozen=True, slots=True)
 class TimeStudy:
-    """A time study's runs and its estimates over the weighted population."""
+    """A time study's runs and its estimates over the weighted population.
+
+    ``largest_convergence`` is the longest time from an event until the last change of
+    a route that it caused, or None if some run does not say it.
+    """
 
     seed: int | None
     iterations: int | None
@@ -2539,7 +2558,7 @@ class Outcome:
         (inner,) = document["answers"]
         studies = []
         for study in inner["result"]["studies"]:
-            metrics = _study_metrics(study)
+            metrics = _study_metrics(inner["result"], study)
             studies.append(
                 _time_study(
                     inner["result"],

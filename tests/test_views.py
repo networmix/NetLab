@@ -348,7 +348,7 @@ def test_timeline_view_preserves_exact_intervals_and_capture_instants(tmp_path):
     }
     assert detail["covered"] == [exact("0/1", 0.0, "s"), exact("4/1", 4.0, "s")]
     assert detail["lost"] == exact("4/1", 4.0, ["Gb/s", "s"])
-    assert detail["convergence"] == exact("3/1", 3.0, "s")
+    assert detail["stable_from"] == exact("3/1", 3.0, "s")
     assert [
         (
             row["interval"][0]["exact"],

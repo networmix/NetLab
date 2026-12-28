@@ -22,7 +22,7 @@ from ._screen_groups import FailureGroups, failure_kind_facts, object_key
 from ._time_failures import time_causes
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
-from .metrics.time import _covered_loss
+from .metrics.time import NEEDS_RECOVERY, _covered_loss
 from .results import Quantity, Run, _cause_weights, _causes_known, _takes_nothing
 
 if TYPE_CHECKING:
@@ -71,6 +71,7 @@ _READING_MESSAGES = {
     "no-common-points": "No point has a reading for every measured variant.",
     "no-feasible-scale": "The search found no feasible scale.",
     "not-recorded": "Not recorded",
+    "routes-not-recorded": NEEDS_RECOVERY,
     "closed-link": "Utilization is undefined at zero open capacity.",
     "mixed-units": "The readings use different units.",
     "placement-unavailable": "This case has no measured placement.",
@@ -514,6 +515,15 @@ def _time_loss_share(row: Object, loss: Fraction | None) -> Reading:
     return Reading(loss / offered)
 
 
+def _convergence(part: PartReading) -> Reading:
+    """The convergence time of a complete run, or why it has none."""
+    if isinstance(part.value, Quantity) and part.gap is None:
+        return Reading(part.value.amount, part.value.unit)
+    reasons = {"no_change": "no-route-changed", "not_recorded": "routes-not-recorded"}
+    kind = None if part.gap is None else part.gap.kind
+    return Reading(None, reason=reasons.get(kind or "", "did-not-converge"))
+
+
 def _timed(
     ref: CaseRef,
     study: Object,
@@ -601,9 +611,7 @@ def _timed(
                 loss_during=missing,
                 loss_after=after,
                 loss_at_end=missing,
-                convergence=unsettled
-                if course.settled is None
-                else Reading(course.settled, run["time_unit"]),
+                convergence=_convergence(course.convergence),
                 peak_loss=missing,
                 time_with_loss=missing,
             )

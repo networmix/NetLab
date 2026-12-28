@@ -673,7 +673,7 @@ def _check_time_answer(
     derived = [
         {
             field: fraction_text(value) if isinstance(value, Fraction) else value
-            for field, value in vars(_study_metrics(study)).items()
+            for field, value in vars(_study_metrics(answer["result"], study)).items()
         }
         for study in answer["result"]["studies"]
     ]

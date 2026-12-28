@@ -584,7 +584,7 @@ def _telling_run(runs: Iterable[TimeRun]) -> TimeRun | None:
     stopped = [run for run in runs if not run.complete]
     return max(
         stopped[:1] or runs,
-        key=lambda run: (run.lost.amount if run.lost else 0, run.convergence is None),
+        key=lambda run: (run.lost.amount if run.lost else 0, run.stable_from is None),
         default=None,
     )
 
@@ -1301,13 +1301,13 @@ def timeline_view(
     """Read a single time run's observed window and recorded evidence.
 
     Delivery gaps inside coverage are listed under ``delivery.gaps``. Stability
-    is stated only by ``convergence``; recovered delivery is not stability.
+    is stated only by ``stable_from``; recovered delivery is not stability.
     ``loads`` says whether the run has link loads, counts them and lists the
     five greatest losses. Give a ``direction`` as ``(link, from, to)`` to read
     its whole series too. ``list_directions`` adds every direction that has a
     series, and lists every loss. ``tunnels`` is that of the run's summary.
     """
-    from ._view_summary import tunnels_view
+    from ._view_summary import convergence_view, tunnels_view
     from ._view_work import work_timeline
 
     if direction is not None and (
@@ -1331,8 +1331,9 @@ def timeline_view(
             run,
             "weight_kind",
             "lost",
-            "convergence",
+            "stable_from",
         ),
+        **convergence_view(run),
         "tunnels": tunnels_view(run),
         **work_timeline(run),
         "delivery": _reading("not_requested")

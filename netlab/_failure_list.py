@@ -107,7 +107,7 @@ class Followed:
             for row in run.traffic or ()
             if row.start.amount < self.end and row.end.amount > self.start
         ]
-        settled = run.convergence if period is None else period.settled
+        settled = run.stable_from if period is None else period.settled
         self.settled = None if settled is None else settled.amount
 
     @property

@@ -1408,7 +1408,7 @@ def time_run_view(
             "covered": chosen.covered,
             "lost": lost,
             "lost_reading": loss_reading.view(),
-            "stable": chosen.convergence,
+            "stable_from": chosen.stable_from,
             "convergence_time": duration,
             "convergence_reading": convergence.view(),
             "convergence_at_least": any(

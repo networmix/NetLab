@@ -59,7 +59,7 @@ from .metrics.model import (
     equipment_totals,
 )
 from .metrics.path_stretch import STRETCH_REFERENCE
-from .metrics.time import TIME_METRICS_VERSION
+from .metrics.time import NEEDS_RECOVERY, TIME_METRICS_VERSION
 from .metrics.work import (
     FINISH_FIELDS,
     FINISH_METRICS_VERSION,
@@ -90,7 +90,7 @@ if TYPE_CHECKING:
     from ._offers import Load
     from .metrics.paired import Normalization
     from .plan import StudyPlan
-    from .results import Case, Outcome, TimeSelection
+    from .results import Case, Outcome, TimeRun, TimeSelection
     from .study_file import StudyFile
 
 
@@ -711,6 +711,17 @@ def _loss_measurement(
     return {"status": "established", "value": value, "reasons": reasons}
 
 
+def _no_convergence(runs: Sequence[TimeRun]) -> str:
+    """Why the longest convergence time of these runs is not known."""
+    gaps = [(run.index, gap) for run in runs if (gap := run.convergence.gap)]
+    for index, gap in gaps:
+        if gap.kind == "not_recorded":
+            return NEEDS_RECOVERY
+        if gap.kind != "no_change":
+            return f"Case {index} did not converge: {gap}"
+    return "No run took any time to converge"
+
+
 def _time_measurement(study: TimeStudy) -> dict[str, Any]:
     value = {field: getattr(study, field) for field in _TIME_FIELDS}
     if all(amount is not None for amount in value.values()):
@@ -729,10 +740,7 @@ def _time_measurement(study: TimeStudy) -> dict[str, Any]:
                 reasons.update(worst_loss=reason, weighted_loss=reason)
                 break
     if study.largest_convergence is None:
-        missing = next(run for run in participating if run.convergence is None)
-        reasons["largest_convergence"] = (
-            f"Case {missing.index} has no certified convergence start"
-        )
+        reasons["largest_convergence"] = _no_convergence(participating)
     if all(amount is None for amount in value.values()):
         return {
             "status": "not established",

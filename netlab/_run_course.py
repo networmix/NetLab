@@ -288,11 +288,11 @@ def routing_periods(
     for origin, at in changes:
         index = bisect_right(cuts, origin) - 1
         latest[index] = max(latest.get(index, at), at)
-    if run.convergence is not None:
+    if run.stable_from is not None:
         # Only the routes to destinations with traffic are recorded. The run knows when
         # the last of all routes changed.
         last = len(cuts) - 2
-        rest = max(cuts[last], run.convergence.amount)
+        rest = max(cuts[last], run.stable_from.amount)
         latest[last] = max(latest.get(last, rest), rest)
 
     # Earlier periods the answer still accounts for ended before its last cause.
@@ -327,7 +327,7 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
     found = []
     for index, (start, changed, end, events) in enumerate(windows):
         settled = changed
-        if index == len(windows) - 1 and run.convergence is None:
+        if index == len(windows) - 1 and run.stable_from is None:
             settled = None
         lost_before = lost_after = excused = None
         if integral is not None:
