@@ -25,7 +25,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from traceback import extract_tb
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
 
 from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     Browser,
@@ -647,6 +647,57 @@ def check_tables_address(
     )
 
 
+def check_tables_opening(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    # A record over time opens on Runs, which has no column Case. That is known once the record is read.
+    project = root / "tables-opening"
+    project.mkdir()
+    late = project / "late.yaml"
+    late.write_text(TWO_EVENTS_MODEL, encoding="utf-8")
+    run_jobs([ModelJob("late", late, project / "late.run.json", workers=1)])
+    order = quote('[{"key":"case","order":"asc"}]')
+    for width in (1280, 390):
+        asked: list[Route] = []
+        read: list[bool] = []
+
+        def answer(route: Route, _: Request, asked=asked, read=read) -> None:
+            asked.append(route)
+            if read or len(asked) == 1:
+                route.continue_()
+
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"tables-late-{width}",
+            project,
+            address="/#/tables?record=late.run.json",
+            allow_refusal=lambda path, status, body: "visible table column" in body,
+            prepare=lambda page, answer=answer: page.route(
+                "**/api/v1/screens/table", answer
+            ),
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 900})
+            for _ in range(100):
+                if len(asked) > 1:
+                    break
+                page.wait_for_timeout(100)
+            assert len(asked) == 2, "the first answer has the record already"
+            main = page.get_by_role("main")
+            expect(main).to_contain_text("Reading results…")
+            expect(main.get_by_role("columnheader")).to_have_count(0)
+            read.append(True)
+            asked[1].continue_()
+            runs = page.get_by_role("table", name="Runs", exact=True)
+            expect(runs.locator("tbody tr")).to_have_count(3, timeout=JOB_WAIT)
+            screen(page, f"tables?record=late.run.json&sort={order}")
+            expect(page.locator(".notice")).to_contain_text("does not fit this table")
+            expect(page).not_to_have_url(re.compile("sort="))
+            expect(runs.locator("tbody tr")).to_have_count(3)
+            expect(page.locator(".tables-problem")).to_have_count(0)
+    print("PASS Tables offer columns once the record is read", flush=True)
+
+
 ACTIONS_MODEL = """\
 network: {nodes: {pod: {blueprint: Pod}}}
 domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
@@ -777,6 +828,150 @@ def check_model_words(
             page.set_viewport_size({"width": width, "height": 844})
             model_words(page, width)
     print("PASS words of the model page at 1280 and 390 px", flush=True)
+
+
+def check_model_issue_sources(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "issue-sources"
+    project.mkdir()
+    model = ACTIONS_MODEL.replace("failures:", "model_problem: {}\nfailures:", 1)
+    both_model = model + "\n# With a library\n"
+    library = "# Library\n# Definitions\n\nlibrary_problem: {}\n" + ACTIONS_LIBRARY
+    for name, source in (
+        ("m.yaml", ACTIONS_MODEL),
+        ("local.yaml", model),
+        ("both.yaml", both_model),
+        ("lib.yaml", library),
+        ("good.yaml", ACTIONS_LIBRARY),
+    ):
+        (project / name).write_text(source, encoding="utf-8")
+
+    def expected_refusal(path: str, status: int, body: str) -> bool:
+        return (
+            path == "/api/v1/preview/drawing"
+            and status == 400
+            and error_code(body) == "invalid"
+        )
+
+    def check(page: Page) -> None:
+        base = page.url.split("#", 1)[0]
+        expect(page.locator("footer")).to_contain_text("No errors")
+        strip = page.locator(".issues")
+        editor = page.get_by_role("textbox", name="Model", exact=True)
+        preview = "**/api/v1/preview/drawing"
+
+        def open_errors(file: str, library: str, source: str) -> dict[str, dict]:
+            with page.expect_response(
+                lambda reply: reply.url.endswith("/preview/drawing")
+                and reply.status == 400
+                and reply.request.post_data_json["text"] == source
+            ) as response:
+                page.goto(f"{base}#/model?file={file}&left=none&libraries={library}")
+            expect(strip).to_be_visible()
+            return {
+                Path(place["source"]).name: place
+                for issue in response.value.json()["error"]["issues"]
+                for place in issue["places"]
+            }
+
+        def jump(
+            file: str, place: dict, field: str, *, remote: bool, keyboard: bool
+        ) -> None:
+            line = place["line"]
+            target = button(
+                strip, f"{file} · Line {line}" if remote else f"Line {line}"
+            )
+            expect(target).to_be_visible()
+            if keyboard:
+                tab_to(page, target)
+                page.keyboard.press("Enter")
+            else:
+                target.click()
+            expect(button(page, file)).to_be_visible()
+            expect(
+                editor, f"Focus after opening {file} at {line} with keyboard={keyboard}"
+            ).to_be_focused()
+            expect(page.locator(".cm-activeLine")).to_contain_text(field)
+            expect(page.locator(".cm-lineNumbers .cm-activeLineGutter")).to_have_text(
+                str(line)
+            )
+            column = page.evaluate("""() => {
+                const selection = window.getSelection(), range = selection.getRangeAt(0).cloneRange();
+                range.setStart(selection.anchorNode.parentElement.closest(".cm-line"), 0);
+                return range.toString().length + 1;
+            }""")
+            assert column == place["column"], (column, place)
+
+        for keyboard in (False, True):
+            external = open_errors("m.yaml", "lib.yaml", ACTIONS_MODEL)
+            assert set(external) == {"lib.yaml"}, external
+            jump(
+                "lib.yaml",
+                external["lib.yaml"],
+                "library_problem",
+                remote=True,
+                keyboard=keyboard,
+            )
+
+            local = open_errors("local.yaml", "good.yaml", model)
+            assert set(local) == {"local.yaml"}, local
+            jump(
+                "local.yaml",
+                local["local.yaml"],
+                "model_problem",
+                remote=False,
+                keyboard=keyboard,
+            )
+
+            both = open_errors("both.yaml", "lib.yaml", both_model)
+            assert set(both) == {"both.yaml", "lib.yaml"}, both
+            expect(strip).to_contain_text("library_problem")
+            expect(strip).to_contain_text("model_problem")
+            jump(
+                "both.yaml",
+                both["both.yaml"],
+                "model_problem",
+                remote=False,
+                keyboard=keyboard,
+            )
+            jump(
+                "lib.yaml",
+                both["lib.yaml"],
+                "library_problem",
+                remote=True,
+                keyboard=keyboard,
+            )
+
+        def unavailable(route: Route) -> None:
+            response = route.fetch()
+            answer = response.json()
+            answer["error"]["issues"][0]["places"][0]["source"] = str(
+                root / "closed.yaml"
+            )
+            route.fulfill(response=response, json=answer)
+
+        page.route(preview, unavailable, times=1)
+        open_errors("m.yaml", "lib.yaml", ACTIONS_MODEL)
+        expect(strip.get_by_text("closed.yaml · Line 4", exact=True)).to_be_visible()
+        expect(strip.get_by_role("button")).to_have_count(0)
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"issue-sources-{width}",
+            project,
+            touch=width == 390,
+            address="/#/model?file=m.yaml&left=none&libraries=good.yaml",
+            allow_refusal=expected_refusal,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            check(page)
+            print(
+                f"PASS diagnostic source and cursor by mouse and keyboard at {width} px",
+                flush=True,
+            )
 
 
 def check_model_short_cable(
@@ -4375,7 +4570,8 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         assert (bar := lane.bounding_box())
         assert plot["width"] > 140
         assert abs(plot["x"] - bar["x"]) < 1 and abs(plot["width"] - bar["width"]) < 1
-        window = link(interval, "00:00:01")
+        window = link(interval, "0 min 1 s")
+        expect(interval.locator("tbody tr").first).to_contain_text("A – B · wire down")
         expect(window).to_have_attribute("title", "1 s – 3 s")
         window.click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
@@ -6475,7 +6671,11 @@ def check_model_edit_summary(
                 heights(main, status, editor_frame),
             )
             expect(button(status, re.compile(r"^Capacity edge"))).to_have_count(3)
-            more = button(status, "and 27 more")
+            focus_after_totals = more = button(status, "and 27 more")
+            if width == 390:
+                focus_after_totals = button(status, "More model status")
+                focus_after_totals.press("Enter")
+                more = page.get_by_role("menuitem", name="and 27 more", exact=True)
             expect(more).to_be_visible()
             expect(status.get_by_text("Not saved", exact=True)).to_be_visible()
             press(more)
@@ -6491,7 +6691,7 @@ def check_model_edit_summary(
             assert scroll.evaluate("node => node.scrollTop > 0")
             page.keyboard.press("Escape")
             expect(panel).to_be_hidden()
-            expect(more).to_be_focused()
+            expect(focus_after_totals).to_be_focused()
             if width == 390:
                 link(page.locator("header"), "Model").click()
             else:
@@ -6513,6 +6713,21 @@ def check_model_edit_summary(
             expect(status.locator(".model-edit-summary > button")).to_have_count(0)
             assert heights(main, status, editor_frame) == initial_editor
             fits(page)
+            if width == 390:
+                more_status = button(status, "More model status")
+                more_status.press("Enter")
+                menu = page.get_by_role("menu", name="More model status")
+                expect(menu).to_be_in_viewport(ratio=1)
+                expect(
+                    menu.get_by_role(
+                        "menuitem", name="Total traffic 10 → 123,456,789,012 Gb/s"
+                    )
+                ).to_be_visible()
+                page.keyboard.press("Escape")
+                expect(more_status).to_be_focused()
+                page.set_viewport_size({"width": 1280, "height": 844})
+                expect(more_status).to_be_hidden()
+                expect(button(status, "Changes")).to_be_visible()
             print(
                 f"PASS 30 edit totals scroll independently of Model at {width} px",
                 flush=True,
@@ -7194,6 +7409,7 @@ SECTIONS = {
     "model-actions": check_model_actions,
     "model-outline-draft": check_model_outline_draft,
     "model-words": check_model_words,
+    "model-issue-sources": check_model_issue_sources,
     "model-short-cable": check_model_short_cable,
     "model-optic-price": check_model_optic_price,
     "model-immediate-kinds": lambda *args: check_model_immediate_edit(*args, "kinds"),
@@ -7217,6 +7433,7 @@ SECTIONS = {
     "results": check_results,
     "results-words": check_results_words,
     "tables": check_tables_address,
+    "tables-opening": check_tables_opening,
     "run-map": check_run_map,
     "record-status": check_record_status,
     "cables": check_record_with_cables,

@@ -35,13 +35,27 @@ test("a change names its object, its field and both values", () => {
 });
 
 
-test("the Run axis keeps fractional tick positions", () => {
-  for (const [end, expected] of [
-    [15, ["0", "2.5", "5", "7.5", "10", "12.5", "15"]],
-    [1.5, ["0", "0.25", "0.5", "0.75", "1", "1.25", "1.5"]],
-    [50, ["0", "8.33", "16.67", "25", "33.33", "41.67", "50"]],
-  ]) {
-    const ticks = Array.from({ length: 7 }, (_, index) => ({ at: { approx: end * index / 6, unit: "ms" } }));
-    assert.deepEqual(timeOnAxis({ ticks }, false).ticks, expected);
-  }
+test("the Run interval, selected time and round marks keep the clock of the whole run", () => {
+  const ms = (approx, exact) => ({ approx, exact, unit: "ms" });
+  const axis = timeOnAxis({ covered: [ms(0), ms(120000)], start: ms(35641), end: ms(48013),
+    chart: { positions: [], axis_breaks: [], quiet: [] }, instant: { at: ms(37647) },
+    events: { ended: [], rows: [{ start: ms(37647), end: ms(37647.02, "1882351/50"), events: [] }] },
+    tracks: [], work: {},
+  }, 7);
+  assert.equal(axis.unit, "s");
+  assert.deepEqual(axis.marks.map(mark => mark.text), ["36", "38", "40", "42", "44", "46", "48"]);
+  assert.equal(axis.text(ms(35641)), "35.641 s");
+  assert.equal(axis.text(ms(37647)), "37.647 s");
+  assert.equal(axis.text(ms(37647.02, "1882351/50")), "37.64702 s");
+});
+
+test("the axis shows round reading marks through the active part of a compressed schedule", () => {
+  const s = approx => ({ approx, unit: "s" });
+  const axis = timeOnAxis({ covered: [s(0), s(172800)], start: s(0), end: s(172800),
+    chart: { positions: [], axis_breaks: [{ at: s(3600), position: { approx: 0.8 } }],
+      quiet: [[{ approx: 0.8 }, { approx: 1 }]] },
+    events: { ended: [], rows: [] }, tracks: [], work: {},
+  }, 6);
+  assert.deepEqual(axis.marks.map(mark => mark.text), ["0 min", "15 min", "30 min", "45 min", "1 h", "2 d"]);
+  assert.deepEqual(axis.marks.map(mark => Math.round(mark.position * 10)), [0, 2, 4, 6, 8, 10]);
 });

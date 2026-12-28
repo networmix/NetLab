@@ -39,11 +39,10 @@
 .run-time-unit > .run-axis-title { position: absolute; inset: var(--space-2) auto auto 0; }
 .run-tick, .run-quiet { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .run-tick { top: var(--space-2); }
-.run-tick:first-child { transform: none; }
+.run-tick-start { transform: none; }
 .run-tick-end { transform: translateX(-100%); }
 .run-quiet { top: -.35rem; background: var(--paper); font-weight: 600; line-height: 1; }
 .run-y-axis, .run-x-axis { color: var(--muted); font-size: var(--text-small); }
-.run-finish { display: block; }
 .run-participants { list-style: none; padding: 0; margin: 0; }
 .run-participant { display: grid; grid-template-columns: minmax(0, 1fr) max-content; min-height: 1.4rem;
   align-items: center; text-align: end; }
@@ -55,7 +54,6 @@
 .run-participant-lost { font-weight: 600; }
 .run-participant-head { color: var(--muted); font-size: var(--text-small); }
 .works .run-participant { grid-template-columns: minmax(0, 1fr) repeat(2, minmax(5.5rem, max-content)); column-gap: var(--space-2); }
-.run-time:not(.run-history) .run-breakdown-choice { margin-block-start: var(--space-3); }
 .run-work .rows :is(th, td) { overflow-wrap: normal; }
 .run-work .rows :is(th, td):nth-last-child(-n+2) { min-inline-size: 11rem; }
 .run-roster .run-lane { margin: 0; overflow: clip; }
@@ -65,8 +63,10 @@
 .run-roster .run-band, .run-loss-key i[data-kind=downtime] { background: var(--away); }
 .run-roster .run-band { min-width: 4px; }
 .run-schedule-layout { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
-  grid-template-areas: "time time" "map moment" "details details"; grid-template-rows: auto auto auto; }
+  grid-template-areas: "time time" "map moment" "loss loss" "details details"; }
+.run-schedule-layout:not(:has(.run-schedule-loss)) { grid-template-areas: "time time" "map moment" "details details"; }
 .run-schedule-layout .run-map { position: static; height: clamp(240px, 42vh, 380px); }
+.run-schedule-loss { grid-area: loss; min-width: 0; }
 .run-course { position: relative; --run-axis-name: clamp(4rem, 9cqw, 7rem); --run-course-title: 1.75rem; }
 .run-course .run-chart > :is(.run-axis-title, .note) { display: block; margin: 0; line-height: var(--run-course-title); }
 .run-course:has(.run-chart:not(.no-traffic)) { --run-course-title: 2.5rem; }
@@ -92,11 +92,18 @@
 .run-track .run-band, .run-track-key i { background: currentColor; }
 .run-track :is([data-kind=work], [data-kind=drained]), .run-track-key [data-kind=drained] { opacity: .48; }
 .run-track :is([data-kind=wait], [data-kind=held]), .run-track-key [data-kind=wait] { height: 2px; top: 50%; }
+.run-track-key [data-kind=deadline] {
+  width: 2px;
+  height: 1em;
+  border-radius: 0;
+  background: repeating-linear-gradient(var(--ink) 0 3px, transparent 3px 6px);
+}
 .run-moment { grid-area: moment; min-width: 0; }
 .run-moment h2 { margin: 0; }
 .run-moment .rows :is(th, td) { padding-inline-end: var(--space-3); }
 .run-moment .rows :is(th, td):last-child { padding-inline-end: 0; }
 .run-moment-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: var(--space-3); }
+.run-moment-reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
 .run-losing { color: var(--danger); font-weight: 600; }
 .run-at { color: var(--focus); font-weight: 600; }
 .run-events tr[aria-current=time] td { background: var(--focus-light); }
@@ -133,7 +140,8 @@
 }
 @container (max-width: 986px) {
   .run-layout { grid-template-areas: "time" "map" "details"; grid-template-columns: minmax(0, 1fr); }
-  .run-schedule-layout { grid-template-areas: "time" "map" "moment" "details"; }
+  .run-schedule-layout { grid-template-areas: "time" "map" "moment" "loss" "details"; }
+  .run-schedule-layout:not(:has(.run-schedule-loss)) { grid-template-areas: "time" "map" "moment" "details"; }
   .run-failure-axis { --run-axis-name: 6rem; --run-reading-width: 5.25rem; --run-axis-end: var(--run-reading-width); }
   .failures .run-participant { grid-template-columns: var(--run-axis-name) minmax(0, 1fr) var(--run-reading-width); }
   .run-extra-reading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -163,6 +171,13 @@
   .run-events .run-after { display: none; }
 }
 
-.run-compare:not(:empty) { margin-block-end: var(--space-3); }
-.run-compare .picker { min-width: 0; }
-.run-compare select { max-inline-size: 100%; }
+.run-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4);
+  margin-block-end: var(--space-3); padding-block-end: var(--space-2); border-block-end: 1px solid var(--line); }
+.run-head > .study-versus { margin-inline-start: auto; min-inline-size: 0; }
+.run-head .picker { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
+.run-head select { max-inline-size: min(23vw, 19rem); }
+@container (max-width: 600px) {
+  .run-head .study-versus { flex-basis: 100%; }
+  .run-head .picker { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
+  .run-head select { inline-size: 100%; max-inline-size: 100%; min-inline-size: 0; }
+}

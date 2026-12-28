@@ -17,6 +17,7 @@ import { setTheme, theme, themes } from "./theme.js";
 import { createSend } from "./send.js";
 import { createStage } from "./stage.js";
 import { leaveNumbers, settle } from "./stale.js";
+import { createStatusMore } from "./status.js";
 import { dropDetachedTips, hideTip, tip, watchTips } from "./tips.js";
 import { createVisit, patient } from "./visit.js";
 
@@ -53,6 +54,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const runSeconds = element("span", { role: "timer" });
   let ticker = null;
   const narrow = matchMedia("(max-width: 839px)"), phone = matchMedia("(max-width: 599px)");
+  const fitStatusMore = createStatusMore(footer, phone);
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))], {
     changed: blockCovered, fallback: () => header.querySelector("[data-action=help]")?.focus(),
   });
@@ -388,6 +390,7 @@ export async function openFrame(root, { transport, files, pages }) {
     keepFocus(footer, () => {
       for (const node of [...footer.childNodes]) if (node !== inputVersions.root) node.remove();
       inputVersions.root.before(...said);
+      fitStatusMore();
     });
     dropDetachedTips();
     if (jobs.running && ticker === null) ticker = setInterval(showSeconds, 250);
@@ -675,6 +678,7 @@ export async function openFrame(root, { transport, files, pages }) {
   // Keys -----------------------------------------------------------------------------------------------------
   narrow.addEventListener("change", refresh);
   phone.addEventListener("change", refresh);
+  window.addEventListener("resize", fitStatusMore);
 
   const writes = node => node.closest?.("input:not([type=checkbox]), select, textarea, .cm-editor");
   document.addEventListener("keydown", event => {

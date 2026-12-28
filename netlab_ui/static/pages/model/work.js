@@ -723,9 +723,24 @@ export function createWork(host, app) {
     keepFocus(views, () => views.replaceChildren(element("div", { class: "segmented", role: "group" }, ...choices), rows.length > 1 ? variant : ""));
   }
 
-  const problem = ({ message, places }) => {
-    const place = places?.find(one => one.line > 0);
-    return element("p", {}, element("span", {}, message), place ? button(text.status.line(place.line), () => desk.reveal(place.line, place.column ?? 1)) : "");
+  const problem = ({ message, places = [] }) => {
+    const { location, launch_file: launch, new_model_prefix: folder, inventory } = files.project;
+    const root = launch ? location.slice(0, -launch.name.length) : `${location.replace(/\/$/, "")}/`;
+    const own = draft.file ? root + draft.file : `${folder ?? root}model.yaml`;
+    const known = places.filter(place => place.source && (place.line > 0 || place.source !== own));
+    const distinct = new Map(known.map(place => [JSON.stringify([place.source, place.line, place.column]), place]));
+    const positions = [...distinct.values()].map(({ source: path, line, column }) => {
+      const position = line > 0 ? text.status.line(line) : "";
+      if (path === own) return button(position, () => app.move({ left: "yaml", line, column }, { replace: true }));
+      const relative = path.startsWith(root) ? path.slice(root.length) : null;
+      const name = relative ?? path.split("/").at(-1);
+      const label = [name, position].filter(Boolean).join(" · ");
+      const target = inventory.find(file => file.name === relative && ["model", "recipe"].includes(file.kind));
+      return target && position
+        ? button(label, () => app.open("model", { file: target.name, left: "yaml", line, column }))
+        : element("span", { title: path }, label);
+    });
+    return element("p", {}, element("span", {}, message), positions.length ? element("span", { class: "issue-places" }, ...positions) : "");
   };
   /** What stands above the drawing while the model has no map from Census data. */
   function census() {
@@ -939,7 +954,7 @@ export function createWork(host, app) {
     const all = desk.view.rows.length;
     if (!valid || all < 2) return [];
     const checked = built.size + (desk.partial ? 0 : 1);
-    const progress = checked < all ? element("span", {}, text.status.built(checked, all)) : "";
+    const progress = checked < all ? element("span", { "data-status": "checked-runs" }, text.status.built(checked, all)) : "";
     const bad = desk.partial ? [] : [...built].filter(([at, issue]) => issue && desk.view.rows[at]);
     if (reportMismatch && reportMismatch.row !== row) bad.unshift([reportMismatch.row, reportMismatch.issue]);
     const named = ([at, issue]) => (unbuilt([issue]) ? text.census.variant : text.status.variant)(rowName(at));
@@ -996,7 +1011,8 @@ export function createWork(host, app) {
       const capacities = edits.filter(one => !scalar(one)), otherTotals = edits.filter(scalar);
       const readings = new Map([...counts, ...otherTotals]);
       const shown = capacities.slice(0, 3), more = capacities.length - shown.length;
-      const openTotals = event => showEditTotals([...capacities, ...otherTotals], event.currentTarget);
+      const openTotals = ({ currentTarget }) => showEditTotals([...capacities, ...otherTotals],
+        currentTarget.hidden ? currentTarget.closest("footer").querySelector(".model-status-more") : currentTarget);
       const good = valid && !refusals.length && !reportMismatch && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const needsMap = unbuilt(refusals), before = needsMap ? text.census.before : text.status.before;
@@ -1020,7 +1036,7 @@ export function createWork(host, app) {
       if (waiting) return [summary, group(checkClock, ...variants())];
       return [summary,
       group(
-        ...said.filter(([, value]) => value).map(([name, value]) => element("span", { class: ["nodes", "links"].includes(name) ? "model-status-count" : name === "error" && !needsMap ? "problem" : null }, value)),
+        ...said.filter(([, value]) => value).map(([name, value]) => element("span", { class: name === "error" && !needsMap ? "problem" : null }, value)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
         lines.length ? button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet model-status-warnings", title: text.warnings.tip }) : "",

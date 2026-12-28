@@ -1,5 +1,6 @@
 // The words of the frame. A text is a name, a value or a question. Explanations are in tooltips and in Help.
 export const text = {
+  moreModelStatus: "More model status",
   sections: { model: "Model", outline: "Outline", results: "Results" },
   file: { none: "Untitled model", unknownModel: "Unknown model", menu: "Files", fresh: "New model", empty: "No files", browse: "Browse files and folders", models: "Models and results", truncated: "Some results are listed only in Browse files and folders.", examples: "Examples", refresh: "Read the folder again", changedElsewhere: "Another tab opened a different project, where you can keep editing your text as a new model." },
   missing: { page: page => `There is no page “${page}”.`, file: path => `There is no file ${path} in this project.` },
