@@ -438,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
         except Exception:
             if not self._started:
-                self._error(500, "internal", "Workspace request failed")
+                self._error(500, "internal", "NetLab could not do this.")
 
     def _method(self, allowed: str) -> None:
         self._error(

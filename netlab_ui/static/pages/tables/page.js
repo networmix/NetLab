@@ -105,12 +105,22 @@ export function mount(host, app) {
     }
   }
 
+  /** An order that does not fit the table leaves the address, if the table answers without it. */
+  async function unsorted({ body, visit }, error) {
+    if (error.code !== "invalid" || !body.sort.length) throw error;
+    await visit.request(endpoint, { ...body, sort: [], cursor: undefined });
+    app.move({ sort: null, cursor: null, snapshot: null }, { replace: true });
+    app.say(text.unsorted);
+  }
+
   async function read(scope) {
     const { visit } = scope;
-    const answer = await visit.request(endpoint, scope.body);
+    let answer;
+    try { answer = await visit.request(endpoint, scope.body); } catch (error) { await visit(unsorted(scope, error)); return; }
     if (scope.body.job && !answer.progress.running && await visit(followPlan(scope.state, visit))) return;
-    const reading = answer.progress.running && !scope.state.snapshot;
-    if (!scope.linkLoads || !reading || (answer.progress.ready > 0 && answer.available > 0)) {
+    const reading = answer.progress.running && !scope.state.snapshot, some = answer.progress.ready > 0;
+    // Which table opens by itself, and with it the columns, depends on the records. Link loads come with their rows.
+    if (!reading || (scope.linkLoads ? some && answer.available > 0 : some || scope.state.table)) {
       scope.shown = null;
       draw(scope, answer);
       scope.shown = { answer, body: scope.body };
@@ -176,6 +186,8 @@ export function mount(host, app) {
   }
 
   function draw({ state }, answer) {
+    // While records are read another table can become the one that opens by itself. A choice about columns keeps this one.
+    const arrange = values => change({ ...answer.progress.running ? { table: answer.table } : {}, ...values });
     const { available_columns: fields, columns, rows, group_by: groups, sort, filters } = answer;
     const grouped = groups.length > 0 || answer.pivot;
     const table = answer.tables.find(one => one.key === answer.table);
@@ -203,16 +215,16 @@ export function mount(host, app) {
           checked: groups.includes(one.key) ? "" : null });
         box.addEventListener("change", () => {
           const next = box.checked ? [...groups, one.key] : groups.filter(key => key !== one.key);
-          change({ group: serial(next), sort: null, ...(next.includes(answer.pivot) ? { pivot: null, value: null } : {}) });
+          arrange({ group: serial(next), sort: null, ...(next.includes(answer.pivot) ? { pivot: null, value: null } : {}) });
         });
         return element("label", {}, box, one.label);
       })));
     const pivot = chooser(text.columns, "pivot", [["", text.noPivot],
       ...dimensions.filter(one => !groups.includes(one.key)).map(one => [one.key, one.label])],
-      answer.pivot ?? "", pivot => change({ pivot, value: null, sort: null }));
+      answer.pivot ?? "", pivot => arrange({ pivot, value: null, sort: null }));
     const measure = answer.pivot ? chooser(text.value, "value", metrics.map(one => [one.key, one.label]),
-      answer.value, value => change({ value, sort: null })) : "";
-    const setFilters = next => change({ filters: serial(next), sort: answer.pivot ? null : state.sort });
+      answer.value, value => arrange({ value, sort: null })) : "";
+    const setFilters = next => arrange({ filters: serial(next), sort: answer.pivot ? null : state.sort });
     const field = element("select", { "aria-label": text.filterColumn, "data-focus": "filter-column" },
       ...available.map(one => element("option", { value: one.key }, one.label)),
       unavailable.length ? element("optgroup", { label: text.emptyColumns, disabled: "" },
@@ -269,7 +281,7 @@ export function mount(host, app) {
     const grid = dataTable({
       label: table.label, columns: columns.map(one => grouped && one.summary_label
         ? { ...one, note: [one.summary_label, unitText(one.unit)].filter(Boolean).join(" · ") } : one),
-      rows, sort: sort[0], onSort: one => change({ sort: serial([one]) }),
+      rows, sort: sort[0], onSort: one => arrange({ sort: serial([one]) }),
       footer,
       cell(row, column) {
         const value = row[column.key], metric = column.kind === "metric";

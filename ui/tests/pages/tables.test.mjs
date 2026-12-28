@@ -24,7 +24,7 @@ function tables(request) {
   const page = mount(host, {
     href: writeAddress,
     move: (state, options) => moves.push([state, options]),
-    refresh() {},
+    refresh() {}, say: words => moves.push(words),
   });
   async function show(state, record) {
     const visit = createVisit(request);
@@ -42,6 +42,8 @@ function cases(running) {
     sort: [], group_by: [], matched: 0, available: 0,
   };
 }
+
+const all = (node, tag) => (node.children ?? []).flatMap(one => [...one.tag === tag ? [one] : [], ...all(one, tag)]);
 
 const toPlan = [{ record: plan, revision: null, cursor: null, snapshot: null }, { replace: true }];
 
@@ -117,4 +119,44 @@ test("the question chooser marks the question of a selection without a study, an
     const chosen = options(host).filter(option => option.attributes.selected !== undefined && option.textContent !== "None");
     assert.deepEqual(chosen.map(option => option.textContent), wanted);
   }
+});
+
+test("no column is offered before a record tells which table opens, and a choice about columns keeps the table", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const column = { key: "case", label: "Case", kind: "dimension" };
+  const answer = (running, ready) => ({ ...cases(running), progress: { running, ready }, columns: [column], available_columns: [column] });
+  let now = answer(true, 0);
+  const { host, moves, show } = tables(async path => path === "/results" ? { files: runs } : path === "/project" ? { job: null } : now);
+  const state = { record, revision: "record-revision" }, file = { id: "record-id", revision: "record-revision", kind: "run" };
+  const heads = () => all(host, "th").length;
+  const visit = await show(state, file);
+  assert.deepEqual([heads(), host.textContent.includes("Reading results…")], [0, true]);
+  for (const [running, ready, table] of [[true, 1, { table: "cases" }], [false, 2, {}]]) {
+    now = answer(running, ready);
+    t.mock.timers.tick(650);
+    for (let i = 0; i < 5; i += 1) await setImmediate();
+    all(host, "th")[0].children.find(one => one.tag === "button").listeners.click();
+    assert.deepEqual(moves.pop(), [{ cursor: null, snapshot: null, ...table, sort: '[{"key":"case","order":"asc"}]' }, undefined]);
+  }
+  visit.end();
+});
+
+test("an order that does not fit the table leaves the address with a word, and another refusal stays", async () => {
+  const invalid = message => Object.assign(new Error(message), { code: "invalid" });
+  let filtersFit = true;
+  const { host, moves, show } = tables(async (path, body) => {
+    if (path === "/results") return { files: runs };
+    if (path === "/project") return { job: null };
+    if (!filtersFit) throw invalid("Unknown filter");
+    if (body.sort.length) throw invalid("Unknown order");
+    return cases(false);
+  });
+  const state = { record, revision: "record-revision", sort: '[{"key":"case","order":"asc"}]' }, file = { id: "record-id", revision: "record-revision", kind: "run" };
+  await show(state, file);
+  assert.deepEqual(moves, [[{ sort: null, cursor: null, snapshot: null }, { replace: true }], "The order in the address does not fit this table and was left out."]);
+  assert.equal(host.textContent.includes("Unknown order"), false);
+  moves.length = 0;
+  filtersFit = false;
+  await show(state, file);
+  assert.deepEqual([moves, host.textContent.endsWith("Unknown filterReload table")], [[], true]);
 });
