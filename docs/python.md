@@ -1043,7 +1043,8 @@ start until the next one begins. Paths and forwarding tables need `recovery`, an
 places where traffic is lost need `loads`. The path of a demand is known only over time.
 If a run kept no `loads`, a moment after its convergence has `placement_loads`: the
 `question` with the same failure and, if asked with `loads=True`, the `loads` of its
-placement.
+placement. `fullest` names the link direction with the highest utilization at that moment,
+and `utilization` has its share or says why there is none. Neither needs `loads`.
 
 `failure_demands()` finds demands of a failure by words, also those that lose nothing.
 Give the `leaf` of a row to `failure_moment()`, and `demands` has this demand as

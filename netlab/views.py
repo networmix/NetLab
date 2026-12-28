@@ -2655,6 +2655,9 @@ class RunExplorer:
         it is lost. ``loads`` solves a static case again if they are not recorded.
         A run that kept no loads has ``placement_loads`` after convergence: the
         ``question`` with the same failure and, with ``loads``, what it places.
+        ``fullest`` is the link direction with the greatest share of its capacity in
+        use at that moment, and ``utilization`` its share or the ``gap`` that says why
+        there is none. They need no ``loads``.
         ``leaf`` adds the path of a demand with its changes, and its row as ``chosen``
         of ``demands``, also when it loses nothing. ``demand`` reads a whole demand
         by name and returns the totals of its expansions in ``demands.whole``.

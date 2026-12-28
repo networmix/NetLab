@@ -6799,7 +6799,7 @@ questions:
 """,
         encoding="utf-8",
     )
-    readings = TimeSelection(delivery=True, loads=True, recovery=True)
+    readings = TimeSelection(delivery=True, loads=True, recovery=True, fullest=True)
     job = ModelJob(
         "square", source, project / "square.run.json", workers=1, time_outputs=readings
     )
@@ -6857,7 +6857,14 @@ questions:
             # The demand that waited longest is open with the path that it had and has.
             expect(link(parts, "Path")).to_have_attribute("aria-current", "true")
             expect(case.get_by_role("heading", name="a → d")).to_be_visible()
-            button(case, "After convergence").click()
+            # The fullest link is that of the network that is shown.
+            highest = case.get_by_role("group", name="Highest link utilization")
+            for moment, said in (
+                ("Before the event", "10.0%a → b and 1 more, before the event"),
+                ("After convergence", "10.0%a → c and 1 more, after convergence"),
+            ):
+                button(case, moment).click()
+                expect(highest).to_contain_text(said)
             for kind in ("now", "old"):
                 expect(
                     case.locator(f".map-room .way-{kind} .head").first
@@ -6945,6 +6952,9 @@ questions:
             ):
                 screen(page, f"case?record=bare.run.json&question=timed&run=0{place}")
                 expect(figures).to_be_visible()
+                expect(
+                    figures.get_by_role("group", name="Highest link utilization")
+                ).to_contain_text("Not recorded")
                 if shown:
                     expect(figures).to_contain_text(still)
                     expect(figures).not_to_contain_text("100%")

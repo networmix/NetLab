@@ -72,7 +72,7 @@ if TYPE_CHECKING:
     from netlab_model import Model
 
     from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route, RoutingChange
-    from .results import Case, Leaf, Outcome, Run, TimeRun
+    from .results import Case, Fullest, Leaf, Outcome, Run, TimeRun
     from .topology import Topology
 
 # The kinds of failures in the order of the lists. All others come after them.
@@ -1733,6 +1733,14 @@ class Failures:
             else self._to_follow(listed, one)
         )
         course = self._course(one, at)
+        # The fullest link of a case, of its placement or else after convergence.
+        if one.case is not None:
+            filled = self._filled(case_fullest(one.case), utilization(one.case))
+        elif course is not None:
+            followed_run = course.followed
+            filled = self._filled(followed_run.fullest, followed_run.utilization)
+        else:
+            filled = self._filled(None, None)
         view = {
             **self._address(listed, one),
             "list": {"question": listed.question, "study": listed.study},
@@ -1745,7 +1753,7 @@ class Failures:
             else {"question": listed.question, "causes": followed[1]},
             # Which of the `cause_sets` that is, if the case has several.
             "asked_set": None if followed is None else followed[0],
-            "row": row | self._filled(one, course),
+            "row": row | filled,
             "healthy": None
             if listed.healthy is None
             else self._row(listed, listed.healthy, named),
@@ -1810,14 +1818,8 @@ class Failures:
             view["row"]["readings"]["convergence"] = reading_view(part.convergence)
         return view
 
-    def _filled(self, one: Failure, course: Course | None) -> dict:
-        """The fullest link of a case, of its placement or else after convergence."""
-        if one.case is not None:
-            found, part = case_fullest(one.case), utilization(one.case)
-        elif course is not None:
-            found, part = course.followed.fullest, course.followed.utilization
-        else:
-            return {"fullest": None, "utilization": None}
+    def _filled(self, found: Fullest | None, part: PartReading | None) -> dict:
+        """The fullest link, and the share of its capacity in use or why it has none."""
         return {
             "fullest": fullest_view(found, self.topology),
             "utilization": None if part is None else reading_view(part),
@@ -2328,6 +2330,7 @@ class Failures:
         }
         loads = self._case_loads(case) if case.has_loads or recompute else None
         return view | {
+            **self._filled(case_fullest(case), utilization(case)),
             "loads": loads,
             "loads_recorded": case.has_loads,
             "can_compute_loads": loads is None,
@@ -2750,6 +2753,7 @@ class Failures:
             "demands": demands(rows) if recorded else None,
             "places": course.places(when),
             "reasons": None,
+            **self._filled(*course.followed.fullest_at(when)),
             "loads": loads,
             "loads_recorded": loads is not None,
             "can_compute_loads": False,

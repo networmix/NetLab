@@ -851,6 +851,7 @@ def test_a_run_that_only_time_answers_has_no_loss_after_convergence(tmp_path):
 def test_an_ordinary_run_over_time_names_the_fullest_link(tmp_path):
     model = yaml.safe_load(_MODEL)
     explorer = _publish(tmp_path, model)
+    full, seen = _publish(tmp_path / "all", model, **_ALL), set()
     for one in explorer.failures()["list"]["rows"]:
         placed = explorer.failure("static", case=one["case"])["row"]
         timed = explorer.failure("timed", run=one["case"])
@@ -858,6 +859,24 @@ def test_an_ordinary_run_over_time_names_the_fullest_link(tmp_path):
         assert timed["row"]["fullest"] == placed["fullest"]
         assert timed["row"]["utilization"] == placed["utilization"]
         assert placed["utilization"]["value"] == placed["fullest"]["share"]
+        # Each moment has the fullest of its own loads, also in a record without them.
+        times = [now["exact"] for now in timed["time"]["instants"]]
+        for at in ("before", *times, "after"):
+            ask = {"run": one["case"], "at": at}
+            moment = explorer.failure_moment("timed", **ask)
+            loads = full.failure_moment("timed", **ask)["loads"]
+            # The network before is that of the placement without failures.
+            assert (moment["loads"] is None) is (at != "before")
+            assert moment["utilization"]["value"] == moment["fullest"]["share"]
+            assert moment["fullest"]["share"] == max(
+                load / capacity
+                for wire in loads
+                for load, capacity in filter(None, wire["directions"])
+                if capacity
+            )
+            seen.add(moment["fullest"]["share"])
+        assert moment["fullest"] == timed["row"]["fullest"]
+    assert len(seen) > 1
     # Before a stopped run came to rest nobody knows its fullest link.
     del model["questions"]["static"], model["questions"]["growth"]
     model["questions"]["timed"]["horizon"] = 2

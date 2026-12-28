@@ -246,17 +246,28 @@ class Followed:
             return PartReading(None, ReadingGap("not_recorded"))
         return loss.reading
 
+    def fullest_at(self, when: Fraction) -> tuple[Fullest | None, PartReading | None]:
+        """The fullest link direction at an instant, and the share it has in use.
+
+        The share is None if no link has any capacity then.
+        """
+        if self.run.fullest is None:
+            return None, PartReading(None, ReadingGap("not_recorded"))
+        # The end of the run belongs to its last interval.
+        found = next(
+            row.fullest
+            for row in reversed(self.run.fullest)
+            if row.interval[0].amount <= when
+        )
+        return found, None if found is None else PartReading(found.share)
+
     @property
     def fullest(self) -> Fullest | None:
         """The fullest link direction once routes have stopped changing, as of a case."""
-        rows, settled = self.run.fullest, self.settled
-        if rows is None or settled is None or not self.has_after:
+        settled = self.settled
+        if settled is None or not self.has_after:
             return None
-        return next(
-            row.fullest
-            for row in rows
-            if row.interval[0].amount <= settled < row.interval[1].amount
-        )
+        return self.fullest_at(settled)[0]
 
     @property
     def utilization(self) -> PartReading | None:
@@ -264,11 +275,9 @@ class Followed:
 
         It is None if the failure leaves no link any capacity.
         """
-        if not self.has_after:
+        if self.settled is None or not self.has_after:
             return PartReading(None, self.unsettled or ReadingGap("no_time"))
-        if self.run.fullest is None:
-            return PartReading(None, ReadingGap("not_recorded"))
-        return None if self.fullest is None else PartReading(self.fullest.share)
+        return self.fullest_at(self.settled)[1]
 
     @property
     def volume(self) -> PartReading:
