@@ -428,11 +428,11 @@ def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
         "under mc-down: scale 1.25",
     ]
     assert answer_text(failover, "margin_two") == [
-        "no scale fits (worst: case 1 under cut, link m2 down)",
+        "No scale fits at this resolution (worst: case 1 under cut, link m2 down)",
         "healthy scale 1.1 · bottleneck: M1, out, 1 corridor",
         "66 Gb/s of capacity, 66.6016 needed at 1.11",
-        "under cut: no scale fits",
-        "under one-link: no scale fits",
+        "under cut: No scale fits at this resolution",
+        "under one-link: No scale fits at this resolution",
     ]
     assert verdicts(diamonds["states"], "kept") == [
         "under bd-down during upgrade of B: violated in 2 of 2 cases: max_loss 0 Gb/s",
@@ -490,10 +490,10 @@ def test_a_line_checks_the_answer_once(tmp_path):
         assert max_scale_factor(record, "many") is None
         assert visits.call_count == 0
     assert lines == [
-        "no scale fits (worst: case 1 under loss-00, link ab down)",
+        "No scale fits at this resolution (worst: case 1 under loss-00, link ab down)",
         "healthy scale 1.1 · bottleneck: A, out, 1 corridor",
         "11 Gb/s of capacity, 11.1016 needed at 1.11",
-        *(f"under {name}: no scale fits" for name in names),
+        *(f"under {name}: No scale fits at this resolution" for name in names),
     ]
 
 

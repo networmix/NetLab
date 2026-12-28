@@ -455,7 +455,7 @@ export function mount(host, app) {
     const told = problems(view);
     const course = chosen && isShown(chosen, list) ? view.course : null;
     const single = course && !app.state.find, compares = Boolean(chosen) && !single && !chosen.several_events;
-    const body = () => !shown ? [] : !chosen ? shown.question.scales.length ? largest(shown.question) : shown.question.text.map(one => element("p", {}, answerLine(one)))
+    const body = () => !shown ? [] : !chosen ? [...shown.question.text.map(one => element("p", {}, answerLine(one))), ...largest(shown.question)]
       : single ? [timeRuns(view, course, app.state.record, course.schedule && course.count > 1 && Boolean(app.state.overview))]
       : chosen.several_events ? histories(list, chosen)
       : [comparison(chosen, other), figures(chosen, chosen.units, view, other), ...chosen.failures ? [search(list, chosen), ...table(list, chosen, other)]

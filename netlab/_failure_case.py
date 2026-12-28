@@ -1003,13 +1003,13 @@ class Failures:
     def __init__(self, run: Run, topology: Topology) -> None:
         self.run, self.topology = run, topology
         self.lists = gather(run)
-        self._ordered: dict[tuple[str, int], dict] = {}
+        self._ordered: dict[FailureList, dict] = {}
         self._steady: dict[str, bool] = {}
         """Whether no demand of a question over time changes with time."""
         self._courses: dict[tuple, Course] = {}
         self._loads: tuple[Case, dict] | None = None
         self._answers: dict[str, dict] = {}
-        self._largest: dict[tuple[str, int], FailureList | None] = {}
+        self._largest: dict[tuple[str, int, bool], FailureList | None] = {}
         self._shares: dict[str, Callable[[Mapping], Fraction] | None] = {}
         self._groups: FailureGroups | None = None
         self._asks: dict[str, bool] = {}
@@ -1051,18 +1051,23 @@ class Failures:
         """
         if case is not None and run is not None:
             raise ValueError("Name either a case or a run")
-        if case is None and run is None:
+        if run is None:
             if isinstance(question, str) and type(study) is int:
-                key = question, study
+                addressed = case is not None
+                key = question, study, addressed
                 if key not in self._largest:
-                    self._largest[key] = largest_scale(self.run, question, study)
+                    self._largest[key] = largest_scale(
+                        self.run, question, study, addressed=addressed
+                    )
                 if (listed := self._largest[key]) is not None:
+                    if case is not None:
+                        return listed, listed.at(cast(int, case))
                     assert listed.healthy is not None
                     return listed, listed.healthy
+            if case is not None:
+                listed = self._list(question, study)
+                return listed, listed.at(cast(int, case))
             return self._first(question, study)
-        if case is not None:
-            listed = self._list(question, study)
-            return listed, listed.at(cast(int, case))
         if (match := self._run_match(question, study, run)) is not None:
             listed, one, each = match
             return listed, one.answered_by(each)
@@ -1177,8 +1182,7 @@ class Failures:
 
     def _named(self, listed: FailureList) -> dict:
         """Name and order the rows once. The order gives a failure its rank."""
-        key = listed.question, listed.study
-        if key not in self._ordered:
+        if listed not in self._ordered:
             causes = {
                 one.position: [
                     cause_view(cause, self.topology, self._parallel)
@@ -1210,7 +1214,7 @@ class Failures:
                 return -1 if found is None else found["share"]
 
             order(listed.rows, names, share if fullest else None)
-            self._ordered[key] = {
+            self._ordered[listed] = {
                 "causes": causes,
                 "fullest": fullest if any(fullest.values()) else None,
                 "utilization_limit": limit,
@@ -1222,7 +1226,7 @@ class Failures:
                 if listed.varies == "failure"
                 else listed.varies,
             }
-        return self._ordered[key]
+        return self._ordered[listed]
 
     # The list ---------------------------------------------------------------------
 
@@ -2039,7 +2043,13 @@ class Failures:
         )
 
         case = one.case
-        assert case is not None and case.scale is not None
+        assert case is not None
+        if case.failure is not None:
+            return None
+        if case.scale is None:
+            return dict(
+                factor=None, fit=_fit(case), text=_scale_text(case), bottleneck=None
+            )
         held = None if case.state else bottleneck(case, self.topology.wires)
         boundary = None if held is None else held["boundary"]
         if boundary is not None:
@@ -2179,8 +2189,7 @@ class Failures:
     @staticmethod
     def _address(listed: FailureList, one: Failure) -> dict:
         """What names a failure: the run that was asked for, or else its static case."""
-        if listed.type == "max_scale":
-            # Only the network without failures is shown, so the question names it.
+        if listed.type == "max_scale" and one.healthy:
             return {
                 "question": listed.question,
                 "study": listed.study,

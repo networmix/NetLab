@@ -272,7 +272,10 @@ test("a row of a table opens the case that the page of a case can show", () => {
   const case_ref = { case_index: 3 }, lost = { reason: "placement-unavailable" }, scale = { exact: "2/1", approx: 2 };
   assert.deepEqual(caseOf({ case_ref, lost: { exact: "0/1" }, scale: lost }), { case: 3 });
   assert.deepEqual(caseOf({ case_ref, lost, scale, healthy: true }), {});
-  for (const row of [{ case_ref, lost, scale, healthy: false }, { case_ref, lost, scale: { reason: "no-feasible-scale" }, healthy: true }, { lost }]) assert.equal(caseOf(row), null);
+  assert.deepEqual(caseOf({ case_ref, lost, scale, healthy: false }), { case: 3 });
+  assert.deepEqual(caseOf({ case_ref, lost, scale: { reason: "scale-no-demand" } }), { case: 3 });
+  assert.deepEqual(caseOf({ case_ref, lost, scale: { reason: "no-feasible-scale" }, healthy: true }), {});
+  for (const row of [{ case_ref, lost, scale: lost }, { lost }]) assert.equal(caseOf(row), null);
 });
 
 test("a value of every type comes back from the address", () => {

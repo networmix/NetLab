@@ -389,6 +389,8 @@ class Failure:
         """What each flow of the case offers and delivers."""
         assert self.case is not None
         if self.case._kind == "max_scale":
+            if self.case.failure is not None or self.case.scale is None:
+                return ()
             return self.case._recorded_leaves()
         return self.case.leaves
 
@@ -617,29 +619,28 @@ def largest_scales(
     ]
 
 
-def largest_scale(run: Run, question: str, study: int) -> FailureList | None:
-    """The network without failures at the largest scale that fits, as a list of its own.
-
-    None if this is no such question. The list has no failures: the record of a failure
-    in a ``max_scale`` question says how far the traffic could grow under it, not a loss.
-    """
-    outcome = run[question] if question in tuple(run) else None
+def largest_scale(
+    run: Run, question: str, study: int, *, addressed: bool = False
+) -> FailureList | None:
+    """The cases of a scale study, restricted to the healthy case for the default address."""
+    outcome = run.get(question)
     if outcome is None or (outcome.type, outcome.status) != ("max_scale", "answered"):
         return None
     lists = [listed for listed, _ in _static_lists(question, outcome, None)]
     if not 0 <= study < len(lists):
         raise ValueError(f"{question} has no study {study}")
     listed = lists[study]
-    listed.rows = []
-    one = listed.healthy
-    if one is None or one.case is None:
-        raise ValueError(f"{question}: study {study} has no case without failures")
-    if one.case.scale is None:
-        raise ValueError(f"{question}: no scale fits")
-    leaves = one.leaves
-    offered = sum((leaf.offered.amount for leaf in leaves), Fraction(0))
-    delivered = sum((leaf.delivered.amount for leaf in leaves), Fraction(0))
-    one.static = Loss(offered, offered - delivered, Fraction(0))
+    if not addressed:
+        listed.rows = []
+        if listed.healthy is None:
+            raise ValueError(f"{question}: study {study} has no case without failures")
+    for one in listed.failures:
+        if one.case is None or one.case.failure is not None or one.case.scale is None:
+            continue
+        leaves = one.leaves
+        offered = sum((leaf.offered.amount for leaf in leaves), Fraction(0))
+        delivered = sum((leaf.delivered.amount for leaf in leaves), Fraction(0))
+        one.static = Loss(offered, offered - delivered, Fraction(0))
     return listed
 
 

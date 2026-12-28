@@ -510,6 +510,9 @@ and with `random_failures` over time.
 
 ### Fixed
 
+- **Maximum scale**: an unbounded case explains why it has no finite factor.
+  It sets no numeric growth limit, and the CSV scale cell stays empty. Case
+  opens that failure by its study and case number.
 - **Study over time**: the variants show their greatest losses during and after
   convergence, how many failures caused each loss, and ranked loss across the cases.
   Incomplete readings carry their coverage and reason. A positive maximum from

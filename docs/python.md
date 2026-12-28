@@ -176,8 +176,9 @@ and so does `edge_flows=True`. `case.loads` has the rates first by scope, as `(k
 address)`, and then by wire, as `(link, sender, receiver)`. The receiver is `None` if
 the link and the sender already identify the direction. For a `max_scale` question,
 `loads` keeps the loads of each case at the largest scale that fits, and there are none
-if no scale fits. A saved search keeps them only for the reference and the worst cases
-unless you ask for more. Check `case.has_loads` before you read them.
+if the search has no finite factor. With `stop_reason == "unbounded"`, the case sets
+no limit. A saved search keeps loads for the reference and the worst cases unless
+you ask for more. Check `case.has_loads` before you read them.
 
 `case.open_capacities` has, under the same wire keys, the capacity that the case leaves
 in each direction. This is the number by which `max_utilization` is judged. Circuits
@@ -1085,8 +1086,11 @@ maintenance. Without `case` and `run`, `failure()` opens its network without fai
 the largest scale that fits: `is_healthy` is true, and `scale` has the `factor`, the
 `fit` and the `bottleneck`, whose corridors also name their wires and say where the
 traffic goes `from` and `to`. For a drawing its `boundary` also has the `nodes` of all
-places on the named side and all `wires` across. `failure_moment()` with `at="before"` gives its loads and
-demands. The record of a scale that does not fit has only totals.
+places on the named side and all `wires` across. Pass `study` and `case` to open a
+particular failure case. If the search has no finite result, `scale.factor` is
+`None` and `scale.text` explains the recorded stop. `failure_moment()` with
+`at="before"` gives the healthy placement's loads and demands when a finite
+scale fits. The record of a scale that does not fit has only totals.
 
 #### Records without answers and large networks
 

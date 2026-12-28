@@ -1251,6 +1251,19 @@ def _variant_values(
             and (amount := reading.value) is not None
         ]
         if not measured:
+            if key == "scale":
+                reasons = {
+                    reading.reason
+                    for row in observations
+                    if row.weight and (reading := row.readings.get(key)) is not None
+                }
+                if reasons:
+                    reason = (
+                        reasons.pop() if len(reasons) == 1 else "readings-unavailable"
+                    )
+                    values[key] = dict(
+                        value=Reading(None, reason=reason).view(), table_query=query
+                    )
             continue
         first = measured[0][0]
         if any(reading.unit != first.unit for reading, _, _ in measured):

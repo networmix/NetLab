@@ -932,11 +932,14 @@ def _case_view(
             [_endpoints(pair, "flow") for pair in _take(window, "pairs", case.pairs)],
         )
     else:
+        from ._scale_stop import scale_stop_text
+
         view["scale"] = _reading(
             "observed",
             {
                 "factor": json_value(case.scale),
                 **_fields(case, "bound", "stop_reason", "best_probe"),
+                **({"text": scale_stop_text(case)} if case.scale is None else {}),
             },
         )
     return view
