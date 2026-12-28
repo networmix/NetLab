@@ -1391,6 +1391,24 @@ def test_a_drawing_has_the_warnings_of_its_model(tmp_path):
         workspace.close()
 
 
+def test_a_drawing_does_not_guess_that_a_platform_was_not_meant(tmp_path):
+    text = (
+        "components:\n"
+        "  Core: {capex: 90, attrs: {capacity: 200, ports: 4}}\n"
+        "  SpineRouter: {capex: 10, attrs: {capacity: 200, ports: 4}}\n"
+        "network:\n"
+        "  nodes:\n"
+        "    A: {hardware: {component: Core}, attrs.role: spine}\n"
+        "    B: {hardware: {component: Core}, attrs.role: spine}\n"
+        "  links: {ab: {ends: [A, B], capacity: 100}}\n"
+    )
+    workspace = open_workspace(tmp_path)
+    try:
+        assert workspace.preview_drawing({"text": text})["warnings"] == []
+    finally:
+        workspace.close()
+
+
 def test_a_drawing_warns_of_a_cable_shorter_than_the_way_between_its_ends(tmp_path):
     text = (
         "physical:\n"

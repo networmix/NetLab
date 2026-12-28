@@ -300,6 +300,106 @@ def test_the_loss_is_divided_as_losses_divides_it(solved):
             variants_view(study, sources=wrong)
 
 
+def test_a_bar_of_the_loss_is_a_share_of_the_traffic_of_its_own_case(solved):
+    *_, study = solved
+    thin, wide = (one["profile"] for one in variants_view(study)["sources"])
+    # The demand of 10 loses 6, 4 and 10, and the demand of 8 loses 4, 2 and 8.
+    assert sorted(
+        (_exact(bar["offered"]), _exact(bar["height"])) for bar in thin["bars"]
+    ) == [
+        *((8, height) for height in (F(1, 4), F(1, 2), 1)),
+        *((10, height) for height in (F(2, 5), F(3, 5), 1)),
+    ]
+    for profile in (thin, wide):
+        # Every loss counts in the mean by the traffic that its case offered.
+        assert all(
+            _exact(bar["traffic_ratio"]) == _exact(bar["offered"]) / 9
+            for bar in profile["bars"]
+        )
+        assert sum(
+            _exact(bar["width"]) * _exact(bar["height"]) * _exact(bar["traffic_ratio"])
+            for bar in profile["bars"]
+        ) == _exact(profile["total"])
+
+
+def _profile(folder, name, model):
+    job = ModelJob(name, model, folder / f"{name}.run.json", workers=1)
+    run_jobs([job])
+    study = ScreenStudy.from_summaries([screen_summary(read_run(job.output))])
+    (source,) = variants_view(study)["sources"]
+    return source["profile"]
+
+
+@pytest.mark.parametrize(
+    ("limits", "expected"),
+    [
+        ({}, None),
+        ({"max_loss_ratio": 0.3}, F(3, 10)),
+        ({"max_loss_ratio": [{"demands": "d", "limit": 0.3}]}, None),
+    ],
+)
+def test_a_study_of_listed_failures_has_the_limit_of_its_question(
+    tmp_path, limits, expected
+):
+    jobs, _ = linked_study(tmp_path / "study", rates=(10,))
+    model = json.loads(json.dumps(jobs[0].model))
+    model["questions"] = {"placed": {**model["questions"]["placed"], **limits}}
+    assert "iterations" not in model["questions"]["placed"]
+    limit = _profile(tmp_path, "row", model)["limit"]
+    assert (limit and _exact(limit["value"])) == expected
+    if limit:
+        assert limit["text"] == "max_loss_ratio 30%"
+
+
+def test_the_loss_beside_a_case_without_an_answer_is_of_the_answered_cases(tmp_path):
+    # The two routes cross and load e0 and e3 by each other's losses. Whole, e0 loses 1 of 3,
+    # and with one of its two cables cut the losses have no answer.
+    ends = {
+        "e0": ("n0", "n1", 2),
+        "e1": ("n1", "n2", 1000),
+        "e2": ("n1", "n5", 1000),
+        "e3": ("n2", "n3", 2),
+        "e4": ("n3", "n0", 1000),
+        "e5": ("n3", "n5", 1000),
+        "e6": ("n4", "n0", 1000),
+        "e7": ("n4", "n2", 1000),
+    }
+    routes = {
+        "one": {"nodes": ["n4", "n0", "n1", "n2", "n3", "n5"], "weight": 1},
+        "two": {"nodes": ["n4", "n2", "n3", "n0", "n1", "n5"], "weight": 2},
+    }
+    forwarding = {"admission": "none", "routing": "pinned", "routes": routes}
+    failed = [
+        {"weight": 1, "failures": []},
+        {"weight": 1, "failures": [{"physical": "first"}]},
+    ]
+    cables = {"first": {"ends": ["A", "B"]}, "second": {"ends": ["A", "B"]}}
+    places = {"n0": {"location": "A"}, "n1": {"location": "B"}}
+    model = {
+        "units": {"rate": "Gb/s", "resolution": 1},
+        "physical": {"A": {}, "B": {}, **cables},
+        "network": {
+            "nodes": {f"n{i}": places.get(f"n{i}", {}) for i in range(6)},
+            "links": {
+                name: {"ends": [a, b], "capacity": capacity}
+                for name, (a, b, capacity) in ends.items()
+            },
+        },
+        "domains": {"net": {"nodes": "**", "forwarding": forwarding}},
+        "demands": {"d": {"source": "n4", "destination": "n5", "rate": 3}},
+        "failures": {"cut": {"modes": failed}},
+        "questions": {
+            "placed": {"type": "placement", "demands": "d", "failures": "cut"}
+        },
+    }
+    model["network"]["links"]["e0"]["via"] = {"first": 1, "second": 1}
+    profile = _profile(tmp_path, "row", model)
+    (bar,) = profile["bars"]
+    assert (_exact(bar["height"]), _exact(bar["width"])) == (F(1, 3), F(1, 2))
+    assert _exact(profile["total"]) == F(1, 3)
+    assert _exact(profile["answered"]) == _exact(profile["unanswered"]) == F(1, 2)
+
+
 def test_a_curve_steps_where_the_delivery_does(solved):
     *_, study = solved
     thin, wide = variants_view(study)["availability"]

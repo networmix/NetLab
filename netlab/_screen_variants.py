@@ -172,6 +172,20 @@ def _availability(
 # What loses traffic
 
 
+def _traffic_share_limit(
+    study: ScreenStudy, question: str, revisions: set[str]
+) -> Object | None:
+    """The limit of the lost share of all traffic, if these records state the same one."""
+    stated = [
+        row.question_facts[question]["traffic_share_limits"]
+        for row in study.rows
+        if row.revision in revisions
+    ]
+    if any(limits != stated[0] for limits in stated) or len(stated[0]) != 1:
+        return None
+    return stated[0][0]
+
+
 def _sources(
     study: ScreenStudy,
     selection: Object,
@@ -190,10 +204,10 @@ def _sources(
     facts = _group_facts(study, list(rows))
     used = set()
     whole, losing, loss = Participation(), Participation(), WeightedLoss()
-    profile: dict[tuple[tuple[str, ...], Fraction, Fraction | None], Fraction] = (
-        defaultdict(Fraction)
-    )
-    offers = set()
+    # By the kinds of failure, the offered and lost rates and the part without a path.
+    profile: dict[
+        tuple[tuple[str, ...], Fraction, Fraction, Fraction | None], Fraction
+    ] = defaultdict(Fraction)
     path = no_failure = unknown = unanswered = Fraction()
     path_known = True
     parts: dict[str, dict[str, Object]] = defaultdict(dict)
@@ -210,22 +224,22 @@ def _sources(
             continue
         unit = reading.unit
         loss.add(row.weight, offered, lost)
-        offers.add(offered)
         used.add(row.ref.record_revision)
         if not lost:
             continue
         by_path = row.readings.get("path")
-        if by_path is None or by_path.value is None:
+        no_path = None if by_path is None else by_path.value
+        if no_path is None:
             path_known = False
         else:
-            path += row.weight * by_path.value
+            path += row.weight * no_path
         if row.cause_weights is None:
             unknown += row.weight * lost
-            profile[(), lost, None if by_path is None else by_path.value] += row.weight
+            profile[(), offered, lost, no_path] += row.weight
             continue
         for _, _, combination, weight in combinations(row):
             kinds = tuple(sorted({cause["failure"] for cause in combination.values()}))
-            profile[kinds, lost, None if by_path is None else by_path.value] += weight
+            profile[kinds, offered, lost, no_path] += weight
             if not combination:
                 no_failure += weight * lost
             failed = set()
@@ -287,20 +301,26 @@ def _sources(
     ranked = sorted(whole.whole.items(), key=lambda item: (-item[1], item[0]))
     loss_profile = None
     if profile and len(profile) <= 512 and all(not row.ref.timed for row in rows):
-        mean = Fraction(loss.offered) / total
+        mean = Fraction(loss.offered) / (total - unanswered)
         loss_profile = {
-            "same_offered": len(offers) == 1 and not unanswered,
+            "answered": _share(total - unanswered, total),
             "unanswered": _share(unanswered, total),
+            # Of the traffic of the cases with an answer.
             "total": _share(all_lost, Fraction(loss.offered)),
+            "limit": _traffic_share_limit(study, rows[0].ref.question, used),
             "bars": [
                 {
                     "kinds": kinds,
                     "width": _share(weight, total),
-                    "height": Reading(lost / mean).view(),
-                    "path": None if no_path is None else Reading(no_path / mean).view(),
+                    "height": _share(lost, offered),
+                    "path": None if no_path is None else _share(no_path, offered),
+                    "offered": Reading(offered, unit).view(),
+                    # How often the loss of this traffic counts in the mean loss.
+                    "traffic_ratio": Reading(offered / mean).view(),
                 }
-                for (kinds, lost, no_path), weight in sorted(
-                    profile.items(), key=lambda pair: (pair[0][0], -pair[0][1])
+                for (kinds, offered, lost, no_path), weight in sorted(
+                    profile.items(),
+                    key=lambda pair: (pair[0][0], -pair[0][2] / pair[0][1], pair[0][1]),
                 )
             ],
         }

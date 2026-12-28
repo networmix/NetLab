@@ -1083,7 +1083,8 @@ largest scale of each `study` in which one fits, with the `name` of its failures
 maintenance. Without `case` and `run`, `failure()` opens its network without failures at
 the largest scale that fits: `is_healthy` is true, and `scale` has the `factor`, the
 `fit` and the `bottleneck`, whose corridors also name their wires and say where the
-traffic goes `from` and `to`. `failure_moment()` with `at="before"` gives its loads and
+traffic goes `from` and `to`. For a drawing its `boundary` also has the `nodes` of all
+places on the named side and all `wires` across. `failure_moment()` with `at="before"` gives its loads and
 demands. The record of a scale that does not fit has only totals.
 
 #### Records without answers and large networks

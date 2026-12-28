@@ -49,6 +49,8 @@
 .wire.used { color: var(--focus); }
 .wire:is(:hover, .chosen) { color: var(--focus); }
 .wire:is(:hover, .chosen) .line { stroke-width: 4; opacity: 1; }
+.wire.across:not(:hover, .chosen) { color: var(--cable); }
+.wire.across .line, .wire.across:is(:hover, .chosen) .line { stroke-width: 6; opacity: 1; }
 .cross { fill: none; stroke: var(--danger); stroke-width: 3; }
 .broken { cursor: pointer; }
 .broken circle { fill: transparent; }
@@ -74,6 +76,7 @@
 .drawing .mark.unnumbered text { fill: var(--ink); }
 .mark .pale { opacity: .3; }
 .mark.partly .dot { stroke: var(--danger); stroke-width: 3.5; stroke-dasharray: 5 3; }
+.mark.aside { color: var(--cable); }
 .mark.failed { color: var(--danger); }
 .mark:is(.chosen, .target) .dot { stroke: var(--focus); stroke-width: 4; stroke-dasharray: none; }
 .missing { fill: var(--lost); fill-opacity: .24; stroke: var(--lost); stroke-opacity: .6; }
@@ -83,6 +86,7 @@
 .box:is(.place, .group) rect { fill: var(--accent-light); }
 .box text { font-weight: 600; }
 .box.painted rect:first-of-type { stroke: currentColor; stroke-width: 3; }
+.box.aside rect:first-of-type { stroke: var(--cable); stroke-width: 3; }
 .box.failed rect:first-of-type { stroke: var(--danger); stroke-width: 2.5; stroke-dasharray: 5 4; }
 .box:is(.chosen, .target) rect:first-of-type { stroke: var(--focus); stroke-width: 3; }
 .box .missing { fill-opacity: 1; stroke: none; }

@@ -45,7 +45,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   tools.addEventListener("click", () => edit?.onLook?.());
   host.append(node);
 
-  let network, index, whole = null, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
+  let network, index, whole = null, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set(), sides = null;
   let sought = false;  // Whether the chosen object was asked for outside the drawing, which then has to bring it into sight.
   let seeking = false;  // Whether the next drawing has to do that.
   let returning = false;  // Whether a drawing gives the focus back to the mark that had it.
@@ -215,6 +215,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     return [svg("g", { class: "broken", "data-key": drawn.key, "aria-hidden": "true" }, svg("title", {}, said.said), svg("circle", { cx: at.x, cy: at.y, r: 10 }), cross(at))];
   });
 
+  /** Whether all that a mark stands for is on the colored side of a boundary. */
+  const onSide = ({ nodes }) => Boolean(sides && nodes.length) && nodes.every(node => sides.nodes.has(node.id));
+
   /** A dot in the colors of its nodes, which share it like a pie. */
   function dot(reach, paints) {
     const [first] = paints ?? [], turn = (r, share) => `${r * Math.sin(share * 2 * Math.PI)} ${-r * Math.cos(share * 2 * Math.PI)}`;
@@ -235,7 +238,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const count = said.some ?? (!state && bundle.links.length > 1 && (now.bundles.length <= 40 || on) ? bundle.links.length.toLocaleString("en-US") : null);
     const painted = said.failed ? null : paint?.bundle(bundle);
     const measured = measurements?.bundle(bundle.links);
-    return { drawn: bundle, said, parts, count, line: pickable({ class: classes("wire", painted?.look, painted?.pale && "pale", on && "chosen", said.failed && "failed", bundle.links.some(link => marked.has(link.key)) && "used"), "data-key": bundle.key }, measured ? `${said.said}\n${measured.label}` : said.said,
+    return { drawn: bundle, said, parts, count, line: pickable({ class: classes("wire", painted?.look, painted?.pale && "pale", on && "chosen", said.failed && "failed", bundle.links.some(link => marked.has(link.key)) && "used", bundle.links.some(link => sides?.wires.has(link.key)) && "across"), "data-key": bundle.key }, measured ? `${said.said}\n${measured.label}` : said.said,
       ...around(d), svg("path", { class: "reach", d }), svg("path", { class: "line", d }),
       ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : []) };
   }
@@ -318,9 +321,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const ends = new Set(shownCables().flatMap(group => [group.a, group.b]));
     const shown = placed.filter(item => !item.way || ends.has(item) || isChosen(item) || look.item(item).failed);
     const drawn = shown.map(item => {
-      const { x, y, reach } = spots.get(item.key), count = item.nodes.length, said = look.item(item), paints = said.failed || !count ? null : paint?.item(item);
+      const { x, y, reach } = spots.get(item.key), count = item.nodes.length, said = look.item(item), aside = onSide(item), paints = said.failed || !count || aside ? null : paint?.item(item);
       const measured = measurements?.item(item.nodes, item.placeId);
-      return pickable({ class: classes("mark", isChosen(item) && "chosen", !count && "empty", item.way && "bend", said.failed ? "failed" : said.some && "partly", paints?.[0].look === "as-none" && "unnumbered"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
+      return pickable({ class: classes("mark", isChosen(item) && "chosen", !count && "empty", item.way && "bend", aside && "aside", said.failed ? "failed" : said.some && "partly", paints?.[0].look === "as-none" && "unnumbered"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
         ...measured ? [svg("circle", { class: "measure-node", r: reach + 3 + 15 * Math.sqrt(measured.share) })] : [],
         ...id !== "path" && said.missing > 0 ? [svg("circle", { class: "missing", r: reach + 4 + 20 * Math.sqrt(said.missing) })] : [],
         svg("circle", { class: "reach", r: item.way ? 6 : 17 }), ...dot(reach, paints), ...count > 1 ? [svg("text", { y: 4 }, String(count))] : [],
@@ -366,7 +369,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     marks.replaceChildren(...stubs, ...lines.map(one => one.line), ...countsOf(wires, way.lost).labels, ...way.lines, ...items.map(({ item, label }) => {
       const { x, y, width: w, height: h } = spots.get(item.key), said = look.item(item), paints = said.failed ? null : paint?.item(item), [only] = paints?.length === 1 ? paints : [];
       const measured = measurements?.item(item.nodes);
-      return pickable({ class: classes("box", item.kind, only && only.look !== "as-none" && !only.pale && `painted ${only.look}`, isChosen(item) && "chosen", said.failed && "failed"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
+      return pickable({ class: classes("box", item.kind, only && only.look !== "as-none" && !only.pale && `painted ${only.look}`, isChosen(item) && "chosen", onSide(item) && "aside", said.failed && "failed"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
         svg("rect", { x: -w / 2, y: -h / 2, width: w, height: h, rx: 6 }),
         ...measured ? [svg("circle", { class: "measure-node", cx: w / 2 - 10, cy: -h / 2 + 7, r: 3 + 7 * Math.sqrt(measured.share) })] : [],
         ...id !== "path" && said.missing > 0 ? [svg("rect", { class: "missing", x: -w / 2 + 1, y: h / 2 - 5, width: Math.max(3, (w - 2) * said.missing), height: 4 })] : [],
@@ -677,6 +680,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     },
     /** Marks links and cables that belong to what is selected, by the keys of `network.js`. */
     mark(keys) { marked = new Set(keys); paintState(); },
+    /** Colors the two sides of a boundary: the links across, by the keys of `network.js`, and the nodes of one side. */
+    sides({ wires, nodes }) { sides = { wires: new Set(wires), nodes: new Set(nodes) }; paintState(); },
     /** Overlays a measured share and its label on a bundle or group of nodes. */
     measure(next) { measurements = next; paintState(); },
     /** Marks a part of the legend by its id, or none for undefined. */

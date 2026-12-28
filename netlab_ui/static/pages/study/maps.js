@@ -44,19 +44,16 @@ export async function readMap(target, id, read) {
   if (!row) return { network };
   const { scale } = await read("/screens/record", { id, revision, view: "failure", question: ref.question });
   const boundary = scale?.bottleneck?.boundary;
-  return { network, boundary, wires: (boundary?.corridors ?? []).flatMap(one => one.wires).map(wireKey) };
+  return { network, boundary };
 }
 
-export function drawing(room, { network, wires }, target) {
+export function drawing(room, { network, boundary }, target) {
   const map = createMap(room, { network, layers: { ...resultOverlays(), color: null }, drawingFallback: () => words.tooLarge });
   if (target.row) {
-    const marked = new Set(wires);
-    const placed = map.level.bundles.some(bundle => bundle.a.spot && bundle.b.spot && bundle.links.some(one => marked.has(one.key)));
+    const wires = new Set(boundary?.wires.map(wireKey));
+    const placed = map.level.bundles.some(bundle => bundle.a.spot && bundle.b.spot && bundle.links.some(one => wires.has(one.key)));
     if (!placed) { map.destroy(); room.append(element("p", { class: "note" }, words.noGeometry)); return null; }
-    map.mark(marked);
-    room.append(element("p", { class: "note" }, words.boundary(
-      Object.entries(target.row.coordinates).map(([name, value]) => `${name} ${value}`).join(" · "),
-      target.row.status === "established")));
+    map.sides({ wires, nodes: boundary.nodes });
     return map;
   }
 

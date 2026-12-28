@@ -731,11 +731,15 @@ def healthy_bottleneck(outcome: Outcome) -> tuple[Case, dict[str, Any]] | None:
     return None if case is None or view is None else (case, view)
 
 
-def bottleneck(case: Case) -> dict[str, Any] | None:
+def bottleneck(
+    case: Case, wires: Iterable[tuple[str, str, str]] | None = None
+) -> dict[str, Any] | None:
     """Name the boundary that keeps a healthy case from the next scale.
 
     None means that the search did not end at a scale that does not fit. An
     answer that is not established gives the closest boundary found, if any.
+    With the ``wires`` of the network the boundary also has all that a drawing
+    marks: the ``nodes`` of the named side and the ``wires`` across.
     """
     from netlab_model import MissingInput, Refused
 
@@ -821,6 +825,14 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
         key=lambda item: (-item[1][0], names[item[0][0]], names[item[0][1]]),
     )
     first = sorted(inside, key=lambda place: (-weight[place], names[place]))
+    marked: dict[str, Any] = {}
+    if wires is not None:
+        at = {addresses[row]: place for row, place in places.items()}
+        across = set(map(frozenset, corridors))
+        marked = {
+            "nodes": [name for name, place in at.items() if place in inside],
+            "wires": [[link, a, b] for link, a, b in wires if {at[a], at[b]} in across],
+        }
     return {
         **view,
         "status": "established" if fits == now else "not_established",
@@ -848,5 +860,6 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
                 for (start, end), (units, load) in ordered[:_MAX_NAMED]
             ],
             "corridor_count": len(ordered),
+            **marked,
         },
     }

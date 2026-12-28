@@ -37,6 +37,13 @@ export function limits({ bottleneck, axis, variants }, link) {
 /** A reason of NetLab with the name that Model gives to the field of the file in it. */
 export const noteOf = note => note.replace("units.resolution", words.step);
 
+/** Which run a boundary is of, and whether it is proven. */
+const boundaryOf = row => words.boundary(Object.entries(row.coordinates).map(([name, value]) => `${name} ${value}`).join(" · "), row.status === "established");
+
+/** What the colors of the map with a boundary mean. The page takes it away with the drawing. */
+export const sidesKey = (row = null) => element("p", { class: "keys map-sides" }, ...["side", "across"].map(kind =>
+  tip(element("span", {}, element("i", { class: kind }), words[kind]), row && boundaryOf(row))));
+
 /** The capacity and load between each pair of places on the boundary. */
 export function tightest(rows, target, boundary, network, choose, link) {
   if (!rows.length) return "";
@@ -68,8 +75,8 @@ export function tightest(rows, target, boundary, network, choose, link) {
     element("tbody", {}, ...lines, ...(boundary.corridors.length === boundary.corridor_count ? [total] : [])))) : "";
   const proof = row.status === "established" ? "" : tip(element("span", {}, words.unproven), row.text.join(" · "));
   return element("section", { class: "tightest" }, element("h2", {}, words.limits), header, table,
-    boundary || proof ? element("p", { class: "note" }, boundary ? `${words.allow} ${times(boundary.limit)}` : "",
-      boundary && proof ? " · " : "", proof) : "");
+    boundary || proof ? element("p", { class: "note" }, boundary ? tip(element("span", {}, `${words.allow} `, element("strong", {}, times(boundary.limit))), `${boundaryOf(row)}. ${words.allowTip}`) : "",
+      boundary && proof ? " · " : "", proof) : "", boundary ? sidesKey() : "");
 }
 
 /** What the capacity of one variant adds to the baseline, and at what cost. `choice` has the other variants. */

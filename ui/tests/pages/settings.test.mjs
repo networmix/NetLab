@@ -32,10 +32,22 @@ test("a field that the file leaves out has the default that NetLab-Model states"
   const text = source.replace(", failures: mix, iterations: 2500, seed: 1", ""), draft = new Draft(text), parts = settingsOf(draft, modelView(await drawing(text), draft), schema, true);
   const asked = at(parts, "questions/q");
   assert.deepEqual([asked.Failures, asked["Random cases"], asked["Random seed"], asked["Traffic scale"]], [["the healthy case only", true], ["an exact study", true], ["an exact study", true], ["1", true]]);
-  assert.deepEqual(at(parts, "domains/net").Allocation, ["equal under shortest paths or pinned", true], "a condition is said in the words of the choices");
+  assert.deepEqual(at(parts, "domains/net").Allocation, ["equal", true], "a rule for some routings is said for the one that is chosen");
   assert.deepEqual([at(parts, "domains/net")["Source allocation"], at(parts, "demands/d").Priority], [undefined, undefined], "a rule for several cases is in the tooltip of the field");
   // Without a mode this demand is accepted, but another one may be refused: that is no default.
   assert.equal(at(parts, "demands/d").Mode, undefined);
+});
+
+test("a default that depends on the routing is the one that NetLab-Model takes with it", async () => {
+  const listed = routing => {
+    const text = source.replace("routing: shortest_paths", `routing: ${routing}`).replace("vars: {", "vars: {fixed: pinned, "), draft = new Draft(text), net = at(settingsOf(draft, modelView({ ...emptyAnswer() }, draft), schema, true), "domains/net");
+    return [net.Allocation, net["Source allocation"]];
+  };
+  assert.deepEqual(listed("centralized_te"), [undefined, ["optimized", true]], "a controller reads no allocation, and NetLab-Model refuses one");
+  assert.deepEqual(listed("pinned"), [["equal", true], undefined]);
+  assert.deepEqual(listed("$fixed"), [["equal", true], undefined]);
+  assert.deepEqual([listed("bgp"), listed("open_r")], [[undefined, undefined], [undefined, undefined]]);
+  assert.deepEqual(listed("centralized_te, source_allocation: equal")[1], ["Equal"], "a value of the file stays");
 });
 
 test("a value that differs between runs is shown for each variant", async () => {

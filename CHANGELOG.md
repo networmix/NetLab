@@ -272,8 +272,9 @@ and with `random_failures` over time.
   summary of a question with meshes says that they were not recorded. See [the summary of a
   run](docs/python.md#read-the-summary-of-a-run).
 - **Warnings about quantities**: `netlab check`, `run` and the workspace also warn about
-  offered traffic, power of components and capacity of platforms that look like a slip. In
-  Python `netlab.warnings` gives all warnings of a model.
+  offered traffic, power of components and capacity of platforms that look like a slip. The
+  workspace says them below the outline, with a button that opens the setting. In Python
+  `netlab.warnings` gives all warnings of a model.
 - **Recipe step `augment`**: raises the capacity of chosen links. The run keeps their
   capacity before and after.
 - **Assumption of `sizing`**: the run record keeps `assumptions` of the step, which says
