@@ -1,6 +1,7 @@
 // The metrics of a comparison: their names, their order on the page and which of them wait behind "More metrics".
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { element } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
 import { percent, pointsText, quantityText } from "../../quantity.js";
 import { text } from "./text.js";
@@ -28,7 +29,10 @@ export function described({ metric }, { reliable_level: level }) {
 /** The name of a metric with its explanation. One without a text of its own has the name of `netlab compare`. */
 export function nameOf(metric, answer) {
   const { id, share } = described(metric, answer);
-  return id ? metricName(id, { share }) : element("span", {}, metric.label[0].toUpperCase() + metric.units.reduce((label, unit) => label.replace(`, ${unit}`, ""), metric.label.slice(1)));
+  if (id) return metricName(id, { share });
+  const name = metric.name ?? metric.units.reduce((label, unit) => label.replace(`, ${unit}`, ""), metric.label);
+  const label = name[0].toUpperCase() + name.slice(1);
+  return tip(element("span", {}, label), metric.explanation);
 }
 
 const signed = value => value < 0 ? "−" : value > 0 ? "+" : "";
@@ -81,6 +85,11 @@ export const hue = at => `var(--variant-${at < hues ? at + 1 : "more"})`;
  */
 export function over({ used, planned }, words = text.few) {
   return used < planned ? element("small", { class: "few" }, ` ${words(used, planned)}`) : "";
+}
+
+/** The API supplies both the visible state and its explanation. */
+export function stateTip({ state, message }, label = state) {
+  return tip(element("span", {}, label), message);
 }
 
 /** The name of a failed element among `rows`. Parallel links have one label, so their addresses tell them apart. */

@@ -3,8 +3,8 @@ import { button, element } from "../../frame/controls.js";
 import { recordReason } from "../../frame/record.js";
 import { tip, tipRow } from "../../frame/tips.js";
 import { roundingText } from "../../metrics/rounding.js";
-import { momentText, quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText, tooltipShareText } from "../../quantity.js";
-import { exactShares } from "../../metrics/reading.js";
+import { momentText, quantityText, readableReadingFormatter, tooltipQuantityText, tooltipShareText } from "../../quantity.js";
+import { exactShares, lacking, lackingTip, readingTexts } from "../../metrics/reading.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { noteOf } from "./growth.js";
 import { dots, swatch } from "./marks.js";
@@ -68,12 +68,12 @@ function effectOf(effect, metric, baseline, compact, cell, showSupport, format) 
     compact ? display?.approx == null ? "–" : factor(display.approx) : changeText(effect, metric, format, cell.median?.unit ?? effect.estimate?.unit),
     showSupport && compact ? "" : support.usable ? over({ used: support.usable, planned: support.planned }, words.few) : ""), null, { lines });
   const zeros = compact && ratioPairs ? ratioZeros : effect.zero_pairs;
+  const supportNote = (label, explanation) => tip(element("small", { class: "compare-support" }, label), explanation);
   const notes = [];
-  if (compact && showSupport) notes.push(text.ratioPairs(support.usable, support.planned, baseline));
-  if (zeros?.baseline) notes.push(text.zeroBaseline(zeros.baseline, support.planned, metric.metric === "draw_losses.lost_volume_ratio"));
-  if (zeros?.both) notes.push(text.zeroBoth(zeros.both, support.planned));
-  return notes.length ? element("span", {}, value,
-    ...notes.map(note => element("small", { class: "compare-support" }, note))) : value;
+  if (compact && showSupport) notes.push(supportNote(text.ratioPairs(support.usable, support.planned), text.ratioPairsTip(baseline)));
+  if (zeros?.baseline) notes.push(supportNote(text.zeroBaseline(zeros.baseline, support.planned), text.zeroBaselineTip(metric.metric === "draw_losses.lost_volume_ratio")));
+  if (zeros?.both) notes.push(supportNote(text.zeroBoth(zeros.both, support.planned), text.zeroBothTip));
+  return notes.length ? element("span", {}, value, ...notes) : value;
 }
 
 const probability = "draw_losses.loss_probability";
@@ -115,7 +115,7 @@ function cellOf(metric, cell, { baseline, other, range, overview, format, median
     : unwritten ? "" : effectOf(cell.effect, metric, baseline, overview, cell,
       incompleteMedian || pairs?.usable < pairs?.planned, format);
   const median = incompleteMedian ? element("span", {}, value,
-    element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned))) : value;
+    tip(element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned)), text.medianPointsTip)) : value;
   return { value: median, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect,
     beside: besideOf(metric, cell, match, format, medians), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
     dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
@@ -244,7 +244,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   if (overview && !groups.length && !offered) return null;
   const span = variants.length + 1;
   const table = element("table", { class: `compare ${wide ? "columns" : "stacked"}`, "aria-label": text.comparison });
-  if (!equipmentOnly && answer.metrics.length && answer.point_count > 1 && (!overview || every)) table.append(element("caption", { class: overview ? "note study-caption" : "note" }, text.taken.median(answer.point_label)));
+  if (!equipmentOnly && answer.metrics.length && answer.point_count > 1 && (!overview || every)) table.append(element("caption", { class: overview ? "note study-caption" : "note" }, text.studyMedian(answer.point_label)));
   if (wide) {
     table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, axisLabel), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
       ...offered ? [element("tbody", {}, tipRow(element("tr", {}, element("th", { scope: "row" }, offeredName()),
@@ -278,17 +278,22 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
 /** The runs that a comparison leaves out, by the reason and the metrics that it concerns. */
 export function leftOut(answer) {
   const words = text.left;
-  const found = new Map(), add = (run, reason, metric) => {
-    const key = JSON.stringify([run, reason]), one = found.get(key) ?? { run, reason, metrics: [] };
+  const found = new Map(), add = (run, reason, metric, state = null) => {
+    const key = JSON.stringify([run, reason]), one = found.get(key) ?? { run, reason, state, metrics: [] };
     one.metrics.push(metric);
     found.set(key, one);
   };
-  for (const metric of answer.metrics) for (const cell of metric.variants) for (const point of cell.points) if (!point.included) add(point.row, point.reason ?? "–", metric);
+  for (const metric of answer.metrics) for (const cell of metric.variants) for (const point of cell.points) if (!point.included) add(point.row, point.reason ?? "–", metric, point.state);
   for (const one of answer.variants) for (const row of one.rows) for (const issue of row.issues) if (![...found.values()].some(each => each.run === row.row && each.reason === issue.message)) add(row.row, issue.message, null);
   if (!found.size) return "";
   // A record that cannot be used has a short reason, and the whole one is its explanation.
-  const short = new Map(answer.variants.flatMap(one => one.rows).filter(row => !row.revision).flatMap(row => row.issues.map(one => [one.message, words.records[one.rule] ?? (row.status === "refused" ? words.damaged : one.message)])));
-  const reasonOf = said => short.has(said) ? tip(element("span", {}, short.get(said)), said) : recordReason(said);
+  const short = new Map(answer.variants.flatMap(one => one.rows)
+    .flatMap(row => row.issues.filter(one => one.reading).map(one => [one.message, one.reading])));
+  const reasonOf = ({ reason, state }) => {
+    const reading = short.get(reason);
+    const label = state ?? reading?.state;
+    return label ? tip(element("span", {}, label), reading?.message ?? reason) : recordReason(reason);
+  };
   const lines = new Map(), total = answer.variants.flatMap(one => one.rows).length;
   for (const one of found.values()) {
     const key = JSON.stringify([one.reason, one.metrics.map(each => each?.metric)]);
@@ -298,7 +303,7 @@ export function leftOut(answer) {
   const names = list => list.includes(null) || list.length === answer.metrics.length ? words.all : element("ul", {}, ...list.map(one => element("li", {}, nameOf(one, answer))));
   return element("section", { class: "left" }, element("h2", {}, words.title), element("div", { class: "scroll" }, element("table", { class: "rows" },
     element("thead", {}, element("tr", {}, ...[words.run, words.reason, words.metrics].map(one => element("th", { scope: "col" }, one)))),
-    element("tbody", {}, ...[...lines.values()].map(one => element("tr", {}, element("th", { scope: "row" }, one.runs.length === total ? words.all : one.runs.join(", ")), element("td", {}, reasonOf(one.reason)), element("td", {}, names(one.metrics))))))));
+    element("tbody", {}, ...[...lines.values()].map(one => element("tr", {}, element("th", { scope: "row" }, one.runs.length === total ? words.all : one.runs.join(", ")), element("td", {}, reasonOf(one)), element("td", {}, names(one.metrics))))))));
 }
 
 // The quantities of a question, with the run and coverage they refer to.
@@ -312,19 +317,21 @@ export function quantityName(key) {
   return quantities[key];
 }
 const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };
-const sentence = said => said ? said[0].toUpperCase() + said.slice(1) : text.cases.unknown;
+
 function readingLabels(key, readings) {
   const values = readings.map(reading => reading.values[key]);
   const clock = key === "stable_from" && values.some(value => value != null)
     ? studyClock(readings.map(reading => reading.horizon), values) : null;
-  const labels = clock ? values.map(clock) : readableQuantities(values);
-  return values.map((value, i) => value == null ? text.cases.unknown : labels[i]);
+  const labels = clock ? values.map(clock) : readingTexts(
+    values.map(value => value && ({ value, bound: value.bound })),
+    { format: readableReadingFormatter(values) });
+  return values.map((value, i) => value == null ? text.noReading : labels[i]);
 }
 
 function coverageOf({ covered, horizon }) {
   const [start, end] = covered, values = [start, end, horizon];
   const clock = studyClock([horizon], values);
-  return tip(element("span", {}, ` · ${text.timed.covered(...values.map(clock))}`),
+  return tip(element("span", {}, ` · ${text.readingCoverage(...values.map(clock))}`),
     text.timed.covered(...values.map(momentText)));
 }
 const seedName = seed => seed && text.seedName(seed.value);
@@ -332,7 +339,32 @@ function subject(item, row) {
   const name = [item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`),
     basis[item.basis]].filter(Boolean).join(" · ");
   const exact = [row, item.case == null ? null : text.timed.caseRecord(item.case)].filter(Boolean).join(" · ");
-  return tip(element("span", {}, name || text.run), exact);
+  return tip(element("span", {}, name || text.run), [exact, item.note].filter(Boolean).join("\n"));
+}
+
+function readingCoverage(reading) {
+  if (reading.unbounded_cases)
+    return tip(element("span", {}, ` · ${text.noLimitCases(reading.unbounded_cases)}`), reading.note);
+  const cases = reading.cases;
+  if (reading.complete && (!cases || cases.used === cases.planned)) return "";
+  if (reading.covered) return coverageOf(reading);
+  if (reading.values.scale !== undefined) return "";
+  const label = cases ? text.caseCount(cases.used, cases.planned) : text.partialCases;
+  return tip(element("span", {}, ` · ${label}`), text.partialCasesTip);
+}
+
+function descriptiveValue(reading, key, value, label) {
+  const missing = reading.value_states?.[key];
+  if (value == null && missing) return tip(element("span", {}, missing.state), missing.message);
+  if (key === "convergence" && reading.convergence_gap) {
+    const gap = { value, gap: reading.convergence_gap };
+    if (value == null) return tip(element("span", {}, lacking(gap)), ...lackingTip(gap));
+    const [said, options] = lackingTip(gap);
+    return tip(element("span", {}, label), [tooltipQuantityText(value), said].filter(Boolean).join("\n"), options);
+  }
+  if (key === "convergence" && reading.convergence_reason)
+    return tip(element("span", {}, label), [value?.exact && tooltipQuantityText(value), reading.convergence_reason].filter(Boolean).join("\n"));
+  return amountTip(value, label);
 }
 
 export function readingTable(variants, explanation, reading = null) {
@@ -357,14 +389,12 @@ export function readingTable(variants, explanation, reading = null) {
         row.seed ? element("h4", {}, seedName(row.seed)) : "",
         ...row.readings.length ? row.readings.map(reading =>
           element("div", {},
-            element("p", { class: "note" }, subject(reading, row.row),
-              reading.note ? ` · ${reading.note}` : reading.complete ? "" : reading.covered
-                ? coverageOf(reading)
-                : " · Answered cases only"),
+            element("p", { class: "note" }, subject(reading, row.row), readingCoverage(reading)),
             element("dl", { class: "facts" }, ...Object.entries(reading.values).flatMap(([key, value]) => [
-              element("dt", {}, quantityName(key)), element("dd", {}, key === "convergence" && value == null ? sentence(reading.convergence_reason) : amountTip(value, shown.get(reading)[key])),
+              element("dt", {}, quantityName(key)), element("dd", {}, descriptiveValue(reading, key, value, shown.get(reading)[key])),
             ])),
-          )) : [element("p", { class: "note" }, tip(element("span", {}, row.reason ?? text.cases.unknown), row.row))],
+          )) : [element("p", { class: "note" }, tip(element("span", {}, row.reading_state?.state ?? text.noReading),
+            [row.row, row.reading_state?.message ?? row.reason].filter(Boolean).join("\n")))],
       )),
     ));
 }
@@ -376,7 +406,7 @@ export function pairedReadings(paired, title, other) {
     ...paired.map(pair => {
       const readings = [pair.own, pair.other];
       return element("table", { "aria-label": pair.variant },
-        element("caption", {}, pair.variant, pair.rounding ? element("div", { class: "note" }, roundingText(pair.rounding)) : ""),
+        element("caption", {}, tip(element("span", {}, pair.variant), pair.rounding && roundingText(pair.rounding))),
         element("thead", {}, element("tr", {}, element("td", {}),
           element("th", { scope: "col" }, title, pair.seed ? element("small", {}, seedName(pair.seed)) : "",
             element("small", {}, subject(pair.own, pair.row))),
@@ -384,72 +414,113 @@ export function pairedReadings(paired, title, other) {
             element("small", {}, subject(pair.other, pair.other_row))))),
         element("tbody", {}, ...pair.keys.map(key => element("tr", {},
           element("th", { scope: "row" }, quantityName(key)),
-          ...readingLabels(key, readings).map((label, i) => element("td", {}, amountTip(readings[i].values[key], label))),
+          ...readingLabels(key, readings).map((label, i) => element("td", {}, descriptiveValue(readings[i], key, readings[i].values[key], label))),
         ))));
     }),
   );
 }
 
-/** Summarize the two estimates once, with provenance and exclusions on demand. */
-export function networkDifferences(other, ownName, otherName, reading = false, stopped = false) {
-  if (!other) return [];
-  const words = text.networkDifferences, names = { own: ownName, other: otherName };
-  const statusOf = (lines, explanation = "") => element("p", { class: "note", role: "status", "aria-label": words.status,
-    "data-comparison": JSON.stringify([lines, explanation]) }, tip(element("span", {}, lines.join(" · ")), explanation || null));
-  if (reading) return [statusOf([text.readingOther])];
-  const comparison = other.network_comparison ?? {}, pending = comparison.pending && !stopped;
-  const kind = name => words.kinds[name] ?? name;
+/** The explanations that belong to Compare with, even when the network is unchanged. */
+export function comparisonExplanation(other) {
+  const words = text.networkDifferences;
   const count = values => values.map(value => value.join(", ") || "none");
-  const entries = other.network_differences ?? [];
-  const cells = (other.metrics ?? []).flatMap(metric => (metric.variants ?? []).filter(cell => cell.shown !== false));
-  const failures = entries.flatMap(entry => entry.failures?.length === 2 ? [[...entry.failures].sort().reverse().join(" / ")] : []);
-  function linesOf(entry) {
-    const lines = (entry.network.fields ?? []).map(({ kind: section, status, field, count }) => status === "changed"
-      ? words.changed(field, count, kind(section))
-      : words.only(count, kind(section), status === "added" ? otherName : ownName));
-    if (entry.network.unavailable) lines.push(entry.network.unavailable);
-    for (const [side, reason] of Object.entries(entry.network.missing ?? {})) {
-      lines.push(`${names[side]} · ${reason}`);
-    }
-    for (const item of entry.selection) {
-      const action = item.count === 1 ? item.action : item.action === "fails" ? "fail" : "are selected";
-      lines.push(words.also(item.addresses.join(", "), action, names[item.side], item.count - item.addresses.length));
-    }
-    if (entry.failures?.length) lines.push(entry.failures.length === 2 ? words.failures(entry.failures.join(" / ")) : entry.failures[0]);
-    if (entry.offered_differs) lines.push(words.offered);
-    return lines;
-  }
-  const lines = [
-    entries.some(entry => entry.network.total) ? words.differ
-      : pending ? words.pending
-      : comparison.unavailable ? words.unavailable
-      : comparison.pairs && comparison.missing === comparison.pairs ? words.missing : "",
-    comparison.unavailable && (pending || entries.some(entry => entry.network.total)) ? words.unavailable : "",
-    comparison.missing && comparison.missing < comparison.pairs ? words.partial : "",
-    other.scope_reason,
-    entries.some(entry => entry.failures?.length) ? words.failures([...new Set(failures)].sort().join(", ")) : "",
-    other.offered_differs ? words.offered : "",
-  ].filter(Boolean);
+  const cells = (other?.metrics ?? []).flatMap(metric => (metric.variants ?? []).filter(cell => cell.shown !== false));
   const notes = [
-    pending && lines.includes(words.differ) ? words.pending : "",
-    ...entries.flatMap(entry => [
+    text.versusTip,
+    other?.scope_reason,
+    ...(other?.network_differences ?? []).flatMap(entry => [
       entry.different_samples ? words.samples : "",
       entry.sample_sizes?.length ? words.sampleSizes(...count(entry.sample_sizes)) : "",
-      entry.different_seeds.length ? words.seeds(...count(entry.different_seeds)) : "",
+      entry.different_seeds?.length ? words.seeds(...count(entry.different_seeds)) : "",
     ]),
+    ...(other?.metrics ?? []).map(metric => metric.reason),
     ...cells.flatMap(cell => [
       ...(cell.reasons ?? (cell.reason ? [cell.reason] : [])).filter(reason => reason !== words.offered),
       ...(cell.roundings ?? []).map(roundingText),
       ...(cell.offered ?? []).map(one => text.offers(one.row, quantityText(one.own, "number", true), one.other_row, quantityText(one.other, "number", true))),
     ]),
-    ...(other.reading_notes ?? []),
+    ...(other?.reading_notes ?? []),
+  ].filter(Boolean);
+  return [...new Set(notes)].join("\n");
+}
+
+/** Network changes are counted by the existing model diff, for each compared pair. */
+export function networkDifferences(other, ownName, otherName, reading = false, stopped = false) {
+  if (!other) return [];
+  const words = text.networkDifferences;
+  const statusOf = (lines, explanation = "") => element("p", { class: "note", role: "status", "aria-label": words.status,
+    "data-comparison": JSON.stringify([lines, explanation]) }, tip(element("span", {}, lines.join(" · ")), explanation || null));
+  if (reading) return [statusOf([text.readingOther])];
+  const comparison = other.network_comparison ?? {}, pending = comparison.pending && !stopped;
+  const kind = name => words.kinds[name] ?? name;
+  const entries = other.network_differences ?? [];
+  const fieldLabel = ({ kind: section, status, field, count }) => status === "changed"
+    ? words.changed(field, count, kind(section))
+    : words.only(count, kind(section), status === "added");
+  const changed = entries.filter(entry => entry.network.total);
+  const fieldLists = changed.map(entry => (entry.network.fields ?? []).map(fieldLabel));
+  const sameFields = fieldLists.length && fieldLists.every(fields => fields.join("\n") === fieldLists[0].join("\n"));
+  const changedPairs = changed.reduce((count, entry) => count + entry.own.length, 0);
+  const fieldNames = new Map();
+  for (const entry of changed) for (const item of entry.network.fields ?? []) {
+    const name = item.status === "changed" ? item.field || kind(item.kind)
+      : words.only(null, kind(item.kind), item.status === "added");
+    const label = item.status === "changed" ? name : fieldLabel(item);
+    fieldNames.set(name, fieldNames.has(name) && fieldNames.get(name) !== label ? name : label);
+  }
+  const fields = sameFields && fieldLists[0].length ? fieldLists[0] : [...fieldNames.values()];
+  const summary = fields.slice(0, 3);
+  if (fields.length > 3) summary.push(words.moreFields(fields.length - 3));
+  if (!summary.length && changed.length === 1) summary.push(words.changes(changed[0].network.total));
+  if (changedPairs && comparison.pairs > 1) summary.push(words.changedPairs(changedPairs, comparison.pairs));
+  const missed = (comparison.unavailable ?? 0) + (comparison.missing ?? 0);
+
+  function linesOf(entry) {
+    const lines = (entry.network.fields ?? []).map(field => {
+      const label = fieldLabel(field);
+      if (field.status === "changed") return label;
+      return tip(element("span", {}, label), words.onlyIn(field.status === "added" ? otherName : ownName));
+    });
+    if (entry.network.reading) {
+      const { state, message } = entry.network.reading;
+      lines.push(tip(element("span", {}, state), message));
+    }
+    for (const [side, { state, message }] of Object.entries(entry.network.missing ?? {})) {
+      lines.push(tip(element("span", {}, `${side === "own" ? text.thisRun : text.otherRun} · ${state}`), message));
+    }
+    for (const [index, item] of entry.selection.entries()) {
+      const names = item.labels ?? item.addresses, first = names.slice(0, 3), rest = names.slice(3);
+      const scope = words.selection(item.count, kind(item.kind), item.action, item.side === "own" ? text.thisRun : text.otherRun);
+      const list = element("div", { class: "study-selection" }, scope, " · ", first.join(", "));
+      if (rest.length) {
+        const key = JSON.stringify([entry.own[0], entry.other[0], index]);
+        const more = element("details", { "data-selection": key }, element("summary", {}, words.moreElements(rest.length)));
+        more.addEventListener("toggle", () => {
+          if (more.open && !more.querySelector("ul"))
+            more.append(element("ul", {}, ...rest.map(name => element("li", {}, name))));
+        });
+        list.append(more);
+      }
+      lines.push(list);
+    }
+    if (entry.failures?.length) lines.push(tip(element("span", {}, words.failures), entry.failures.join(" / ")));
+    if (entry.offered_differs) lines.push(words.offered);
+    return lines;
+  }
+  const lines = [
+    ...summary,
+    pending && !summary.length ? words.pending : "",
+    missed ? words.notCompared(missed, comparison.pairs) : "",
+    other.scope_reason ? words.scope : "",
+    other.reading_comparison?.state,
+    entries.some(entry => entry.failures?.length) ? words.failures
+      : entries.some(entry => entry.selection.length) ? words.selections : "",
+    other.offered_differs ? words.offered : "",
   ].filter(Boolean);
   const details = entries.map(entry => ({ entry, lines: linesOf(entry) })).filter(row => row.lines.length);
-  if (!lines.length && notes.length) lines.push(words.readings);
   if (!lines.length) return [];
-  const explanation = [...new Set(notes)].join("\n");
   return [
-    statusOf(lines, explanation),
+    statusOf(lines, [other.reading_comparison?.message, pending && summary.length ? words.pending : ""].filter(Boolean).join("\n")),
     details.length ? element("details", {}, element("summary", {}, words.details),
       ...details.map(({ entry, lines }) => element("div", {},
         element("p", {}, words.summary(ownName, entry.own.join(", "), otherName, entry.other.join(", "))),
@@ -471,6 +542,9 @@ export function updateNetworkDifferences(root, other, ownName, otherName, readin
   if (!oldDetails && details) root.append(details);
   else if (oldDetails && !details) oldDetails.remove();
   else if (details) {
+    const opened = new Set([...oldDetails.querySelectorAll("details[data-selection][open]")].map(node => node.dataset.selection));
+    for (const selection of details.querySelectorAll("details[data-selection]"))
+      selection.open = opened.has(selection.dataset.selection);
     const [, ...rows] = details.children;
     oldDetails.replaceChildren(oldDetails.children[0], ...rows);
   }

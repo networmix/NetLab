@@ -16,7 +16,7 @@ from netlab_model import fraction_text, read_fraction
 
 from ._draws import Draws, compare_draws, demand_draws, failure_draws, summarize_draws
 from ._planned import _UnavailableDemand
-from ._screen_data import runs_view
+from ._screen_data import ScreenReason, runs_view
 from .metrics.distributions import common_points, middle_value
 from .metrics.losses import DrawShare, draw_share, study_losses
 
@@ -207,17 +207,29 @@ def _median_cells(
             )
 
 
-def _unpooled(found: Sequence[Object], points: Sequence[Object]) -> str | None:
+def _unpooled(found: Sequence[Object], points: Sequence[Object]) -> ScreenReason | None:
     """Why the draws of these rows are not one sample, if they are not."""
     if reason := next((f["unavailable"] for f in found if "unavailable" in f), None):
-        return reason
+        return {"reason": reason, "state": "Not available", "message": reason}
     for name in {key for point in points for key in point}:
         if len({str(point.get(name)) for point in points}) > 1:
-            return f"choose one value of {name}"
+            return {
+                "reason": f"choose one value of {name}",
+                "state": "Choose a coordinate",
+                "message": f"Choose one value of {name} to combine the draws.",
+            }
     if len({facts["seed"] for facts in found}) < len(found):
-        return "several rows repeat one seed"
+        return {
+            "reason": "several rows repeat one seed",
+            "state": "Repeated seed",
+            "message": "Several rows repeat one seed.",
+        }
     if len({str([c["priority"] for c in f["classes"]]) for f in found}) > 1:
-        return "the rows have different priorities"
+        return {
+            "reason": "the rows have different priorities",
+            "state": "Different priorities",
+            "message": "The rows have different priorities.",
+        }
     return None
 
 
@@ -263,7 +275,7 @@ def losses_block(
             for other, _, _ in entries
         ]
         if reason := _unpooled(found, off_seed):
-            line["reason"] = reason
+            line.update(reason)
             continue
         line["draws"] = sum(facts["draws"] for facts in found)
         line["runs"] = runs_view(len(found), planned[key])
@@ -340,9 +352,20 @@ def losses_block(
         },
         **{key: _COLUMNS[key] for key in ("bandwidth", "area")},
     }
+    from ._view_summary import confidence_text
+
+    counts = {line["draws"] for line in lines if "draws" in line}
+    draws = next(iter(counts)) if len(counts) == 1 else None
+    level = (
+        confidence_text(significance) if significance is not None and counts else None
+    )
+    sample = [f"{draws} draws"] if draws is not None else []
+    if level is not None:
+        sample.append(f"{level} intervals")
     return {
         "label": "How often and how much does the network lose?",
-        "notes": _notes(study, variants, rows, lines, significance),
+        **_notes(study, variants, rows, sample),
+        "sample": {"draws": draws, "confidence": level},
         "priorities": list(priorities.values()),
         "columns": [
             {
@@ -401,14 +424,12 @@ def _notes(
     study: ScreenStudy,
     variants: Mapping[str, Any],
     rows: Mapping[str, Sequence[tuple[Object, ScreenRow, Object]]],
-    lines: Sequence[Object],
-    significance: float | None,
-) -> list[str]:
+    sample: Sequence[str],
+) -> Object:
     from ._draws import DrawDifference
     from ._screen_study import _key
-    from ._view_summary import confidence_text
 
-    notes = list(
+    explanations = list(
         dict.fromkeys(
             f"The offered demand is unknown: {facts['demand_reason']}"
             for entries in rows.values()
@@ -416,18 +437,15 @@ def _notes(
             if "demand_reason" in facts
         )
     )
+    findings = []
     if text := _uncertain(
         [facts["uncertain"] for r in rows.values() for *_, facts in r]
     ):
-        notes.append(f"Uncertain demand: {text}")
-    counts = {line["draws"] for line in lines if "draws" in line}
-    if len(counts) == 1:
-        notes.append(f"{counts.pop()} draws")
-    if significance is not None:
-        notes.append(f"{confidence_text(significance)} intervals")
+        findings.append(f"Uncertain demand: {text}")
+    notes = [*explanations, *findings, *sample]
     base = next((key for key in rows if study.is_baseline(variants[key])), None)
     if base is None:
-        return notes
+        return {"notes": notes, "explanations": explanations, "findings": findings}
     pairs: list[tuple[Object, list[Any], DrawDifference | None]] = []
     for key, entries in rows.items():
         for other, row, facts in entries if key != base else ():
@@ -441,5 +459,7 @@ def _notes(
                 pairs.append((other, [variants[base], variants[key]], difference))
     compared = summarize_draws(pairs)
     if compared is not None and compared["examples"]:
-        notes.append(compared["text"][0].upper() + compared["text"][1:])
-    return notes
+        comparison = compared["text"][0].upper() + compared["text"][1:]
+        notes.append(comparison)
+        findings.append(comparison)
+    return {"notes": notes, "explanations": explanations, "findings": findings}

@@ -139,6 +139,19 @@ _READING_REASONS = {
         "No measured draws",
         "No weighted draws have the required measurements.",
     ),
+    "question-unanswered": ("Not answered", "This question has no recorded answer."),
+    "loss-volume-unmeasured": (
+        "Not recorded",
+        "The exact lost volume is unknown for this share of cases.",
+    ),
+    "failure-share-unrecorded": (
+        _NOT_RECORDED,
+        "The available readings do not establish this share.",
+    ),
+    "series-unmeasured": (
+        "No values",
+        "This share of cases has no measured value.",
+    ),
     "loss-unavailable": (
         _NOT_RECORDED,
         "Loss over the measured window is unavailable.",
@@ -264,10 +277,45 @@ _READING_REASONS = {
         _NOT_COMPARED,
         "No planned pairs have comparable readings.",
     ),
-    "comparison:missing-pairs": (_NOT_COMPARED, "Some planned pairs are unavailable."),
+    "comparison:missing-pairs": (
+        "Partial comparison",
+        "Some planned pairs are unavailable.",
+    ),
+    "study-readings:no-usable-pairs": (
+        "Readings not compared",
+        "No planned pairs have comparable readings.",
+    ),
+    "study-readings:missing-pairs": (
+        "Readings partly compared",
+        "Some planned pairs are unavailable.",
+    ),
     "comparison:comparison-unavailable": (
         _NOT_COMPARED,
         "The paired comparison could not be calculated.",
+    ),
+    "comparison:unpaired": (
+        "Unpaired point",
+        "Another variant has no value at this point",
+    ),
+    "comparison:network-unavailable": (
+        _NOT_COMPARED,
+        "These networks could not be compared.",
+    ),
+    "record-foreign": (
+        "Different record",
+        "The record is not the one that the study saved",
+    ),
+    "record-missing": ("Record missing", "Record not found"),
+    "record-not-published": ("Not finished", "The record has no publication receipt."),
+    "record-damaged": ("Unreadable record", "The record cannot be read."),
+    "record-reading": ("Reading…", "The published record is still being read."),
+    "run-refused": ("Run refused", "The run was refused."),
+    "run-timeout": ("Run timed out", "The run timed out."),
+    "run-failed": ("Run failed", "The run failed."),
+    "question-refused": ("Question refused", "The question was refused."),
+    "delivery-not-recorded": (
+        _NOT_RECORDED,
+        "Delivery over time is not recorded: set delivery: true under study.time_outputs.",
     ),
     "stopped": (_NOT_REACHED, "Not reached before the end of the run."),
     "not_reached": (_NOT_REACHED, "Not reached before the end of the run."),
@@ -332,6 +380,10 @@ _PRINTED_REASONS = {
     "healthy-delivery-unavailable": "The selected records do not give this reading.",
     "zero-healthy-delivery": "The selected records do not give this reading.",
 }
+
+
+def _stop_reason(reason: str) -> ScreenReason:
+    return {**_gap_reason("stopped", reason), "reason": reason}
 
 
 def _reading_message(reason: str) -> str:

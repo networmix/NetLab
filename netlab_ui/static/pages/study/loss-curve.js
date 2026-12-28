@@ -1,4 +1,5 @@
 import { element, svgElement as svg } from "../../dom.js";
+import { tip } from "../../frame/tips.js";
 import { numberFormat, quantityReadingTexts, quantityText, unitText, tooltipQuantityText } from "../../quantity.js";
 import { tickLabels } from "./curve.js";
 import { hue } from "./names.js";
@@ -28,7 +29,8 @@ export function lossCurves(lines, seeds, width, limit, format) {
   const volumes = [...amounts.values()].sort(exactOrder);
   const key = side => element("span", {}, element("i", { class: `loss-key ${side}`, "aria-hidden": "true" }), words[side]);
   return element("div", {},
-    element("p", { class: "keys loss-keys" }, key("lower"), key("upper"), seeds.length ? element("span", {}, words.seeds) : ""),
+    element("p", { class: "keys loss-keys" }, tip(element("span", {}, words.axis), words.scope),
+      key("lower"), key("upper"), seeds.length ? tip(key("seeds"), words.seedsTip) : ""),
     ...lines.map(line => element("section", { "aria-label": line.name },
       lines.length > 1 ? element("h3", {}, line.name) : "",
       lossCurve(line, seeds.filter(seed => seed.at === line.at), volumes, width, limit, format))));

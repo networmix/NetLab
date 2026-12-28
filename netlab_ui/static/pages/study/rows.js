@@ -5,7 +5,7 @@ import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { absent, momentText, percent, readableReadingFormatter, tooltipQuantityText, unitText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
-import { number, over } from "./names.js";
+import { number, over, stateTip } from "./names.js";
 import { axisSelection } from "./selection.js";
 import { text } from "./text.js";
 
@@ -104,13 +104,18 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       title: row.demand,
     };
     if (key === "variant") return { text: row.variant_label };
-    if (absent(value)) return {};
+    if (key === "time_status" && row.time_status_detail) return { control: stateTip(row.time_status_detail) };
+    const evidence = value?.recording;
+    const recording = evidence?.omissions?.length ? tip(element("span", {}, evidence.label), null, {
+      lines: evidence.omissions.map(({ state, count, message }) => [`${count} ${state.toLowerCase()}`, message]), scroll: true,
+    }) : undefined;
+    if (absent(value)) return value?.state ? { control: stateTip(value), title: "", recording } : {};
     if (key === "occurrences" && !absent(row.total_occurrences)) return {
       text: number(value.approx, 12),
       title: words.occurrences(tooltipQuantityText(value), tooltipQuantityText(row.total_occurrences)),
     };
     if (key === "lost" && losses.has(row)) return {
-      control: amountTip(value, row.loss_bound === "at_least" ? text.timed.atLeast(losses.get(row)) : losses.get(row)),
+      recording, control: amountTip(value, row.loss_bound === "at_least" ? text.timed.atLeast(losses.get(row)) : losses.get(row)),
     };
     if (key === "time_coverage" && row.time_stop?.start) {
       const { start, end, horizon } = row.time_stop;
@@ -132,9 +137,10 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       return { control: tip(element(href ? "a" : "span", { href }, amount), tooltipQuantityText(value), { lines, number: true }) };
     }
     return {
+      recording,
       text: column.kind === "metric" ? column.display === "percent" ? percent(value) : amount : undefined,
       title: key === "path_share" && !absent(row.path) ? `${tooltipQuantityText(value)} · ${tooltipQuantityText(row.path)}` : value.exact ? tooltipQuantityText(value) : undefined,
-      bar: (cases ? key === "loss_share" : key === "loss") ? row.loss_bar : undefined,
+      bar: !narrow && (cases ? key === "loss_share" : key === "loss") ? row.loss_bar : undefined,
       href: key === "most" && row.most_case_ref && value.approx > 0 ? open(row.most_case_ref, row) : null,
     };
   }
@@ -145,14 +151,17 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     table ? element("p", {}, element("a", { href: table }, text.tables)) : "",
     waiting ? reading() : "",
     found.rows.length ? dataTable({
-      label: text.tabs[state.tab], columns: columns.map(col => ({ ...col, label: labels[col.key] ?? col.label,
-        unit: timed && cases && col.key === "lost" ? null : col.unit, numeric: col.kind === "metric" || col.numeric })),
+      label: text.tabs[state.tab], columns: columns.map(col => {
+        const full = labels[col.key] ?? col.label, short = narrow ? words.narrowColumns[col.key] : null;
+        return { ...col, label: short ?? full, headingTip: short && short !== full ? full : null,
+          unit: timed && cases && col.key === "lost" ? null : col.unit, numeric: col.kind === "metric" || col.numeric };
+      }),
       rows: found.rows, sort: found.sort[0], cell, className: "study-rows",
       onSort: ({ key, order }) => move({ sort: key, order, cursor: null, snapshot: null }),
-    }) : found.message ? element("p", { class: "note", role: "status" }, found.message) : "",
+    }) : found.state ? element("p", { class: "note", role: "status" }, stateTip(found)) : "",
     element("div", { class: "study-toolbar", "aria-label": words.pages },
       button(words.previous, () => changePage(found.previous), { disabled: found.previous && !waiting ? null : "" }),
-      element("span", { role: "status" }, line),
+      element("span", { role: "status" }, found.rows.length ? line : tip(element("span", {}, line), words.noRowsTip)),
       button(words.next, () => changePage(found.next), { disabled: found.next && !waiting ? null : "" })),
   ];
 }

@@ -1,13 +1,13 @@
 // The one table of the screens. It draws the columns and rows of an answer; sorting and filtering are
 // requests, so a caller gets the person's choice and draws the next answer.
 import { element } from "./dom.js";
+import { tip } from "./frame/tips.js";
 import { absent, nameText, quantityText, unitText } from "./quantity.js";
 
 const orders = { asc: "ascending", desc: "descending" };
 
 function cellText(value, column) {
-  if (value?.reason === "not-recorded") return value.state;
-  if (value?.reason === "mixed-units") return "Mixed units";
+  if (value?.reason === "not-recorded" || value?.reason === "mixed-units") return value.state;
   return column.kind === "metric" ? quantityText(value, column.display) : nameText(value);
 }
 
@@ -28,6 +28,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     let control;
     if (onSort) {
       control = element("button", { type: "button", "data-focus": `sort:${column.key}` }, ...content);
+      if (column.headingTip) tip(control, column.headingTip, { tapFirst: true });
       control.addEventListener("click", () => {
         const first = column.kind === "metric" ? "desc" : "asc";
         const second = first === "asc" ? "desc" : "asc";
@@ -58,11 +59,11 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     const reason = column.kind === "metric" && absent(value) ? value?.message ?? value?.reason : undefined;
     const recording = value?.recording;
     const mainTitle = extra.title ?? (recording?.reasons?.[value.reason] ? undefined : reason);
-    const title = recording?.message ? [mainTitle, recording.message].filter(Boolean).join(" ") : mainTitle;
+    const title = !extra.recording && recording?.message ? [mainTitle, recording.message].filter(Boolean).join(" ") : mainTitle;
     const content = [
       extra.control ?? (extra.href ? element("a", { href: extra.href }, text) : text),
       extra.note ? element("small", {}, extra.note) : "",
-      recording ? element("small", {}, recording.label ?? `${recording.recorded} of ${recording.total} recorded`) : "",
+      recording ? element("small", {}, extra.recording ?? recording.label ?? `${recording.recorded} of ${recording.total} recorded`) : "",
       value?.evidence ? element("small", {}, value.evidence) : "",
     ];
     if (extra.bar !== undefined) {

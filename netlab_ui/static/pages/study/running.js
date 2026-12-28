@@ -12,7 +12,8 @@ export const holds = (job, record) => isStudy(job) && folderOf(record) === job.l
  * including after it ends while the server is still reading the records. */
 export const finished = (job, answer) => job
   ? [job.rows.filter(row => row.record).length, job.rows.length]
-  : [answer.progress.total - answer.run_status.missing, answer.progress.total];
+  : [answer.progress.total - (answer.records_unavailable?.reduce((sum, item) => sum + item.count, 0)
+    ?? answer.run_status.missing ?? 0), answer.progress.total];
 
 /** The file that opens this study now, or undefined before its first record. */
 export const fileOf = (job, files) => files.find(one => holds(job, one.name));

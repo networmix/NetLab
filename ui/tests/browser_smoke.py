@@ -3775,7 +3775,7 @@ def check_study_growth(
             ).to_be_visible()
             open_study_view(page, "Loss")
             expect(
-                page.get_by_role("heading", name="What loses the traffic")
+                page.get_by_role("heading", name="Lost traffic by failure")
             ).to_be_visible()
             expect(link(page, "Equipment")).to_be_hidden()
             open_study_view(page, "Growth")
@@ -4451,11 +4451,150 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     print("PASS Results simulate all failures of a question", flush=True)
 
 
+def check_study_tips(page: Page, *, width: int) -> None:
+    # The simulator handoff and a missing recording can coexist beside a lower bound.
+    # Use fixed readings to exercise every state on both display widths.
+    page.evaluate("""async () => {
+      const { timedComparison } = await import('/static/pages/study/timed.js');
+      const { often, profile, sources } = await import('/static/pages/study/loss.js');
+      const { distribution } = await import('/static/pages/study/cases.js');
+      const host = document.createElement('section');
+      host.id = 'study-tip-probe';
+      const share = (approx, exact = String(approx)) => ({ approx, exact });
+      const parts = [
+        { kind: 'stopped', reason: 'budget_exceeded', state: 'Not reached',
+          message: 'Not reached before the end of the run: budget exceeded.', count: 2 },
+        { kind: 'not_recorded', reason: 'Routing changes are not recorded: set recovery: true under study.time_outputs',
+          state: 'Not recorded', message: 'Routing changes are not recorded: set recovery: true under study.time_outputs.', count: 1 },
+      ];
+      const study = { variant_key: 'plan', variant: { type: 'str', value: 'Plan' }, label: 'Plan', rows: [] };
+      const measured = { known: 2, total: 5, positive: 1, failure_total: 5, bound: 'at_least',
+        value: share(0.25, '1/4'), gaps: parts, complete: false };
+      const complete = { ...measured, bound: 'exact', complete: true, gaps: [] };
+      const metrics = Object.fromEntries(['loss_after', 'loss_during', 'convergence', 'loss',
+        'peak_loss', 'time_with_loss'].map(key => [key, measured]));
+      metrics.peak_loss = metrics.time_with_loss = complete;
+      const readings = { peak_loss: share(0.25), time_with_loss: {
+        state: 'Not recorded', message: 'The exact time with loss was not recorded.' } };
+      const row = { variant_key: 'plan', metrics, stopped: [parts[0]], worst: { readings },
+        series: { loss_after: [], loss_during: [] } };
+      const bars = [{ kinds: ['cable'], width: share(0.25), height: share(0.25), path: share(0.1),
+        offered: { approx: 800, exact: '800/1', unit: 'Gb/s' }, traffic_ratio: share(4 / 3, '4/3') },
+        { kinds: ['site'], width: share(0.25), height: share(0.1),
+          offered: { approx: 600, exact: '600/1', unit: 'Gb/s' }, traffic_ratio: share(1) }];
+      const represented = { used: 1, planned: 1 };
+      const healthyLoss = { variant: study.variant, runs: represented, lost: share(5), offered: share(100),
+        lost_share: share(0.05), no_failure: share(1), rows: [], count: 0 };
+      const findings = ['Uncertain demand: gold lognormal, sigma 0.5',
+        'Compared with the baseline: 40 of 40 draws'];
+      const past = { runs: represented, share: share(0.75), unmeasured_weight: share(0), table_query: 'all' };
+      const series = [{ variant: study.variant, variant_key: 'plan', seed: null, weight_kind: 'chance', runs: represented,
+        points: [], steps: [], measured_weight: share(1), unmeasured_share: share(0), past }];
+      const noFailure = { variant: study.variant, variant_key: 'plan', kinds: [], label: 'No failure',
+        weight_kind: 'chance', share: share(0.75), table_query: 'none' };
+      const found = { distribution: { metric: 'loss', label: 'Loss', display: 'number', curve: 'above',
+        unit: null, limit: null, past: { label: 'Cases losing traffic' }, series },
+        limits: [], metrics: [{ distribution: 'loss', label: 'Loss' }],
+        failure_kinds: [noFailure], participants: { label: 'No failure', focus: noFailure, rows: [] } };
+      host.append(distribution(found, [study], { width: 300, move() {}, table: () => '#' }),
+        ...timedComparison([row], [study], study, () => {}, 'Design', 300, () => null, true),
+        sources({ sources: [healthyLoss] }, study, () => null, () => {}),
+        often({ draw_losses: { columns: [], rows: [], limits: [], priorities: [], findings } }),
+        profile({ sources: [{ variant: study.variant, runs: { used: 1, planned: 1 },
+          profile: { bars, total: share(0.25), answered: share(0.5), unanswered: share(0.5) } }] }, study, 300));
+      document.querySelector('main').append(host);
+    }""")
+    host = page.locator("#study-tip-probe")
+    row = host.get_by_role("row", name=re.compile("Lost traffic during convergence"))
+    expect(row.get_by_text("at least 25.0%", exact=True)).to_be_visible()
+    count = row.get_by_text("2 of 5 measured", exact=True)
+    expect(row.get_by_text("1 of 2 failures", exact=True)).to_be_visible()
+    after = host.get_by_role("row", name=re.compile("Lost traffic after convergence"))
+    stopped = after.get_by_text("2 stopped", exact=True)
+    expect(stopped).to_be_visible()
+    loss = host.locator(".sources")
+    expect(loss.locator(".figures")).to_contain_text(
+        re.compile("Lost without failures.*100%")
+    )
+    expect(loss.get_by_role("table")).to_have_count(0)
+    expect(host.get_by_role("heading", name="Losses by draw")).to_be_visible()
+    expect(host.locator(".often .scroll + p")).to_have_text(
+        "Uncertain demand: gold lognormal, sigma 0.5"
+    )
+    expect(
+        host.get_by_text("Compared with the baseline: 40 of 40 draws")
+    ).to_be_visible()
+    profile = host.locator(".loss-profile")
+    drills = (
+        (
+            host.locator("p [data-tip]").filter(has_text=re.compile(r"^No failure$")),
+            ("Nothing failed in these cases.",),
+        ),
+        (
+            count,
+            (
+                "Only these failures have measured values.",
+                "budget exceeded",
+                "set recovery: true under study.time_outputs",
+            ),
+        ),
+        (
+            stopped,
+            ("Not reached before the end of the run: budget exceeded.",),
+        ),
+        (
+            host.get_by_text("Worst measured case", exact=True),
+            ("Largest recorded lost volume among complete cases.",),
+        ),
+        (
+            host.get_by_text("Not recorded", exact=True),
+            ("The exact time with loss was not recorded.",),
+        ),
+        (
+            loss.get_by_text("Lost without failures", exact=True).first,
+            ("This traffic was lost in cases without failures.",),
+        ),
+        (
+            loss.get_by_text("Lost without failures", exact=True).last,
+            ("This traffic was lost in cases without failures.",),
+        ),
+        (
+            profile.locator("svg g[data-tip]").first,
+            ("Offered 800 Gb/s", "the average", "in Lost traffic"),
+        ),
+        (
+            profile.get_by_text("25.0% lost · Answered 50.0%", exact=True),
+            ("Share of traffic lost among answered cases", "share of case weight"),
+        ),
+    )
+    for target, messages in drills:
+        if width == 390:
+            target.tap()
+        else:
+            target.hover()
+        for message in messages:
+            expect(page.get_by_role("tooltip")).to_contain_text(message)
+        page.keyboard.press("Escape")
+    average = profile.locator('svg g[aria-label^="site"]')
+    if width == 390:
+        average.tap()
+    else:
+        average.hover()
+    expect(page.get_by_role("tooltip")).to_contain_text("Loss 10.0%")
+    expect(page.get_by_role("tooltip")).not_to_contain_text("Offered")
+    page.keyboard.press("Escape")
+    host.evaluate("el => el.remove()")
+
+
 def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     plan = publish_study(entrypoint, root / "study", GROUPED_STUDY)
     for width in WIDTHS:
         with workspace(
-            browser, entrypoint, root / f"study-{width}", plan.parent
+            browser,
+            entrypoint,
+            root / f"study-{width}",
+            plan.parent,
+            touch=width == 390,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             open_file(page, plan.name)
@@ -4481,7 +4620,62 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             baseline = page.get_by_role("combobox", name="Baseline", exact=True)
             baseline.select_option(label="large")
             expect(baseline.locator("option:checked")).to_have_text("large")
+            for name in ("Cases", "Demands"):
+                link(page.locator(".study-navigation"), name).click()
+                scroller = page.get_by_role("region", name=name, exact=True)
+                cells = scroller.locator("tbody tr").first.locator("td")
+                expect(cells.last).to_be_visible()
+                bars = scroller.locator(".screen-bar-scale")
+                if width == 390:
+                    expect(bars).to_have_count(0)
+                    if name == "Demands":
+                        loss_probability = button(scroller, "Loss prob.")
+                        original = page.url
+                        loss_probability.tap()
+                        expect(page.get_by_role("tooltip")).to_have_text(
+                            "Loss probability"
+                        )
+                        expect(page).to_have_url(original)
+                        loss_probability.tap()
+                        expect(page).to_have_url(re.compile(r"sort=loss_probability"))
+                else:
+                    expect(bars.first).to_be_visible()
+                scroller.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+                expect(cells.last).to_be_in_viewport()
+                assert cells.last.evaluate(
+                    "el => el.getBoundingClientRect().right <= el.closest('[role=region]').getBoundingClientRect().right + 1"
+                )
+                fits(page)
+            search = page.get_by_role("searchbox", name="Find a demand")
+            search.fill("No demand has this name")
+            empty = page.locator('.study-list [aria-label="Pages"]').get_by_text(
+                "No rows", exact=True
+            )
+            if width == 390:
+                empty.tap()
+            else:
+                empty.hover()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "No rows match the selection."
+            )
+            page.keyboard.press("Escape")
+            search.fill("")
+            expect(
+                page.get_by_role("region", name="Demands", exact=True)
+            ).to_be_visible()
             open_study_view(page, "Loss")
+            coverage = page.locator(".study-map-room [data-tip]").filter(
+                has_text=re.compile(r"\d+ of \d+ on the map")
+            )
+            expect(coverage).to_be_visible()
+            if width == 390:
+                coverage.tap()
+            else:
+                coverage.hover()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "it shows the largest participation"
+            )
+            page.keyboard.press("Escape")
             worst = link(page, re.compile("Open the case with the largest loss")).first
             expect(worst).to_be_visible()
             loss = page.url
@@ -4506,6 +4700,7 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(page).to_have_url(distribution)
             expect(page.get_by_role("textbox", name="Limit")).to_have_value("50")
             fits(page)
+            check_study_tips(page, width=width)
     print("PASS Study to filtered Tables, Case and back at both widths", flush=True)
 
 
@@ -4643,10 +4838,16 @@ def check_changed_and_missing(
         expect(table(page, "Cases")).to_be_visible()
         assert "snapshot=" not in page.url
         page.goto(address, wait_until="domcontentloaded")
-        progress(page, "1 of 2 runs finished · 1 without a checked record")
+        progress(page, "1 of 2 runs finished · 1 different record")
         expect(page).to_have_url(address)
         left = page.locator("section.left")
-        expect(left).to_contain_text("The record is not the one that the study saved")
+        reason = left.get_by_text("Different record", exact=True)
+        expect(reason).to_be_visible()
+        reason.evaluate("node => node.scrollIntoView({block: 'center'})")
+        reason.click()
+        expect(page.get_by_role("tooltip")).to_contain_text(
+            "The record is not the one that the study saved"
+        )
         record.unlink()
         open_study_view(page, "Tables")
         page.get_by_text("Missing results (1)", exact=True).click()
@@ -5118,12 +5319,15 @@ def different_limits_study() -> str:
     )
 
 
-def publish_comparison_studies(entrypoint: Path, root: Path) -> Path:
+def publish_comparison_studies(
+    entrypoint: Path, root: Path, *, reliable_level: str = "0.99"
+) -> Path:
     root.mkdir()
     source = (
         different_limits_study()
         .replace("failures: mix,", "failures: [gone, mix],")
         .replace("  placement: west\n", "  placement: west\n  failure_study: mix\n")
+        .replace("reliable_bw_level: 0.99", f"reliable_bw_level: {reliable_level}")
     )
     before = publish_study(entrypoint, root / "before", source)
     publish_study(entrypoint, root / "after", source.replace("price: 30", "price: 40"))
@@ -5136,7 +5340,9 @@ def check_study_comparison_scope(
     project = root / "comparison-scope"
     before = publish_comparison_studies(entrypoint, project)
     for width in WIDTHS:
-        with workspace(browser, entrypoint, root / f"scope-{width}", project) as page:
+        with workspace(
+            browser, entrypoint, root / f"scope-{width}", project, touch=width == 390
+        ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, f"study?record={before}&question=west&failures=gone&seed=12")
             progress(page, "9 of 9 runs finished")
@@ -5173,6 +5379,16 @@ def check_study_comparison_scope(
                 "status"
             )
             expect(comparison_status).to_contain_text("Failures differ")
+            expect(comparison_status).to_contain_text("capex of 1 component")
+            hint = compare.locator(".compare-with-label")
+            hint.evaluate("node => node.scrollIntoView({block: 'center'})")
+            if width == 390:
+                hint.tap()
+            else:
+                hint.hover()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "Each reading describes the network, failures and sample of its run."
+            )
             page.go_back()
             expect(choices.locator("option:checked")).to_have_text("west · gone")
             expect(cedar).to_contain_text("6 Gb/s")
@@ -5187,7 +5403,7 @@ def check_study_comparison_labels(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
     project = root / "comparison-labels"
-    before = publish_comparison_studies(entrypoint, project)
+    before = publish_comparison_studies(entrypoint, project, reliable_level="0.635")
     with workspace(browser, entrypoint, root / "labels-390", project) as page:
         page.set_viewport_size({"width": 390, "height": 844})
         screen(page, f"study?record={before}&question=west&failures=mix&seed=12")
@@ -5225,8 +5441,404 @@ def check_study_comparison_labels(
             route.continue_()
         expect(drawing).to_be_visible()
         page.unroute(records, hold_map)
+        button(page, "More metrics").click()
+        for label, explanation in (
+            ("Worst loss share", "The greatest share of its offered traffic"),
+            ("Delivery in 90% of draws", "Draws that offer nothing do not count."),
+            ("Cost per BW@63.5%", "at least 63.5% of cases still deliver"),
+            ("Power per BW@63.5%", "at least 63.5% of cases still deliver"),
+        ):
+            name = table.get_by_text(label, exact=True)
+            name.evaluate("node => node.scrollIntoView({block: 'center'})")
+            name.click()
+            expect(page.get_by_role("tooltip")).to_contain_text(explanation)
+            page.keyboard.press("Escape")
     print(
         "PASS each design in compact Compare with keeps names, units and tooltips",
+        flush=True,
+    )
+
+
+def check_study_comparison_explanations(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "comparison-explanations"
+    project.mkdir()
+    before = publish_study(entrypoint, project / "before", GROUPED_STUDY)
+    publish_study(entrypoint, project / "after", GROUPED_STUDY)
+    with workspace(
+        browser, entrypoint, root / "explanations-390", project, touch=True
+    ) as page:
+        page.set_viewport_size({"width": 390, "height": 844})
+        screen(page, f"study?record={before.relative_to(project)}")
+        variants_url = "**/api/v1/screens/variants"
+
+        def explain_comparison(route: Route) -> None:
+            response = route.fetch()
+            answer = response.json()
+            answer["load_comparison"] = {
+                "status": "different",
+                "pairs": {"total": 3, "different": 1, "unknown": 2},
+                "text": "at different offered loads in 1 of 3 pairs: small 10 Gb/s, large 12 Gb/s; offered loads unknown in 2 of 3 pairs",
+            }
+            if answer["availability"]:
+                answer["availability"][0]["error"] = 0.00123
+            if other := answer.get("other"):
+                other["scope_reason"] = "The questions have different types."
+                other["reading_notes"] = [
+                    "The readings cover different cases or times."
+                ]
+                rounding = {
+                    "quantum": [
+                        {"exact": "1/4", "unit": "Gb/s"},
+                        {"exact": "1/2", "unit": "Gb/s"},
+                    ],
+                }
+                other["metrics"][0]["variants"][0].update(
+                    reasons=["Different units"],
+                    roundings=[rounding, rounding],
+                    offered=[
+                        {
+                            "row": "first",
+                            "own": {"exact": "10", "approx": 10, "unit": "Gb/s"},
+                            "other_row": "second",
+                            "other": {"exact": "8", "approx": 8, "unit": "Gb/s"},
+                        }
+                    ],
+                )
+                other.setdefault("network_differences", []).append(
+                    {
+                        "own": ["first"],
+                        "other": ["second"],
+                        "network": {},
+                        "selection": [],
+                        "different_seeds": [[1], [2]],
+                    }
+                )
+            route.fulfill(response=response, json=answer)
+
+        page.route(variants_url, explain_comparison)
+        page.get_by_role("combobox", name="Compare with").select_option(
+            value="after/study.plan.json"
+        )
+        compare = page.locator(".study-versus")
+        expect(compare).to_be_visible()
+        expect(compare.get_by_role("combobox", name="Its question")).to_have_count(0)
+        expect(compare.get_by_role("combobox", name="Its variant")).to_be_visible()
+        hint = compare.locator(".compare-with-label")
+        hint.evaluate("node => node.scrollIntoView({block: 'center'})")
+        hint.tap()
+        explanation = page.get_by_role("tooltip")
+        rounding_note = "Amounts rounded by 1/4 and 1/2 Gb/s"
+        for fact in (
+            "Different units",
+            "Draws use seeds 1 and 2",
+            rounding_note,
+            "Offered traffic in first: 10 Gb/s and in second: 8 Gb/s",
+            "The questions have different types.",
+            "The readings cover different cases or times.",
+        ):
+            expect(explanation).to_contain_text(fact)
+        assert explanation.inner_text().count(rounding_note) == 1
+        page.keyboard.press("Escape")
+        study = page.locator(".page.study")
+        check_study_tip(
+            page,
+            study.get_by_text(
+                "Offered traffic differs · 1 of 3 pairs · Offer unknown · 2 of 3 pairs",
+                exact=True,
+            ),
+            "small 10 Gb/s, large 12 Gb/s",
+            "offered loads unknown in 2 of 3 pairs",
+        )
+        check_study_tip(
+            page,
+            study.locator(".availability").get_by_text("± 0.2%", exact=True),
+            "The displayed bandwidth shares are within 0.2% of the exact curve.",
+        )
+
+        # Draw representative API readings with the installed Study renderers.
+        page.evaluate(
+            """async () => {
+              const { comparison, readingTable, pairedReadings, networkDifferences } =
+                await import('/static/pages/study/compare.js');
+              const amount = (approx, bound) => ({ exact: String(approx), approx, unit: 'kb/s', bound });
+              const own = { basis: 'worst', complete: false, cases: { used: 2, planned: 5 },
+                values: { delivered: amount(237, 'at_least'), lost: amount(6, 'at_most'), convergence: null, flow: null },
+                value_states: { flow: { state: 'No traffic', message: 'No traffic was offered.' } },
+                convergence_gap: { kind: 'not_recorded', state: 'Not recorded',
+                  message: 'Routing changes are not recorded: set recovery: true under study.time_outputs.' } };
+              const other = { basis: 'worst', complete: true, values: { delivered: amount(144) } };
+              const entry = (row, network, failures = [], selection = []) =>
+                ({ own: [row], other: [row], network, failures, selection });
+              const host = document.createElement('section');
+              host.id = 'study-explanation-check';
+              Object.assign(host.style, { position: 'fixed', inset: '100px 0 70px', overflow: 'auto',
+                zIndex: '1', background: 'var(--paper)' });
+              const baseline = { type: 'str', value: 'Base' }, variant = { type: 'str', value: 'Test' };
+              const share = (exact, approx) => ({ exact, approx, unit: null });
+              const cell = (variant, median, used) => ({
+                variant, median, runs: { used, planned: 3 },
+                points: [{ row: variant.value, coordinates: [], value: median, included: true }],
+              });
+              const test = { ...cell(variant, share('1/2', 0.5), 1),
+                effect: { normalization: 'ratio', estimate: { approx: 2 }, pairs: { usable: 1, planned: 3 },
+                  unusable: [], zero_pairs: { baseline: 1 } },
+              };
+              host.append(
+                comparison({ variants: [{ variant: baseline, label: 'Base', baseline: true }, { variant, label: 'Test' }],
+                  metrics: [{ metric: 'draw_losses.lost_volume_ratio', share: true, units: [],
+                    variants: [cell(baseline, share('1/4', 0.25), 3), test] }] },
+                  { wide: true, overview: true, every: true, choose() {} }),
+                ...readingTable([{ label: 'Coverage', rows: [
+                  { row: 'row-1', readings: [own] },
+                  { row: 'row-2', readings: [], reading_state: {
+                    state: 'Question refused', message: 'Write a positive resolution.'
+                  } },
+                  { row: 'row-3', readings: [{ basis: 'worst', complete: true, unbounded_cases: 2,
+                    note: '2 cases: every scale is feasible with no traffic to offer.',
+                    values: { scale: { approx: 10, exact: '10', unit: null } } }] },
+                ] }]),
+                pairedReadings([{ variant: '100', own, other, keys: ['delivered'],
+                  rounding: { quantum: [{ exact: '1/4', unit: 'kb/s' }, { exact: '1', unit: 'kb/s' }] } }],
+                  'First', 'Second'),
+                ...networkDifferences({
+                  network_comparison: { pairs: 2, missing: 1, unavailable: 1 },
+                  network_differences: [
+                    entry('row-1', { missing: { other: {
+                      state: 'Run timed out', message: 'Row exceeded its 0.0005 s limit'
+                    } } },
+                      ['Unmatched links', 'Different failure weights'], [{
+                        side: 'other', kind: 'links', action: 'fails', count: 5,
+                        labels: ['Atlanta ↔ Boston', 'Atlanta ↔ Miami', 'Miami ↔ Tampa', 'Denver ↔ Omaha', 'Topeka ↔ Omaha'],
+                      }]),
+                    entry('row-2', { reading: { state: 'Not compared', message: 'Reading stopped' } }),
+                  ],
+                }, 'First', 'Second')
+              );
+              document.body.append(host);
+            }"""
+        )
+        host = page.locator("#study-explanation-check")
+        expect(host.locator(".answer-variant")).to_contain_text("at least 237 kb/s")
+        expect(host.locator(".answer-variant")).to_contain_text("up to 6 kb/s")
+        expect(host.get_by_role("status")).to_contain_text(
+            "Not compared · 2 of 2 pairs"
+        )
+        rows = host.get_by_text("Differences by row", exact=True)
+        rows.evaluate("node => node.scrollIntoView({block: 'center'})")
+        rows.tap()
+        for label, explanations in (
+            ("· 2 of 5 cases", ["Only cases with an answer are included."]),
+            (
+                "· No limit in 2 cases",
+                ["every scale is feasible with no traffic to offer"],
+            ),
+            (
+                "Median · 1 of 3 runs",
+                ["The median uses measured points shared by all variants."],
+            ),
+            (
+                "Ratio · 1 of 3 pairs",
+                ["The ratio pairs each run with Base at the same coordinates."],
+            ),
+            (
+                "Zero baseline · 1 of 3 pairs",
+                ["The baseline loses nothing in these pairs"],
+            ),
+            ("No traffic", ["No traffic was offered."]),
+            ("Question refused", ["row-2", "Write a positive resolution."]),
+            (
+                "Not recorded",
+                [
+                    "Routing changes are not recorded",
+                    "set recovery: true under study.time_outputs",
+                ],
+            ),
+            ("100", ["Amounts rounded by 1/4 and 1 kb/s"]),
+            ("Other run · Run timed out", ["Row exceeded its 0.0005 s limit"]),
+            ("Not compared", ["Reading stopped"]),
+        ):
+            check_study_tip(page, host.get_by_text(label, exact=True), *explanations)
+        failures = host.locator("details").get_by_text("Failures differ", exact=True)
+        failures.evaluate("node => node.scrollIntoView({block: 'center'})")
+        failures.tap()
+        tooltip = page.get_by_role("tooltip")
+        expect(tooltip).to_contain_text("Unmatched links")
+        expect(tooltip).to_contain_text("Different failure weights")
+        page.keyboard.press("Escape")
+        selection = host.locator(".study-selection")
+        expect(selection).to_contain_text("Other run · 5 links fail")
+        expect(selection).to_contain_text("Atlanta ↔ Boston")
+        expect(selection.get_by_text("Topeka ↔ Omaha")).to_have_count(0)
+        more = selection.get_by_text("2 more", exact=True)
+        more.evaluate("node => node.scrollIntoView({block: 'center'})")
+        more.tap()
+        expect(selection.get_by_text("Topeka ↔ Omaha")).to_be_visible()
+        host.evaluate("node => node.remove()")
+        page.unroute(variants_url, explain_comparison)
+        params = {"record": str(before.relative_to(project)), "versus": "gone.run.json"}
+        screen(page, f"study?{urlencode(params)}")
+        check_study_tip(
+            page,
+            study.get_by_text("Run missing", exact=True),
+            "This run is no longer in the project",
+        )
+        params.pop("versus")
+        params.update(
+            axis="design", axis_values=json.dumps([["seed", '["int","404"]']])
+        )
+        screen(page, f"study?{urlencode(params)}")
+        check_study_tip(
+            page,
+            study.get_by_text("No runs", exact=True),
+            "No run has these coordinates.",
+        )
+    print(
+        "PASS compact Study keeps bounds, counts, remedies and causes in reach",
+        flush=True,
+    )
+
+
+def check_study_tip(page: Page, target: Locator, *explanations: str) -> None:
+    target.evaluate("node => node.scrollIntoView({block: 'center'})")
+    target.tap()
+    tooltip = page.get_by_role("tooltip")
+    for explanation in explanations:
+        expect(tooltip).to_contain_text(explanation)
+    page.keyboard.press("Escape")
+
+
+def check_study_overview_review(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "overview-review"
+    project.mkdir()
+    source = different_limits_study().replace(
+        "reliable_bw_level: 0.99", "reliable_bw_level: 0.8"
+    )
+    before = publish_study(entrypoint, project / "before", source)
+    after = publish_study(
+        entrypoint,
+        project / "after",
+        source.replace("reliable_bw_level: 0.8", "reliable_bw_level: 0.7"),
+    )
+    no_seed = publish_study(
+        entrypoint,
+        project / "no-seed-12",
+        source.replace("[11, 12, 13]", "[11, 13]"),
+    )
+    original = publish_study(
+        entrypoint,
+        project / "original",
+        different_limits_study()
+        .replace("failures: mix,", "failures: [gone, mix],")
+        .replace("  placement: west\n", "  placement: west\n  failure_study: mix\n"),
+    )
+    copy = project / "copy" / original.name
+    shutil.copytree(original.parent, copy.parent)
+    refused = publish_study(
+        entrypoint,
+        project / "refused",
+        GROUPED_STUDY.replace(
+            "type: placement, demands: '*', failures: cut",
+            "type: max_scale, demands: '*'",
+        ).replace("  metrics: [delivered, bac]\n  bw_levels: [0.9]\n", ""),
+        exit_code=1,
+    )
+    with workspace(
+        browser, entrypoint, root / "overview-review-ui", project, touch=True
+    ) as page:
+        page.set_viewport_size({"width": 390, "height": 844})
+        own, other = (path.relative_to(project) for path in (before, after))
+        question = "question=west&failures=mix"
+        screen(page, f"study?record={own}&{question}")
+        select = page.get_by_role("combobox", name="Compare with", exact=True)
+        select.select_option(value=str(other))
+        status = page.get_by_role("status", name="Network comparison")
+        expect(status).to_have_text("Readings partly compared")
+        expect(page.get_by_text("Differences by row", exact=True)).to_have_count(0)
+        check_study_tip(
+            page,
+            status.get_by_text("Readings partly compared", exact=True),
+            "The readings use different reliable bandwidth levels.",
+        )
+
+        screen(page, f"study?record={own}&{question}&seed=12")
+        select.select_option(value=str(no_seed.relative_to(project)))
+        check_study_tip(
+            page,
+            page.locator(".study-versus").get_by_text("No seed 12", exact=True),
+            "No seed 12 in ",
+        )
+
+        absent, foreign, damaged, good, *_ = sorted(after.parent.glob("*.run.json"))
+        absent.unlink()
+        foreign.write_bytes(good.read_bytes())
+        damaged.write_text("{", encoding="utf-8")
+        screen(page, f"study?record={own}&{question}&versus={other}")
+        details = page.locator(".study-network-differences")
+        expect(status).to_contain_text("Not compared · 3 of 9 pairs")
+        disclosure = details.get_by_text("Differences by row", exact=True)
+        disclosure.tap()
+        for label, message in (
+            ("Record missing", "Record not found at "),
+            ("Different record", "The record does not match the plan receipt."),
+            ("Unreadable record", "The record cannot be read."),
+        ):
+            check_study_tip(
+                page, details.get_by_text(f"Other run · {label}", exact=True), message
+            )
+        screen(page, f"study?record={other}&{question}&versus={own}")
+        marker = page.get_by_role("status", name="Study progress")
+        for text in (
+            "6 of 9 runs finished",
+            "1 missing",
+            "1 different record",
+            "1 unreadable record",
+        ):
+            expect(marker).to_contain_text(text)
+        expect(status).to_contain_text("Not compared · 3 of 9 pairs")
+        disclosure.tap()
+        for label in ("Record missing", "Different record", "Unreadable record"):
+            expect(
+                details.get_by_text(f"This run · {label}", exact=True)
+            ).to_be_visible()
+
+        screen(page, f"study?record={original.relative_to(project)}&{question}")
+        select.select_option(value=str(copy.relative_to(project)))
+        expect(page.locator(".page.study .beside").first).to_be_visible()
+        hint = page.locator(".compare-with-label")
+        check_study_tip(page, hint, "no reliable delivery at level 0.99")
+        expect(status).to_have_count(0)
+
+        comparison = (
+            f"study?record={own}&{question}&versus={refused.relative_to(project)}"
+        )
+        screen(page, comparison)
+        other_answer = page.locator(".study-versus").get_by_role("status")
+        check_study_tip(
+            page,
+            other_answer.get_by_text("Question refused", exact=True),
+            "must state resolution",
+        )
+        removed = next(refused.parent.glob("*.run.json"))
+        removed.unlink()
+        screen(page, comparison)
+        page.reload()
+        check_study_tip(
+            page,
+            other_answer.get_by_text("1 question refused", exact=True),
+            "must state resolution",
+        )
+        check_study_tip(
+            page,
+            other_answer.get_by_text("1 record missing", exact=True),
+            "Record not found at ",
+            removed.name,
+        )
+    print(
+        "PASS comparable readings and three record states have separate labels",
         flush=True,
     )
 
@@ -5280,12 +5892,25 @@ def check_study_metric_limits(
 def check_study_price_scope(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
+    def check_total_tip(page: Page, total: Locator, width: int, expected: str) -> None:
+        target = total.locator("[data-tip]")
+        if width == 390:
+            target.tap()
+        else:
+            target.hover()
+        expect(page.get_by_role("tooltip")).to_contain_text(expected)
+        page.keyboard.press("Escape")
+
     plan = publish_study(
         entrypoint, root / "study-price-scope", different_limits_study()
     )
     for width in WIDTHS:
         with workspace(
-            browser, entrypoint, root / f"study-price-scope-{width}", plan.parent
+            browser,
+            entrypoint,
+            root / f"study-price-scope-{width}",
+            plan.parent,
+            touch=width == 390,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, f"study?record={plan.name}&question=west&failures=mix&seed=12")
@@ -5294,13 +5919,13 @@ def check_study_price_scope(
             expect(rates.filter(has_text="33").first).to_be_visible()
             link(page, "Equipment").click()
             total = page.locator(".equipment-totals tfoot td").nth(1)
-            expect(total).to_have_attribute("title", re.compile(r"33 cost per Gb/s"))
+            check_total_tip(page, total, width, "33 cost per Gb/s")
             link(page, "east").click()
             expect(link(page, "east")).to_have_attribute("aria-current", "true")
             expect(total).to_have_text("330")
-            expect(total).to_have_attribute("title", "330 · study-5.run.json")
+            check_total_tip(page, total, width, "330 · study-5.run.json")
             page.get_by_role("button", name="Power", exact=True).click()
-            expect(total).to_have_attribute("title", "39 W · study-5.run.json")
+            check_total_tip(page, total, width, "39 W · study-5.run.json")
             link(page, "Overview").click()
             expect(page.get_by_text("Total cost", exact=True)).to_be_visible()
             expect(page.get_by_text("Total power", exact=True)).to_be_visible()
@@ -5413,9 +6038,14 @@ def check_study_question_scope(
         progress(page, "3 of 3 runs finished")
         link(page, "east").click()
         expect(link(page, "east")).to_have_attribute("aria-current", "true")
-        expect(
-            page.get_by_text("question 'east' must state demands", exact=False)
-        ).to_be_visible()
+        unanswered = page.locator(".page.study p.note[role=status]").get_by_text(
+            "Question refused", exact=True
+        )
+        unanswered.hover()
+        tooltip = page.get_by_role("tooltip")
+        expect(tooltip).to_contain_text("question 'east' must state demands")
+        expect(tooltip).to_contain_text("Write demands: '**' to select every demand")
+        page.keyboard.press("Escape")
         expect(page.get_by_text("Total cost", exact=True)).to_be_visible()
         expect(page.get_by_text("Total power", exact=True)).to_be_visible()
         expect(
@@ -9376,6 +10006,8 @@ SECTIONS = {
     "study-price-scope": check_study_price_scope,
     "study-comparison-scope": check_study_comparison_scope,
     "study-comparison-labels": check_study_comparison_labels,
+    "study-comparison-explanations": check_study_comparison_explanations,
+    "study-overview-review": check_study_overview_review,
     "study-redraw": check_study_redraw,
     "study-equipment-scroll": check_study_equipment_scroll,
     "failure-groups": check_failure_groups,

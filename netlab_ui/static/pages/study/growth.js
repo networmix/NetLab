@@ -22,7 +22,7 @@ export function limits({ bottleneck, axis, variants }, link) {
   const named = bottleneck.boundaries.flatMap(group => group.rows.map(row => ({ ...row, name: group.name }))), rows = [...named, ...bottleneck.unnamed];
   const place = row => Object.entries(row.coordinates).filter(([name]) => name !== axis).map(([name, value]) => `${name} ${value}`).join(", ");
   const rank = row => placeOf(variants, row.variant_key);
-  const unknown = row => row.status === "established" ? "" : element("p", { class: "unknown" }, row.text[0][0].toUpperCase() + row.text[0].slice(1));
+  const unknown = row => row.status === "established" ? "" : element("p", { class: "unknown" }, tip(element("span", {}, row.boundary ? words.nearest : words.unknown), row.text.join(" · ")));
   const way = (ends, direction) => (direction === "in" ? ends.toReversed() : ends).join(" → ");
   const corridor = direction => one => element("li", {}, `${way(one.ends, direction)}: ${quantityText(one.load)} / ${amount(one.capacity)}`);
   const tight = ({ boundary, name }) => boundary ? element("details", {}, element("summary", {}, name), element("ul", { "aria-label": words.corridors }, ...boundary.corridors.map(corridor(boundary.direction)))) : "";

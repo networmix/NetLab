@@ -250,6 +250,7 @@ def test_failed_network_comparison_leaves_other_pairs_and_retries_on_reopen(
     assert failed["own"] == failed["other"]
     assert failed["own"] in (["thin-10"], ["wide-10"])
     assert failed["network"]["unavailable"] == "Temporary storage is full"
+    assert failed["network"]["reading"]["state"] == "Not compared"
     assert len(calls) == 2
 
     workspace.screen_network_interest({"leave": first})
@@ -402,7 +403,8 @@ def test_network_matching_counts_a_pair_without_a_record(project, monkeypatch):
     }
     (missing,) = other["network_differences"]
     assert missing["own"] == missing["other"] == ["wide-10"]
-    assert missing["network"]["missing"]["other"]
+    assert missing["network"]["missing"]["other"]["state"] == "Record missing"
+    assert missing["network"]["missing"]["other"]["message"]
 
 
 def test_comparison_counts_unread_rows_as_pending(project, monkeypatch):
@@ -527,6 +529,8 @@ def test_missing_foreign_and_damaged_records_say_so(project):
         assert row["status"] == "refused" and row["revision"] is None
     assert foreign["issues"][0]["rule"] == "record-foreign"
     assert damaged["issues"][0]["rule"] == "record-damaged"
+    assert foreign["issues"][0]["reading"]["state"] == "Different record"
+    assert damaged["issues"][0]["reading"]["state"] == "Unreadable record"
 
     wide.unlink()
     found = rows()

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Container, Mapping
+from collections import Counter, defaultdict
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from json import dumps
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 if TYPE_CHECKING:
-    from ._screen_data import Object, ScreenRow
+    from netlab_model import Model
+
+    from ._screen_data import Object, ScreenReason, ScreenRow
     from ._screen_study import ScreenStudy
     from .results import Outcome, Run
 
@@ -29,6 +32,90 @@ class QuestionScope:
         return {"question": self.question, "study": self.study}
 
 
+def _descriptive_readings(
+    outcome: Outcome, study_names: list[str | None]
+) -> list[Object]:
+    """Keep the coverage and bounds beside the descriptive numbers Study displays."""
+    from ._scale_stop import scale_stop
+    from ._screen_data import _reading_reason
+    from ._view_summary import _fit, _reported_time, _unbounded_cases, answer_readings
+    from .views import json_value
+
+    if outcome.type == "loss_over_time":
+        readings = []
+        scopes = [{name} for name in study_names] if len(study_names) > 1 else [None]
+        for scope in scopes:
+            entries = answer_readings(outcome, studies=scope)
+            for reading in entries:
+                run, _, _ = _reported_time(outcome, scope)
+                if run is not None and (gap := run.convergence.gap) is not None:
+                    reading["convergence_gap"] = gap.view()
+                no_interval = run is not None and not run.covered[1].amount
+                loss_reason = (
+                    "no_time"
+                    if no_interval
+                    else "delivery-not-recorded"
+                    if run is not None and run.delivery is None
+                    else "not-recorded"
+                )
+                missing_reason = {
+                    "stable_from": "did-not-converge",
+                    "worst_loss": loss_reason,
+                    "time_with_loss": loss_reason,
+                    "lost_volume": "no_time" if no_interval else "not-recorded",
+                }
+                missing = {
+                    key: _reading_reason(missing_reason.get(key, "not-recorded"))
+                    for key, value in reading["values"].items()
+                    if value is None
+                    and (key != "convergence" or "convergence_gap" not in reading)
+                }
+                if missing:
+                    reading["value_states"] = missing
+            readings.extend(entries)
+        return readings
+
+    readings = answer_readings(outcome)
+    if not any(not reading["complete"] or reading.get("note") for reading in readings):
+        return readings
+    studies = {
+        dumps([study.name, json_value(study.state)]): study
+        for study in outcome.static_studies
+    }
+    for reading in readings:
+        study = studies[dumps([reading["study"], reading["state"]])]
+        if outcome.type == "max_scale":
+            case = study.worst_scale_case
+            unbounded = _unbounded_cases(study)
+            if unbounded:
+                reading["unbounded_cases"] = sum(
+                    count for _, count in unbounded.values()
+                )
+            if case is None:
+                case, _ = next(iter(unbounded.values()), (None, 0))
+            scale = reading["values"]["scale"]
+            if scale is not None and _fit(case) == "at_least":
+                scale["bound"] = "at_least"
+            elif scale is None:
+                state = (
+                    _reading_reason("scale-unbounded", message=reading["note"])
+                    if case is None
+                    else _reading_reason(scale_stop(case))
+                )
+                reading["value_states"] = {"scale": state}
+        elif reading["basis"] == "worst" and not reading["complete"]:
+            cases = [case for case in study.judged_cases if case.weight > 0]
+            reading["cases"] = {
+                "used": sum(
+                    case.failure is None
+                    and (outcome.type != "max_flow" or bool(case.pairs))
+                    for case in cases
+                ),
+                "planned": len(cases),
+            }
+    return readings
+
+
 def question_facts(
     run: Run, report: Mapping, measured: Object | None
 ) -> tuple[Object, Object]:
@@ -39,7 +126,7 @@ def question_facts(
     from ._failure_laws import _digest
     from ._planned import _UnavailableDemand
     from ._question_definition import definition, demand_facts
-    from ._view_summary import answer_readings, limit_text, limit_view
+    from ._view_summary import limit_text, limit_view
     from .metrics.losses import study_losses
     from .metrics.model import (
         _placement_availability,
@@ -211,13 +298,7 @@ def question_facts(
             "type": outcome.type,
             "status": outcome.status,
             "reason": outcome.reason,
-            "readings": [
-                item
-                for study_name in study_names
-                for item in answer_readings(outcome, studies={study_name})
-            ]
-            if scoped and kind == "loss_over_time"
-            else answer_readings(outcome),
+            "readings": _descriptive_readings(outcome, study_names),
             "availability_by_study": availability_by_study,
             "measured_subject": subject,
             "measured_limits": limits,
@@ -227,6 +308,8 @@ def question_facts(
             # The growth question whose answer multiplies the traffic of this one.
             **({"scaled_by": scale} if isinstance(scale, str) else {}),
         }
+    if inventories:
+        inventories["_selection_names"] = _selection_names(model, inventories)
     return questions, inventories
 
 
@@ -397,7 +480,12 @@ def failure_difference(first: Object, second: Object) -> list[str]:
     return []
 
 
-def selections_added(before: Object | None, after: Object | None) -> list[Object]:
+def selections_added(
+    before: Object | None,
+    after: Object | None,
+    *,
+    names: tuple[Object, Object] | None = None,
+) -> list[Object]:
     """Name extra selected equipment, including equipment unique to one network."""
     if before is None or after is None:
         return []
@@ -406,9 +494,11 @@ def selections_added(before: Object | None, after: Object | None) -> list[Object
     for name in sorted(own.keys() | other.keys()):
         old = own.get(name, {}).get("members", {})
         new = other.get(name, {}).get("members", {})
-        for side, addresses in (
-            ("own", old.keys() - new.keys()),
-            ("other", new.keys() - old.keys()),
+        for index, (side, section, addresses) in enumerate(
+            (
+                ("own", own.get(name, {}).get("kind"), old.keys() - new.keys()),
+                ("other", other.get(name, {}).get("kind"), new.keys() - old.keys()),
+            )
         ):
             if addresses:
                 action = (
@@ -416,15 +506,118 @@ def selections_added(before: Object | None, after: Object | None) -> list[Object
                     if name.startswith("failure:") or name == "random"
                     else "is selected"
                 )
-                found.append(
-                    {
-                        "side": side,
-                        "action": action,
-                        "addresses": sorted(addresses)[:3],
-                        "count": len(addresses),
-                    }
-                )
+                ordered = sorted(addresses)
+                selected = {
+                    "side": side,
+                    "action": action,
+                    "kind": section,
+                    "addresses": ordered[:3],
+                    "count": len(addresses),
+                }
+                if names is not None:
+                    labels = names[index].get(section, {})
+                    selected["labels"] = sorted(
+                        labels.get(address) or unquote(address) for address in ordered
+                    )
+                found.append(selected)
     return found
+
+
+_RECORD_RULES = {
+    "record-foreign",
+    "record-missing",
+    "record-not-published",
+    "record-damaged",
+    "record-reading",
+}
+_RUN_RULES = {
+    "refused": "run-refused",
+    "timeout": "run-timeout",
+    "failed": "run-failed",
+    "not_answered": "question-unanswered",
+}
+
+
+def _record_issues(
+    issues: Sequence[Object], *, fallback: str | None = None
+) -> list[Object]:
+    from ._screen_data import _reading_reason
+
+    result = []
+    for issue in issues:
+        rule = issue["rule"] if issue["rule"] in _RECORD_RULES else fallback
+        if rule is not None:
+            reading = _reading_reason(rule)
+            message = issue["message"]
+            reading["message"] = (
+                message
+                if message.startswith(reading["message"].rstrip("."))
+                else f"{reading['message']}\n{message}"
+            )
+            issue = {**issue, "reading": reading}
+        result.append(issue)
+    return result
+
+
+def record_issues(study: ScreenStudy, name: str, row: ScreenRow | None) -> list[Object]:
+    """Use the published run status or the reason the record could not be read."""
+    if row is not None and row.identity is not None:
+        return _record_issues(row.issues, fallback=_RUN_RULES.get(row.status))
+    if (known := study.unavailable.get(name)) is not None:
+        issue = {
+            "rule": known["reason"],
+            "message": known["message"],
+            "places": [],
+            "args": known["args"],
+        }
+        return _record_issues([issue], fallback="record-damaged")
+    if row is not None:
+        return _record_issues(row.issues, fallback="record-damaged")
+    return []
+
+
+def reading_state(
+    study: ScreenStudy,
+    name: str,
+    row: ScreenRow | None,
+    what: str,
+    facts: Mapping | None = None,
+) -> ScreenReason:
+    from ._screen_data import _reading_reason
+
+    for issue in record_issues(study, name, row):
+        if "reading" in issue:
+            return issue["reading"]
+    if row is None:
+        return _reading_reason("record-not-published")
+    if row.identity is None:
+        return _reading_reason("record-damaged", message=row.unread)
+    if rule := _RUN_RULES.get(row.status):
+        return _reading_reason(rule, message=row.unread)
+    facts = facts or {}
+    rule = {"refused": "question-refused", "unanswered": "question-unanswered"}.get(
+        facts.get("status", ""), "not-recorded"
+    )
+    return _reading_reason(
+        rule,
+        message=facts.get("reason")
+        or facts.get("demand_reason")
+        or missing_reading(study, name, row, what),
+    )
+
+
+def counted_states(states: Iterable[ScreenReason]) -> list[Object]:
+    grouped = defaultdict(list)
+    for state in states:
+        grouped[state["reason"]].append(state)
+    return [
+        {
+            **items[0],
+            "count": len(items),
+            "message": "\n".join(dict.fromkeys(item["message"] for item in items)),
+        }
+        for items in grouped.values()
+    ]
 
 
 def describe(
@@ -451,8 +644,12 @@ def describe(
                 if item["study"] == scope.study
             ]
             reason = facts.get("reason") or facts.get("demand_reason")
-            if not readings and reason is None:
-                reason = missing_reading(study, name, row, "reading for this question")
+            state = None
+            if not readings:
+                state = reading_state(
+                    study, name, row, "reading for this question", facts
+                )
+                reason = state["message"]
             coordinates = planned.get(name, row.coordinates if row is not None else {})
             rows.append(
                 {
@@ -464,6 +661,7 @@ def describe(
                     ),
                     "readings": readings,
                     "reason": reason,
+                    **({"reading_state": state} if state is not None else {}),
                 }
             )
         result.append({**variant, "rows": rows})
@@ -492,13 +690,14 @@ def pair_readings(
     chosen: QuestionScope,
     keys: Mapping,
     other_keys: Mapping,
-) -> tuple[list[Object], list[str]]:
+) -> tuple[list[Object], list[str], list[str]]:
     """Pair only readings of an identical question, typed point and coverage."""
     right = {
         other_keys[row["row"]]: row for variant in other for row in variant["rows"]
     }
     paired = []
     reasons: dict[str, None] = {}
+    shared_absences: dict[str, None] = {}
     visited = set()
     missing = "Some points have no matching reading"
     for variant in own:
@@ -510,6 +709,10 @@ def pair_readings(
                 reasons[row["reason"] or missing] = None
                 continue
             if not row["readings"] or not match["readings"]:
+                gap = row.get("reading_state")
+                if gap and gap == match.get("reading_state"):
+                    shared_absences[gap["message"]] = None
+                    continue
                 for item in (row, match):
                     if not item["readings"]:
                         reasons[item["reason"] or missing] = None
@@ -601,4 +804,69 @@ def pair_readings(
                 reasons[missing] = None
     if right.keys() - visited:
         reasons[missing] = None
-    return paired, list(reasons)
+    return paired, list(reasons), list(shared_absences)
+
+
+def _selection_names(model: Model, inventory: Object) -> Object:
+    """Names of the selectable elements, shared by all questions of a record."""
+    from ._link_label import link_label
+    from ._place_names import PlaceNames, demand_labels
+    from ._screen_groups import distinct_labels
+    from .topology import topology
+
+    kinds = inventory.keys() & {"nodes", "physical", "links", "demands"}
+    if not kinds:
+        return {}
+    network = topology(model)
+    places = PlaceNames(network)
+
+    def node(address: str) -> str:
+        return places.nodes[address].text or address
+
+    names: Object = {}
+    if "nodes" in kinds:
+        names["nodes"] = {
+            address: called.text
+            for address, called in places.nodes.items()
+            if called.text
+        }
+    if "physical" in kinds:
+        names["physical"] = {
+            address: called.text
+            for address, called in places.places.items()
+            if called.text
+        }
+    if "links" in kinds:
+        links = model.links
+        labels = network._link_labels
+        a, b = links.column("end_a"), links.column("end_b")
+        named = {}
+        for row, address in enumerate(links.addresses):
+            first, last = a.value_at(row), b.value_at(row)
+            said = unquote(address)
+            if isinstance(first, str) and isinstance(last, str):
+                member = labels.member(address, first, last)
+                ends = (node(first), node(last))
+                if member is not None:
+                    said = link_label(address, ends, member=unquote(member))
+                elif labels.parallel(first, last):
+                    said = link_label(said, ends, form="object")
+            named[links.identity(row)] = said
+        names["links"] = distinct_labels(named)
+    if "demands" in kinds:
+        demands = {
+            (key, 0): (item.sources, item.destinations)
+            for key, item in network.demands.items()
+        }
+        additional = demand_labels(demands)
+        named = {}
+        for (address, part), (sources, destinations) in demands.items():
+            if not sources or not destinations:
+                named[address] = unquote(address)
+                continue
+            said = f"{', '.join(map(node, sources))} → {', '.join(map(node, destinations))}"
+            if label := additional.get((address, part)):
+                said = f"{said} ({unquote(label)})"
+            named[address] = said
+        names["demands"] = distinct_labels(named)
+    return names

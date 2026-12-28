@@ -1,4 +1,5 @@
 import { element } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { resultOverlays } from "../../map/layers.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf, wireKey } from "../../map/network.js";
@@ -7,6 +8,7 @@ import { same } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.maps;
+const noPositions = () => element("p", { class: "note" }, tip(element("span", {}, words.noGeometry), words.noGeometryTip));
 const share = number => quantityText(number, "percent");
 
 export function growthRows(answer, chosen, question) {
@@ -48,11 +50,11 @@ export async function readMap(target, id, read) {
 }
 
 export function drawing(room, { network, boundary }, target) {
-  const map = createMap(room, { network, layers: { ...resultOverlays(), color: null }, drawingFallback: () => words.tooLarge });
+  const map = createMap(room, { network, layers: { ...resultOverlays(), color: null }, drawingFallback: () => tip(element("span", {}, words.tooLarge), words.tooLargeTip) });
   if (target.row) {
     const wires = new Set(boundary?.wires.map(wireKey));
     const placed = map.level.bundles.some(bundle => bundle.a.spot && bundle.b.spot && bundle.links.some(one => wires.has(one.key)));
-    if (!placed) { map.destroy(); room.append(element("p", { class: "note" }, words.noGeometry)); return null; }
+    if (!placed) { map.destroy(); room.append(noPositions()); return null; }
     map.sides({ wires, nodes: boundary.nodes });
     return map;
   }
@@ -75,8 +77,8 @@ export function drawing(room, { network, boundary }, target) {
   for (const one of map.level.bundles) if (one.a.spot && one.b.spot) bundle(one.links, true);
   for (const one of map.level.cables) if (one.a.spot && one.b.spot) cable(one.cables, true);
   for (const one of map.level.items) if (one.spot) item(one.nodes, one.placeId, true);
-  if (!mapped.size) { map.destroy(); room.append(element("p", { class: "note" }, words.noGeometry)); return null; }
+  if (!mapped.size) { map.destroy(); room.append(noPositions()); return null; }
   map.measure({ bundle, cable, item });
-  room.append(element("p", { class: "note" }, words.coverage(mapped.size, target.found.count)));
+  room.append(element("p", { class: "note" }, tip(element("span", {}, words.coverage(mapped.size, target.found.count)), words.coverageTip)));
   return map;
 }
