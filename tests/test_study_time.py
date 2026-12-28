@@ -13,7 +13,10 @@ import yaml
 
 import netlab
 from netlab import ModelJob, read_run, run_jobs
+from netlab._screen_study import ScreenStudy
+from netlab._screen_variants import variants_view
 from netlab.jobs import _publish, _run_job
+from netlab.metrics.time import NEEDS_RECOVERY
 from netlab.results import Quantity, TimeSelection
 
 MODEL = Path(__file__).parent / "data/models/timed_outage.yaml"
@@ -48,8 +51,9 @@ def test_time_reading_is_a_compatible_subset_with_exact_capture_instants(tmp_pat
             "value": {
                 "worst_loss": Quantity(Fraction(4), ("Gb/s", "s")),
                 "weighted_loss": Quantity(Fraction(4), ("Gb/s", "s")),
-                "largest_convergence": Quantity(Fraction(3), "s"),
+                "largest_convergence": None,
             },
+            "reasons": {"largest_convergence": NEEDS_RECOVERY},
             "horizon": Quantity(Fraction(4), "s"),
         }
     }
@@ -88,9 +92,42 @@ def test_time_reading_explains_missing_convergence_and_keeps_full_loss():
             "weighted_loss": loss,
             "largest_convergence": None,
         },
-        "reasons": {"largest_convergence": "Case 0 has no certified convergence start"},
+        "reasons": {"largest_convergence": "Case 0 did not converge: not reached"},
         "horizon": Quantity(Fraction(4), "s"),
     }
+
+
+@pytest.mark.parametrize("recovery", [True, False])
+def test_convergence_counts_from_the_event_or_says_what_it_needs(tmp_path, recovery):
+    pytest.importorskip("netlab_sim.frontend")
+    authored = yaml.safe_load(MODEL.read_text())
+    for node in authored["network"]["nodes"].values():
+        node["fib_update_time"] = 1
+    # Routes change until 2 s and 4 s, each time for 1 s.
+    authored["questions"]["timed"]["horizon"] = 8
+    report = {**REPORT, "time_outputs": TimeSelection(recovery=recovery)}
+    job = ModelJob(
+        "time", authored, tmp_path / "time.json", workers=1, **netlab.readings(report)
+    )
+    run_jobs([job])
+    record = read_run(job.output)
+    (study,) = record["timed"].time_studies
+    (run,) = study.runs
+    assert run.stable_from == Quantity(Fraction(4), "s")
+    reading = netlab.measure(record, report=report)["time_metrics"]
+    view = variants_view(ScreenStudy.from_runs([record]), use_study_question=True)
+    shown = view["timed_overview"][0]["metrics"]["convergence"]
+    if recovery:
+        lasted = Quantity(Fraction(1), "s")
+        assert run.convergence.value == study.largest_convergence == lasted
+        assert reading["value"]["largest_convergence"] == lasted
+        assert "reasons" not in reading
+        assert (shown["value"]["exact"], shown["reasons"]) == ("1/1", {})
+    else:
+        assert run.convergence.gap.kind == "not_recorded"
+        assert study.largest_convergence is None
+        assert reading["reasons"] == {"largest_convergence": NEEDS_RECOVERY}
+        assert (shown["value"], shown["needs"]) == (None, NEEDS_RECOVERY)
 
 
 @pytest.mark.timeout(120)

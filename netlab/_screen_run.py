@@ -17,7 +17,7 @@ from netlab_model import Model, Number, fraction_text, read_fraction
 from ._combined import PartReading, ReadingGap, combine_readings
 from ._failure_list import messages
 from ._losses import LossKey, _identity, losses
-from ._run_course import TrafficPeriod, _loss_integral
+from ._run_course import TrafficPeriod, _loss_integral, spans_without_recovery
 from ._screen_data import Object
 from ._screen_study import ScreenConflict
 from ._screen_table import _csv_number
@@ -1431,7 +1431,7 @@ def time_run_view(
             "covered": chosen.covered,
             "lost": lost,
             "lost_reading": loss_reading.view(),
-            "stable": chosen.convergence,
+            "stable_from": chosen.stable_from,
             "convergence_time": duration,
             "convergence_reading": convergence.view(),
             "convergence_at_least": any(

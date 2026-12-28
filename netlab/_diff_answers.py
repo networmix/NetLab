@@ -10,7 +10,7 @@ from functools import cached_property
 from hashlib import sha256
 from typing import Any
 
-from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
+from ._combined import PartReading, ReadingGap, combine_readings
 from ._draws import (
     demand_difference,
     demand_draws,
@@ -41,7 +41,14 @@ from ._traffic import (
     static_traffic,
     time_traffic,
 )
-from ._view_summary import _amount, _total, delivery_view, drawn_text, limit_text
+from ._view_summary import (
+    _amount,
+    _total,
+    bounded,
+    delivery_view,
+    drawn_text,
+    limit_text,
+)
 from .jobs import _plain
 from .metrics.campaign import campaign_metrics
 from .metrics.model import _placement_availability, _published
@@ -230,16 +237,8 @@ def _delivery_metrics(result: Object, prefix: str, values: Object | None) -> Non
             result[f"{prefix}.{name}"] = values[name]
 
 
-def _bounded(found: CombinedReading) -> Object | None:
-    """A reading as JSON, with ``bound`` if its true value can only be larger."""
-    if found.value is None:
-        return None
-    bound = {"bound": found.bound} if found.bound == "at_least" else {}
-    return json_value(found.value) | bound
-
-
 def _largest(metrics: Object, name: str, parts: Iterable[PartReading]) -> None:
-    value = _bounded(combine_readings("largest", parts))
+    value = bounded(combine_readings("largest", parts))
     if value is not None:
         metrics[f"largest.{name}"] = value
 
@@ -347,7 +346,7 @@ def _convergence(name: str, runs: Iterable[Followed]) -> Object:
     It is null if no run knows it, and left out if no route changed in any of them.
     """
     found = combine_readings("largest", (one.convergence for one in runs))
-    return {name: _bounded(found)} if found.total else {}
+    return {name: bounded(found)} if found.total else {}
 
 
 def _timed_cases(
@@ -372,7 +371,7 @@ def _timed_cases(
                 ("lost", Quantity(loss.lost, unit)),
                 ("lost_share", loss.share),
             ):
-                values[key] = _bounded(
+                values[key] = bounded(
                     combine_readings("largest", [PartReading(value, gap)])
                 )
         return {f"{moment}.{key}": value for key, value in values.items()}
@@ -452,7 +451,7 @@ def _placement(
         # The rest describes the worst answered case, which need not be the worst one.
         for name in ("offered", "delivered", "lost_share"):
             metrics.pop(f"worst.{name}", None)
-        metrics["worst.lost"] = _bounded(combine_readings("largest", parts))
+        metrics["worst.lost"] = bounded(combine_readings("largest", parts))
     references = (outcome._observation or {}).get("reference_cost")
     failures = _failure_metrics(item, failed, references, cases[0].rate_unit)
     healthy = metrics.get("healthy.delivered")
@@ -779,7 +778,7 @@ def _question(
             rows = [] if listed is None else list(listed.failures)
             followed = [one.timed for one in rows if one.timed and one.timed.run.weight]
             entry["metrics"] = {
-                "worst.loss": _bounded(loss),
+                "worst.loss": bounded(loss),
                 "mean.loss": json_value(timed.weighted_loss),
                 **_convergence("largest.convergence", followed),
             }

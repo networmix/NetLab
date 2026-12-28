@@ -14,6 +14,7 @@ _NOTHING_TO_MEASURE = (
     "no_traffic",
     "no_change",
     "no_time",
+    "no_delay",
     "not_in_interval",
     "interrupted",
 )
@@ -25,6 +26,7 @@ _WORDS = {
     "no_traffic": "no traffic offered",
     "no_change": "no route changed",
     "no_time": "no time to measure",
+    "no_delay": "no time elapsed",
     "not_in_interval": "not in this interval",
     "interrupted": "interrupted by the next event",
 }
@@ -34,7 +36,7 @@ _WORDS = {
 class ReadingGap:
     """Why one run, case or period has no complete reading.
 
-    No traffic, no change, zero duration, interrupted periods and phases outside
+    No traffic, no change, a change without delay, zero duration, interrupted periods and phases outside
     the interval leave nothing to measure. The other kinds describe an unknown value.
     """
 
@@ -46,6 +48,7 @@ class ReadingGap:
         "no_traffic",
         "no_change",
         "no_time",
+        "no_delay",
         "not_in_interval",
         "interrupted",
     ]

@@ -13,6 +13,7 @@ import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
 import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
 import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
+import { timedComparison } from "../../../netlab_ui/static/pages/study/timed.js";
 import { up as upOfRun } from "../../../netlab_ui/static/pages/run/page.js";
 import { equipment } from "../../../netlab_ui/static/pages/study/equipment.js";
 import { studyWalk } from "../../../netlab_ui/static/pages/case/study-walk.js";
@@ -440,4 +441,15 @@ test("a study opens with the bandwidth levels of 99% and more, and otherwise wit
     .find("tr").map(row => /BW@([\d.]+)%/.exec(row.textContent)?.[1]).filter(Boolean);
   assert.deepEqual(shown("90", "95", "99_9", "99"), ["99", "99.9"]);
   assert.deepEqual(shown("50", "90"), ["90"]);
+});
+
+test("a convergence time that needs recorded routes says how to have it", () => {
+  const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } };
+  const needs = "Routing changes are not recorded: set recovery: true under study.time_outputs";
+  const missing = { ...known, value: null, bound: null, known: 0, positive: 0, reasons: { "routes-not-recorded": 1 }, case_ref: undefined, needs };
+  const row = { variant_key: "a", metrics: { loss_after: known, loss_during: known, loss: known, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
+  const variant = { variant_key: "a", label: "a" };
+  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
+  const line = table.find("tr").find(one => one.textContent.startsWith("Convergence time"));
+  assert.equal(line.textContent, `Convergence time–${needs}`);
 });

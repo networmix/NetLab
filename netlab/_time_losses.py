@@ -25,7 +25,7 @@ from ._losses import (
     _Rows,
     _Traffic,
 )
-from ._run_course import routing_periods
+from ._run_course import RoutingPeriod, routing_periods
 from ._time_failures import _changes, batch_change, failure_spans, unmasked_starts
 from .results import Quantity, _facts
 
@@ -540,13 +540,13 @@ def time_losses(
     uncertain_since = min(
         (*failures.entries, *failures.releases, *operations.entries), default=covered
     )
-    certain_again = run.convergence.amount if run.convergence is not None else covered
-    windows = periods or ((Fraction(0), Fraction(0), covered, ()),)
+    certain_again = run.stable_from.amount if run.stable_from is not None else covered
+    windows = periods or (RoutingPeriod(Fraction(0), Fraction(0), covered, (), None),)
     if (
         period_filter is not None
         and periods
         and any(
-            _window_key(start, end) == period_filter for start, _, end, _ in periods
+            _window_key(start, end) == period_filter for start, _, end, *_ in periods
         )
     ):
         traffic.found.add("period")
@@ -567,19 +567,19 @@ def time_losses(
         *unknown_routes,
         *operations.entries,
     }
-    boundaries.update(settled for _, settled, _, _ in windows if settled is not None)
+    boundaries.update(settled for _, settled, *_ in windows if settled is not None)
     no_failure = operation = unknown = bgp_unknown = Fraction(0)
     causes_known = True
     prior_loss: bool | None = False
     lost_before: bool | None = False
     pending_bgp = pending_routes = 0
-    start, settled, end, _ = windows[0]
+    start, settled, end, *_ = windows[0]
     for instant, next_ in pairwise(sorted(at for at in boundaries if 0 <= at <= stop)):
         pending_bgp += unknown_bgp.get(instant, 0)
         pending_routes += unknown_routes.get(instant, 0)
         new_period = instant in starts
         if new_period:
-            start, settled, end, _ = starts[instant]
+            start, settled, end, *_ = starts[instant]
             lost_before = prior_loss
         operations.advance(instant, new_period=new_period)
         failures.advance(instant, new_period=new_period)

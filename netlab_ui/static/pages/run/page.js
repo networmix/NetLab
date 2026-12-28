@@ -466,7 +466,7 @@ export function mount(host, app) {
             range(data, zoom),
             element("dl", { class: "run-values" }, value(text.covered, span(data.covered)),
               precise(text.peak, data.chart.peak, recordedVolume(data.chart.peak)),
-              data.stable == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable, timeText(data.stable))))) : ""),
+              data.stable_from == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable_from, timeText(data.stable_from))))) : ""),
         mapRoom, isSchedule ? annotations : "", detail),
       several || state.above ? "" : toList(app, pinned));
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });

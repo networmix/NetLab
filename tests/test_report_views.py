@@ -420,9 +420,9 @@ def test_timeline_gives_a_registered_leaf_without_rows_its_whole_coverage(timed)
     }
 
 
-def test_timeline_states_stability_only_by_convergence(timed):
+def test_timeline_states_stability_only_by_its_start(timed):
     view = timeline_view(timed, 0, 0)
-    assert view["convergence"] == exact("3/1", 3.0, "s")
+    assert view["stable_from"] == exact("3/1", 3.0, "s")
 
     # Delivery recovers at 3 s, but without a certified start nothing says stable.
     def uncertified(row):
@@ -434,8 +434,8 @@ def test_timeline_states_stability_only_by_convergence(timed):
         view["delivery"]["value"][-1]["delivered"]
         == view["delivery"]["value"][0]["delivered"]
     )
-    assert view["convergence"] is None
-    assert [key for key in view if "stab" in key or "recover" in key] == []
+    assert view["stable_from"] is None
+    assert [key for key in view if "stab" in key or "recover" in key] == ["stable_from"]
 
 
 def test_timeline_view_refuses_evidence_beyond_its_size_limit(timed):

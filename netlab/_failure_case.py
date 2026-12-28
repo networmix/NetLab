@@ -1801,7 +1801,9 @@ class Failures:
                         "during": reading_view(part.loss_during),
                     },
                 }
-            span = part.span(_exact(at) if at not in (None, "before", "after") else None)
+            span = part.span(
+                _exact(at) if at not in (None, "before", "after") else None
+            )
             view["time"]["convergence_in"] = (
                 None
                 if span is None

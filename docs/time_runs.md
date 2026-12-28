@@ -117,7 +117,8 @@ for result in (local, saved):
     assert timed.status == "answered"
     (study,) = timed.time_studies
     assert study.worst_loss == study.weighted_loss == Quantity(Fraction(4), ("Gb/s", "s"))
-    assert study.largest_convergence == Quantity(Fraction(3), "s")
+    (observed,) = study.runs
+    assert observed.stable_from == Quantity(Fraction(3), "s")
 ```
 
 `time_studies` has one entry for each failure study of the question, in the order of the
@@ -126,18 +127,36 @@ plan, with three numbers over its runs:
 - `worst_loss` is the largest loss of a run;
 - `weighted_loss` is the mean, with the probability of each case as its weight, or its
   share of the draws;
-- `largest_convergence` is the latest start of the final stable interval, measured from
-  time zero.
+- `largest_convergence` is the longest time from an event, such as a failure or a repair,
+  until the last change of a route that it caused.
 
 Losses are in the unit of rate times the unit of time. A control run has no weight and
 affects none of the numbers, and if no run has a weight, all three are `None`. A loss
-needs every run to cover its whole window, and the convergence needs a stable start in
-every run. If a run reaches its horizon but never becomes stable, the losses are
-therefore still known.
+needs every run to cover its whole window, and the convergence needs routes at rest at
+the end of every run. If a run reaches its horizon but never becomes stable, the losses
+are therefore still known.
 
-Convergence says that forwarding has stopped changing. The traffic can still be lost at
-that point, and a later outage can follow. To see when the delivery returned, look at
-the delivery itself.
+`TimeRun.convergence` is the same time for one run, as a
+[reading](python.md#combine-readings-when-some-are-unknown) whose `gap` says why it is
+unknown or only a lower bound. Each event has its own time, also if the next event comes
+before its routes are at rest. If link A fails at the start and link B at 25 ms, and each
+route changes 50 ms after its own event, the time is 50 ms and not 75. A change that
+several events led to counts from the latest of them, and a change by a controller from
+the latest event that its cycle had seen.
+
+With `recovery` the record has the cause of each change. Without it the run has only the
+time of its last change, which tells the convergence if a single event came before it. An
+event that changes nothing, such as a failure of a link that is already down, does not
+count, and neither does a change of the demand unless a controller places tunnels. If the
+last change can belong to several events, the gap is `not_recorded`. If all routes
+changed at the moment of their event, there is no time to state and the gap is
+`no_delay`.
+
+`TimeRun.stable_from` is a moment: the start of the final stable interval, measured from
+time zero. The loss line prints it as `stable from`. If link A fails at the start, link B
+fails at 150 ms and routes settle 50 ms after each, the convergence time is 50 ms and the
+run is stable from 200 ms. Traffic can still be lost when forwarding is stable. To see
+when the delivery returned, look at the delivery itself.
 
 `runs` has the individual cases. The `index` of a run comes from the model's plan, and
 `causes` lists what failed: the choice of the failure study and any outage that is
@@ -272,9 +291,9 @@ The answer is a `TimeQuestion`:
   the runs of all its rows, and `ask_runs` is the number for the whole question.
 - `times` lists every time that the simulation uses, in the unit of the model, with the
   defaults of the routers and the horizon. `stated` says whether the model states it.
-- `convergence` is the time by which forwarding is stable, if these times alone tell it: with
-  shortest paths, the same times at all routers and no controller. It is 4 here. Otherwise
-  it is `None`, and the run tells it.
+- `convergence` is the time from the failure until forwarding is stable, if these times
+  alone tell it: with shortest paths, the same times at all routers and no controller.
+  It is 4 here. Otherwise it is `None`, and the run tells it.
 
 Without a stated `horizon`, a new question runs for twice the time that detection,
 routing, installation, controller and propagation are estimated to take, plus the time

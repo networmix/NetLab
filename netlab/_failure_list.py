@@ -37,7 +37,7 @@ STRETCH_SHARE = 0.99
 """The share of delivered traffic whose path stretch a row states."""
 
 _KINDS = {"link": "link", "wire": "link", "node": "node"}
-_NONE = ("no_traffic", "no_change", "no_time", "interrupted")
+_NONE = ("no_traffic", "no_change", "no_time", "no_delay", "interrupted")
 """The gaps of a reading that has nothing to measure."""
 
 
@@ -114,7 +114,7 @@ class Followed:
             for row in run.traffic or ()
             if row.start.amount < self.end and row.end.amount > self.start
         ]
-        settled = run.convergence if period is None else period.settled
+        settled = run.stable_from if period is None else period.settled
         self.settled = None if settled is None else settled.amount
         self.spans: tuple[ConvergenceSpan, ...] = ()
         """The parts between the causes, if the run did not record its route changes."""
@@ -124,7 +124,7 @@ class Followed:
         if period is None and settled is not None and last_change(run) is None:
             # The run was quiet from its last event, and its routes maybe before that.
             if windows := routing_periods(run, run.recovery):
-                self.settled = windows[-1][1]
+                self.settled = windows[-1].settled
             elif self.spans and (rest := self.spans[-1].settled) is not None:
                 self.settled = rest
 
@@ -249,15 +249,11 @@ class Followed:
             return self.period.convergence(self.run)
         unit = self.run.time_unit
         if windows := routing_periods(self.run, self.run.recovery):
-            longest = max(
-                (
-                    changed - start
-                    for start, changed, *_ in windows
-                    if changed is not None
-                ),
-                default=Fraction(0),
+            lasted = [one.lasted for one in windows if one.settled is not None]
+            longest = max((one for one in lasted if one is not None), default=None)
+            return convergence_reading(
+                None if longest is None else Quantity(longest, unit), self.unsettled
             )
-            return convergence_reading(Quantity(longest, unit), self.unsettled)
         if self._longest is not None:
             return self._longest
         return PartReading(None, self.unsettled or ReadingGap("not_recorded"))

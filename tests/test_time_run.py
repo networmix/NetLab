@@ -170,11 +170,10 @@ def test_time_dispatch_uses_real_engines_and_exact_offsets(
         == observed.lost
         == Quantity(Fraction(4), ("Gb/s", time_unit))
     )
-    assert (
-        measured.largest_convergence
-        == observed.convergence
-        == Quantity(Fraction(3), time_unit)
-    )
+    assert observed.stable_from == Quantity(Fraction(3), time_unit)
+    # The outage starts later than the run, and no routing changes were asked for.
+    assert observed.convergence.gap.kind == "not_recorded"
+    assert measured.largest_convergence is None
     assert observed.covered == (
         Quantity(Fraction(0), time_unit),
         Quantity(Fraction(4), time_unit),
@@ -538,8 +537,16 @@ def test_time_settings_preserve_equal_values_of_three_different_types():
 
 def _row(loss, convergence, *, case, coverage=4):
     return {
-        "case": case,
-        "run": {"horizon": 4, "covered": [0, coverage]},
+        "case": {**case, "causes": []},
+        "context": {"question": "timed", "case": 0},
+        "events": [],
+        "run": {
+            "horizon": 4,
+            "covered": [0, coverage],
+            "status": "converged" if coverage == 4 else "budget_exceeded",
+            "time_unit": "s",
+            "rate_unit": "Gb/s",
+        },
         "loss": [{"period": [0, coverage], "volume": loss}],
         "convergence": {"start": convergence},
     }
@@ -553,23 +560,23 @@ def test_time_metrics_are_exact_and_use_only_the_population(weights):
     one = _row(4, 0, case={key: w1})
     two = _row(8, "5/2", case={key: w2})
     control = _row(100, None, case={key: 0})
-    assert _study_metrics({"runs": [control, one, two]}) == TimeMetrics(
+    assert _study_metrics({}, {"runs": [control, one, two]}) == TimeMetrics(
         8, 7, Fraction(5, 2)
     )
-    assert _study_metrics({"runs": [one, {**two, "convergence": {}}]}) == TimeMetrics(
-        8, 7, None
-    )
+    assert _study_metrics(
+        {}, {"runs": [one, {**two, "convergence": {}}]}
+    ) == TimeMetrics(8, 7, None)
     short = _row(8, None, case={key: w2}, coverage=3)
-    assert _study_metrics({"runs": [one, short]}) == TimeMetrics(None, None, None)
+    assert _study_metrics({}, {"runs": [one, short]}) == TimeMetrics(None, None, None)
     first = _row("1/2", 0, case={key: w1})
     second = _row("3/2", 0, case={key: w2})
-    fractional = _study_metrics({"runs": [first, second]})
-    assert fractional == TimeMetrics(Fraction(3, 2), Fraction(5, 4), 0)
+    fractional = _study_metrics({}, {"runs": [first, second]})
+    assert fractional == TimeMetrics(Fraction(3, 2), Fraction(5, 4), None)
     assert type(fractional.weighted_loss) is Fraction
     zero = _row(0, 0, case={key: 1})
-    assert _study_metrics({"runs": [zero]}) == TimeMetrics(0, 0, 0)
-    assert _study_metrics({"runs": [control]}) == TimeMetrics(None, None, None)
-    assert _study_metrics({"runs": []}) == TimeMetrics(None, None, None)
+    assert _study_metrics({}, {"runs": [zero]}) == TimeMetrics(0, 0, None)
+    assert _study_metrics({}, {"runs": [control]}) == TimeMetrics(None, None, None)
+    assert _study_metrics({}, {"runs": []}) == TimeMetrics(None, None, None)
 
 
 def test_saved_time_study_reads_checked_metrics_without_reducing(
@@ -666,10 +673,10 @@ def test_a_record_with_a_static_and_a_timed_answer_reads_through_a_study(
         # The row's metric versions stay as the report gave them; the time
         # metrics' version is the record's own.
         assert record["provenance"]["metrics"] == settings["metrics"]
-        assert record["provenance"]["time_metrics_version"] == "1"
+        assert record["provenance"]["time_metrics_version"] == "2"
 
 
-@pytest.mark.parametrize("version", ["1", "99"])
+@pytest.mark.parametrize("version", ["2", "1"])
 def test_a_requested_time_metrics_version_is_the_implementations(
     two_nodes, sim, tmp_path, version
 ):
@@ -685,10 +692,10 @@ def test_a_requested_time_metrics_version_is_the_implementations(
     reopened = read_run(job.output)
     assert (reopened.status, reopened.issues) == (record.status, record.issues)
     wire = json.loads(job.output.read_text())
-    if version == "1":
+    if version == "2":
         assert record.status == "completed", record.issues
-        assert wire["provenance"]["metrics"] == {"time_metrics": "1"}
-        assert wire["provenance"]["time_metrics_version"] == "1"
+        assert wire["provenance"]["metrics"] == {"time_metrics": "2"}
+        assert wire["provenance"]["time_metrics_version"] == "2"
         installed = _publish(job, with_wheel_identities(wire))
         assert installed.reuse_key and reusable(job.output, installed.reuse_key)
         return
@@ -888,8 +895,8 @@ def test_time_metrics_check_the_answers_document_first(sim):
     document = project_answers(
         model, (question.answer,), versions={"netlab-sim": version("netlab-sim")}
     )
-    # 2 Gb/s lost over [1, 3): 4 Gb, stable again at 3 s.
-    assert time_metrics(document) == {"timed": [TimeMetrics(4, 4, 3)]}
+    # 2 Gb/s lost over [1, 3): 4 Gb. No routing changes were asked for.
+    assert time_metrics(document) == {"timed": [TimeMetrics(4, 4, None)]}
     # Without its loss evidence the run still has downtime: NetLab-Model
     # refuses the document instead of reading no loss.
     changed = deepcopy(document)
@@ -922,9 +929,9 @@ def test_time_job_publishes_valid_reads_and_capture_provenance(
     observation = timed["observation"]
     assert observation["kind"] == "loss_over_time"
     assert observation["time_metrics"] == [
-        {"worst_loss": 4, "weighted_loss": "4", "largest_convergence": 3}
+        {"worst_loss": 4, "weighted_loss": "4", "largest_convergence": None}
     ]
-    assert record["provenance"]["time_metrics_version"] == "1"
+    assert record["provenance"]["time_metrics_version"] == "2"
     assert record["provenance"]["metrics"] == {}
     assert "netlab-sim" in record["provenance"]["packages"]
     (answer,) = observation["document"]["answers"]

@@ -6,11 +6,9 @@ import pytest
 import yaml
 
 from netlab import ModelJob, TimeSelection
-from netlab._combined import PartReading
 from netlab._failure_compare import compared_failures
-from netlab._failure_list import Followed, gather, reading_view
+from netlab._failure_list import gather, reading_view
 from netlab.jobs import _publish, _run_job
-from netlab.results import Quantity
 from netlab.views import RunExplorer
 
 frontend = pytest.importorskip("netlab_sim.frontend")
@@ -404,34 +402,131 @@ def test_a_failure_that_changes_no_route_has_no_convergence_time(solve):
     assert kinds == {"no_change": 1, "not_reached": 4}
 
 
-def test_a_run_without_recovery_counts_only_from_its_one_event(solve):
-    bare = TimeSelection(delivery=True)
-    alone = _timed()
-    known = _parts(solve(timed=alone), "convergence")
-    assert {_said(one) for one in known.values()} == {
-        (50, "exact", None),
-        (None, None, "no_change"),
-    }
-    assert _parts(solve(kept=bare, timed=alone), "convergence") == known
-    late = _outages(("one", 100))
-    for kept in (_KEPT, bare):
-        (run,) = solve(kept=kept, late=late)["late"].time_studies[0].runs
-        assert Followed("late", 0, 0, run).convergence == PartReading(
-            Quantity(Fraction(50), "ms")
-        )
+def _plain(reading):
+    """A reading of one or of several runs as its value, its bound and its gap."""
+    value = reading["value"]
+    if isinstance(value, dict):
+        value = value["approx"]
+    gaps = reading.get("gaps", [reading.get("gap")])
+    kinds = frozenset(gap["kind"] for gap in gaps if gap)
+    return value, reading["bound"], None if value is not None else kinds
 
-    # The link that has failed fails again. No route changes, but the quiet time of the
-    # run begins anew, so without its changes nobody knows when the first ones ended.
-    twice = _timed(300) | {"outages": [{"failures": "hub", "start": 150, "end": 200}]}
-    assert _said(_parts(solve(timed=twice), "convergence")["bc"])[0] == 50
-    said = _parts(solve(kept=bare, timed=twice), "convergence")
-    assert {_said(one) for one in said.values()} == {(None, None, "not_recorded")}
-    # A change of the demand can move tunnels too, so the last change has two causes.
-    steps = {"scale": {"values": [1, 0.5, 1, 0.5, 1], "every": 40}}
-    bronze = {"source": "A", "destination": "B", "rate": 1} | steps
-    run = solve(kept=bare, demands={"bronze": bronze}, timed=alone)
-    said = _parts(run, "convergence")
-    assert _said(said["ab"]) == (None, None, "not_recorded")
+
+def _said_everywhere(run, index):
+    """The convergence of a run, on the page Run, and on Case at each of its events."""
+    explorer = RunExplorer(run)
+    chosen = run["timed"].time_studies[0].runs[index]
+    known = chosen.convergence
+    screen = explorer.time_screen(question="timed", run=index)
+    instants = {Fraction(0), *(event["instant"].amount for event in chosen.events)}
+    cases = {}
+    for at in sorted(instants):
+        if at < chosen.covered[1].amount:
+            case = explorer.failure("timed", run=index, at=str(at))
+            cases[at] = _plain(case["row"]["readings"]["convergence"])
+    return _plain(reading_view(known)), _plain(screen["convergence_reading"]), cases
+
+
+_WORK_DOWN = {
+    "select": {"links": "ab"},
+    "duration": 60,
+    "phases": [{"effect": "down"}],
+    "windows": [{"start": 100, "end": 200, "period": 1000}],
+}
+_FIFTY = (50, "exact", None)
+_STILL = (None, None, frozenset({"no_change"}))
+
+
+@pytest.mark.parametrize(
+    ("question", "more", "whole", "cases"),
+    [
+        ({"failures": "one"}, {}, _FIFTY, {0: _FIFTY}),
+        (_outages(("one", 60)), {}, _FIFTY, {0: _STILL, 60: _FIFTY}),
+        (
+            _outages(("one", 60), ("hub", 60)),
+            {},
+            _FIFTY,
+            {0: _STILL, 60: _FIFTY},
+        ),
+        # The same link fails again, or work takes it down.
+        (
+            {"failures": "one", **_outages(("one", 150))},
+            {},
+            _FIFTY,
+            {0: _FIFTY, 150: _FIFTY},
+        ),
+        (
+            {"failures": "one", "maintenance": ["swap"]},
+            {"works": {"swap": _WORK_DOWN}},
+            _FIFTY,
+            {0: _FIFTY, 100: _FIFTY, 160: _FIFTY},
+        ),
+        # No route can follow the demand, which changes at 30 ms.
+        (
+            {"failures": "one"},
+            {
+                "demands": {
+                    "bronze": {
+                        "source": "A",
+                        "destination": "B",
+                        "rate": 1,
+                        "scale": {"values": [1, 0.5] * 5, "every": 30},
+                    }
+                }
+            },
+            _FIFTY,
+            None,
+        ),
+        (
+            {"failures": "one", **_outages(("hub", 150))},
+            {"budget": 14},
+            (50, "at_least", None),
+            {0: (50, "at_least", None)},
+        ),
+    ],
+    ids=["start", "late", "together", "again", "work", "demand", "stopped"],
+)
+def test_a_time_that_the_record_proves_is_the_same_without_recovery(
+    solve, question, more, whole, cases
+):
+    question = {"type": "loss_over_time", "demands": "**", "horizon": 300} | question
+    for kept in (_KEPT, TimeSelection(delivery=True)):
+        run = solve(kept=kept, timed=question, **more)
+        known, screen, told = _said_everywhere(run, -1 + len(_runs(run)))
+        assert known == screen == whole
+        if cases is None:
+            assert set(told.values()) == {whole}
+        else:
+            assert told == cases
+
+
+def _runs(run):
+    return run["timed"].time_studies[0].runs
+
+
+@pytest.mark.parametrize("second", [25, 150])
+def test_events_that_overlap_have_a_time_each(solve, second):
+    # Each route changes 50 ms after its own event, also if both share a period.
+    question = _timed(300) | {"outages": [{"failures": "hub", "start": second}]}
+    run = solve(timed=question)
+    for index in range(len(_runs(run))):
+        known, screen, cases = _said_everywhere(run, index)
+        assert known == screen == _FIFTY
+        assert set(cases.values()) <= {_FIFTY, _STILL}
+    # A – B fails and then B – C, and at 25 ms both times lie in one period.
+    links = [[cause["element"]["link"] for cause in one.causes] for one in _runs(run)]
+    chosen = _runs(run)[links.index(["ab"])]
+    starts = [part.start.amount for part in chosen.convergence_periods]
+    assert starts == ([0] if second == 25 else [0, 150])
+    bare = solve(kept=TimeSelection(delivery=True), timed=question)
+    for index in range(len(_runs(bare))):
+        known, screen, cases = _said_everywhere(bare, index)
+        unknown = (None, None, frozenset({"not_recorded"}))
+        # The run without the first failure has one cause, and so has the link that
+        # fails twice.
+        alone = links[index] in ([], ["bc"])
+        assert known == screen == (_FIFTY if alone else unknown)
+        assert set(cases.values()) <= {_FIFTY, _STILL, unknown}
 
 
 def test_a_failure_of_what_is_down_neither_ends_nor_begins_a_period(solve):
@@ -476,7 +571,7 @@ def test_work_that_changes_no_route_does_not_lengthen_the_convergence(solve):
         if [cause["element"].get("link") for cause in one.causes] == ["ab"]
     )
     # The run is quiet from the end of the work, but its last route changed at 50 ms.
-    assert trial.convergence.amount == 160
+    assert trial.stable_from.amount == 160
     explorer = RunExplorer(run)
     case = explorer.failure("timed", run=index)
     assert case["row"]["readings"]["convergence"]["value"] == 50
