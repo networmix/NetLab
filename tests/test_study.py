@@ -1753,8 +1753,8 @@ def test_timed_membership_binds_typed_capture_settings(tmp_path):
         (study,) = run["timed"].time_studies
         assert study.worst_loss.amount == Fraction(4)
         assert study.worst_loss.unit == ("Gb/s", "s")
-        assert study.largest_convergence.amount == Fraction(3)
-        assert study.largest_convergence.unit == "s"
+        assert study.runs[0].stable_from.amount == Fraction(3)
+        assert study.runs[0].stable_from.unit == "s"
         changed = replace(
             job, time_outputs=TimeSelection(delivery=True, tables_at=(2,))
         )

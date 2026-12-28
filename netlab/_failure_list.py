@@ -14,7 +14,13 @@ from netlab_model import fraction_text
 
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
-from ._run_course import convergence_gap, convergence_reading, routing_periods
+from ._run_course import (
+    convergence_gap,
+    convergence_reading,
+    explained,
+    routing_periods,
+    without_time,
+)
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
 from .metrics.model import _published as published
@@ -30,7 +36,7 @@ STRETCH_SHARE = 0.99
 """The share of delivered traffic whose path stretch a row states."""
 
 _KINDS = {"link": "link", "wire": "link", "node": "node"}
-_NONE = ("no_traffic", "no_change", "no_time", "interrupted")
+_NONE = ("no_traffic", "no_change", "no_delay", "no_time", "interrupted")
 """The gaps of a reading that has nothing to measure."""
 
 
@@ -107,7 +113,7 @@ class Followed:
             for row in run.traffic or ()
             if row.start.amount < self.end and row.end.amount > self.start
         ]
-        settled = run.convergence if period is None else period.settled
+        settled = run.stable_from if period is None else period.settled
         self.settled = None if settled is None else settled.amount
 
     @property
@@ -159,12 +165,17 @@ class Followed:
         return convergence_gap(self.run, self.end)
 
     @property
+    def without_time(self) -> ReadingGap:
+        """Why this part has no time during convergence, if its routes were at rest."""
+        return without_time(self.run, self.start, self.end)
+
+    @property
     def loss_during(self) -> PartReading:
         """The greatest share lost while routes still changed."""
         if not self.recorded:
             return PartReading(None, ReadingGap("not_recorded"))
         if (loss := self.during) is None:
-            return PartReading(None, self.unsettled or ReadingGap("no_change"))
+            return PartReading(None, self.unsettled or self.without_time)
         stop = self.end if self.settled is None else self.settled
         if not any(row[2].offered for row in self.traffic if row[0] < stop):
             return PartReading(None, ReadingGap("no_traffic"))
@@ -222,11 +233,17 @@ class Followed:
         gap = self.unsettled
         if shares:
             return PartReading(max(shares), gap)
+        if empty == "no_change":
+            return PartReading(None, gap or self.without_time)
         return PartReading(None, gap or ReadingGap(empty))
 
     @property
     def convergence(self) -> PartReading:
         """The longest time from an event until the last change of a route it caused."""
+        return explained(self._lasted, self.run, self.start, self.end)
+
+    @property
+    def _lasted(self) -> PartReading:
         if self.period is not None:
             return self.period.convergence(self.run)
         unit = self.run.time_unit

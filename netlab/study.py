@@ -17,6 +17,7 @@ from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from ._draws import Draws, compare_draws, draws_demand, read_draws
+from ._run_course import NEEDS_RECOVERY
 from ._study_records import StudyRecords
 from .failure_law import _resolved_law
 from .inputs import _init_input_staging, _SourceVersions
@@ -90,7 +91,7 @@ if TYPE_CHECKING:
     from ._offers import Load
     from .metrics.paired import Normalization
     from .plan import StudyPlan
-    from .results import Case, Outcome, TimeSelection
+    from .results import Case, Outcome, TimeRun, TimeSelection
     from .study_file import StudyFile
 
 
@@ -711,6 +712,17 @@ def _loss_measurement(
     return {"status": "established", "value": value, "reasons": reasons}
 
 
+def _no_convergence(runs: Sequence[TimeRun]) -> str:
+    """Why the longest convergence time of these runs is not known."""
+    gaps = [(run.index, gap) for run in runs if (gap := run.convergence.gap)]
+    for index, gap in gaps:
+        if gap.kind == "not_recorded":
+            return NEEDS_RECOVERY
+        if gap.kind not in ("no_change", "no_delay"):
+            return f"Case {index} did not converge: {gap}"
+    return "No run took any time to converge"
+
+
 def _time_measurement(study: TimeStudy) -> dict[str, Any]:
     value = {field: getattr(study, field) for field in _TIME_FIELDS}
     if all(amount is not None for amount in value.values()):
@@ -729,10 +741,7 @@ def _time_measurement(study: TimeStudy) -> dict[str, Any]:
                 reasons.update(worst_loss=reason, weighted_loss=reason)
                 break
     if study.largest_convergence is None:
-        missing = next(run for run in participating if run.convergence is None)
-        reasons["largest_convergence"] = (
-            f"Case {missing.index} has no certified convergence start"
-        )
+        reasons["largest_convergence"] = _no_convergence(participating)
     if all(amount is None for amount in value.values()):
         return {
             "status": "not established",

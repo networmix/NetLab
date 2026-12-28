@@ -784,7 +784,7 @@ def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str
         )
     if (finish := run.finish) is not None:
         details.append(finish_line(finish))
-    if (stable := run.convergence) is not None:
+    if (stable := run.stable_from) is not None:
         details.append(f"Certified stable from {instant_text(stable)}")
     if not run.complete:
         start, stop = run.covered

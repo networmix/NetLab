@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
@@ -50,6 +50,9 @@ class ConvergencePeriod:
 
     def convergence(self, run: TimeRun) -> PartReading:
         """The time from the start to the last route change, as `convergence_reading`."""
+        return explained(self._lasted(run), run, self.start.amount, self.end.amount)
+
+    def _lasted(self, run: TimeRun) -> PartReading:
         gap = convergence_gap(run, self.end.amount) if self.settled is None else None
         if gap is not None and gap.kind == "interrupted":
             return PartReading(None, gap)
@@ -77,6 +80,46 @@ def convergence_reading(lasted: Quantity | None, gap: ReadingGap | None) -> Part
     if lasted is not None and lasted.amount:
         return PartReading(lasted, gap)
     return PartReading(None, gap or ReadingGap("no_change"))
+
+
+NEEDS_RECOVERY = (
+    "Routing changes are not recorded: set recovery: true under study.time_outputs"
+)
+"""Why a convergence time is not known, and how to have it. Every page and text says it."""
+
+
+def without_time(run: TimeRun, start: Fraction, end: Fraction) -> ReadingGap:
+    """Why no time passed until routes were at rest: none changed, or all at once."""
+    from netlab_model import read_fraction
+
+    recorded = () if run.recovery is None else run.recovery.changes
+    changes = [change.instant.amount for change in recorded]
+    # A run without its route changes, or without traffic, still has the last table.
+    if (table := run._row["convergence"].get("last_fib_update")) is not None:
+        changes.append(read_fraction(table))
+    moved = any(start <= at < end for at in changes)
+    return ReadingGap("no_delay" if moved else "no_change")
+
+
+def explained(
+    part: PartReading, run: TimeRun, start: Fraction, end: Fraction
+) -> PartReading:
+    """A convergence time whose gap says what the run shows or what it had to record."""
+    if part.gap is None:
+        return part
+    if part.gap.kind == "no_change":
+        return PartReading(None, without_time(run, start, end))
+    if part.gap.kind == "not_recorded" and run.recovery is None:
+        return PartReading(None, ReadingGap("not_recorded", NEEDS_RECOVERY))
+    return part
+
+
+def convergence_reason(gaps: Iterable[ReadingGap]) -> str | None:
+    """Why convergence times are unknown or only bounds, in one line, if they are."""
+    found = tuple(gaps)
+    if any(gap.reason == NEEDS_RECOVERY for gap in found):
+        return NEEDS_RECOVERY
+    return "; ".join(map(str, found)) or None
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,11 +331,11 @@ def routing_periods(
     for origin, at in changes:
         index = bisect_right(cuts, origin) - 1
         latest[index] = max(latest.get(index, at), at)
-    if run.convergence is not None:
+    if run.stable_from is not None:
         # Only the routes to destinations with traffic are recorded. The run knows when
         # the last of all routes changed.
         last = len(cuts) - 2
-        rest = max(cuts[last], run.convergence.amount)
+        rest = max(cuts[last], run.stable_from.amount)
         latest[last] = max(latest.get(last, rest), rest)
 
     # Earlier periods the answer still accounts for ended before its last cause.
@@ -327,7 +370,7 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
     found = []
     for index, (start, changed, end, events) in enumerate(windows):
         settled = changed
-        if index == len(windows) - 1 and run.convergence is None:
+        if index == len(windows) - 1 and run.stable_from is None:
             settled = None
         lost_before = lost_after = excused = None
         if integral is not None:

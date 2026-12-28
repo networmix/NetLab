@@ -135,14 +135,14 @@ def test_time_question_matches_static_delivery_after_settling(kind):
         row for study in compared.time_studies for row in study.runs if not row.control
     ]
     assert observed.status == "converged"
-    assert observed.delivery and observed.convergence
-    assert observed.convergence.amount <= proposal.convergence
+    assert observed.delivery and observed.stable_from
+    assert observed.stable_from.amount <= proposal.convergence
     if kind in ("link", "node", "physical"):
-        assert observed.convergence.amount == proposal.convergence
+        assert observed.stable_from.amount == proposal.convergence
     settled = [
         entry
         for entry in observed.delivery
-        if entry.interval[0].amount >= observed.convergence.amount
+        if entry.interval[0].amount >= observed.stable_from.amount
     ]
     assert settled and {row.demand for row in settled} == {"d"}
     assert {row.delivered.amount for row in settled} == {case.delivered["d"].amount}
@@ -171,9 +171,9 @@ def test_a_forecast_is_the_decimal_sum_of_its_times(times):
     (observed,) = [
         row for study in compared.time_studies for row in study.runs if not row.control
     ]
-    assert observed.convergence is not None
-    assert observed.convergence.amount == Fraction(repr(proposal.convergence))
-    assert observed.convergence.amount == sum(Fraction(repr(one)) for one in times)
+    assert observed.stable_from is not None
+    assert observed.stable_from.amount == Fraction(repr(proposal.convergence))
+    assert observed.stable_from.amount == sum(Fraction(repr(one)) for one in times)
 
 
 def test_a_forecast_bounds_different_router_times():
@@ -195,7 +195,7 @@ def test_a_forecast_bounds_different_router_times():
         for row in study.runs
         if not row.control
     ]
-    assert fault.convergence is not None and fault.convergence.amount <= 15
+    assert fault.stable_from is not None and fault.stable_from.amount <= 15
 
     del document["rules"][0]["set"]["fib_update_time"]
     assert failure_over_time(build_model(document), "fit").convergence is None
@@ -442,7 +442,7 @@ def test_short_horizon_reports_unsettled_forwarding():
         row for study in result.time_studies for row in study.runs if not row.control
     ]
     assert fault.status == "deadline_exceeded"
-    assert fault.convergence is None
+    assert fault.stable_from is None
 
 
 @pytest.mark.parametrize("horizon", [0.3, Fraction(3, 10)])
@@ -534,7 +534,7 @@ def test_bgp_horizon_allows_decisions_at_successive_as_hops():
         row for study in result.time_studies for row in study.runs if not row.control
     ]
     assert fault.status == "converged"
-    assert fault.convergence is not None and fault.convergence.amount > 78
+    assert fault.stable_from is not None and fault.stable_from.amount > 78
 
 
 def test_refuses_a_placement_scale_and_unresolved_effects():

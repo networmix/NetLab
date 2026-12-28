@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from ._combined import PartReading, ReadingGap, combine_readings
 from ._comparison import ScalarReading, _effect, compared_metrics
 from ._losses import Participation, WeightedLoss
+from ._run_course import NEEDS_RECOVERY
 from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view, time_part
 from ._screen_groups import (
     caption,
@@ -405,6 +406,8 @@ def _time_overview(
             "positive": sum(value > 0 for value, _ in recorded),
             "reasons": dict(reasons),
         }
+        if "routes-not-recorded" in reasons:
+            metrics[key]["needs"] = NEEDS_RECOVERY
         if maximum.position is not None:
             metrics[key]["case_ref"] = rows[maximum.position].ref.view()
         if key == "loss" and recorded:

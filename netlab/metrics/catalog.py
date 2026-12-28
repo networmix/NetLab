@@ -84,7 +84,7 @@ _FACTS: dict[str, _Facts] = {
     "time_metrics.worst_loss": ("worst loss", "volume", "lower"),
     "time_metrics.weighted_loss": ("weighted loss", "volume", "lower"),
     "time_metrics.largest_convergence": (
-        "latest start of stable forwarding",
+        "largest convergence time",
         "time",
         "lower",
     ),

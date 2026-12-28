@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createVisit } from "../../../netlab_ui/static/frame/visit.js";
+import { pairedReadings, quantityName, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
 import { mount, parts } from "../../../netlab_ui/static/pages/study/page.js";
 
 const script = fileURLToPath(new URL("study_view.py", import.meta.url));
@@ -88,4 +89,21 @@ for (const tab of tabs) for (const width of [1280, 390]) {
 
 test("a study whose runs are all ready has no such note", async () => {
   for (const tab of tabs) assert.doesNotMatch((await drawn(answers.whole, tab, 1280)).textContent, /\d of 2 (runs|pairs)/);
+});
+
+test("each quantity that NetLab answers with has a name, and convergence says what it needs", () => {
+  const needs = "Routing changes are not recorded: set recovery: true under study.time_outputs";
+  const answer = readings => [{ label: "a", rows: [{ row: "one", readings }] }];
+  for (const one of answers.quantities) for (const key of Object.keys(one.values)) assert.ok(quantityName(key));
+  assert.throws(() => quantityName("speed"), /No name for the quantity speed/);
+  const { same, missing } = answers.timed;
+  const words = nodes => nodes.map(one => one.textContent).join("");
+  assert.match(words(readingTable(same.other.descriptions)), /Convergence time1 .*Stable from/);
+  assert.match(words(readingTable(missing.other.descriptions)), new RegExp(`Convergence time${needs}Stable from`));
+  assert.match(words([pairedReadings(same.other.paired, "First", "Second")]), /Convergence time.*Stable from/);
+  const pair = words([pairedReadings(missing.other.paired, "First", "Second")]);
+  assert.match(pair, /Stable from/);
+  assert.doesNotMatch(pair, /undefined|Convergence time/);
+  assert.ok(JSON.stringify(missing.other.notes ?? missing.other).includes(needs));
+  assert.match(words(readingTable(answer(answers.quantities))), /Maximum flow/);
 });

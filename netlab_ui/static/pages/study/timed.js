@@ -72,8 +72,9 @@ function reading(key, row, link) {
   if (!row) return ["–"];
   const { value: maximum, bound, known, failure_total: total, positive, reasons } = measured;
   const phase = phases.includes(key) || key === "loss_at_end";
+  const said = reason => reason === "routes-not-recorded" ? measured.needs : words.reasons[reason];
   const notes = Object.entries(reasons).map(([reason, count]) => element("small", {},
-    known || Object.keys(reasons).length > 1 ? `${words.reasons[reason]} (${count})` : words.reasons[reason]));
+    known || Object.keys(reasons).length > 1 ? `${said(reason)} (${count})` : said(reason)));
   const stopped = measured.gaps.filter(gap => gap.kind === "stopped").reduce((n, gap) => n + gap.count, 0);
   if (stopped) notes.push(element("small", {}, `${stopped} ${words.stoppedReading.toLowerCase()}`));
   if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));

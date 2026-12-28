@@ -335,8 +335,8 @@ print(lost.reason)
 - A stopped run can also have a value: `PartReading(run.lost, run.gap)` is the loss until it
   stopped. It counts for the bound but not as `known`.
 - A mean stands on the `known` readings alone. It has a `bound` only if they are all.
-- `no_traffic`, `no_change` and `no_time` mean that there is nothing to measure, and
-  `total` leaves them out.
+- `no_traffic`, `no_change`, `no_delay` and `no_time` mean that there is nothing to
+  measure, and `total` leaves them out.
 - The readings need one unit and cannot be negative.
 
 `TimeRun.gap` is None for a run that covered its whole window. `view()` gives a reading as
@@ -1479,10 +1479,12 @@ single row that does not fit raises `ValueError`.
 `timeline_view(outcome, study_index, run_index)` reads one [time run](time_runs.md), as
 `netlab --json inspect --timeline` prints it. `covered` has the bounds of the observed
 period. `delivery.gaps` lists covered time without a row of delivery, which does not
-mean that nothing was delivered. `convergence` is the start of the final stable
-interval. A return to full delivery does not show that forwarding is stable. A view
-larger than 3 MiB plus 768 KiB raises `ValueError`. The record still has all of the
-data.
+mean that nothing was delivered. `stable_from` is the start of the final stable
+interval. `convergence` is the longest time from an event until the last change of a
+route that it caused, with `bound` if it is only a lower bound, and `convergence_reason`
+says why it is unknown or a bound. A return to full delivery does not show that
+forwarding is stable. A view larger than 3 MiB plus 768 KiB raises `ValueError`. The
+record still has all of the data.
 
 `loads` says whether the run has [link
 loads](time_runs.md#read-the-traffic-on-a-link-over-time). If it does, `value` has the
@@ -1751,7 +1753,7 @@ was read: the `healthy` network, the `worst` case or, for a question over time, 
 | `placement`, `replay` | `offered`, `delivered` and `lost` traffic |
 | `max_flow` | `flow`, without a `case` |
 | `max_scale` | `scale`, with a `note` that says how the search ended |
-| `loss_over_time` | `lost_volume`, `worst_loss`, `time_with_loss` and `convergence`, with the `covered` interval and the `horizon` beside them |
+| `loss_over_time` | `lost_volume`, `worst_loss`, `time_with_loss`, `convergence`, the time from an event until routes stop changing, and `stable_from`, the moment from which they rest, with the `covered` interval, the `horizon` and the `convergence_reason` beside them |
 
 Each value has its `unit` and is `None` if the record does not have it. `complete` is
 false if some case has no answer, if the run did not cover its window, or if the search

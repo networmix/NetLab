@@ -540,7 +540,7 @@ def time_losses(
     uncertain_since = min(
         (*failures.entries, *failures.releases, *operations.entries), default=covered
     )
-    certain_again = run.convergence.amount if run.convergence is not None else covered
+    certain_again = run.stable_from.amount if run.stable_from is not None else covered
     windows = periods or ((Fraction(0), Fraction(0), covered, ()),)
     if (
         period_filter is not None

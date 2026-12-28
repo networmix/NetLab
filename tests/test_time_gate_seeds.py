@@ -81,8 +81,9 @@ def test_documented_outage(tmp_path, documented_time_run):
     assert result.returncode == 0, result.stderr
     assert result.stdout == _examples(text, "bash")[0][1]
     record = json.loads((out / "timed_outage.run.json").read_text())
+    # The routers of this model take no time, so there is no convergence to measure.
     assert record["questions"][0]["observation"]["time_metrics"] == [
-        {"worst_loss": 4, "weighted_loss": "4", "largest_convergence": 3}
+        {"worst_loss": 4, "weighted_loss": "4", "largest_convergence": None}
     ]
     # The last script of the page needs a file of its own: see test_tunnels.py.
     for index, (source, output) in enumerate(_examples(text, "python")[:-1]):
@@ -120,7 +121,7 @@ def test_documented_outage(tmp_path, documented_time_run):
     timeline = json.loads(result.stdout)["data"]["timeline"]
     assert timeline["complete"] is True
     assert timeline["lost"] == {"exact": "4/1", "approx": 4, "unit": ["Gb/s", "s"]}
-    assert timeline["convergence"]["exact"] == "3/1"
+    assert timeline["stable_from"]["exact"] == "3/1"
 
 
 def _time_study(model, **kwargs):
@@ -745,7 +746,11 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
                 : len(counts)
             ]
             assert answer["time_metrics"] == [
-                {"worst_loss": 8, "weighted_loss": str(mean), "largest_convergence": 0}
+                {
+                    "worst_loss": 8,
+                    "weighted_loss": str(mean),
+                    "largest_convergence": None,
+                }
             ]
             proof = replace(job, output=tmp_path / f"installed-{seed}.json")
             key = _publish(proof, with_wheel_identities(record)).reuse_key
@@ -906,7 +911,7 @@ def test_run_record_checks_capture_offsets_and_metrics_independently(
     result = run_jobs([job])[job.row]
     reopened = read_run(job.output)
 
-    def already_checked(_):
+    def already_checked(*_):
         pytest.fail("reading published metrics repeated the time reduction")
 
     with monkeypatch.context() as patch:
@@ -916,9 +921,9 @@ def test_run_record_checks_capture_offsets_and_metrics_independently(
             (instant,) = study.runs[0].tables_at
             assert instant.instant.amount == Fraction(offset)
             assert checked.time_outputs["tables_at"] == (Fraction(offset),)
-            assert (
-                study.worst_loss.amount == 4 and study.largest_convergence.amount == 3
-            )
+            assert study.worst_loss.amount == 4
+            assert study.largest_convergence is None
+            assert study.runs[0].stable_from.amount == 3
 
     valid = json.loads(job.output.read_text())
     wrong_offset = deepcopy(valid)
