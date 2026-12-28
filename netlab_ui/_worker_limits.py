@@ -14,6 +14,7 @@ import sys
 from contextlib import suppress
 from functools import cache
 from pathlib import Path
+from time import sleep
 from typing import Any
 
 from .errors import WorkspaceError
@@ -140,3 +141,7 @@ def stop_worker(process: Any) -> None:
         if process.is_alive():
             process.kill()
         process.join()
+        # Another thread that starts a process also collects finished ones. Until it
+        # stores the exit code, this process counts as running and cannot be closed.
+        while process.is_alive():
+            sleep(0.001)

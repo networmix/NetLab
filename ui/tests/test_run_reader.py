@@ -393,7 +393,7 @@ def test_stalled_frame_reaps_real_child_and_next_open_succeeds(monkeypatch):
 
 def test_a_worker_that_has_just_exited_is_stopped_without_an_error(monkeypatch):
     process = Mock(pid=12345)
-    process.is_alive.side_effect = [True, False]
+    process.is_alive.side_effect = [True, False, False]
     monkeypatch.setattr(_worker_limits.os, "getpgid", lambda pid: pid)
     refused = Mock(side_effect=PermissionError(1, "Operation not permitted"))
     monkeypatch.setattr(_worker_limits.os, "killpg", refused)
