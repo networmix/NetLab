@@ -13,7 +13,7 @@ import { readTupleKey, tupleKey } from "../../identity.js";
 import { percent } from "../../quantity.js";
 import { nameSavedFiles, savedFileLabels, watchRunLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
-import { comparison, least, leftOut, pairedReadings, readingTable, shownBeside, updateNetworkDifferences } from "./compare.js";
+import { comparison, comparisonExplanation, least, leftOut, pairedReadings, readingTable, shownBeside, updateNetworkDifferences } from "./compare.js";
 import { comparePicker, savedRunSelect } from "./compare-picker.js";
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
@@ -324,10 +324,12 @@ export function mount(host, app) {
           if (current === shown) {
             const previous = drawn.answer.other;
             drawn = { ...drawn, answer };
-            const line = host.querySelector(".study-network-differences");
-            if (line && JSON.stringify([network_comparison, network_differences]) !==
+            if (JSON.stringify([network_comparison, network_differences]) !==
                 JSON.stringify([previous?.network_comparison, previous?.network_differences])) {
-              updateNetworkDifferences(line, other, ...[state.record, state.versus].map(name => drawn.runNames?.get(name) ?? drawn.savedNames?.get(name) ?? name), waiting);
+              const label = host.querySelector(".compare-with-label");
+              if (label) tip(label, comparisonExplanation(other), { scroll: true });
+              const line = host.querySelector(".study-network-differences");
+              if (line) updateNetworkDifferences(line, other, ...[state.record, state.versus].map(name => drawn.runNames?.get(name) ?? drawn.savedNames?.get(name) ?? name), waiting);
             }
           } else {
             shown = current;
@@ -442,8 +444,9 @@ export function mount(host, app) {
       : answer.missing_selection && !isRowsTab(tab)
         ? [element("p", { class: "note", role: "status" }, text.noSelectedRecords(answer.missing_selection))]
       : unanswered && tab !== "equipment" && (tab !== "overview" || !variants.length)
-        ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
-      : variants.length ? view() : state.axis_values ? [element("p", { class: "note", role: "status" }, text.noAxisRows)] : [];
+        ? [unansweredNote()]
+      : variants.length ? view() : state.axis_values ? [element("p", { class: "note", role: "status" },
+        tip(element("span", {}, text.noAxisRows), text.noAxisRowsTip))] : [];
     const grown = currentQuestion?.scaled_by && currentQuestion.panel !== "growth"
       ? tip(element("small", { class: "note study-grown" }, text.grown), text.grownTip(currentQuestion.scaled_by)) : "";
     return [element("div", { class: "study-navigation" }, questionTabs(), nav, grown,
@@ -452,7 +455,9 @@ export function mount(host, app) {
       readError ? problem(readError) : "",
       status || !readError && (running || counts.length || waiting) ? element("p", { class: solving ? "solving" : status ? "stopped" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" && (pending || reading || !answer.other) ? ` · ${text.readingOther}` : "") : "",
-      !pending && !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
+      !pending && !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total"
+        ? element("p", { class: "warning", role: "note" }, tip(element("span", {},
+          answer.load_comparison.status === "different" ? text.networkDifferences.offered : text.offerUnknown), answer.load_comparison.text)) : "",
       networkError && (tab !== "overview" || pending || reading || unanswered || !variants.length || answer.missing_selection) ? problem(networkError) : "",
       recordNotices(app, answer.record_notices, { reading: !stopped }),
       !growthOverviewOpen && (tab !== "overview" || state.seed) ? seedPicker() : "",
@@ -537,20 +542,27 @@ export function mount(host, app) {
       const others = files.filter(one => one.name !== state.record);
       const other = pending ? null : answer.other;
       const seed = answer.seeds.find(one => one.key === state.seed);
-      const reason = state.versus && !others.some(one => one.name === state.versus) ? text.lost
-        : seed && other && !other.seeds.some(one => one.key === seed.key) ? text.noSeed(seed.value, named(state.versus))
-        : other?.no_answers ? waiting ? "" : text.otherNoAnswers
-        : other && !other.question ? text.chooseComparableQuestion : "";
+      const reason = state.versus && !others.some(one => one.name === state.versus) ? tip(element("span", {}, text.runMissing), text.lost)
+        : seed && other && !other.seeds.some(one => one.key === seed.key)
+          ? tip(element("span", {}, text.missingSeed(seed.value)), text.noSeed(seed.value, named(state.versus)))
+          : other?.no_answers && !waiting ? text.otherNoAnswers
+          : other?.scopes.length === 1 && !other.question && !waiting
+            ? tip(element("span", {}, text.otherQuestionUnavailable), text.otherQuestionUnavailableTip) : "";
       const theirs = other && theirVariant(other, state);
       const choices = other ? [
-        other.scopes.length > 0
+        other.scopes.length > 1
           ? pick(text.itsQuestion, [["", text.chooseQuestion], ...other.scopes.map(scope => [questionKey(scope), text.questionScope(scope)])],
             other.question ? questionKey(other) : "", "other_question") : "",
         other.variants.length > 1 ? pick(text.itsVariant, [["", text.allVariants], ...other.variants.map(one => [written(one.variant), one.label])],
           theirs ? written(theirs.variant) : "", "other_variant") : "",
       ] : [];
       return comparePicker(others.map(one => [one.name, named(one.name)]), state.versus,
-        versus => app.move({ versus, versus_revision: null, other_question: null, other_variant: null }), reason, choices, { saved: true });
+        versus => app.move({ versus, versus_revision: null, other_question: null, other_variant: null }), reason, choices,
+        { saved: true, explanation: comparisonExplanation(other) });
+    }
+
+    function unansweredNote() {
+      return element("p", { class: "note", role: "status" }, tip(element("span", {}, text.unanswered), currentQuestion.reason));
     }
 
     function runPicker() {
@@ -622,7 +634,7 @@ export function mount(host, app) {
       const comparisonRoom = compared ? element("div", { class: "scroll study-overview-table",
         tabindex: minimum > table ? 0 : null, role: "region", "aria-label": text.comparison,
         "data-growth-overview": compactGrowth ? "" : null }, compared) : "";
-      if (unanswered) return [element("p", { class: "note", role: "status" }, currentQuestion.reason), comparisonRoom];
+      if (unanswered) return [unansweredNote(), comparisonRoom];
       const own = hasMetrics(answer);
       const timed = currentQuestion?.panel === "time" && (answer.timed_overview ?? []).length;
       const reading = stopped ? new Set(variants.flatMap(one => one.rows.filter(row =>
@@ -672,6 +684,7 @@ export function mount(host, app) {
       const all = [...own, ...beside];
       if (!all.some(one => one.steps.length)) return "";
       const off = Math.max(...all.map(one => one.error));
+      const tolerance = percent(off, "at_most");
       const support = beside.filter(one => one.runs.used < one.runs.planned)
         .map(one => [one.name, text.few(one.runs.used, one.runs.planned)]);
       const uniform = support.length === beside.length && new Set(support.map(([, count]) => count)).size === 1;
@@ -684,7 +697,8 @@ export function mount(host, app) {
             class: "quiet", "aria-pressed": String(one.chosen), "data-action": `curve-${dashedOnly ? "other-" : ""}${written(one.variant)}`,
           }), over(one.runs))),
           reference),
-        curves(all, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(percent(off))) : "");
+        curves(all, Math.max(280, room)), off ? element("p", { class: "note" },
+          tip(element("span", {}, text.curve.off(tolerance)), text.curve.offTip(tolerance))) : "");
     }
 
     function choiceOf(list, one, label = text.variant, go = variant => app.move({ variant, snapshot: null, cursor: null })) {

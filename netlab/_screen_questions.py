@@ -29,6 +29,85 @@ class QuestionScope:
         return {"question": self.question, "study": self.study}
 
 
+def _descriptive_readings(
+    outcome: Outcome, study_names: list[str | None]
+) -> list[Object]:
+    """Keep the coverage and bounds beside the descriptive numbers Study displays."""
+    from ._scale_stop import scale_stop
+    from ._screen_data import _reading_reason
+    from ._view_summary import _fit, _reported_time, _unbounded_cases, answer_readings
+    from .views import json_value
+
+    if outcome.type == "loss_over_time":
+        readings = []
+        scopes = [{name} for name in study_names] if len(study_names) > 1 else [None]
+        for scope in scopes:
+            entries = answer_readings(outcome, studies=scope)
+            for reading in entries:
+                run, _, _ = _reported_time(outcome, scope)
+                if run is not None and (gap := run.convergence.gap) is not None:
+                    reading["convergence_gap"] = gap.view()
+                no_interval = run is not None and not run.covered[1].amount
+                loss_reason = (
+                    "no_time"
+                    if no_interval
+                    else "delivery-not-recorded"
+                    if run is not None and run.delivery is None
+                    else "not-recorded"
+                )
+                missing_reason = {
+                    "stable_from": "did-not-converge",
+                    "worst_loss": loss_reason,
+                    "time_with_loss": loss_reason,
+                    "lost_volume": "no_time" if no_interval else "not-recorded",
+                }
+                missing = {
+                    key: _reading_reason(missing_reason.get(key, "not-recorded"))
+                    for key, value in reading["values"].items()
+                    if value is None
+                    and (key != "convergence" or "convergence_gap" not in reading)
+                }
+                if missing:
+                    reading["value_states"] = missing
+            readings.extend(entries)
+        return readings
+
+    readings = answer_readings(outcome)
+    if not any(not reading["complete"] or reading.get("note") for reading in readings):
+        return readings
+    studies = {
+        dumps([study.name, json_value(study.state)]): study
+        for study in outcome.static_studies
+    }
+    for reading in readings:
+        study = studies[dumps([reading["study"], reading["state"]])]
+        if outcome.type == "max_scale":
+            case = study.worst_scale_case
+            if case is None:
+                case, _ = next(iter(_unbounded_cases(study).values()), (None, 0))
+            scale = reading["values"]["scale"]
+            if scale is not None and _fit(case) == "at_least":
+                scale["bound"] = "at_least"
+            elif scale is None:
+                state = (
+                    _reading_reason("scale-unbounded", message=reading["note"])
+                    if case is None
+                    else _reading_reason(scale_stop(case))
+                )
+                reading["value_states"] = {"scale": state}
+        elif reading["basis"] == "worst" and not reading["complete"]:
+            cases = [case for case in study.judged_cases if case.weight > 0]
+            reading["cases"] = {
+                "used": sum(
+                    case.failure is None
+                    and (outcome.type != "max_flow" or bool(case.pairs))
+                    for case in cases
+                ),
+                "planned": len(cases),
+            }
+    return readings
+
+
 def question_facts(
     run: Run, report: Mapping, measured: Object | None
 ) -> tuple[Object, Object]:
@@ -39,7 +118,7 @@ def question_facts(
     from ._failure_laws import _digest
     from ._planned import _UnavailableDemand
     from ._question_definition import definition, demand_facts
-    from ._view_summary import answer_readings, limit_text, limit_view
+    from ._view_summary import limit_text, limit_view
     from .metrics.losses import study_losses
     from .metrics.model import (
         _placement_availability,
@@ -211,13 +290,7 @@ def question_facts(
             "type": outcome.type,
             "status": outcome.status,
             "reason": outcome.reason,
-            "readings": [
-                item
-                for study_name in study_names
-                for item in answer_readings(outcome, studies={study_name})
-            ]
-            if scoped and kind == "loss_over_time"
-            else answer_readings(outcome),
+            "readings": _descriptive_readings(outcome, study_names),
             "availability_by_study": availability_by_study,
             "measured_subject": subject,
             "measured_limits": limits,
@@ -436,6 +509,7 @@ def describe(
     """Retain the actual row and study of every reading, with no cross-run reduction."""
     if scope is None:
         return []
+    from ._screen_data import _reading_reason
     from .views import _coordinate
 
     planned = study.report.get("coordinates", {})
@@ -451,8 +525,18 @@ def describe(
                 if item["study"] == scope.study
             ]
             reason = facts.get("reason") or facts.get("demand_reason")
-            if not readings and reason is None:
-                reason = missing_reading(study, name, row, "reading for this question")
+            state = None
+            if not readings:
+                if reason is None:
+                    reason = missing_reading(
+                        study, name, row, "reading for this question"
+                    )
+                rule = (
+                    "question-unanswered"
+                    if facts.get("status") == "unanswered"
+                    else "not-recorded"
+                )
+                state = _reading_reason(rule, message=reason)
             coordinates = planned.get(name, row.coordinates if row is not None else {})
             rows.append(
                 {
@@ -464,6 +548,7 @@ def describe(
                     ),
                     "readings": readings,
                     "reason": reason,
+                    **({"reading_state": state} if state is not None else {}),
                 }
             )
         result.append({**variant, "rows": rows})

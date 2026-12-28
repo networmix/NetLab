@@ -827,6 +827,29 @@ def test_descriptive_comparison_uses_the_same_question_and_typed_points(solved):
     )
 
 
+def test_a_single_other_question_needs_no_picker_even_for_a_different_type(solved):
+    _, _, whole = solved
+    other = ScreenStudy.from_rows(
+        [
+            replace(
+                row,
+                questions=("growth",),
+                question_facts={"growth": row.question_facts["growth"]},
+                observations=tuple(
+                    case for case in row.observations if case.ref.question == "growth"
+                ),
+            )
+            for row in whole.rows
+        ],
+        report={key: value for key, value in whole.report.items() if key != "metrics"},
+    )
+    answer = variants_view(whole, question="placed", failures="f", other=other)["other"]
+    assert answer["scopes"] == [{"question": "growth", "study": None}]
+    assert answer["question"] == "growth"
+    assert answer["descriptions"]
+    assert answer["scope_reason"] and not answer["paired"]
+
+
 @pytest.mark.parametrize(
     "change, reason",
     [

@@ -4627,10 +4627,15 @@ def check_changed_and_missing(
         expect(table(page, "Cases")).to_be_visible()
         assert "snapshot=" not in page.url
         page.goto(address, wait_until="domcontentloaded")
-        progress(page, "1 of 2 runs finished · 1 without a checked record")
+        progress(page, "1 of 2 runs finished · 1 missing")
         expect(page).to_have_url(address)
         left = page.locator("section.left")
-        expect(left).to_contain_text("The record is not the one that the study saved")
+        reason = left.get_by_text("Different record", exact=True)
+        expect(reason).to_be_visible()
+        reason.click()
+        expect(page.get_by_role("tooltip")).to_contain_text(
+            "The record is not the one that the study saved"
+        )
         record.unlink()
         open_study_view(page, "Tables")
         page.get_by_text("Missing results (1)", exact=True).click()
@@ -5120,7 +5125,9 @@ def check_study_comparison_scope(
     project = root / "comparison-scope"
     before = publish_comparison_studies(entrypoint, project)
     for width in WIDTHS:
-        with workspace(browser, entrypoint, root / f"scope-{width}", project) as page:
+        with workspace(
+            browser, entrypoint, root / f"scope-{width}", project, touch=width == 390
+        ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, f"study?record={before}&question=west&failures=gone&seed=12")
             progress(page, "9 of 9 runs finished")
@@ -5157,6 +5164,15 @@ def check_study_comparison_scope(
                 "status"
             )
             expect(comparison_status).to_contain_text("Failures differ")
+            expect(comparison_status).to_contain_text("capex of 1 component")
+            hint = compare.locator(".compare-with-label")
+            if width == 390:
+                hint.tap()
+            else:
+                hint.hover()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "Each reading describes the network, failures and sample of its run."
+            )
             page.go_back()
             expect(choices.locator("option:checked")).to_have_text("west · gone")
             expect(cedar).to_contain_text("6 Gb/s")
@@ -5211,6 +5227,95 @@ def check_study_comparison_labels(
         page.unroute(records, hold_map)
     print(
         "PASS each design in compact Compare with keeps names, units and tooltips",
+        flush=True,
+    )
+
+
+def check_study_comparison_explanations(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "comparison-explanations"
+    project.mkdir()
+    before = publish_study(entrypoint, project / "before", GROUPED_STUDY)
+    publish_study(entrypoint, project / "after", GROUPED_STUDY)
+    with workspace(
+        browser, entrypoint, root / "explanations-390", project, touch=True
+    ) as page:
+        page.set_viewport_size({"width": 390, "height": 844})
+        screen(page, f"study?record={before.relative_to(project)}")
+        page.get_by_role("combobox", name="Compare with").select_option(
+            value="after/study.plan.json"
+        )
+        compare = page.locator(".study-versus")
+        expect(compare).to_be_visible()
+        expect(compare.get_by_role("combobox", name="Its question")).to_have_count(0)
+        expect(compare.get_by_role("combobox", name="Its variant")).to_be_visible()
+
+        # Draw representative API readings with the installed Study renderers.
+        page.evaluate(
+            """async () => {
+              const { readingTable, pairedReadings, networkDifferences } =
+                await import('/static/pages/study/compare.js');
+              const amount = (approx, bound) => ({ exact: String(approx), approx, unit: 'kb/s', bound });
+              const own = { basis: 'worst', complete: false, cases: { used: 2, planned: 5 },
+                values: { delivered: amount(237, 'at_least'), lost: amount(6, 'at_most'), convergence: null },
+                convergence_gap: { kind: 'not_recorded', state: 'Not recorded',
+                  message: 'Routing changes are not recorded: set recovery: true under study.time_outputs.' } };
+              const other = { basis: 'worst', complete: true, values: { delivered: amount(144) } };
+              const entry = (row, network, failures = []) =>
+                ({ own: [row], other: [row], network, failures, selection: [] });
+              const host = document.createElement('section');
+              host.id = 'study-explanation-check';
+              host.append(
+                ...readingTable([{ label: 'Coverage', rows: [{ row: 'row-1', readings: [own] }] }]),
+                pairedReadings([{ variant: '100', own, other, keys: ['delivered'],
+                  rounding: { quantum: [{ exact: '1/4', unit: 'kb/s' }, { exact: '1', unit: 'kb/s' }] } }],
+                  'First', 'Second'),
+                ...networkDifferences({
+                  network_comparison: { pairs: 2, missing: 1, unavailable: 1 },
+                  network_differences: [
+                    entry('row-1', { missing: { other: {
+                      state: 'Record missing', message: 'Row exceeded its 0.0005 s limit'
+                    } } },
+                      ['Unmatched links', 'Different failure weights']),
+                    entry('row-2', { reading: { state: 'Not compared', message: 'Reading stopped' } }),
+                  ],
+                }, 'First', 'Second')
+              );
+              document.querySelector('main').append(host);
+            }"""
+        )
+        host = page.locator("#study-explanation-check")
+        expect(host.locator(".answer-variant")).to_contain_text("at least 237 kb/s")
+        expect(host.locator(".answer-variant")).to_contain_text("up to 6 kb/s")
+        expect(host.get_by_role("status")).to_contain_text(
+            "Not compared · 2 of 2 pairs"
+        )
+        host.get_by_text("Differences by row", exact=True).tap()
+        for label, explanations in (
+            ("· 2 of 5 cases", ["Only cases with an answer are included."]),
+            (
+                "Not recorded",
+                [
+                    "Routing changes are not recorded",
+                    "set recovery: true under study.time_outputs",
+                ],
+            ),
+            ("100", ["Amounts rounded by 1/4 and 1 kb/s"]),
+            ("Other run · Record missing", ["Row exceeded its 0.0005 s limit"]),
+            ("Not compared", ["Reading stopped"]),
+        ):
+            host.get_by_text(label, exact=True).tap()
+            tooltip = page.get_by_role("tooltip")
+            for explanation in explanations:
+                expect(tooltip).to_contain_text(explanation)
+            page.keyboard.press("Escape")
+        host.locator("details").get_by_text("Failures differ", exact=True).tap()
+        tooltip = page.get_by_role("tooltip")
+        expect(tooltip).to_contain_text("Unmatched links")
+        expect(tooltip).to_contain_text("Different failure weights")
+    print(
+        "PASS compact Study keeps bounds, counts, remedies and causes in reach",
         flush=True,
     )
 
@@ -9360,6 +9465,7 @@ SECTIONS = {
     "study-price-scope": check_study_price_scope,
     "study-comparison-scope": check_study_comparison_scope,
     "study-comparison-labels": check_study_comparison_labels,
+    "study-comparison-explanations": check_study_comparison_explanations,
     "study-redraw": check_study_redraw,
     "study-equipment-scroll": check_study_equipment_scroll,
     "failure-groups": check_failure_groups,

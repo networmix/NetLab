@@ -264,10 +264,33 @@ _READING_REASONS = {
         _NOT_COMPARED,
         "No planned pairs have comparable readings.",
     ),
-    "comparison:missing-pairs": (_NOT_COMPARED, "Some planned pairs are unavailable."),
+    "comparison:missing-pairs": (
+        "Partial comparison",
+        "Some planned pairs are unavailable.",
+    ),
     "comparison:comparison-unavailable": (
         _NOT_COMPARED,
         "The paired comparison could not be calculated.",
+    ),
+    "comparison:unpaired": (
+        "Unpaired point",
+        "Another variant has no value at this point",
+    ),
+    "comparison:network-unavailable": (
+        _NOT_COMPARED,
+        "These networks could not be compared.",
+    ),
+    "record-foreign": (
+        "Different record",
+        "The record is not the one that the study saved",
+    ),
+    "record-missing": ("Record missing", "Record not found"),
+    "record-not-published": ("Not finished", "The record has no publication receipt."),
+    "record-damaged": ("Unreadable record", "The record cannot be read."),
+    "question-unanswered": ("Unanswered", "The question was not answered."),
+    "delivery-not-recorded": (
+        _NOT_RECORDED,
+        "Delivery over time is not recorded: set delivery: true under study.time_outputs.",
     ),
     "stopped": (_NOT_REACHED, "Not reached before the end of the run."),
     "not_reached": (_NOT_REACHED, "Not reached before the end of the run."),

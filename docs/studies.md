@@ -186,6 +186,13 @@ numbers, and the others have these parts:
 | `time_metrics` | `time_metrics.worst_loss`, `.weighted_loss`, `.largest_convergence` |
 | `campaigns`, `maintenance`, `finish_by`, `health` | the readings in the tables below, such as `campaigns.mean_affected` |
 
+**Worst loss share** is the largest fraction of its own offer that a case or draw
+with positive demand loses. **Delivery in 90% of draws** is the fraction of its own
+offer that at least 90% of draws with positive demand deliver. `bw_levels` sets the
+percentages to report. **Cost per BW@99%** and **Power per BW@99%** divide
+equipment cost or power by the rate of traffic still delivered in at least
+99% of cases. Study takes the level from `reliable_bw_level`.
+
 `cost_power` needs prices. A row that ran with `price_equipment=True` has the totals in
 its record, and any other row is priced from its recorded model by the same rule. If an
 installed component has no price, the metric is not established and the reason names it.

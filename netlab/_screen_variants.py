@@ -15,7 +15,15 @@ from ._combined import PartReading, ReadingGap, combine_readings
 from ._comparison import ScalarReading, _effect, compared_metrics
 from ._losses import Participation, WeightedLoss
 from ._run_course import NEEDS_RECOVERY
-from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view, time_part
+from ._screen_data import (
+    Object,
+    Observation,
+    Reading,
+    ScreenRow,
+    _reading_reason,
+    runs_view,
+    time_part,
+)
 from ._screen_groups import (
     caption,
     cause_address,
@@ -25,6 +33,7 @@ from ._screen_groups import (
     object_key,
 )
 from ._screen_questions import QuestionScope, scope_facts
+from .metrics.catalog import _level
 from .metrics.distributions import common_points, curve_edge, middle_value
 from .results import Quantity
 from .run_record import STATUSES
@@ -37,7 +46,6 @@ _Curve = Sequence[Sequence[float]]
 
 _STEPS = 1000
 _SOURCES = 20
-_NO_PAIR = "Another variant has no value at this point"
 _DIFFERENT_LIMITS = "The shares were counted against different limits."
 _DIFFERENT_QUESTIONS = "The questions have different types."
 _DIFFERENT_BASES = "The readings use different probability bases."
@@ -77,6 +85,27 @@ def _unread(study: ScreenStudy, planned: str) -> list[Object]:
             "args": known["args"],
         }
     ]
+
+
+def _record_issues(issues: Sequence[Object], *, refused: bool = False) -> list[Object]:
+    result = []
+    for issue in issues:
+        rule = issue["rule"]
+        if rule not in {
+            "record-foreign",
+            "record-missing",
+            "record-not-published",
+            "record-damaged",
+        }:
+            rule = "record-damaged" if refused else None
+        if rule is not None:
+            reading = _reading_reason(rule)
+            reading["message"] = "\n".join(
+                dict.fromkeys([reading["message"], issue["message"]])
+            )
+            issue = {**issue, "reading": reading}
+        result.append(issue)
+    return result
 
 
 # The curves
@@ -621,6 +650,22 @@ def _metrics(
             "units": [_unit_text(unit) for unit in metric["units"]],
             "horizons": [_horizon_text(horizon) for horizon in metric["horizons"]],
         }
+        if name == "draw_losses.worst_lost_ratio":
+            view["name"] = "Worst loss share"
+            view["explanation"] = (
+                "The greatest share of its offered traffic that one case or draw loses."
+            )
+        elif name.startswith("draw_losses.satisfied_at_"):
+            cases = {readings[row.row][name].basis for row in plan} - {None} == {
+                "cases"
+            }
+            population = "cases" if cases else "draws"
+            level = _level(name)
+            view["name"] = f"Delivery in {level}% of {population}"
+            view["explanation"] = (
+                f"At least {level}% of {population} deliver this share of their own offered traffic or more. "
+                f"{population.capitalize()} that offer nothing do not count."
+            )
         points = [point for item in view["variants"] for point in item["points"]]
         known = [point for point in points if point["value"] is not None]
         amounts = [_amount(point["value"]) for point in known]
@@ -632,8 +677,9 @@ def _metrics(
         for point in points:
             if point["row"] in limits_by_row:
                 point["limits"] = list(limits_by_row[point["row"]].values())
-            if not point["included"]:
-                point.setdefault("reason", _NO_PAIR)
+            if not point["included"] and not point.get("reason"):
+                reading = _reading_reason("unpaired", scope="comparison")
+                point.update(state=reading["state"], reason=reading["message"])
         by_row = {
             row.row: readings[row.row][view["metric"]].paired(row) for row in plan
         }
@@ -1198,6 +1244,13 @@ def _other_run(
             chosen = named[0]
         elif len(typed) == 1:
             chosen = typed[0]
+    if (
+        chosen is None
+        and requested is None
+        and question_name is None
+        and len(choices) == 1
+    ):
+        chosen = choices[0]
     their_type = their_types.get(chosen) if chosen is not None else None
     compatible = bool(own_type) and own_type == their_type
     scope_reason = (
@@ -1464,7 +1517,10 @@ def _other_run(
                 or after.model_digest is None
             ):
                 missing = {
-                    side: missing_reading(screen, row_name, row, "network model")
+                    side: _reading_reason(
+                        "record-missing" if row is None else "not-recorded",
+                        message=missing_reading(screen, row_name, row, "network model"),
+                    )
                     for side, screen, row_name, row in (
                         ("own", study, name, before),
                         ("other", other, other_name, after),
@@ -1497,6 +1553,14 @@ def _other_run(
                 network_status["pending"] += 1
             elif "unavailable" in network:
                 network_status["unavailable"] += 1
+                network = {
+                    **network,
+                    "reading": _reading_reason(
+                        "network-unavailable",
+                        scope="comparison",
+                        message=network["unavailable"],
+                    ),
+                }
             first, second = (
                 scope_facts(before, scope),
                 scope_facts(after, chosen),
@@ -2003,9 +2067,13 @@ def variants_view(
                         "revision": record.revision
                         if record is not None and record.identity is not None
                         else None,
-                        "issues": _unread(study, row.row)
+                        "issues": _record_issues(_unread(study, row.row))
                         if record is None
-                        else record.issues,
+                        else _record_issues(
+                            record.issues,
+                            refused=record.status == "refused"
+                            and record.identity is None,
+                        ),
                         "warnings": [] if record is None else list(record.warnings),
                     }
                     for row, record in zip(rows, records, strict=True)

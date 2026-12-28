@@ -11,12 +11,13 @@ export function savedRunSelect(options, chosen) {
   return control;
 }
 
-export function comparePicker(options, chosen, change, reason = "", choices = [], { saved = false } = {}) {
+export function comparePicker(options, chosen, change, reason = "", choices = [], { saved = false, explanation = text.versusTip } = {}) {
   const menu = [["", text.noVersus], ...options];
   const versus = (saved ? savedRunSelect : select)(menu, chosen ?? "");
+  versus.setAttribute("aria-label", text.versus);
   versus.addEventListener("change", () => change(versus.value || null));
   return element("div", { class: "study-runs study-versus" },
-    element("label", { class: "picker" }, tip(element("span", {}, text.versus), text.versusTip), versus),
+    element("div", { class: "picker" }, tip(element("span", { class: "compare-with-label" }, text.versus), explanation, { scroll: saved }), versus),
     ...choices,
     reason ? element("p", { class: "note", role: "status" }, reason) : "");
 }

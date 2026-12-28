@@ -1,6 +1,7 @@
 import { svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
+import { metricName } from "../../metrics/metric.js";
 import { apart, exactEnd, exactShares, greatest } from "../../metrics/reading.js";
 import { axisPercent, momentText, quantityReadingTexts, readableQuantities, readableReadingFormatter, tooltipQuantityText, tooltipShareText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
@@ -201,7 +202,8 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
         ...reading(key, compared[i], link, values[i], variant, absent ? [text.noOtherReading, other.scope_reason].filter(Boolean).join(" ") : ""),
         referenceReading(key, compared[i]?.metrics[key], peer, theirValues[i], other));
     });
-    return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);
+    const name = key === "loss_simulated" || key === "loss_at_end" ? metricName(key) : words[key];
+    return element("tr", {}, element("th", { scope: "row" }, name), ...cells);
   });
   table.append(element("tbody", {}, ...body));
   const current = byVariant.get(chosen?.variant_key);

@@ -5,7 +5,7 @@ import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit } from "../../../netlab_ui/static/pages/study/cases.js";
 import { curves, stepAt, tickLabels } from "../../../netlab_ui/static/pages/study/curve.js";
-import { comparison, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
+import { comparison, comparisonExplanation, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf, theirVariant } from "../../../netlab_ui/static/pages/study/page.js";
@@ -90,10 +90,16 @@ test("runs that are left out for one reason take one line", () => {
 });
 
 test("a record that cannot be used has a short reason", () => {
-  const row = (name, rule, revision = null) => ({ row: name, status: "refused", revision, issues: [{ rule, message: `${name} at length` }] });
-  const rows = [row("r1", "record-foreign"), row("r2", "record-damaged"), row("r3", "question", "abc"), { ...row("r5", "record-missing"), status: null }, { ...row("r6", "record-reading"), status: null }, { row: "r4", status: "completed", issues: [] }];
+  const row = (name, state) => {
+    const message = `${name} at length`, reading = state ? { state, message } : null;
+    return { row: name, issues: [{ message, reading }] };
+  };
+  const rows = [
+    row("r1", "Different record"), row("r2", "Unreadable record"), row("r3"),
+    row("r5", "Record missing"), row("r6"), { row: "r4", issues: [] },
+  ];
   assert.deepEqual(leftOut({ variants: [{ rows }], metrics: [] }).find("tr").slice(1).map(one => one.children[1].textContent),
-    ["The record is not the one that the study saved", "The record cannot be read", "r3 at length", "Record not found", "r6 at length"]);
+    ["Different record", "Unreadable record", "r3 at length", "Record missing", "r6 at length"]);
 });
 
 test("a number says over how many of the planned runs it stands", () => {
@@ -349,10 +355,9 @@ test("the reasons for no difference live in the comparison tooltip", () => {
   const other = { metrics: [metric("loss", [])].map(one => ({
     ...one, variants: [{ reason: "Different units" }, { reason: "Unselected", shown: false }],
   })) };
-  const [line] = networkDifferences(other, "First", "Second");
-  assert.equal(line.textContent, "About these readings");
-  assert.match(line.attributes["data-comparison"], /Different units/);
-  assert.doesNotMatch(line.attributes["data-comparison"], /Unselected/);
+  assert.deepEqual(networkDifferences(other, "First", "Second"), []);
+  assert.match(comparisonExplanation(other), /Different units/);
+  assert.doesNotMatch(comparisonExplanation(other), /Unselected/);
   assert.deepEqual(networkDifferences(null), []);
 });
 
@@ -504,7 +509,9 @@ test("side-by-side readings keep each number under its own case and plan", () =>
   assert.equal(second.textContent, "Second planSeed 12Worst");
   const values = result.find("tbody")[0].find("td");
   assert.deepEqual(values.map(one => one.textContent), ["237 kb/s", "144 kb/s"]);
-  assert.equal(result.find("caption")[0].textContent, "100Amounts rounded by 1/4 and 1 kb/s");
+  const caption = result.find("caption")[0];
+  assert.equal(caption.textContent, "100");
+  assert.equal(caption.find("span")[0].dataset.tip, "");
 });
 
 test("a loss in one case of a demand is not called an average", () => {
@@ -527,18 +534,18 @@ test("the network comparison names different seeds and joins matching row detail
     selection: [{ addresses: ["w1", "w2", "w3"], count: 5, action: "fails", side: "other" }],
   });
   const [line, details] = networkDifferences(other, "First", "Second");
-  assert.equal(line.textContent, "Networks differ");
-  assert.match(line.attributes["data-comparison"], /Draws use seeds 1 and 2/);
+  assert.equal(line.textContent, "capacity of 1 link · 2 of 2 pairs · Selections differ");
+  assert.match(comparisonExplanation(other), /Draws use seeds 1 and 2/);
   assert.match(details.textContent, /capacity of 1 link/);
   assert.equal(details.attributes.open, undefined);
-  assert.match(details.textContent, /w1, w2, w3 and 2 more also fail in Second/);
+  assert.match(details.textContent, /Other run · Failures · w1, w2, w3 \+2/);
   assert.equal(details.find("summary").length, 1);
 });
 
 test("the comparison line waits for the other run before stating differences", () => {
   const other = { offered_differs: true, network_comparison: { pairs: 2, pending: 1 } };
   const [reading, details] = networkDifferences(other, "First", "Second", true);
-  assert.equal(reading.textContent, "Reading the other run");
+  assert.equal(reading.textContent, "Reading comparison…");
   assert.equal(details, undefined);
   assert.match(networkDifferences(other, "First", "Second")[0].textContent, /Offered traffic differs/);
 });
@@ -548,12 +555,13 @@ test("a missing network is named at its row and is not counted as matching", () 
     network_comparison: { pairs: 2, pending: 0, unavailable: 0, missing: 1 },
     network_differences: [{
       own: ["first-20"], other: ["second-20"], different_seeds: [],
-      network: { missing: { other: "Row exceeded its 0.0005 s limit" } }, selection: [],
+      network: { missing: { other: { state: "Record missing", message: "Row exceeded its 0.0005 s limit" } } }, selection: [],
     }],
   }, "First", "Second");
-  assert.equal(line.textContent, "Some networks could not be read");
-  assert.match(details.textContent, /First · first-20 and Second · second-20/);
-  assert.match(details.textContent, /Second · Row exceeded its 0.0005 s limit/);
+  assert.equal(line.textContent, "Not compared · 1 of 2 pairs");
+  assert.match(details.textContent, /First · first-20 \/ Second · second-20/);
+  const reason = details.find("span").find(node => node.textContent === "Other run · Record missing");
+  assert.equal(reason.dataset.tip, "");
 });
 
 test("a difference of the models names one thing or several in words", () => {
@@ -581,8 +589,8 @@ test("a comparable median says once how the rows rounded their traffic", () => {
   const result = comparison(answer, { wide: true, every: true, choose() {} });
   assert.match(result.textContent, /vs 7/);
   assert.doesNotMatch(result.textContent, /Amounts rounded/);
-  const [line] = networkDifferences(answer.other, "First", "Second");
-  assert.equal(line.attributes["data-comparison"].split("Amounts rounded by 1/4 and 1/2 Gb/s").length, 2);
+  assert.deepEqual(networkDifferences(answer.other, "First", "Second"), []);
+  assert.equal(comparisonExplanation(answer.other).split("Amounts rounded by 1/4 and 1/2 Gb/s").length, 2);
 });
 
 test("timed medians display close values distinctly within and across studies", () => {
@@ -646,7 +654,7 @@ test("a loss without a difference keeps its reference and moves the offers to th
   assert.doesNotMatch(result.textContent, /Offered traffic differs/);
   const [line] = networkDifferences(answer.other, "First", "Second");
   assert.equal(line.textContent, "Offered traffic differs");
-  assert.match(line.attributes["data-comparison"], /10 Gb\/s.*8 Gb\/s/);
+  assert.match(comparisonExplanation(answer.other), /10 Gb\/s.*8 Gb\/s/);
 });
 
 test("a probability from another basis keeps its value, and an absent reading leaves a tooltip", () => {
@@ -746,13 +754,13 @@ test("a loss at the end of the simulation has its own line 0.05 percentage point
   const both = ["Lost traffic after convergence", "Lost traffic during convergence"];
   assert.deepEqual(names(share(0.225)), both);
   assert.deepEqual(names(share(0.2254)), both);
-  assert.deepEqual(names(share(0.2255)), [...both, "Lost traffic at the end of the simulation"]);
-  assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
-  assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
+  assert.deepEqual(names(share(0.2255)), [...both, "Lost traffic at simulation end"]);
+  assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at simulation end"]);
+  assert.deepEqual(names(unsettled), [...both, "Final loss, even without convergence"]);
   assert.deepEqual(names(share(0.225), share(0.2254)), both);
-  assert.deepEqual(names(share(0.225), share(0.2255)), [...both, "Lost traffic at the end of the simulation"]);
+  assert.deepEqual(names(share(0.225), share(0.2255)), [...both, "Lost traffic at simulation end"]);
   assert.match(lines(share(0.225), share(0.248)).at(-1).textContent, /simulation.*vs 24\.8%$/);
-  assert.match(lines(share(0.225), unsettled).at(-1).textContent, /converged or not.*vs 24\.8%$/);
+  assert.match(lines(share(0.225), unsettled).at(-1).textContent, /even without convergence.*vs 24\.8%$/);
 });
 
 test("a stopped run keeps its loss after convergence with the mark of the stop", () => {

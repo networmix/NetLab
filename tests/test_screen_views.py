@@ -2775,7 +2775,7 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
     assert area["ratio"]["approx"] == pytest.approx(7 / 5)
     assert area["comparison"] == {
         "reason": "missing-pairs",
-        "state": "Not compared",
+        "state": "Partial comparison",
         "message": "Some planned pairs are unavailable.",
     }
     assert area["comparison"]["message"]
