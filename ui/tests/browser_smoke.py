@@ -5730,6 +5730,117 @@ def check_changed_and_missing(
     )
 
 
+def check_results_return(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    from netlab_ui.examples import make_example
+
+    project = root / "results-return"
+    project.mkdir()
+    example = make_example("static-timed-cut", project)
+    assert run_jobs(example.jobs)["rerouted"].status == "completed"
+    study = "study?record=rerouted.run.json"
+    refused = f"{study}&" + urlencode({"variant": '["str","shared"]', "tab": "growth"})
+    reason = "The study has no such variants to compare"
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"results-return-{width}",
+            project,
+            address=f"/#/{refused}",
+            allow_refusal=lambda path, status, body: path.endswith("/variants")
+            and status == 400
+            and reason in body,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            header = page.locator("header")
+            model, results = link(header, "Model"), link(header, "Results")
+            alert = page.get_by_role("main").get_by_role("alert")
+            expect(alert).to_have_text(reason)
+            model.click()
+            fallback = "#/results?file=rerouted.yaml"
+            expect(results).to_have_attribute("href", fallback)
+            with page.expect_request("**/api/v1/results") as listed:
+                results.click()
+            assert listed.value.post_data_json["model"] == "rerouted.yaml"
+
+            screen(page, f"{study}&tab=overview")
+            expect(page.locator(".study-overview-table")).to_be_visible()
+            good = "#" + urlsplit(page.url).fragment
+            expect(results).to_have_attribute("href", good)
+            screen(page, refused)
+            expect(alert).to_have_text(reason)
+            model.click()
+            expect(results).to_have_attribute("href", good)
+            results.click()
+            expect(page.locator(".study-overview-table")).to_be_visible()
+            expect(page).to_have_url(re.compile(re.escape(good) + "$"))
+
+            page.evaluate("""() => {
+              const send = window.fetch;
+              window.fetch = (url, options) => {
+                if (new URL(url, location.href).pathname !== '/api/v1/screens/variants') return send(url, options);
+                window.fetch = send;
+                const signal = window.studyRead = options.signal;
+                return new Promise((resolve, reject) => {
+                  signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+                });
+              };
+            }""")
+            screen(page, f"{study}&tab=loss")
+            page.wait_for_function("() => Boolean(window.studyRead)")
+            model.click()
+            page.wait_for_function("() => window.studyRead.aborted")
+            expect(results).to_have_attribute("href", good)
+            results.click()
+            expect(page.locator(".study-overview-table")).to_be_visible()
+            expect(page).to_have_url(re.compile(re.escape(good) + "$"))
+        print(
+            f"PASS Results returns after refused and unfinished reads at {width} px",
+            flush=True,
+        )
+
+        live = root / f"results-return-live-{width}"
+        live.mkdir()
+        source = mixed_study().replace("11, 12, 13]", "11, 12, 13, 14, 15, 16, 17, 18]")
+        (live / "study.yaml").write_text(
+            source.replace("iterations: 19", "iterations: 12000"), encoding="utf-8"
+        )
+        with workspace(
+            browser, entrypoint, root / f"live-return-{width}", live
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            header = page.locator("header")
+            model, results = link(header, "Model"), link(header, "Results")
+            model_file(page, "study.yaml")
+            button(page, "Run 24").click()
+            tabs = page.locator('.page.study:not([hidden]) nav[data-running="true"]')
+            expect(tabs).to_have_attribute(
+                "data-completed", re.compile(r"^[1-9]\d*$"), timeout=JOB_WAIT
+            )
+            link(tabs, "Cases").click()
+            expect(tabs.locator('[aria-current="true"]')).to_have_text("Cases")
+            expect(page.locator("footer.status")).not_to_contain_text("Loading")
+            cases = "#" + urlsplit(page.url).fragment
+            assert "&tab=cases" in cases and opened_record(page).endswith(".run.json")
+
+            model.click()
+            expect(results).to_have_attribute("href", cases)
+            results.click()
+            expect(page).to_have_url(re.compile(re.escape(cases) + "$"))
+            expect(tabs.locator('[aria-current="true"]')).to_have_text("Cases")
+            expect(tabs).to_have_attribute("data-completed", re.compile(r"^[1-9]\d*$"))
+            stop = header.locator("[data-action=stop]")
+            stop.click()
+            expect(stop).to_have_count(0, timeout=JOB_WAIT)
+        print(
+            f"PASS Results returns to Cases while the study runs at {width} px",
+            flush=True,
+        )
+
+
 def check_record_status(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -11773,6 +11884,7 @@ SECTIONS = {
     "census-choice": check_census_choice,
     "study-growth": check_study_growth,
     "results": check_results,
+    "results-return": check_results_return,
     "results-words": check_results_words,
     "tables": check_tables_address,
     "tables-opening": check_tables_opening,
