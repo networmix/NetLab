@@ -1644,6 +1644,8 @@ Timed maxima in `timed_overview` also list their omissions by cause, and stopped
 cases give their explanation separately from their measured interval.
 The `draw_losses.sample` object gives the common draw count and the confidence
 level as `draws` and `confidence`. Either can be `None`.
+In `draw_losses`, `explanations` describe why offered demand is unknown, and
+`findings` report uncertain demand and comparisons of draws with the baseline.
 
 `bottleneck` in the answer joins the rows that the same boundary holds at their [maximum
 scale](cli.md#what-holds-the-maximum-scale). Each of its `boundaries` has the rows with
