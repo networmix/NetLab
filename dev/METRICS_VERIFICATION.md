@@ -9,7 +9,7 @@ history of a scale search, these are checked separately from the public
 quantities. The unit tests in `tests/metrics` cover the same calculations on
 plain observations.
 
-Set up the [development environment](../docs/development.md) with `.[dev,sim]`
+Set up the [development environment](../docs/development.md) with `.[dev]`
 and run the checks from the root of the repository:
 
 ```bash

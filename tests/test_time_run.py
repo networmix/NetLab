@@ -1,6 +1,5 @@
 """Independent NetLab time run, publication and metrics witnesses."""
 
-import builtins
 import json
 import re
 import subprocess
@@ -191,45 +190,6 @@ def test_time_dispatch_uses_real_engines_and_exact_offsets(
     ] == [("gold", 0, Quantity(Fraction(amount), "Gb/s")) for amount in (2, 0, 2)]
 
 
-def test_missing_sim_is_reported_before_any_question_is_asked(monkeypatch):
-    imported = builtins.__import__
-    attempts = []
-
-    def no_sim(name, *args, **kwargs):
-        if name == "netlab_sim.frontend":
-            attempts.append(name)
-            raise ModuleNotFoundError("No module named 'netlab_sim'", name="netlab_sim")
-        return imported(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", no_sim)
-    source = Path(__file__).parent / "data/models/timed_outage.yaml"
-    model = nm.read_model(source)
-    static = run(model, names="static", workers=1)["static"]
-    assert static.status == "answered"
-    assert not attempts
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("Missing-Sim preflight allowed a question to start")
-
-    monkeypatch.setattr(nm, "ask", forbidden)
-    record = run(model, workers=1)
-    assert len(attempts) == 1
-    assert record.status == "refused" and not record
-    (issue,) = record.issues
-    assert (issue["rule"], issue["elements"]) == ("missing-sim", ["timed"])
-    assert (
-        issue["message"]
-        == "Question 'timed' requires NetLab-Sim. Run `pip install 'netlab[sim]'`"
-    )
-    (place,) = issue["places"]
-    line = source.read_text().splitlines().index("    type: loss_over_time") + 1
-    assert (place["source"], place["line"], place["key_path"]) == (
-        str(source),
-        line,
-        ["questions", "timed", "type"],
-    )
-
-
 def _install(site, module, version, *requires, files=True, record=True):
     """Lay out what pip leaves of a wheel, with a link to the package under test."""
     info = site / f"{module}-{version}.dist-info"
@@ -244,7 +204,7 @@ def _install(site, module, version, *requires, files=True, record=True):
         (site / module).symlink_to(Path(import_module(module).__file__).parent)
 
 
-NEEDED_SIM = 'netlab-sim[model]<0.8,>=0.7.2; extra == "sim"'
+NEEDED_SIM = "netlab-sim<0.8,>=0.7.2"
 
 
 @pytest.mark.parametrize("version", ["0.6.9", "0.7.1", "0.8", "0.8.0", "0.10.0"])
@@ -264,7 +224,7 @@ def test_a_time_question_refuses_a_sim_of_another_version(
     assert (issue["rule"], issue["elements"]) == ("sim-version", ["timed"])
     assert issue["message"] == (
         "Question 'timed' requires NetLab-Sim >=0.7.2,<0.8, and "
-        f"{version} is installed. Run `pip install 'netlab[sim]'`"
+        f"{version} is installed. Run `pip install -U netlab`"
     )
     (place,) = issue["places"]
     assert place["key_path"] == ["questions", "timed", "type"]
@@ -298,8 +258,10 @@ def test_the_bounds_of_sim_have_the_form_that_a_run_reads():
     project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())[
         "project"
     ]
-    (needed,) = project["optional-dependencies"]["sim"]
-    assert re.fullmatch(r"netlab-sim\[model\]>=\d+(\.\d+)*,<\d+(\.\d+)*", needed)
+    (needed,) = (
+        item for item in project["dependencies"] if item.startswith("netlab-sim")
+    )
+    assert re.fullmatch(r"netlab-sim>=\d+(\.\d+)*,<\d+(\.\d+)*", needed)
 
 
 def test_refused_time_question_does_not_discard_static_or_time_answers(two_nodes, sim):

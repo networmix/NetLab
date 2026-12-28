@@ -25,7 +25,7 @@ help:
 	@echo ""
 	@echo "Setup & Installation:"
 	@echo "  make venv          - Create a local virtualenv (./venv)"
-	@echo "  make dev           - Install .[dev,sim] and pre-commit hooks"
+	@echo "  make dev           - Install .[dev] and pre-commit hooks"
 	@echo "  make install       - Install package for usage (no dev dependencies)"
 	@echo "  make clean-venv    - Remove virtual environment"
 	@echo ""
@@ -65,7 +65,7 @@ dev:
 		$(VENV_BIN)/python -m pip install -U pip setuptools wheel; \
 	fi
 	@echo "📦 Installing dev dependencies..."
-	@$(VENV_BIN)/python -m pip install -e '.[dev,sim]'
+	@$(VENV_BIN)/python -m pip install -e '.[dev]'
 	@echo "🔗 Installing pre-commit hooks..."
 	@$(VENV_BIN)/python -m pre_commit install --install-hooks
 	@echo "✅ Dev environment ready. Activate with: source venv/bin/activate"

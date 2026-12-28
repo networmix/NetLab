@@ -2,13 +2,11 @@
 
 A `loss_over_time` question follows the network through failures, repairs and planned
 work and gives the traffic lost over a period. NetLab answers it with NetLab-Sim, while
-static questions go to NetGraph. [Install](../README.md#install) `'netlab[sim]'` to run
-time questions. A saved run opens without it.
+static questions go to NetGraph.
 
-If NetLab-Sim is missing, or its version does not fit this NetLab, a run that includes a
-time question is refused before any question is solved. The message gives the place of
-the question and the install command. `pip install -U netlab` alone does not update
-NetLab-Sim. You can still run the static questions of the same model by selecting them.
+If the version of NetLab-Sim does not fit this NetLab, a run that includes a time
+question is refused before any question is solved. The message gives the place of the
+question and the install command.
 
 The [outage example](../tests/data/models/timed_outage.yaml) sends 2 Gb/s over a link
 that is down from 1 s to 3 s. Run it from the root of the repository:

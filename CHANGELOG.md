@@ -8,7 +8,7 @@ answers three kinds of questions that 0.11.0 could not: how often a network lose
 traffic when the demand forecast is wrong, what happens while work, automation and
 staged releases change the network, and what differs between two saved runs.
 
-Update with `python -m pip install -U 'netlab[sim]'`. Some models need edits, and records,
+Update with `python -m pip install -U netlab`. Some models need edits, and records,
 plans and saved models of 0.11.0 do not open. Without `--output-dir` each run is saved to a
 new directory. The same file can give other numbers, above all with `centralized_te` meshes,
 with `random_failures` over time and with a recipe that uses `sizing`.
@@ -18,10 +18,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 #### Installation, files and models
 
 - **Installation**: **BREAKING** Require `ngraph>=0.30.0,<0.31`,
-  `netlab-model>=0.5.0,<0.6` and `netlab-topogen>=0.11.0,<0.12`. The `sim` extra
-  requires `netlab-sim[model]>=0.4.0,<0.5`. `pip install -U netlab` without the
-  extra keeps an installed NetLab-Sim 0.3.0. Time questions are then refused with
-  the command that updates it. The new extra `geography` adds what maps from Census data
+  `netlab-model>=0.5.0,<0.6`, `netlab-topogen>=0.11.0,<0.12` and
+  `netlab-sim>=0.4.0,<0.5`. NetLab-Sim now comes with every installation, because
+  static questions use its BGP rules, and the extra `sim` is gone. Write `netlab`
+  where you had `netlab[sim]`. The new extra `geography` adds what maps from Census data
   and traffic by gravity or random hose need, in place of `netlab-topogen[geography]`.
 - **Saved records and plans**: **BREAKING** Records, plans and answers of 0.11.0 do not
   open. Only the new formats do: `netlab-run/8`, `netlab-plan/4` and
