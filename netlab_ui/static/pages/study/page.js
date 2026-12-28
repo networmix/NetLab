@@ -28,6 +28,7 @@ import { timedComparison } from "./timed.js";
 
 const most = 1000;  // The failed elements that one answer can name.
 const pause = [700, 5000];  // Least and most, between two questions about a study that is still being read.
+const finalListings = 5;  // Let the checked listing catch up with the end of a job.
 const tableEndpoint = "/screens/table";
 const resetRows = { demand: null, demand_variant: null, list: null, find: null, snapshot: null, cursor: null, sort: null, order: null };
 const resetQuestion = { ...resetRows, metric: null, limit: null, kind: null, objects: null, growth_run: null, answer_question: null };
@@ -76,15 +77,19 @@ export function mount(host, app) {
 
   /** Opens the study that the server computes, of the model `model` if it is given, as soon as it has a record. */
   async function current(model, title, visit) {
+    let checked = 0, lastJob = null;
     while (true) {
       const { job } = await visit.request("/project");
       if (model && !(isStudy(job) && job.model === model)) { app.open("results", { file: model }, { replace: true }); return; }
       if (!isStudy(job)) return;
       const file = fileOf(job, (await visit.request("/results", {})).files);
       if (file) { follow(file.name); return; }
-      const reading = job.status === "running" || job.status === "cancelling" || job.rows.some(row => row.record);
+      const active = job.status === "running" || job.status === "cancelling";
+      if (job.id !== lastJob) { lastJob = job.id; checked = 0; }
+      const reading = active || (++checked < finalListings && job.rows.some(row => row.record));
       const said = (name, words) => element("p", { class: name, role: "status", "aria-label": text.progress }, words);
-      host.replaceChildren(...reading ? [said("solving", text.readingTab)]
+      host.replaceChildren(...reading ? [said("solving", text.readingTab),
+        !active && job.reason ? element("p", { class: "note", role: "status" }, job.reason) : ""]
         : [title[0], element("h1", {}, text.current), said(null, job.reason ?? text.noRecord)]);
       visit.opened();
       if (!reading) return;
@@ -634,13 +639,13 @@ export function mount(host, app) {
       if (!record) return null;
       const place = { record, revision: ref.record_revision, question: ref.question, study: ref.study_index || null,
         above: app.href("study", { ...state, ...snapshot ? { snapshot } : {} }) };
+      // Runs with several events have a page of their own. One failure followed in time is a case.
+      if (row?.several_events) return app.href("run", { ...place, run: ref.run_index });
       const walk = row && rows?.table === "case_summary" ? JSON.stringify([
         answer.question, answer.study ?? null, state.variant === "all" ? null : row.variant_key,
         rows.offset + rows.rows.indexOf(row),
       ]) : null;
-      // A run with works or failures in time has a page of its own, as its row says. One failure followed in time is a case.
-      return row?.several_events ? app.href("run", { ...place, run: ref.run_index })
-        : app.href("case", { ...place, case: ref.case_index, run: ref.run_index, whole_demand: row?.demand ?? state.demand, case_walk: walk });
+      return app.href("case", { ...place, case: ref.case_index, run: ref.run_index, whole_demand: row?.demand ?? state.demand, case_walk: walk });
     }
 
     function growthOverview() {

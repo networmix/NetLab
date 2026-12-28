@@ -340,6 +340,13 @@ def _timed_failure(entry: Observation) -> bool:
     )
 
 
+def _timed_source(row: Observation) -> Object:
+    return {
+        "case_ref": row.ref.view(),
+        **({"several_events": True} if row.several_events else {}),
+    }
+
+
 def _time_overview(
     rows: Sequence[Observation],
     planned: int,
@@ -359,7 +366,7 @@ def _time_overview(
                 {
                     **stop,
                     "count": 0,
-                    "case_ref": row.ref.view(),
+                    **_timed_source(row),
                 },
             )
             group["count"] += 1
@@ -409,7 +416,7 @@ def _time_overview(
         if "routes-not-recorded" in reasons:
             metrics[key]["needs"] = NEEDS_RECOVERY
         if maximum.position is not None:
-            metrics[key]["case_ref"] = rows[maximum.position].ref.view()
+            metrics[key].update(_timed_source(rows[maximum.position]))
         if key == "loss" and recorded:
             worst = max(recorded, key=lambda one: one[0])[1]
         if key in ("loss_after", "loss_during"):
@@ -427,7 +434,7 @@ def _time_overview(
         "worst": None
         if worst is None
         else {
-            "case_ref": worst.ref.view(),
+            **_timed_source(worst),
             "readings": {
                 key: worst.readings.get(
                     key, Reading(None, reason="not-recorded")

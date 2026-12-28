@@ -604,7 +604,11 @@ def test_a_question_over_drawn_demand_stands_beside_one_under_failures(tmp_path)
 
 def test_descriptive_comparison_uses_the_same_question_and_typed_points(solved):
     jobs, _, whole = solved
-    settings = {"coordinates": whole.report["coordinates"], "axis": "design"}
+    coordinates = {
+        row: {**point, "seed": 2**60 + point["load"]}
+        for row, point in whole.report["coordinates"].items()
+    }
+    settings = {"coordinates": coordinates, "axis": "design"}
     study = ScreenStudy.from_summaries(
         [screen_summary(read_run(job.output), report=settings) for job in jobs],
         expected=whole.expected,
@@ -615,13 +619,23 @@ def test_descriptive_comparison_uses_the_same_question_and_typed_points(solved):
     assert answer["matching"] == ["placed"]
     assert {pair["row"] for pair in answer["paired"]} == set(whole.expected)
     assert all(pair["own"] == pair["other"] for pair in answer["paired"])
+    for pair in answer["paired"]:
+        assert (
+            pair["seed"]
+            == pair["other_seed"]
+            == {
+                "type": "int",
+                "value": str(coordinates[pair["row"]]["seed"]),
+            }
+        )
     assert not answer["reading_notes"]
     assert answer["availability"] and not answer["separate_availability"]
 
     another = variants_view(study, other=study, other_question="growth")["other"]
     assert another["question"] == "growth" and not another["paired"]
-    reading = another["descriptions"][0]["rows"][0]["readings"][0]
-    assert reading["values"]["scale"]["exact"]
+    row = another["descriptions"][0]["rows"][0]
+    assert row["seed"] == {"type": "int", "value": str(coordinates[row["row"]]["seed"])}
+    assert row["readings"][0]["values"]["scale"]["exact"]
     assert (
         variants_view(study, other=study, other_question="")["other"]["question"]
         is None

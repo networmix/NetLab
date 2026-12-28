@@ -46,13 +46,16 @@ function rankedLoss(series, width, comparison) {
         name ? `${name} · ${words.phase[phase]}` : words.phase[phase]))));
 }
 
-function caseLink(ref, link, variant, label = text.timed.case, exact = null) {
-  if (!ref) return element("span", { title: exact }, label);
+function caseLink({ case_ref: ref, several_events }, link, variant, label = null, exact = null) {
+  const words = text.timed;
+  const caption = label ?? (several_events ? words.run : words.case);
+  if (!ref) return element("span", { title: exact }, caption);
   const run = variant?.rows.find(one => one.revision === ref.record_revision);
   const seed = run?.seed && text.seedName(run.seed.value);
-  const href = link(ref);
-  const title = [exact, variant?.label, seed, run?.record ?? run?.row, text.timed.caseRecord(ref.run_index)].filter(Boolean).join(" · ");
-  const target = element(href ? "a" : "span", { href, title }, label);
+  const href = link(ref, several_events ? { several_events } : null);
+  const index = (several_events ? words.runRecord : words.caseRecord)(ref.run_index);
+  const title = [exact, variant?.label, seed, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
+  const target = element(href ? "a" : "span", { href, title }, caption);
   return exact && seed ? element("span", {}, target, element("small", {}, seed)) : target;
 }
 
@@ -65,10 +68,10 @@ function stoppedRuns(rows, variants, link) {
     const total = row.stopped.reduce((count, group) => count + group.count, 0);
     return [element("section", { class: "timed-stops", "aria-label": words.stopped(variant.label, total) },
       element("h3", {}, words.stopped(variant.label, total)),
-      element("ul", {}, ...row.stopped.map(({ count, reason, start, end, horizon, case_ref }) =>
-        element("li", {}, words.stopReason(count, reason),
-          start ? ` · ${words.covered(show(start), show(end), show(horizon))}` : "",
-          " · ", caseLink(case_ref, link, variant)))))];
+      element("ul", {}, ...row.stopped.map(group =>
+        element("li", {}, words.stopReason(group.count, group.reason),
+          group.start ? ` · ${words.covered(show(group.start), show(group.end), show(group.horizon))}` : "",
+          " · ", caseLink(group, link, variant)))))];
   });
 }
 
@@ -98,7 +101,7 @@ function reading(key, row, link, value, variant) {
   const shown = phase && bound === "exact" && maximum.approx === 0 ? value
     : bound === "at_least" ? words.atLeast(value) : words.upTo(value);
   return [element("span", { class: "timed-reading" },
-    element("strong", {}, caseLink(measured.case_ref, link, variant, shown, exactText(maximum))),
+    element("strong", {}, caseLink(measured, link, variant, shown, exactText(maximum))),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
     phase ? element("small", {}, words.failures(positive, known)) : "",
     ...notes)];
@@ -115,7 +118,7 @@ function worstCases(rows, variants, link) {
       return !complete || ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
     });
     return [element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
-      element("p", {}, row.metrics.loss.complete ? words.worst : words.worstRecorded, " · ", caseLink(row.worst.case_ref, link, variant)),
+      element("p", {}, row.metrics.loss.complete ? words.worst : words.worstRecorded, " · ", caseLink(row.worst, link, variant)),
       element("dl", { class: "facts" }, ...keys.flatMap(key => [
         element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ?? quantityText(row.worst.readings[key], "number", true)),
       ]), ...different.flatMap(key => [

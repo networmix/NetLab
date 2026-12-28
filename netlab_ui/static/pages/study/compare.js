@@ -290,26 +290,29 @@ export function quantityName(key) {
 const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };
 const sentence = said => said ? said[0].toUpperCase() + said.slice(1) : text.cases.unknown;
 const measured = value => value == null ? text.cases.unknown : quantityText(value, "number", true);
-const subject = item => [
-  item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`), basis[item.basis],
-  item.case == null ? null : `case ${item.case}`,
-].filter(Boolean).join(" · ");
+const seedName = seed => seed && text.seedName(seed.value);
+function subject(item, row) {
+  const name = [item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`),
+    basis[item.basis]].filter(Boolean).join(" · ");
+  const exact = [row, item.case == null ? null : text.timed.caseRecord(item.case)].filter(Boolean).join(" · ");
+  return tip(element("span", {}, name || text.run), exact);
+}
 
 export function readingTable(variants) {
   return variants.map(variant =>
     element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
       ...variant.rows.map(row => element("div", {},
-        element("h4", {}, row.row),
+        row.seed ? element("h4", {}, seedName(row.seed)) : "",
         ...row.readings.length ? row.readings.map(reading =>
           element("div", {},
-            element("p", { class: "note" }, subject(reading),
+            element("p", { class: "note" }, subject(reading, row.row),
               reading.note ? ` · ${reading.note}` : reading.complete ? "" : reading.covered
                 ? ` · Covered ${measured(reading.covered[0])} to ${measured(reading.covered[1])} of ${measured(reading.horizon)}`
                 : " · Answered cases only"),
             element("dl", { class: "facts" }, ...Object.entries(reading.values).flatMap(([key, value]) => [
               element("dt", {}, quantityName(key)), element("dd", {}, key === "convergence" && value == null ? sentence(reading.convergence_reason) : measured(value)),
             ])),
-          )) : [element("p", { class: "note" }, row.reason ?? text.cases.unknown)],
+          )) : [element("p", { class: "note" }, tip(element("span", {}, row.reason ?? text.cases.unknown), row.row))],
       )),
     ));
 }
@@ -321,8 +324,10 @@ export function pairedReadings(paired, title, other) {
     ...paired.map(pair => element("table", { "aria-label": pair.variant },
       element("caption", {}, pair.variant, pair.rounding ? element("div", { class: "note" }, roundingText(pair.rounding)) : ""),
       element("thead", {}, element("tr", {}, element("td", {}),
-        element("th", { scope: "col" }, title, element("small", {}, pair.row), element("small", {}, subject(pair.own))),
-        element("th", { scope: "col" }, other, element("small", {}, pair.other_row), element("small", {}, subject(pair.other))))),
+        element("th", { scope: "col" }, title, pair.seed ? element("small", {}, seedName(pair.seed)) : "",
+          element("small", {}, subject(pair.own, pair.row))),
+        element("th", { scope: "col" }, other, pair.other_seed ? element("small", {}, seedName(pair.other_seed)) : "",
+          element("small", {}, subject(pair.other, pair.other_row))))),
       element("tbody", {}, ...pair.keys.map(key => element("tr", {},
         element("th", { scope: "row" }, quantityName(key)),
         element("td", {}, measured(pair.own.values[key])), element("td", {}, measured(pair.other.values[key])),
