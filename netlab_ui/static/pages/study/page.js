@@ -44,8 +44,9 @@ function readQuestionKey(key) {
 }
 const questionAddress = ({ question, study }) => ({ question, failures: study });
 
-function jobProgress(job, status) {
-  return [status, text.finished(...finished(job)), job.status === "failed" ? job.reason : null].filter(Boolean).join(" · ");
+function jobProgress(job, status, counts = []) {
+  if (job.status === "cancelling") return status;
+  return [status, text.finished(...finished(job)), ...counts, job.status === "failed" ? job.reason : null].filter(Boolean).join(" · ");
 }
 
 /** One level up: from a demand to the list, from a variant to the study, and from the study to the results. */
@@ -412,10 +413,13 @@ export function mount(host, app) {
         record: state.record, ...tableOf(pending ? state : { ...state, question: answer.question, failures: answer.study }),
       }) }, text.tables));
     const runs = variants.flatMap(one => one.rows);
-    const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
     const job = holds(app.job, state.record) ? app.job : null;
     const solving = active(job), status = jobState(job);
-    const said = status ? jobProgress(job, status) : running ? text.reading(progress.ready, progress.total)
+    const counts = Object.entries(text.runStatus).flatMap(([kind, label]) => {
+      if (status && (solving || progress.running || kind === "missing")) return [];
+      return runStatus[kind] ? [`${runStatus[kind]} ${label}`] : [];
+    });
+    const said = status ? jobProgress(job, status, counts) : running ? text.reading(progress.ready, progress.total)
       : [text.finished(...finished(null, answer)), ...counts].join(" · ");
     const questions = answer.study_questions ?? [];
     const scope = pending && state.question ? { question: state.question, study: state.failures } : answer;

@@ -410,7 +410,7 @@ export async function openFrame(root, { transport, files, pages }) {
   function progress(file) {
     const [done, total] = jobs.progress;
     const state = jobs.stopping ? text.run.stopping : jobs.preparing ? text.run.preparing : text.run.running;
-    const rows = jobs.running && total > 1 ? text.run.ready(done, total) : "";
+    const rows = jobs.running && !jobs.stopping && total > 1 ? text.run.ready(done, total) : "";
     const source = jobs.source !== file ? jobs.source : "";
     showSeconds();
     return element("span", { class: "progress" }, element("span", { role: "status", "aria-label": text.run.progress },

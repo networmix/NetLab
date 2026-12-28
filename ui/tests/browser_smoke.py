@@ -6931,15 +6931,39 @@ def check_stopped_run(
 def check_study_terminal_progress(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
-    """A published run counts while the study still reads its record."""
+    """Study counts publications during reading and shows their outcomes afterwards."""
     project = root / "terminal-study"
-    project.mkdir()
-    plan = publish_study(entrypoint, project / "results-study", GROUPED_STUDY)
-    first, second = sorted(plan.parent.rglob("*.run.json"))
-    plan.unlink()
-    second.unlink()
-    record = first.relative_to(project).as_posix()
-    (project / "study.yaml").write_text(GROUPED_STUDY, encoding="utf-8")
+    results = project / "results-study"
+    results.mkdir(parents=True)
+    source = project / "study.yaml"
+    source.write_text(
+        HELD_STUDY.partition("study:\n")[0].replace("$draws", "20"), encoding="utf-8"
+    )
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "axis": "choice",
+        "baseline": "ready",
+    }
+    jobs = [
+        ModelJob(
+            name,
+            source,
+            results / f"{name}.run.json",
+            workers=1,
+            timeout=timeout,
+            coordinates={"choice": name},
+            **readings(report),
+        )
+        for name, timeout in (("ready", None), ("slow", 0.00001), ("unpublished", None))
+    ]
+    batch = run_jobs(jobs, report=report)
+    assert batch.study and batch["ready"].status == "completed"
+    assert batch["slow"].status == "timeout", batch["slow"].reason
+    plan = results / "study.plan.json"
+    write_plan(plan, batch.study)
+    (results / "unpublished.run.json").unlink()
+    plan_name = plan.relative_to(project).as_posix()
     reason = "The study could not publish its plan."
 
     def check(width: int, status: str, label: str) -> None:
@@ -6953,7 +6977,15 @@ def check_study_terminal_progress(
                 "location": "results-study",
                 "status": status,
                 "reason": reason if status == "failed" else None,
-                "rows": [{"record": {"path": record}}, {"record": None}],
+                "rows": [
+                    {
+                        "id": name,
+                        "state": "published",
+                        "record": {"path": f"results-study/{name}.run.json"},
+                    }
+                    for name in ("ready", "slow")
+                ]
+                + [{"id": "unpublished", "state": "cancelled", "record": None}],
             }
             route.fulfill(response=reply, json={**reply.json(), "job": job})
 
@@ -6961,22 +6993,29 @@ def check_study_terminal_progress(
             reply = route.fetch()
             listing = reply.json()
             files = [
-                one for one in listing["files"] if listed and one["name"] == record
+                one for one in listing["files"] if listed and one["name"] == plan_name
             ]
             route.fulfill(response=reply, json={**listing, "files": files})
 
         def read_record(route: Route) -> None:
             reply = route.fetch()
             answer = reply.json()
-            ready = int(read)
-            answer["progress"].update(running=not read, ready=ready, total=2)
-            answer["run_status"].update(completed=ready, missing=2 - ready)
+            if not read:
+                answer["progress"].update(running=True, ready=0)
+                answer["run_status"].update(completed=0, timeout=0, missing=3)
             route.fulfill(response=reply, json=answer)
 
         def prepare(page: Page) -> None:
             page.route("**/api/v1/project", project_job)
             page.route("**/api/v1/results", record_listing)
             page.route("**/api/v1/screens/variants", read_record)
+            if status == "cancelling":
+                page.route(
+                    "**/api/v1/jobs/test-job/events",
+                    lambda route: route.fulfill(
+                        content_type="text/event-stream", body=""
+                    ),
+                )
 
         with workspace(
             browser,
@@ -6988,26 +7027,35 @@ def check_study_terminal_progress(
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, "study?file=study.yaml")
             bar = page.get_by_role("status", name="Study progress")
-            counts = f"{label} · 1 of 2 runs finished"
-            if status == "failed":
-                counts += f" · {reason}"
-            expect(bar).to_have_text(counts)
+            stopping = status == "cancelling"
+            prefix = label if stopping else f"{label} · 2 of 3 runs finished"
+            details = f" · {reason}" if status == "failed" else ""
+            if stopping:
+                header = page.locator("header").get_by_role("status", name="Progress")
+                expect(header).to_have_text("Stopping")
+            expect(bar).to_have_text(prefix + details)
             listed = True
             nav = page.locator(".page.study nav[data-completed]")
             expect(nav).to_have_attribute("data-running", "true")
             expect(nav).to_have_attribute("data-completed", "0")
-            expect(bar).to_have_text(counts)
+            expect(bar).to_have_text(prefix + details)
+            if stopping:
+                return
             read = True
             expect(nav).to_have_attribute("data-running", "false")
             expect(nav).to_have_attribute("data-completed", "1")
-            expect(bar).to_have_text(counts)
+            expect(bar).to_have_text(prefix + " · 1 timed out" + details)
             fits(page)
 
-    for status, label in (("cancelled", "Stopped"), ("failed", "Failed")):
+    for status, label in (
+        ("cancelled", "Stopped"),
+        ("failed", "Failed"),
+        ("cancelling", "Stopping"),
+    ):
         for width in WIDTHS:
             check(width, status, label)
     print(
-        "PASS Study counts publications while reading after Stopped and Failed",
+        "PASS Study keeps outcomes after Stopped and Failed and omits the count while Stopping",
         flush=True,
     )
 
