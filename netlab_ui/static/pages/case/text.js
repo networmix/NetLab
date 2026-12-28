@@ -19,7 +19,7 @@ export const text = {
   title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`, tied: (flow, n) => `${flow} and ${n} more`,
   runName: n => `Run ${n}`,
   simulate: {
-    run: "Simulate", going: "Simulating…", save: "Save and simulate", cancel: "Cancel", times: "Times of the simulation", time: "Time", value: "Value", from: "From", file: "Model", standard: "Default", of: "Of", many: n => `${n} places`, missing: "Not stated",
+    run: "Simulate", going: "Simulating…", save: "Save and simulate", cancel: "Cancel", close: "Close", times: "Times of the simulation", file: "From the model", standard: "Default", many: n => `${n} places`, missing: "Not stated",
     again: "Check again",
     steps: { changed: () => "", asking: () => "Preparing the question…", checking: (n, counted) => `The simulator checks the question… ${counted?.runs > 1 ? `${counted.checked} of ${counted.runs} failures, ` : ""}${n} s`, ready: () => "" },
     adds: "Changes to the model", exists: name => `The model already asks this in ${name}`, unsaved: "Your other changes to the model are saved too",

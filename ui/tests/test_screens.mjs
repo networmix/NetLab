@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exactInputText, exactText, isLong, nameText, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, runClock, scaleReading, timeText, timeTexts, tooltipQuantityText, volumeInUnit } from "../../netlab_ui/static/quantity.js";
+import { exactInputText, exactText, isLong, momentText, nameText, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, runClock, scaleReading, timeText, timeTexts, tooltipQuantityText, volumeInUnit } from "../../netlab_ui/static/quantity.js";
 
 const quantity = (exact, approx, unit = null) => ({ exact, approx, unit });
 
@@ -81,6 +81,12 @@ test("tooltips round decimal readings while fields keep their exact values", () 
   assert.equal(tooltipQuantityText(quantity("1/10000000", 1e-7)), "<0.000001");
   assert.equal(tooltipQuantityText(quantity("0/1", 0)), "0");
 
+  const s = (exact, approx) => quantity(exact, approx, "s");
+  assert.deepEqual([s("7000000001/10000000", 700.0000001), s("7000000002/10000000", 700.0000002), s("1000/1", 1000), s("0/1", 0)].map(momentText),
+    ["700.0000001 s", "700.0000002 s", "1,000 s", "0 s"]);
+  assert.equal(momentText(s("1/3", 1 / 3)), "≈ 0.333333 s (1/3 s)");
+  assert.equal(momentText(moment), "≈ 2,568,801,347.770021 ms (5387166884078595/2097152 ms)");
+
   const limit = volumeInUnit({ exact: "36/10", unit: "Mb" }, ["Mb/s", "ms"]);
   assert.deepEqual(limit.unit, ["Mb/s", "ms"]);
   assert.equal(exactInputText(limit), "3600");
@@ -149,7 +155,7 @@ test("the times of a run have one unit, chosen from its length", () => {
   assert.deepEqual(said(10000, 4321), ["s", "4.321 s"]);
   assert.deepEqual(said(120000, 75432, 120000), ["s", "75.432 s", "120 s"]);
   assert.deepEqual(said(599999, 543210), ["s", "543.21 s"]);
-  assert.deepEqual(said(7200000, 0, 37647, 599999, 600119, 5400123, 5400000), [null, "0 min", "0 min 37.647 s", "9 min 59.999 s", "10 min 0.119 s", "1 h 30 min 0.123 s", "1 h 30 min"]);
+  assert.deepEqual(said(7200000, 0, 37647, 599999, 600119, 5400123, 5400000), [null, "0:00:00", "0:00:37", "0:09:59", "0:10:00", "1:30:00.123", "1:30:00"]);
   assert.equal(runClock({ approx: 5, unit: "s" }).text(exact("3/2", "s")), "1,500 ms");
   assert.equal(runClock({ approx: 12, unit: "ticks" }).text(exact("3/1", "ticks")), "3 ticks");
   // Two events of one run never read alike, and none after the start reads as the start.
@@ -157,10 +163,30 @@ test("the times of a run have one unit, chosen from its length", () => {
   assert.deepEqual(near.map(clock.text), ["37.6471 s", "37.6472 s", "0.00001 s"]);
 });
 
+test("a moment of a long run reads as on a clock, and those next to each other read differently", () => {
+  const s = value => ({ exact: `${value}/1000`, approx: value / 1000, unit: "s" }), month = { approx: 30 * 86400, unit: "s" }, day = 86400000;
+  const at = 24 * day + 81107522, clock = runClock(month, [at, at + 50, at + 3000].map(s), [at + 3000].map(s));
+  assert.equal(clock.text(s(at)), "24 d 22:31:47");
+  assert.equal(clock.text(s(11112000)), "3:05:12");
+  assert.equal(clock.text(s(day + 1000)), "1 d 00:00:01");
+  assert.deepEqual([at, at + 50].map((one, _, all) => clock.text(s(one), all.map(s))), ["24 d 22:31:47.522", "24 d 22:31:47.572"]);
+  assert.equal(clock.text(s(at), [s(at)]), "24 d 22:31:47");
+  // A little after the start is not the start.
+  assert.deepEqual([0, 4].map(one => clock.text(s(one))), ["0:00:00", "0:00:00.004"]);
+  assert.equal(clock.text({ exact: "1/30000", approx: 1 / 30000, unit: "s" }), "0:00:00.00003");
+  // A whole second and a time soon after it.
+  const near = [{ exact: "3600/1", approx: 3600, unit: "s" }, { exact: "36000001/10000", approx: 3600.0001, unit: "s" }];
+  assert.deepEqual(near.map(one => runClock({ approx: 7200, unit: "s" }, near).text(one)), ["1:00:00", "1:00:00.0001"]);
+  assert.deepEqual([s(30 * day), s(5400123)].map(clock.duration), ["30 d", "1 h 30 min 0.123 s"]);
+  assert.equal(clock.text(null), "–");
+});
+
 test("the axis of a run has round marks in the unit of its times", () => {
   const marks = (length, start, end, most) => runClock({ approx: length, unit: "ms" }).ticks(start, end, most);
   assert.deepEqual(marks(120000, 0, 120000, 6).map(one => one.text), ["0", "20", "40", "60", "80", "100", "120"]);
   assert.deepEqual(marks(60000, 35641, 48000, 7), [36000, 38000, 40000, 42000, 44000, 46000, 48000].map(at => ({ at, text: String(at / 1000) })));
   assert.deepEqual(marks(7200000, 0, 7200000, 6).map(one => one.text), ["0 min", "30 min", "1 h", "1 h 30 min", "2 h"]);
+  assert.deepEqual(marks(7200000, 5400000, 5440000, 4).map(one => one.text), ["1:30:00", "1:30:10", "1:30:20", "1:30:30", "1:30:40"]);
+  assert.deepEqual(marks(7200000, 5400000, 5401000, 2).map(one => one.text), ["1:30:00", "1:30:00.500", "1:30:01"]);
   assert.deepEqual(marks(60000, 10000, 10000.002, 4).map(one => one.text), ["10", "10.0000005", "10.000001", "10.0000015", "10.000002"]);
 });

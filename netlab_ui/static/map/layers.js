@@ -104,6 +104,16 @@ const overlays = [{ id: "cables", offered: network => network.cables.length > 0 
 export const colorsOf = (network, state) => colorings.filter(one => one.offered(network, state));
 export const overlaysOf = network => overlays.filter(one => one.offered(network));
 
+/**
+ * What lies over the network on the maps of results: only what a person has chosen in Layers. `show` and `stacked` are
+ * the parts of an address that keep this choice, and `chosenOverlays` writes them.
+ */
+export const resultOverlays = ({ show, stacked } = {}) => {
+  const chosen = show?.split(",") ?? [];
+  return { hidden: overlays.map(one => one.id).filter(id => !chosen.includes(id)), stacked: stacked === "1" };
+};
+export const chosenOverlays = ({ hidden, stacked }) => ({ show: overlays.map(one => one.id).filter(id => !hidden.includes(id)).join() || null, stacked: stacked ? "1" : null });
+
 /** The coloring for the id that a person chose, null for none. Without a choice, that of the state, or AS when there are several. */
 export function coloring(network, state, chosen, defaultColor) {
   if (chosen === null) return null;

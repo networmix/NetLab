@@ -3,7 +3,7 @@ import { button, element } from "../../frame/controls.js";
 import { recordReason } from "../../frame/record.js";
 import { tip, tipRow } from "../../frame/tips.js";
 import { roundingText } from "../../metrics/rounding.js";
-import { quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
+import { momentText, quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { noteOf } from "./growth.js";
 import { dots, swatch } from "./marks.js";
@@ -312,7 +312,7 @@ function coverageOf({ covered, horizon }) {
   const [start, end] = covered, values = [start, end, horizon];
   const clock = studyClock([horizon], values);
   return tip(element("span", {}, ` · ${text.timed.covered(...values.map(clock))}`),
-    text.timed.covered(...values.map(value => tooltipQuantityText(value))));
+    text.timed.covered(...values.map(momentText)));
 }
 const seedName = seed => seed && text.seedName(seed.value);
 function subject(item, row) {

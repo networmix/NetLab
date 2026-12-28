@@ -19,7 +19,7 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
   async function check(source, signal, again = false) {
     if (!source?.id || !source.read || signal.aborted) return;
     if (current?.source === source && current.signal === signal && (!again || current.checking || current.starting)) return;
-    const mine = current = { source, signal, body: null, rows: 0, problem: text.run.checking, checking: true, starting: false };
+    const mine = current = { source, signal, revision: null, body: null, rows: 0, problem: text.run.checking, checking: true, starting: false };
     changed();
     const revision = id => request("/input", { id }, { signal });
     try {
@@ -28,6 +28,7 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
         revision(id),
         ...Object.entries(source.read).map(async ([role, files]) => [role, await Promise.all(files.map(revision))]),
       ]);
+      mine.revision = file.revision;
       const body = { id, revision: file.revision, ...Object.fromEntries(inputs) };
       const { study, questions, rows } = await preview(body, signal);
       signal.throwIfAborted();
@@ -44,6 +45,8 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
 
   return {
     check,
+    /** Whether this revision of the saved file was checked for this page. */
+    checked: (source, signal, revision) => Boolean(source) && current?.source === source && current.signal === signal && !current.checking && current.revision === revision,
     action(record, source, signal, dirty, running) {
       if (!record) return null;
       const checked = current && current.source === source && current.signal === signal && !signal.aborted ? current : null;

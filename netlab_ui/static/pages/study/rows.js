@@ -4,7 +4,7 @@ import { button, element, input } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { percent } from "../../metrics/values.js";
-import { absent, readableReadingFormatter, unitText, tooltipQuantityText } from "../../quantity.js";
+import { absent, momentText, readableReadingFormatter, unitText, tooltipQuantityText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { number, over } from "./names.js";
 import { axisSelection } from "./selection.js";
@@ -114,7 +114,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       const { start, end, horizon } = row.time_stop;
       const values = [start, end, horizon];
       const clock = studyClock([horizon], values);
-      return { control: tip(element("span", {}, values.map(clock).join(" / ")), values.map(one => tooltipQuantityText(one)).join(" / ")) };
+      return { control: tip(element("span", {}, values.map(clock).join(" / ")), values.map(momentText).join(" / ")) };
     }
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
     const amount = number(value.approx) + units;

@@ -1,6 +1,6 @@
 // The checked run at the project-relative address shared with Case.
 import { chooser, exactText } from "../../dom.js";
-import { isLong, nameText, numberFormat, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, tooltipQuantityText, unitText } from "../../quantity.js";
+import { isLong, momentText, nameText, numberFormat, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, tooltipQuantityText, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
 import { gapText, greatest, lacking, needed } from "../../metrics/reading.js";
 import { percent } from "../../metrics/values.js";
@@ -9,6 +9,7 @@ import { recordNotice, recordStatus } from "../../frame/record.js";
 import { readAddress } from "../../frame/address.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
+import { resultOverlays } from "../../map/layers.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf } from "../../map/network.js";
 import { nameSavedFiles, savedFileLabels } from "../results/labels.js";
@@ -32,7 +33,14 @@ const smallPercent = numberFormat({ style: "percent", maximumSignificantDigits: 
 const precise = (label, ...args) => value(label, reading(...args));
 const value = (label, amount) => element("div", { role: "group", "aria-label": label },
   element("dt", {}, label), element("dd", { role: "status" }, amount));
-const span = (bounds, clock) => bounds.map(clock).join(" – ");
+const span = (bounds, clock) => bounds.map(one => clock(one, bounds)).join(" – ");
+const exactly = bounds => bounds.map(momentText).join(" – ");
+/** Moments as the clock of the run has them, with the exact ones in a tooltip. */
+const moments = (bounds, clock, rest = "") => element("span", { title: exactly(bounds) }, `${span(bounds, clock)}${rest}`);
+const timeWithReading = (bounds, clock) => {
+  const shown = span(bounds, clock), source = exactly(bounds);
+  return shown === source ? shown : `${shown} (${source})`;
+};
 function duration(amount, short) {
   if (!isLong(amount)) return short;
   const minute = amount.unit === "ms" ? 60000 : 60;
@@ -95,18 +103,18 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
   }, item == null ? missing : shown);
   const { record, question, study, run, from, to, revision, by, participant, participant_by } = state;
   const caseAddress = { record, question, study, run, from, to, revision, by, participant, participant_by, order: state.order, run_above: state.above };
-  const eventText = event => `${clock(event.at)} · ${event.label}`;
+  const eventText = (event, group) => `${clock(event.at, group.map(one => one.at))} · ${event.label}`;
   const open = ([first, ...others]) => first ? element("a", {
     href: app.href("case", { ...caseAddress, event: first.at.exact }),
-    title: [first, ...others].map(eventText).join("\n"),
+    title: [first, ...others].map((event, _, group) => eventText(event, group)).join("\n"),
     class: `run-event-link${first.at.exact === instant?.at.exact ? " run-at" : ""}`,
   }, element("span", {}, first.label), others.length ? element("span", {}, ` +${others.length}`) : "") : "";
   const rows = events.rows.map((row, index) => [
     element("td", {}, !row.events.length && row.start.exact === begin.exact ? text.start : open(row.events)),
     element("td", {},
-      element("a", { class: "run-event-time", title: [row.start, row.end].map(tooltipQuantityText).join(" – "),
+      element("a", { class: "run-event-time", title: exactly([row.start, row.end]),
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
-      index === current ? element("div", { class: "run-at", title: tooltipQuantityText(instant.at) }, text.at(clock(instant.at))) : ""),
+      index === current ? element("div", { class: "run-at", title: momentText(instant.at) }, text.at(clock(instant.at))) : ""),
     ...events.convergence && saved ? [
       element("td", { class: "number" }, combinedText(row.peak_during_reading, peaks[2 * index])),
       element("td", { class: "number run-after" }, combinedText(row.peak_after_reading, peaks[2 * index + 1])),
@@ -129,14 +137,14 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
       ...events.convergence ? [head("convergence", text.withUnit(text.convergence, "ms"))] : [], ...saved ? [head("loss", text.lost)] : []], rows, current) : "",
     events.ended.length ? element("section", { "aria-label": text.atEnd },
       element("h3", {}, text.atEnd), element("ul", { class: "run-items" },
-        ...events.ended.map(event => element("li", {}, eventText(event))))) : "",
+        ...events.ended.map(event => element("li", { title: momentText(event.at) }, eventText(event, events.ended))))) : "",
     pages(app, state, events, "offset"));
 }
 
 const bars = (bands, type, reason, clock) => element("div", { class: "run-lane", "data-reason": reason, "aria-hidden": "true" },
   ...bands.map(band => {
     const item = element("span", { class: "run-band", "data-kind": type ?? band.kind,
-      title: band.text ? `${span([band.start, band.stop], clock)} · ${band.text}` : [band.start, band.end].map(tooltipQuantityText).join(" – ") });
+      title: band.text ? `${timeWithReading([band.start, band.stop], clock)} · ${band.text}` : exactly([band.start, band.end]) });
     item.style.left = `${100 * band.left.approx}%`;
     item.style.width = `${100 * (band.right.approx - band.left.approx)}%`;
     return item;
@@ -236,7 +244,7 @@ function schedule(data, choose, clock) {
       return { ...bar, kind };
     });
     const readings = lanes.map(lane => element("li", {},
-      button(`${span([lane.start, lane.stop], clock)} · ${lane.text}`, () => choose(lane.start.exact), { class: "quiet" })));
+      button(`${span([lane.start, lane.stop], clock)} · ${lane.text}`, () => choose(lane.start.exact), { class: "quiet", title: exactly([lane.start, lane.stop]) })));
     const lines = Object.keys(trackCauses).map(cause => [cause, lanes.filter(lane => trackMarks[lane.kind].cause === cause)]);
     return element("div", { class: "run-track" },
       disclosure(name, element("ul", { class: "run-items" }, ...readings)),
@@ -246,16 +254,12 @@ function schedule(data, choose, clock) {
   const selection = instant?.span_positions;
   const loss = instant?.span_loss;
   if (deadline) states.add("deadline");
-  const timeWithReading = bounds => {
-    const shown = span(bounds, clock), source = span(bounds, tooltipQuantityText);
-    return shown === source ? shown : `${shown} (${source})`;
-  };
   const lines = instant?.span ? [
-    [text.interval, timeWithReading(instant.span)],
-    [text.time, timeWithReading([instant.at])],
+    [text.interval, timeWithReading(instant.span, clock)],
+    [text.time, timeWithReading([instant.at], clock)],
     ...loss?.lost ? [[text.lost, volume(loss.lost)]] : [],
     ...loss?.offered ? [[text.offeredVolume, volume(loss.offered)]] : [],
-    ...loss?.peak_share ? [[text.intervalPeak, `${quantityText(loss.peak_share, "percent")} · ${clock(loss.peak_at)}`]] : [],
+    ...loss?.peak_share ? [[text.intervalPeak, `${quantityText(loss.peak_share, "percent")} · ${timeWithReading([loss.peak_at], clock)}`]] : [],
   ] : [];
   const band = selection ? element("div", { class: "run-interval", "aria-hidden": "true" }, element("span")) : "";
   if (band) {
@@ -291,24 +295,24 @@ function maintenance(app, state, work, showVolume, clock) {
   return element("section", { class: "run-work" },
     element("h2", {}, text.maintenanceForRun),
     element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent),
-      finish ? value(text.by, `${clock(finish.deadline)} · ${finish.status}`) : "",
-      finish?.end ? value(text.ended, clock(finish.end)) : "",
+      finish ? value(text.by, moments([finish.deadline], clock, ` · ${finish.status}`)) : "",
+      finish?.end ? value(text.ended, moments([finish.end], clock)) : "",
       finish?.late?.approx > 0 ? value(text.late, timeText(finish.late)) : ""),
     ...campaigns.map(item => element("section", {},
       element("h3", {}, `${item.campaign} · ${item.outcome}`),
-      item.end ? element("p", {}, `${text.ended} ${clock(item.end)}`) : "",
+      item.end ? element("p", {}, `${text.ended} `, moments([item.end], clock)) : "",
       item.rollback.length ? element("p", {}, text.rollback(item.rollback.join(", "))) : "",
       items(item.stages, stage => element("div", {},
-        element("strong", {}, `${text.stage(stage.index)} · ${stage.start ? clock(stage.start) : text.pending}`),
+        element("strong", {}, `${text.stage(stage.index)} · `, stage.start ? moments([stage.start], clock) : text.pending),
         element("div", { class: "note" }, stage.gate ? text.stageGate(stage.gate.done, timeText(stage.gate.hold))
-          : text.scheduled(clock(stage.scheduled))))))),
+          : tip(element("span", {}, text.scheduled(clock(stage.scheduled))), momentText(stage.scheduled))))))),
     tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.ended, ...amounts, text.phases, text.waits], tasks.map(task => [
       element("td", {}, element("span", { class: "run-work-name", title: task.plan }, task.plan)),
       element("td", {}, nameText(task.element)),
-      element("td", {}, text.workStatus[task.status]), element("td", {}, task.end ? clock(task.end) : "–"),
+      element("td", {}, text.workStatus[task.status]), element("td", {}, task.end ? moments([task.end], clock) : "–"),
       amount(task.lost), amount(task.alone),
-      element("td", {}, items(task.phases, phase => `${span([phase.start, phase.end], clock)} · ${phase.label}`)),
-      element("td", {}, items(task.waits, wait => `${span([wait.start, wait.end], clock)} · ${wait.label}`)),
+      element("td", {}, items(task.phases, phase => moments([phase.start, phase.end], clock, ` · ${phase.label}`))),
+      element("td", {}, items(task.waits, wait => moments([wait.start, wait.end], clock, ` · ${wait.label}`))),
     ])) : "", pages(app, state, work, "work_offset"));
 }
 
@@ -503,7 +507,7 @@ export function mount(host, app) {
     host.replaceChildren(element("div", { class: "run-head" }, lead, questions, compare),
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
-      zoomed ? element("a", { class: "run-range-chip", title: [data.start, data.end].map(tooltipQuantityText).join(" – "),
+      zoomed ? element("a", { class: "run-range-chip", title: exactly([data.start, data.end]),
         href: app.href("run", without(pinned, "from", "to", "at", "offset", "breakdown_offset")), "aria-label": text.reset,
         "aria-description": `${text.interval} · ${interval}` },
         element("span", {}, interval), element("span", { "aria-hidden": "true" }, "×")) : "",
@@ -512,7 +516,7 @@ export function mount(host, app) {
         ...isSchedule ? [finish ? metric("work_finish", finish.late?.approx > 0
           ? text.lateBy(timeText(finish.late))
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))
-            : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${clock(deadline)}`), tooltipQuantityText(deadline)) : "" })
+            : text.finishStatus[finish.status], { below: deadline ? tip(element("span", {}, `${text.by} ${clock(deadline)}`), momentText(deadline)) : "" })
           : "", data.scheduled ? "" : convergence()] : [
         metric("run_loss", reading(share, shareText, gapText(data.chart.share_status)), { label: shareLabel }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0])),
@@ -530,7 +534,7 @@ export function mount(host, app) {
             !isSchedule && data.breakdown?.by === "element" && data.breakdown.rows.some(row => row.bands.length)),
           data.traffic_saved ? disclosure(text.range, element("div", {},
             range(data, zoom),
-            element("dl", { class: "run-values" }, value(text.covered, span(data.covered, clock)),
+            element("dl", { class: "run-values" }, value(text.covered, moments(data.covered, clock)),
               precise(text.peak, data.chart.peak, recordedVolume(data.chart.peak)),
               data.stable_from == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable_from, clock(data.stable_from))))) : ""),
         mapRoom, isSchedule ? annotations : "", isSchedule && showBreakdown ? element("div", { class: "run-schedule-loss" },
@@ -566,7 +570,7 @@ export function mount(host, app) {
     if (!map && !mapError) {
       try {
         network = recordNetworkOf(await visit.request("/screens/record", { id: file.id, revision: data.revision, view: "record_map" }));
-        map = createMap(element("div", {}), { network, layers: isSchedule ? { defaultColor: "utilization" } : { color: null },
+        map = createMap(element("div", {}), { network, layers: { ...resultOverlays(), ...isSchedule ? { defaultColor: "utilization" } : { color: null } },
           shortFailureCounts: isSchedule, legendBelow: isSchedule,
           drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected => focus?.(selected) });
       } catch (error) {
@@ -580,10 +584,11 @@ export function mount(host, app) {
     map.measure(null);
     map.show(null);
     mapRoom.replaceChildren(map.node);
+    const momentOf = instant => visit.request("/screens/record", { id: file.id, revision: data.revision,
+      view: "failure_moment", question: data.question, study: data.study, run: data.run, at: instant.at.exact });
     if (isSchedule && data.instant) {
       try {
-        const moment = await visit.request("/screens/record", { id: file.id, revision: data.revision,
-          view: "failure_moment", question: data.question, study: data.study, run: data.run, at: data.instant.at.exact });
+        const moment = await visit(momentOf(data.instant));
         const select = node => app.move({ node, at: data.instant.at.exact });
         focus = picked => { if (!picked || picked.kind === "node") select(picked?.address ?? null); };
         map.show(moment);
@@ -604,6 +609,16 @@ export function mount(host, app) {
         mapRoom.append(mapNotice(error.message));
       }
       return;
+    }
+    // The sizes on this map are of the whole range, and what is down is of the chosen moment.
+    if (data.instant) {
+      try {
+        const { down } = await visit(momentOf(data.instant));
+        map.show({ down });
+      } catch (error) {
+        if (error.name === "AbortError" || error.code === "record_changed") throw error;
+        mapRoom.append(mapNotice(error.message));
+      }
     }
     let map_losses;
     if (data.chart.has_loss) {

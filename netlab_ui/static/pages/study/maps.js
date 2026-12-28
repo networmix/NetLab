@@ -1,4 +1,5 @@
 import { element } from "../../frame/controls.js";
+import { resultOverlays } from "../../map/layers.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf, wireKey } from "../../map/network.js";
 import { quantityText } from "../../quantity.js";
@@ -47,7 +48,7 @@ export async function readMap(target, id, read) {
 }
 
 export function drawing(room, { network, wires }, target) {
-  const map = createMap(room, { network, layers: { color: null }, drawingFallback: () => words.tooLarge });
+  const map = createMap(room, { network, layers: { ...resultOverlays(), color: null }, drawingFallback: () => words.tooLarge });
   if (target.row) {
     const marked = new Set(wires);
     const placed = map.level.bundles.some(bundle => bundle.a.spot && bundle.b.spot && bundle.links.some(one => marked.has(one.key)));

@@ -27,7 +27,8 @@ class Node {
   }
   focus() {}
   showModal() {}
+  show() {}
   close() { if (this.parent) this.send("close"); }
 }
-globalThis.document = { createElement: tag => new Node(tag), activeElement: null };
+globalThis.document = { createElement: tag => new Node(tag), activeElement: null, addEventListener() {} };
 globalThis.document.body = new Node("body");

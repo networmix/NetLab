@@ -430,7 +430,9 @@ export async function openFrame(root, { transport, files, pages }) {
 
   function resultAction() {
     const { record } = stage.shown ?? {}, source = sourceOf(record);
-    const own = stage.shown && draftRun(stage.shown);
+    const run = stage.shown && draftRun(stage.shown);
+    // A form beside the results opens the model of the record. The check of its saved file holds until its text changes.
+    const own = run?.waits && !draft.changed && recordRun.checked(source, stage.place, draft.revision) ? null : run;
     const action = own ? { ...own, status: [own.waits ?? (own.disabled && !app.running ? own.about : text.run.good), draft.changed ? text.unsaved : text.saved] }
       : recordRun.action(record, source, stage.place, draft.changed && Boolean(source) && draft.file === source.name, app.running);
     if (!record?.study) return action;
@@ -717,7 +719,17 @@ export async function openFrame(root, { transport, files, pages }) {
   });
   window.addEventListener("beforeunload", event => { if (draft.changed) event.preventDefault(); });
   let was = "";
+  let opening = draft.opening;
   draft.on(() => {
+    // Results show the model that is open. When its file was read again, the check begins again too.
+    if (draft.opening !== opening && stage.shown && stage.usable && !loading) {
+      const source = sourceOf(stage.shown.record);
+      if (!recordRun.checked(source, stage.place, draft.revision)) {
+        if (draftRun(stage.shown)) model.watchRun(stage.place);
+        else if (source?.id && source.id === draft.id) recordRun.check(source, stage.place, true);
+      }
+    }
+    opening = draft.opening;
     const now = tupleKey([draft.file, draft.changed]);
     if (now !== was) refresh();
     was = now;

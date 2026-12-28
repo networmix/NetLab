@@ -574,7 +574,7 @@ test("timed comparisons share the quantity unit and use the longest run's clock"
   const own = { values: { lost_volume: amount(2318772, ["Gb/s", "ms"]), stable_from: amount(928, "ms") }, horizon: amount(10000, "ms") };
   const other = { values: { lost_volume: amount(906550, "Mb"), stable_from: amount(2568801348, "ms") }, horizon: amount(31536000000, "ms") };
   const result = pairedReadings([{ variant: "one", own, other, keys: Object.keys(own.values) }], "First", "Other");
-  assert.deepEqual(result.find("td").slice(1).map(one => one.textContent), ["2.32 Tb", "0.907 Tb", "0 min 0.928 s", "29 d 17 h 33 min 21.348 s"]);
+  assert.deepEqual(result.find("td").slice(1).map(one => one.textContent), ["2.32 Tb", "0.907 Tb", "0:00:00.928", "29 d 17:33:21"]);
   assert.ok(result.find("td").slice(1).every(one => one.find("span")[0].dataset.tip === ""));
 });
 

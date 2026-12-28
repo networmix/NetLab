@@ -2,7 +2,7 @@ import { svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { greatest } from "../../metrics/reading.js";
-import { quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
+import { momentText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, tooltipQuantityText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { swatch } from "./marks.js";
 import { over } from "./names.js";
@@ -77,7 +77,7 @@ function stoppedRuns(rows, variants, link) {
         if (start) {
           const clock = studyClock([horizon], [start, end, horizon]);
           coverage = tip(element("span", {}, ` · ${words.covered(clock(start), clock(end), clock(horizon))}`),
-            words.covered(tooltipQuantityText(start), tooltipQuantityText(end), tooltipQuantityText(horizon)));
+            words.covered(momentText(start), momentText(end), momentText(horizon)));
         }
         return element("li", {}, words.stopReason(group.count, group.reason), coverage, " · ", caseLink(group, link, variant));
       })))];

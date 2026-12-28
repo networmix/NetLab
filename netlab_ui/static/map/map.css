@@ -115,7 +115,9 @@
 .legend i.as-none { border: 1px dashed var(--muted); background: none; }
 .legend i:is(.between, .failed, .way-old) { height: 0; border-top: 3px dashed currentColor; border-radius: 0; background: none; }
 .legend i.between { color: var(--wire); }
+.legend i.cables:not(.failed) { height: 5px; color: var(--cable-light); }
 .legend i.failed { color: var(--danger); }
+.legend i.failed.cables { border-top-width: 5px; }
 .legend i.either { height: 0; border-top: 4px dotted var(--danger); border-radius: 0; background: none; }
 .legend i.ring { border: 1px solid var(--lost); background: var(--lost-light); }
 .legend i + span { color: var(--ink); }

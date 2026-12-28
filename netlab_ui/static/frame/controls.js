@@ -102,6 +102,25 @@ export function dialog(title, body, { onClose } = {}) {
   return node;
 }
 
+let panel = null;
+/** A form beside the page, which stays in sight and in use. Another one takes its place, and Escape closes it. */
+export function sidePanel(title, body, { onClose, close = "Close" } = {}) {
+  panel?.close();
+  const over = new AbortController();
+  // The button comes last, so that the first field has the focus.
+  const node = panel = element("dialog", { class: "sheet side", "aria-label": title }, element("h2", {}, title), body,
+    button("×", () => node.close(), { class: "close", title: close, "aria-label": close }));
+  document.body.append(node);
+  node.addEventListener("close", () => { over.abort(); if (panel === node) panel = null; node.remove(); onClose?.(); });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented || document.querySelector(".menu, dialog:modal")) return;
+    event.preventDefault();
+    node.close();
+  }, { signal: over.signal });
+  node.show();
+  return node;
+}
+
 /** The lines to add or replace before a form changes a model. */
 export function changePreview(label, lines) {
   const content = ({ text, ranges = [] }) => {

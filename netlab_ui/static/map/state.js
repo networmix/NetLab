@@ -70,7 +70,15 @@ export function readState(state, network, shortFailureCounts = false) {
       ...missing.length ? [text.unplaced(missing.join(", "))] : [],
       ...cables.slice(0, 6).map(one => down.physical.has(one.id) ? `${one.id}: ${text.failed}` : down.either.has(one.id) ? `${one.id}: ${text.either}` : one.id)].join("\n") };
   }
-  return { item, bundle, cable, loads, path: state?.path ?? null, shows: {
+  /** The cables between two places in groups of their own: those that work, those that may have failed and those that failed. */
+  const parted = groups => groups.flatMap(group => {
+    const kinds = Map.groupBy(group.cables, one => down.physical.has(one.id) ? "failed" : down.either.has(one.id) ? "either" : "working");
+    return kinds.size < 2 ? [group] : ["working", "either", "failed"].filter(kind => kinds.has(kind))
+      .map((kind, beside) => ({ ...group, key: tupleKey([group.key, kind]), cables: kinds.get(kind), beside }));
+  });
+  /** Whether a cable of this group failed, or may have failed. */
+  const cut = ({ cables }) => cables.some(one => down.physical.has(one.id) || down.either.has(one.id));
+  return { item, bundle, cable, cut, parted, loads, path: state?.path ?? null, shows: {
     down: [down.nodes, down.wires, down.physical].some(set => set.size),
     either: down.either.size > 0,
     missing: (state?.nodes ?? []).some(node => node.loss_share > 0),

@@ -88,6 +88,13 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 
 .sheet { width: min(560px, 92vw); padding: var(--space-6); border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--surface); color: var(--ink); }
 .sheet::backdrop { background: var(--backdrop); }
+.sheet.side { position: fixed; z-index: 7; inset: var(--header) 0 0 auto; width: min(540px, 100vw); max-width: none; height: auto; max-height: none; margin: 0; overflow: auto; padding: var(--space-6) var(--space-8) 0; border-width: 0 0 0 1px; border-radius: 0; box-shadow: var(--shadow-side); overflow-wrap: anywhere; }
+.sheet.side > h2 { margin-inline-end: var(--space-8); }
+.sheet.side .figures { margin-block: var(--space-4); }
+.sheet.side h3 { margin-block: var(--space-4) var(--space-2); }
+.sheet.side > .close { position: absolute; top: var(--space-4); right: var(--space-4); }
+/* The buttons stay in sight, whatever the length of the changes. */
+.sheet.side .buttons { position: sticky; bottom: 0; padding: var(--space-3) 0 var(--space-6); background: var(--surface); }
 
 .tip { position: fixed; z-index: 30; display: grid; gap: var(--space-1); max-width: min(320px, 100vw - 16px); padding: var(--space-3); border-radius: var(--round-panel); background: var(--dark); color: var(--on-dark); box-shadow: var(--shadow); }
 .tip-scroll { max-height: 50vh; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }

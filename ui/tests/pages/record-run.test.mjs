@@ -17,7 +17,7 @@ function header(answers, started = []) {
     return answer;
   };
   const run = createRecordRun(request, async body => { started.push(body); }, () => {}, { pause: 0 });
-  return { place, asked, check: () => run.check(record.source, place.signal), action: () => run.action(record, record.source, place.signal, false, false) };
+  return { place, asked, run, check: () => run.check(record.source, place.signal), action: () => run.action(record, record.source, place.signal, false, false) };
 }
 
 test("a check that gave way to another reading is asked again, and then the model can run", async () => {
@@ -40,6 +40,13 @@ test("a check that is refused says why, and one of a page that was left is not a
   left.place.abort();
   await checking;
   assert.ok(left.asked.filter(path => path === "/preview/file").length <= 1);
+});
+
+test("a check holds for the revision of the file that it has read", async () => {
+  const one = header([{ study: false, questions: ["q"] }]), { source } = record, { signal } = one.place;
+  assert.equal(one.run.checked(source, signal, "one"), false);
+  await one.check();
+  assert.deepEqual(["one", "two"].map(revision => one.run.checked(source, signal, revision)), [true, false]);
 });
 
 test("the Run label counts the rows of the checked source study", async () => {
