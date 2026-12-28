@@ -8,7 +8,8 @@
 // failure_group (its elements are marked), wire (the selected link identity),
 // layer (the color of the map), hide and stacked (what lies over the map),
 // loads (compute them), late (find the demands that miss a limit of the delay), find (words to look for in the tables), all (every demand that loses traffic), above (the
-// address of the page above, such as a table of a study), versus with its revision (the record that Results sets beside this one).
+// address of the page above, such as a table of a study), run_above (the parent of Run when this Case shows one of its events),
+// versus with its revision (the record that Results sets beside this one).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { enterCard, nameCard } from "../../frame/focus.js";
 import { leaveNow, settle } from "../../frame/stale.js";
@@ -42,7 +43,7 @@ import { createTimeline } from "./timeline.js";
 const few = 12, every = 1000;  // A table that is short needs no search.
 const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
 const object = ["node", "node_group", "wire", "wire_group", "place", "cable"];
-const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_demand", "failure_group", "layer", "hide", "stacked", "loads", "late", "find", "all", "above", "case_walk", "link_offset"];
+const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_demand", "failure_group", "layer", "hide", "stacked", "loads", "late", "find", "all", "above", "run_above", "case_walk", "link_offset"];
 
 /** The metric of what is lost without this failure, by what else there is then. */
 const references = { before: "loss_before_event", outages: "loss_outages", works: "loss_works", outages_works: "loss_outages_works" };
@@ -52,6 +53,7 @@ const isSame = (one, other) => exactNumber(one) === exactNumber(other);
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
 const runOf = state => {
   const at = !state.at || isWord(state.at) ? state.event : state.at, run = without(state, "case", ...own);
+  if (state.run_above) run.above = state.run_above;
   return { page: "run", state: at ? { ...run, at } : run };
 };
 /** One level up: from a node or a link to all of them, from a moment of a run to the run, and from another case to the results. */
@@ -303,8 +305,14 @@ export function mount(host, app) {
     element("table", { class: "facts", "aria-label": text.factors.title(total) }, element("thead", {}, element("tr", {}, element("th", {}, text.factors.demand), element("th", { class: "number" }, text.factors.factor))),
       element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", {}, one.address), element("td", { class: "number" }, quantityText(one.factor, "ratio")))))),
     total > rows.length ? element("p", { class: "note" }, text.factors.first(rows.length)) : "");
-  /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
-  const results = () => failureKey(app.state) !== known.key ? up(without(app.state, "above", ...object)) : known.failure.scale ? { page: "results", state: { record: app.state.record, ...pick(app.state, compared) } } : several() ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null, ...pick(app.state, compared) } });
+  /** The list that this failure belongs to, or the Run that opened this event. */
+  function results() {
+    const { state } = app, { failure } = known, { record } = state;
+    if (failureKey(state) !== known.key) return up(without(state, "above", ...object));
+    if (failure.scale) return { page: "results", state: { record, ...pick(state, compared) } };
+    if (several() || state.run_above) return runOf({ ...state, run: state.run ?? failure.run });
+    return { page: "results", state: { record, question: failure.list.question, study: failure.list.study || null, ...pick(state, compared) } };
+  }
 
   /** The value of a figure. Words that stand where there is no number are small. */
   const figure = (reading, write, options) => numberOf(reading) === null ? element("small", {}, readingText(reading, write, options)) : readingText(reading, write, options);

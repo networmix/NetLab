@@ -4798,7 +4798,125 @@ questions:
             case_up.click()
             expect(page).to_have_url(list_address)
             expect(failures).to_be_visible()
+
+            parent = f"#/tables?record={record.name}&table=runs"
+            screen(page, f"{run}&{urlencode({'above': parent})}")
+            events.locator('a[href^="#/case?"]').first.click()
+            expect(case_up).to_have_attribute("href", re.compile(r"#/run\?"))
+            case_up.click()
+            expect(events).to_be_visible()
+            link(page, "‹ Tables").click()
+            expect(page).to_have_url(re.compile(re.escape(parent) + r"(?:&|$)"))
     print("PASS Run and Case return to the owning failure list", flush=True)
+
+
+def check_run_event_return(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "run-event-return"
+    project.mkdir()
+    outages = "\n".join(
+        f"      - {{failures: cut, start: {4 * i + 1}, end: {4 * i + 3}}}"
+        for i in range(140)
+    )
+    model = (
+        OUTAGE_STUDY.replace("horizon: 4", "horizon: 560")
+        .replace("      - {failures: cut, start: 1, end: 3}", outages)
+        .replace("$spare", "$capacity")
+        .replace(
+            "  vars: {spare: [1, 2]}",
+            "  vars:\n    design: {Compact: {capacity: 1}, Wide: {capacity: 2}}\n"
+            "  baseline: {design: Compact}\n  metrics: [time_metrics]",
+        )
+        .replace(
+            "time_outputs: {delivery: true}",
+            "time_outputs: {delivery: true, recovery: true}",
+        )
+    )
+    own = publish_study(entrypoint, project / "own", model).relative_to(project)
+    other = publish_study(entrypoint, project / "other", model).relative_to(project)
+
+    def fragment(page: Page) -> tuple[str, dict[str, list[str]]]:
+        route, _, query = urlsplit(page.url).fragment.partition("?")
+        return route, parse_qs(query)
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"event-return-{width}",
+            project,
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            for source in ("comparison", "study", "tables"):
+                for via in ("link", "Escape"):
+                    start = (
+                        f"tables?record={own}&table=runs"
+                        if source == "tables"
+                        else f"study?record={own}&tab=cases"
+                    )
+                    screen(page, start)
+                    opened = page.locator('main a[href^="#/run?"]:visible').first
+                    expect(opened).to_be_visible()
+                    if source == "comparison":
+                        comparison = page.get_by_role("combobox", name="Compare with")
+                        comparison.select_option(value=str(other))
+                        variant = page.get_by_role("combobox", name="Its variant")
+                        variant.select_option(label="Wide")
+                        expect(variant.locator("option:checked")).to_have_text("Wide")
+                    parent, chosen = fragment(page)
+                    assert source != "comparison" or chosen.get("other_variant"), chosen
+                    opened.click()
+
+                    events = page.locator(".run-events:visible")
+                    event = events.locator(".run-event-link").first
+                    expect(event).to_be_visible()
+                    link(events, "Next").click()
+                    expect(link(events, "Previous")).to_be_visible()
+                    event.click()
+                    expect(page).to_have_url(re.compile(r"#/case\?.*[?&]event="))
+                    second_page_event = fragment(page)[1]["event"][0]
+
+                    walk = page.get_by_role("navigation", name="The whole run")
+                    following = link(walk, "Next event")
+                    following_href = following.get_attribute("href") or ""
+                    selected_event = parse_qs(following_href.partition("?")[2])[
+                        "event"
+                    ][0]
+                    assert selected_event != second_page_event
+                    following.click()
+                    case_up = link(page, "‹ All events")
+                    selected_time = re.compile(
+                        rf"[?&]at={re.escape(selected_event)}(?:&|$)"
+                    )
+                    expect(case_up).to_have_attribute("href", selected_time)
+                    if via == "link":
+                        case_up.click()
+                    else:
+                        page.keyboard.press("Escape")
+                    expect(page).to_have_url(selected_time)
+                    assert fragment(page)[0] == "/run", page.url
+                    expect(events.locator(".run-event-link.run-at")).to_be_visible()
+                    if via == "link":
+                        page.locator(".page.run:visible a.up").click()
+                    else:
+                        # Run first clears its selected time, then leaves for the list.
+                        page.keyboard.press("Escape")
+                        expect(page).not_to_have_url(re.compile(r"[?&]at="))
+                        page.keyboard.press("Escape")
+
+                    expect(page).to_have_url(re.compile(rf"#{parent}\?"))
+                    _, returned = fragment(page)
+                    assert {key: returned.get(key) for key in chosen} == chosen
+                    expect(opened).to_be_visible()
+                    if source == "comparison":
+                        expect(comparison).to_have_value(str(other))
+                        expect(variant.locator("option:checked")).to_have_text("Wide")
+                    print(
+                        f"PASS {width} {source} {via}: event {second_page_event[0]} and original view",
+                        flush=True,
+                    )
 
 
 def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
@@ -7863,6 +7981,7 @@ SECTIONS = {
     "tables-opening": check_tables_opening,
     "run-map": check_run_map,
     "run-return": check_run_return,
+    "run-event-return": check_run_event_return,
     "record-status": check_record_status,
     "cables": check_record_with_cables,
     "studies": check_studies,

@@ -94,7 +94,7 @@ function eventTable(app, state, data, clock, showVolumeReadings) {
     class: className, title: item && tooltipQuantityText(item),
   }, item == null ? missing : shown);
   const { record, question, study, run, from, to, revision, by, participant, participant_by } = state;
-  const caseAddress = { record, question, study, run, from, to, revision, by, participant, participant_by, order: state.order };
+  const caseAddress = { record, question, study, run, from, to, revision, by, participant, participant_by, order: state.order, run_above: state.above };
   const eventText = event => `${clock(event.at)} · ${event.label}`;
   const open = ([first, ...others]) => first ? element("a", {
     href: app.href("case", { ...caseAddress, event: first.at.exact }),

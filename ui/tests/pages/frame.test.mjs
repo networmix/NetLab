@@ -114,6 +114,17 @@ test("each level leads one level up and keeps the rest of the address", () => {
   assert.deepEqual(seen(upFromStudy, { record: "a", variant: "b" }), ["record,variant", "record"]);
 });
 
+test("an event keeps the list of its Run and can still link directly to another page", () => {
+  const parent = { record: "study.plan.json", tab: "cases", versus: "other.plan.json", other_variant: '["Wide"]' };
+  const above = writeAddress("study", parent);
+  const event = { record: "variant.run.json", question: "timed", run: "0", event: "864001/1", at: "before", run_above: above };
+  const run = { page: "run", state: { record: event.record, question: "timed", run: "0", at: event.event, above } };
+  assert.deepEqual(upFromCase(event), run);
+  assert.deepEqual(upFromRun(upFromRun(run.state).state), { page: "study", state: parent });
+  const direct = { record: "other.plan.json", table: "runs" };
+  assert.deepEqual(upFromCase({ ...event, above: writeAddress("tables", direct) }), { page: "tables", state: direct });
+});
+
 // A project of nested folders, as the server lists it: one folder at a time, with ids that last for one session.
 function project(tree) {
   const ids = new Map(), inventory = [], asked = [];
