@@ -342,6 +342,57 @@ test("a model without times gets the form of times with its proposed values, and
   for (const line of [/detection_time: 2/, /fib_update_time: 1/, /spf_delay: 10/, /horizon: 90/]) assert.match(one.disk.a.text, line);
 });
 
+const again = async one => { await one.sheet().querySelectorAll("button").find(node => node.textContent === "Check again").send("click"); await turn(); };
+const boxes = one => one.sheet().querySelectorAll("input").map(node => node.value);
+
+test("what was typed goes over into the form about the text that the file has now", async () => {
+  const one = await page(plain, { path: null }), open = text => one.app.draft.open({ id: "a" }, "a.yaml", { opened() {}, request: async () => { Object.assign(one.disk.a, { text, turn: one.disk.a.turn + 1 }); return { text, revision: `a${one.disk.a.turn}` }; } });
+  await one.follow();
+  await turn();
+  const proposed = boxes(one);
+  one.type("4");
+  one.sheet().querySelectorAll("input")[3].value = "90";
+  pause();
+  await turn();
+  await open(`${plain}# later\n`);
+  assert.equal(boxes(one)[0], "4", "the form that is out of date still shows what was typed");
+  await again(one);
+  assert.equal(document.body.children.length, 1);
+  assert.deepEqual(boxes(one).slice(0, 4), ["4", proposed[1], proposed[2], "90"]);
+  assert.doesNotMatch(one.sheet().textContent, /Typed before/);
+  await one.press();
+  assert.deepEqual(one.sent.map(([path]) => path), ["/save", "/jobs"]);
+  for (const line of [/# later/, /detection_time: 4/, /horizon: 90/]) assert.match(one.disk.a.text, line);
+});
+
+test("a typed time that the file has no place for any more is named with its value", async () => {
+  const one = await page(plain, { path: null });
+  await one.follow();
+  await turn();
+  one.type("4");
+  one.sheet().querySelectorAll("input")[3].value = "90";
+  await one.app.draft.open({ id: "a" }, "a.yaml", { opened() {}, request: async () => { Object.assign(one.disk.a, { text: filled, turn: 2 }); return { text: filled, revision: "a2" }; } });
+  await again(one);
+  assert.equal(boxes(one)[0], "4", "the file has its times now, and the form still opens for what was typed");
+  assert.match(one.sheet().textContent, /Typed before, with no place in the model as it is now: Simulated time: 90 s/);
+});
+
+test("a form that cannot open leaves the one before with all that was typed", async () => {
+  const one = await page(plain, { path: null });
+  await one.follow();
+  await turn();
+  one.type("4");
+  await one.app.draft.open({ id: "a" }, "a.yaml", { opened() {}, request: async () => { one.disk.a.turn += 1; return { text: `${plain}# later\n`, revision: `a${one.disk.a.turn}` }; } });
+  one.held.refuse = "invalid";
+  await again(one);
+  assert.equal(one.said.at(-1)[0], "invalid");
+  assert.deepEqual([document.body.children.length, boxes(one)[0]], [1, "4"]);
+  assert.match(one.sheet().textContent, /The model has changed since this form was opened/);
+  one.held.refuse = null;
+  await again(one);
+  assert.equal(boxes(one)[0], "4");
+});
+
 test("a time that only the simulator misses opens the same form, and a question of the file keeps its simulated time", async () => {
   const one = await page(filled, { path: null, lacks: "# mine\n" });
   one.app.draft.edit(`${filled}# mine\n`);

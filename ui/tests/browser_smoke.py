@@ -3884,7 +3884,9 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         root / "results-changed-ui",
         changed,
         allow_refusal=lambda path, status, body: (
-            path == "/api/v1/jobs" and error_code(body) == "conflict"
+            path == "/api/v1/jobs"
+            and error_code(body) == "conflict"
+            or '"cancelled"' in body
         ),
     ) as page:
         run_model(page, file.name)
@@ -3935,8 +3937,16 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             button(page.get_by_role("main"), "Simulate").first.click(timeout=JOB_WAIT)
             expect(save).to_be_enabled(timeout=JOB_WAIT)
             expect(header_run).to_be_enabled(timeout=JOB_WAIT)
+            typed = form.get_by_role("textbox").first
+            if again:
+                typed.fill("4")
+                expect(form.locator(".yaml-changes")).to_contain_text(
+                    "detection_time: 4"
+                )
+                expect(save).to_be_enabled(timeout=JOB_WAIT)
             file.write_text(text, encoding="utf-8")
             before = opened_record(page)
+            expect(header_run).to_be_enabled(timeout=JOB_WAIT)
             header_run.click()
             expect(notice).to_contain_text("Not run, because arpanet.yaml has changed")
             expect(form).to_contain_text("The model has changed since this form")
@@ -3945,6 +3955,10 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             if again:
                 button(form, "Check again").click()
                 expect(save).to_be_enabled(timeout=JOB_WAIT)
+                expect(typed).to_have_value("4")
+                expect(form.locator(".yaml-changes")).to_contain_text(
+                    "detection_time: 4"
+                )
             runs(text)
             assert file.read_text(encoding="utf-8") == text
     print("PASS Run beside the form takes the file as it is now", flush=True)
