@@ -583,7 +583,20 @@ def test_run_status_includes_every_state_outside_selected_coordinates(solved, st
         for row in study.rows
         if status != "missing" or row.row != "wide-8"
     ]
-    study = ScreenStudy.from_rows(rows, expected=study.expected, report=study.report)
+    unavailable = (
+        {
+            "wide-8": {
+                "reason": "record-missing",
+                "message": "Record not found at wide-8.run.json.",
+                "args": {},
+            }
+        }
+        if status == "missing"
+        else {}
+    )
+    study = ScreenStudy.from_rows(
+        rows, expected=study.expected, report=study.report, unavailable=unavailable
+    )
     view = variants_view(study, coordinates={"load": [10]})
     visible = [row for variant in view["variants"] for row in variant["rows"]]
     assert {row["row"] for row in visible} == {"thin-10", "wide-10"}
@@ -860,6 +873,8 @@ def test_a_single_other_question_needs_no_picker_even_for_a_different_type(solve
     assert answer["question"] == "growth"
     assert answer["descriptions"]
     assert answer["scope_reason"] and not answer["paired"]
+    assert answer["reading_comparison"]["state"] == "Not compared"
+    assert answer["scope_reason"] in answer["reading_comparison"]["message"]
 
 
 @pytest.mark.parametrize(
@@ -1185,7 +1200,40 @@ def test_a_timed_out_comparison_row_keeps_its_reason(tmp_path):
     (row,) = other["descriptions"][0]["rows"]
     assert row["readings"] == []
     assert "0.0005 s limit" in row["reason"]
+    assert row["reading_state"]["state"] == "Run timed out"
+    assert other["answer_states"] == [{**row["reading_state"], "count": 1}]
     assert other["reading_notes"] == [row["reason"]]
+
+
+def test_growth_readings_count_cases_without_a_limit(tmp_path):
+    source = tmp_path / "scale.yaml"
+    source.write_text(
+        """\
+units: {rate: Gb/s}
+network:
+  nodes: {A: {}, B: {}, C: {}}
+  links:
+    ab: {ends: [A, B], capacity: 10}
+    ac: {ends: [A, C], capacity: 4}
+    cb: {ends: [C, B], capacity: 4}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: controlled}}}
+demands: {east: {source: A, destination: B, rate: 1}}
+failures: {node: {nodes: '**', any: 1}}
+questions: {grow: {type: max_scale, demands: '*', failures: node, resolution: 0.01}}
+"""
+    )
+    job = ModelJob("grow", source, tmp_path / "grow.run.json", workers=1)
+    run = run_jobs([job])[job.row]
+    study = ScreenStudy.from_runs([run])
+    view = variants_view(
+        study, question="grow", failures="node", use_study_question=True
+    )
+    (variant,) = view["descriptive"]["descriptions"]
+    (row,) = variant["rows"]
+    (reading,) = row["readings"]
+    assert reading["values"]["scale"]["exact"] == "10/1"
+    assert reading["unbounded_cases"] == 2
+    assert "every scale is feasible" in reading["note"]
 
 
 def test_study_names_both_seeds_when_its_draws_differ(tmp_path):
@@ -1276,6 +1324,8 @@ def test_descriptive_pairs_require_exact_points_and_readings(solved, kind):
     assert {pair["row"] for pair in view["paired"]} == expected
     if kind in {"units", "partial"}:
         assert view["reading_notes"]
+        assert view["reading_comparison"]["state"] == "Partial comparison"
+        assert view["reading_notes"][0] in view["reading_comparison"]["message"]
 
 
 def test_a_curve_and_its_overlay_each_report_their_points(solved):

@@ -343,6 +343,8 @@ function subject(item, row) {
 }
 
 function readingCoverage(reading) {
+  if (reading.unbounded_cases)
+    return tip(element("span", {}, ` · ${text.noLimitCases(reading.unbounded_cases)}`), reading.note);
   const cases = reading.cases;
   if (reading.complete && (!cases || cases.used === cases.planned)) return "";
   if (reading.covered) return coverageOf(reading);
@@ -431,6 +433,7 @@ export function comparisonExplanation(other) {
       entry.sample_sizes?.length ? words.sampleSizes(...count(entry.sample_sizes)) : "",
       entry.different_seeds?.length ? words.seeds(...count(entry.different_seeds)) : "",
     ]),
+    ...(other?.metrics ?? []).map(metric => metric.reason),
     ...cells.flatMap(cell => [
       ...(cell.reasons ?? (cell.reason ? [cell.reason] : [])).filter(reason => reason !== words.offered),
       ...(cell.roundings ?? []).map(roundingText),
@@ -458,8 +461,14 @@ export function networkDifferences(other, ownName, otherName, reading = false, s
   const fieldLists = changed.map(entry => (entry.network.fields ?? []).map(fieldLabel));
   const sameFields = fieldLists.length && fieldLists.every(fields => fields.join("\n") === fieldLists[0].join("\n"));
   const changedPairs = changed.reduce((count, entry) => count + entry.own.length, 0);
-  const fieldNames = [...new Set(changed.flatMap(entry => (entry.network.fields ?? []).map(item => item.field || item.kind)))];
-  const fields = sameFields && fieldLists[0].length ? fieldLists[0] : fieldNames;
+  const fieldNames = new Map();
+  for (const entry of changed) for (const item of entry.network.fields ?? []) {
+    const name = item.status === "changed" ? item.field || kind(item.kind)
+      : words.only(null, kind(item.kind), item.status === "added");
+    const label = item.status === "changed" ? name : fieldLabel(item);
+    fieldNames.set(name, fieldNames.has(name) && fieldNames.get(name) !== label ? name : label);
+  }
+  const fields = sameFields && fieldLists[0].length ? fieldLists[0] : [...fieldNames.values()];
   const summary = fields.slice(0, 3);
   if (fields.length > 3) summary.push(words.moreFields(fields.length - 3));
   if (!summary.length && changed.length === 1) summary.push(words.changes(changed[0].network.total));
@@ -503,6 +512,7 @@ export function networkDifferences(other, ownName, otherName, reading = false, s
     pending && !summary.length ? words.pending : "",
     missed ? words.notCompared(missed, comparison.pairs) : "",
     other.scope_reason ? words.scope : "",
+    other.reading_comparison?.state,
     entries.some(entry => entry.failures?.length) ? words.failures
       : entries.some(entry => entry.selection.length) ? words.selections : "",
     other.offered_differs ? words.offered : "",
@@ -510,7 +520,7 @@ export function networkDifferences(other, ownName, otherName, reading = false, s
   const details = entries.map(entry => ({ entry, lines: linesOf(entry) })).filter(row => row.lines.length);
   if (!lines.length) return [];
   return [
-    statusOf(lines, pending && summary.length ? words.pending : ""),
+    statusOf(lines, [other.reading_comparison?.message, pending && summary.length ? words.pending : ""].filter(Boolean).join("\n")),
     details.length ? element("details", {}, element("summary", {}, words.details),
       ...details.map(({ entry, lines }) => element("div", {},
         element("p", {}, words.summary(ownName, entry.own.join(", "), otherName, entry.other.join(", "))),

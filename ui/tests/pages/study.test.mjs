@@ -352,13 +352,28 @@ test("cases without a failure say that nothing failed, not that they keep the li
 });
 
 test("the reasons for no difference live in the comparison tooltip", () => {
-  const other = { metrics: [metric("loss", [])].map(one => ({
+  const other = { reading_comparison: { state: "Not compared", message: "Different units" }, metrics: [metric("loss", [])].map(one => ({
     ...one, variants: [{ reason: "Different units" }, { reason: "Unselected", shown: false }],
   })) };
-  assert.deepEqual(networkDifferences(other, "First", "Second"), []);
+  const [status] = networkDifferences(other, "First", "Second");
+  assert.equal(status.textContent, "Not compared");
+  assert.match(status.attributes["data-comparison"], /Different units/);
   assert.match(comparisonExplanation(other), /Different units/);
   assert.doesNotMatch(comparisonExplanation(other), /Unselected/);
   assert.deepEqual(networkDifferences(null), []);
+});
+
+test("different row changes name the added links and count a single hidden field", () => {
+  const changed = field => ({ kind: "links", status: "changed", field, count: 1 });
+  const row = (name, fields) => ({ own: [name], other: [name], network: { total: fields.length, fields }, selection: [] });
+  const [status] = networkDifferences({
+    network_comparison: { pairs: 2 },
+    network_differences: [
+      row("east", [changed("rate"), { kind: "links", status: "added", count: 1 }]),
+      row("west", [changed("capacity"), changed("cost")]),
+    ],
+  }, "First", "Second");
+  assert.equal(status.textContent, "rate · 1 link added · capacity · +1 field · 2 of 2 pairs");
 });
 
 test("a named tab stays selected while its records are being read", () => {

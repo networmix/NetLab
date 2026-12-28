@@ -54,6 +54,24 @@ function jobProgress(job, status, counts = []) {
   return [status, text.finished(...finished(job)), ...counts, job.status === "failed" ? job.reason : null].filter(Boolean).join(" · ");
 }
 
+function offerWarning(compared) {
+  if (!compared || compared.status === "same_total") return "";
+  const { total, different, unknown } = compared.pairs;
+  const labels = [
+    different ? `${text.networkDifferences.offered} · ${text.networkDifferences.changedPairs(different, total)}` : "",
+    unknown ? `${text.offerUnknown} · ${text.networkDifferences.changedPairs(unknown, total)}` : "",
+  ].filter(Boolean);
+  return element("p", { class: "warning", role: "note" },
+    tip(element("span", {}, labels.join(" · ")), compared.text));
+}
+
+function answerStates(states = []) {
+  return states.length ? element("span", {}, ...states.flatMap((item, index) => [
+    index ? " · " : "",
+    tip(element("span", {}, states.length > 1 ? text.recordCount(item.count, item.state) : item.state), item.message),
+  ])) : text.otherNoAnswers;
+}
+
 /** One level up: from a demand to the list, from a variant to the study, and from the study to the results. */
 export const up = state => state.demand ? { page: "study", state: listOf(state) } : state.variant ? { page: "study", state: without(state, "variant") }
   : { page: "results", state: { record: state.record } };
@@ -422,10 +440,13 @@ export function mount(host, app) {
     const runs = variants.flatMap(one => one.rows);
     const job = holds(app.job, state.record) ? app.job : null;
     const solving = active(job), status = jobState(job);
-    const counts = Object.entries(text.runStatus).flatMap(([kind, label]) => {
-      if (status && (solving || progress.running || kind === "missing")) return [];
-      return runStatus[kind] ? [`${runStatus[kind]} ${label}`] : [];
-    });
+    const counts = status && (solving || progress.running) ? []
+      : Object.entries(text.runStatus).filter(([kind]) => runStatus[kind])
+        .map(([kind, label]) => text.recordCount(runStatus[kind], label));
+    if (!status) {
+      for (const item of answer.records_unavailable ?? (runStatus.missing ? [{ count: runStatus.missing, reason: "record-missing" }] : []))
+        counts.push(text.recordCount(item.count, item.reason === "record-missing" ? "missing" : item.state.toLowerCase()));
+    }
     const said = status ? jobProgress(job, status, counts) : running ? text.reading(progress.ready, progress.total)
       : [text.finished(...finished(null, answer)), ...counts].join(" · ");
     const questions = answer.study_questions ?? [];
@@ -455,9 +476,7 @@ export function mount(host, app) {
       readError ? problem(readError) : "",
       status || !readError && (running || counts.length || waiting) ? element("p", { class: solving ? "solving" : status ? "stopped" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" && (pending || reading || !answer.other) ? ` · ${text.readingOther}` : "") : "",
-      !pending && !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total"
-        ? element("p", { class: "warning", role: "note" }, tip(element("span", {},
-          answer.load_comparison.status === "different" ? text.networkDifferences.offered : text.offerUnknown), answer.load_comparison.text)) : "",
+      !pending && !unanswered ? offerWarning(answer.load_comparison) : "",
       networkError && (tab !== "overview" || pending || reading || unanswered || !variants.length || answer.missing_selection) ? problem(networkError) : "",
       recordNotices(app, answer.record_notices, { reading: !stopped }),
       !growthOverviewOpen && (tab !== "overview" || state.seed) ? seedPicker() : "",
@@ -545,7 +564,7 @@ export function mount(host, app) {
       const reason = state.versus && !others.some(one => one.name === state.versus) ? tip(element("span", {}, text.runMissing), text.lost)
         : seed && other && !other.seeds.some(one => one.key === seed.key)
           ? tip(element("span", {}, text.missingSeed(seed.value)), text.noSeed(seed.value, named(state.versus)))
-          : other?.no_answers && !waiting ? text.otherNoAnswers
+        : !waiting && (other?.answer_states?.length || other?.no_answers) ? answerStates(other.answer_states)
           : other?.scopes.length === 1 && !other.question && !waiting
             ? tip(element("span", {}, text.otherQuestionUnavailable), text.otherQuestionUnavailableTip) : "";
       const theirs = other && theirVariant(other, state);
@@ -562,7 +581,9 @@ export function mount(host, app) {
     }
 
     function unansweredNote() {
-      return element("p", { class: "note", role: "status" }, tip(element("span", {}, text.unanswered), currentQuestion.reason));
+      const state = currentQuestion.reading_state;
+      return element("p", { class: "note", role: "status" },
+        tip(element("span", {}, state?.state ?? text.unanswered), state?.message ?? currentQuestion.reason));
     }
 
     function runPicker() {

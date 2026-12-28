@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Container, Mapping
+from collections import Counter, defaultdict
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from json import dumps
@@ -13,7 +13,7 @@ from urllib.parse import unquote
 if TYPE_CHECKING:
     from netlab_model import Model
 
-    from ._screen_data import Object, ScreenRow
+    from ._screen_data import Object, ScreenReason, ScreenRow
     from ._screen_study import ScreenStudy
     from .results import Outcome, Run
 
@@ -86,8 +86,13 @@ def _descriptive_readings(
         study = studies[dumps([reading["study"], reading["state"]])]
         if outcome.type == "max_scale":
             case = study.worst_scale_case
+            unbounded = _unbounded_cases(study)
+            if unbounded:
+                reading["unbounded_cases"] = sum(
+                    count for _, count in unbounded.values()
+                )
             if case is None:
-                case, _ = next(iter(_unbounded_cases(study).values()), (None, 0))
+                case, _ = next(iter(unbounded.values()), (None, 0))
             scale = reading["values"]["scale"]
             if scale is not None and _fit(case) == "at_least":
                 scale["bound"] = "at_least"
@@ -518,6 +523,103 @@ def selections_added(
     return found
 
 
+_RECORD_RULES = {
+    "record-foreign",
+    "record-missing",
+    "record-not-published",
+    "record-damaged",
+    "record-reading",
+}
+_RUN_RULES = {
+    "refused": "run-refused",
+    "timeout": "run-timeout",
+    "failed": "run-failed",
+    "not_answered": "question-unanswered",
+}
+
+
+def _record_issues(
+    issues: Sequence[Object], *, fallback: str | None = None
+) -> list[Object]:
+    from ._screen_data import _reading_reason
+
+    result = []
+    for issue in issues:
+        rule = issue["rule"] if issue["rule"] in _RECORD_RULES else fallback
+        if rule is not None:
+            reading = _reading_reason(rule)
+            message = issue["message"]
+            reading["message"] = (
+                message
+                if message.startswith(reading["message"].rstrip("."))
+                else f"{reading['message']}\n{message}"
+            )
+            issue = {**issue, "reading": reading}
+        result.append(issue)
+    return result
+
+
+def record_issues(study: ScreenStudy, name: str, row: ScreenRow | None) -> list[Object]:
+    """Use the published run status or the reason the record could not be read."""
+    if row is not None and row.identity is not None:
+        return _record_issues(row.issues, fallback=_RUN_RULES.get(row.status))
+    if (known := study.unavailable.get(name)) is not None:
+        issue = {
+            "rule": known["reason"],
+            "message": known["message"],
+            "places": [],
+            "args": known["args"],
+        }
+        return _record_issues([issue], fallback="record-damaged")
+    if row is not None:
+        return _record_issues(row.issues, fallback="record-damaged")
+    return []
+
+
+def reading_state(
+    study: ScreenStudy,
+    name: str,
+    row: ScreenRow | None,
+    what: str,
+    facts: Mapping | None = None,
+) -> ScreenReason:
+    from ._screen_data import _reading_reason
+
+    for issue in record_issues(study, name, row):
+        if "reading" in issue:
+            return issue["reading"]
+    if row is None:
+        return _reading_reason("record-not-published")
+    if row.identity is None:
+        return _reading_reason("record-damaged", message=row.unread)
+    if rule := _RUN_RULES.get(row.status):
+        return _reading_reason(rule, message=row.unread)
+    facts = facts or {}
+    rule = {"refused": "question-refused", "unanswered": "question-unanswered"}.get(
+        facts.get("status", ""), "not-recorded"
+    )
+    return _reading_reason(
+        rule,
+        message=facts.get("reason")
+        or facts.get("demand_reason")
+        or missing_reading(study, name, row, what),
+    )
+
+
+def counted_states(states: Iterable[ScreenReason]) -> list[Object]:
+    grouped = defaultdict(list)
+    for state in states:
+        grouped[state["reason"]].append(state)
+    return [
+        {
+            **items[0],
+            "count": len(items),
+            "message": "\n".join(dict.fromkeys(item["message"] for item in items)),
+        }
+        for items in grouped.values()
+    ]
+
+
 def describe(
     study: ScreenStudy,
     ready: Mapping,
@@ -527,7 +629,6 @@ def describe(
     """Retain the actual row and study of every reading, with no cross-run reduction."""
     if scope is None:
         return []
-    from ._screen_data import _reading_reason
     from .views import _coordinate
 
     planned = study.report.get("coordinates", {})
@@ -545,16 +646,10 @@ def describe(
             reason = facts.get("reason") or facts.get("demand_reason")
             state = None
             if not readings:
-                if reason is None:
-                    reason = missing_reading(
-                        study, name, row, "reading for this question"
-                    )
-                rule = (
-                    "question-unanswered"
-                    if facts.get("status") == "unanswered"
-                    else "not-recorded"
+                state = reading_state(
+                    study, name, row, "reading for this question", facts
                 )
-                state = _reading_reason(rule, message=reason)
+                reason = state["message"]
             coordinates = planned.get(name, row.coordinates if row is not None else {})
             rows.append(
                 {

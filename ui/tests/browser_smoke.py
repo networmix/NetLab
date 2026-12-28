@@ -4628,7 +4628,7 @@ def check_changed_and_missing(
         expect(table(page, "Cases")).to_be_visible()
         assert "snapshot=" not in page.url
         page.goto(address, wait_until="domcontentloaded")
-        progress(page, "1 of 2 runs finished · 1 missing")
+        progress(page, "1 of 2 runs finished · 1 different record")
         expect(page).to_have_url(address)
         left = page.locator("section.left")
         reason = left.get_by_text("Different record", exact=True)
@@ -5266,7 +5266,18 @@ def check_study_comparison_explanations(
         def explain_comparison(route: Route) -> None:
             response = route.fetch()
             answer = response.json()
+            answer["load_comparison"] = {
+                "status": "different",
+                "pairs": {"total": 3, "different": 1, "unknown": 2},
+                "text": "at different offered loads in 1 of 3 pairs: small 10 Gb/s, large 12 Gb/s; offered loads unknown in 2 of 3 pairs",
+            }
+            if answer["availability"]:
+                answer["availability"][0]["error"] = 0.00123
             if other := answer.get("other"):
+                other["scope_reason"] = "The questions have different types."
+                other["reading_notes"] = [
+                    "The readings cover different cases or times."
+                ]
                 rounding = {
                     "quantum": [
                         {"exact": "1/4", "unit": "Gb/s"},
@@ -5314,19 +5325,37 @@ def check_study_comparison_explanations(
             "Draws use seeds 1 and 2",
             rounding_note,
             "Offered traffic in first: 10 Gb/s and in second: 8 Gb/s",
+            "The questions have different types.",
+            "The readings cover different cases or times.",
         ):
             expect(explanation).to_contain_text(fact)
         assert explanation.inner_text().count(rounding_note) == 1
         page.keyboard.press("Escape")
+        study = page.locator(".page.study")
+        check_study_tip(
+            page,
+            study.get_by_text(
+                "Offered traffic differs · 1 of 3 pairs · Offer unknown · 2 of 3 pairs",
+                exact=True,
+            ),
+            "small 10 Gb/s, large 12 Gb/s",
+            "offered loads unknown in 2 of 3 pairs",
+        )
+        check_study_tip(
+            page,
+            study.locator(".availability").get_by_text("± 0.2%", exact=True),
+            "The displayed bandwidth shares are within 0.2% of the exact curve.",
+        )
 
         # Draw representative API readings with the installed Study renderers.
         page.evaluate(
             """async () => {
-              const { readingTable, pairedReadings, networkDifferences } =
+              const { comparison, readingTable, pairedReadings, networkDifferences } =
                 await import('/static/pages/study/compare.js');
               const amount = (approx, bound) => ({ exact: String(approx), approx, unit: 'kb/s', bound });
               const own = { basis: 'worst', complete: false, cases: { used: 2, planned: 5 },
-                values: { delivered: amount(237, 'at_least'), lost: amount(6, 'at_most'), convergence: null },
+                values: { delivered: amount(237, 'at_least'), lost: amount(6, 'at_most'), convergence: null, flow: null },
+                value_states: { flow: { state: 'No traffic', message: 'No traffic was offered.' } },
                 convergence_gap: { kind: 'not_recorded', state: 'Not recorded',
                   message: 'Routing changes are not recorded: set recovery: true under study.time_outputs.' } };
               const other = { basis: 'worst', complete: true, values: { delivered: amount(144) } };
@@ -5334,8 +5363,32 @@ def check_study_comparison_explanations(
                 ({ own: [row], other: [row], network, failures, selection });
               const host = document.createElement('section');
               host.id = 'study-explanation-check';
+              Object.assign(host.style, { position: 'fixed', inset: '100px 0 70px', overflow: 'auto',
+                zIndex: '1', background: 'var(--paper)' });
+              const baseline = { type: 'str', value: 'Base' }, variant = { type: 'str', value: 'Test' };
+              const share = (exact, approx) => ({ exact, approx, unit: null });
+              const cell = (variant, median, used) => ({
+                variant, median, runs: { used, planned: 3 },
+                points: [{ row: variant.value, coordinates: [], value: median, included: true }],
+              });
+              const test = { ...cell(variant, share('1/2', 0.5), 1),
+                effect: { normalization: 'ratio', estimate: { approx: 2 }, pairs: { usable: 1, planned: 3 },
+                  unusable: [], zero_pairs: { baseline: 1 } },
+              };
               host.append(
-                ...readingTable([{ label: 'Coverage', rows: [{ row: 'row-1', readings: [own] }] }]),
+                comparison({ variants: [{ variant: baseline, label: 'Base', baseline: true }, { variant, label: 'Test' }],
+                  metrics: [{ metric: 'draw_losses.lost_volume_ratio', share: true, units: [],
+                    variants: [cell(baseline, share('1/4', 0.25), 3), test] }] },
+                  { wide: true, overview: true, every: true, choose() {} }),
+                ...readingTable([{ label: 'Coverage', rows: [
+                  { row: 'row-1', readings: [own] },
+                  { row: 'row-2', readings: [], reading_state: {
+                    state: 'Question refused', message: 'Write a positive resolution.'
+                  } },
+                  { row: 'row-3', readings: [{ basis: 'worst', complete: true, unbounded_cases: 2,
+                    note: '2 cases: every scale is feasible with no traffic to offer.',
+                    values: { scale: { approx: 10, exact: '10', unit: null } } }] },
+                ] }]),
                 pairedReadings([{ variant: '100', own, other, keys: ['delivered'],
                   rounding: { quantum: [{ exact: '1/4', unit: 'kb/s' }, { exact: '1', unit: 'kb/s' }] } }],
                   'First', 'Second'),
@@ -5343,7 +5396,7 @@ def check_study_comparison_explanations(
                   network_comparison: { pairs: 2, missing: 1, unavailable: 1 },
                   network_differences: [
                     entry('row-1', { missing: { other: {
-                      state: 'Record missing', message: 'Row exceeded its 0.0005 s limit'
+                      state: 'Run timed out', message: 'Row exceeded its 0.0005 s limit'
                     } } },
                       ['Unmatched links', 'Different failure weights'], [{
                         side: 'other', kind: 'links', action: 'fails', count: 5,
@@ -5353,7 +5406,7 @@ def check_study_comparison_explanations(
                   ],
                 }, 'First', 'Second')
               );
-              document.querySelector('.page.study').append(host);
+              document.body.append(host);
             }"""
         )
         host = page.locator("#study-explanation-check")
@@ -5368,6 +5421,24 @@ def check_study_comparison_explanations(
         for label, explanations in (
             ("· 2 of 5 cases", ["Only cases with an answer are included."]),
             (
+                "· No limit in 2 cases",
+                ["every scale is feasible with no traffic to offer"],
+            ),
+            (
+                "Median · 1 of 3 runs",
+                ["The median uses measured points shared by all variants."],
+            ),
+            (
+                "Ratio · 1 of 3 pairs",
+                ["The ratio pairs each run with Base at the same coordinates."],
+            ),
+            (
+                "Zero baseline · 1 of 3 pairs",
+                ["The baseline loses nothing in these pairs"],
+            ),
+            ("No traffic", ["No traffic was offered."]),
+            ("Question refused", ["row-2", "Write a positive resolution."]),
+            (
                 "Not recorded",
                 [
                     "Routing changes are not recorded",
@@ -5375,16 +5446,10 @@ def check_study_comparison_explanations(
                 ],
             ),
             ("100", ["Amounts rounded by 1/4 and 1 kb/s"]),
-            ("Other run · Record missing", ["Row exceeded its 0.0005 s limit"]),
+            ("Other run · Run timed out", ["Row exceeded its 0.0005 s limit"]),
             ("Not compared", ["Reading stopped"]),
         ):
-            target = host.get_by_text(label, exact=True)
-            target.evaluate("node => node.scrollIntoView({block: 'center'})")
-            target.tap()
-            tooltip = page.get_by_role("tooltip")
-            for explanation in explanations:
-                expect(tooltip).to_contain_text(explanation)
-            page.keyboard.press("Escape")
+            check_study_tip(page, host.get_by_text(label, exact=True), *explanations)
         failures = host.locator("details").get_by_text("Failures differ", exact=True)
         failures.evaluate("node => node.scrollIntoView({block: 'center'})")
         failures.tap()
@@ -5400,8 +5465,119 @@ def check_study_comparison_explanations(
         more.evaluate("node => node.scrollIntoView({block: 'center'})")
         more.tap()
         expect(selection.get_by_text("Topeka ↔ Omaha")).to_be_visible()
+        host.evaluate("node => node.remove()")
+        page.unroute(variants_url, explain_comparison)
+        params = {"record": str(before.relative_to(project)), "versus": "gone.run.json"}
+        screen(page, f"study?{urlencode(params)}")
+        check_study_tip(
+            page,
+            study.get_by_text("Run missing", exact=True),
+            "This run is no longer in the project",
+        )
+        params.pop("versus")
+        params.update(
+            axis="design", axis_values=json.dumps([["seed", '["int","404"]']])
+        )
+        screen(page, f"study?{urlencode(params)}")
+        check_study_tip(
+            page,
+            study.get_by_text("No runs", exact=True),
+            "No run has these coordinates.",
+        )
     print(
         "PASS compact Study keeps bounds, counts, remedies and causes in reach",
+        flush=True,
+    )
+
+
+def check_study_tip(page: Page, target: Locator, *explanations: str) -> None:
+    target.evaluate("node => node.scrollIntoView({block: 'center'})")
+    target.tap()
+    tooltip = page.get_by_role("tooltip")
+    for explanation in explanations:
+        expect(tooltip).to_contain_text(explanation)
+    page.keyboard.press("Escape")
+
+
+def check_study_overview_review(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "overview-review"
+    project.mkdir()
+    source = different_limits_study().replace(
+        "reliable_bw_level: 0.99", "reliable_bw_level: 0.8"
+    )
+    before = publish_study(entrypoint, project / "before", source)
+    after = publish_study(
+        entrypoint,
+        project / "after",
+        source.replace("reliable_bw_level: 0.8", "reliable_bw_level: 0.7"),
+    )
+    no_seed = publish_study(
+        entrypoint,
+        project / "no-seed-12",
+        source.replace("[11, 12, 13]", "[11, 13]"),
+    )
+    with workspace(
+        browser, entrypoint, root / "overview-review-ui", project, touch=True
+    ) as page:
+        page.set_viewport_size({"width": 390, "height": 844})
+        own, other = (path.relative_to(project) for path in (before, after))
+        question = "question=west&failures=mix"
+        screen(page, f"study?record={own}&{question}")
+        select = page.get_by_role("combobox", name="Compare with", exact=True)
+        select.select_option(value=str(other))
+        status = page.get_by_role("status", name="Network comparison")
+        expect(status).to_have_text("Partial comparison")
+        expect(page.get_by_text("Differences by row", exact=True)).to_have_count(0)
+        check_study_tip(
+            page,
+            status.get_by_text("Partial comparison", exact=True),
+            "The readings use different reliable bandwidth levels.",
+        )
+
+        screen(page, f"study?record={own}&{question}&seed=12")
+        select.select_option(value=str(no_seed.relative_to(project)))
+        check_study_tip(
+            page,
+            page.locator(".study-versus").get_by_text("No seed 12", exact=True),
+            "No seed 12 in ",
+        )
+
+        absent, foreign, damaged, good, *_ = sorted(after.parent.glob("*.run.json"))
+        absent.unlink()
+        foreign.write_bytes(good.read_bytes())
+        damaged.write_text("{", encoding="utf-8")
+        screen(page, f"study?record={own}&{question}&versus={other}")
+        details = page.locator(".study-network-differences")
+        expect(status).to_contain_text("Not compared · 3 of 9 pairs")
+        disclosure = details.get_by_text("Differences by row", exact=True)
+        disclosure.tap()
+        for label, message in (
+            ("Record missing", "Record not found at "),
+            ("Different record", "The record does not match the plan receipt."),
+            ("Unreadable record", "The record cannot be read."),
+        ):
+            check_study_tip(
+                page, details.get_by_text(f"Other run · {label}", exact=True), message
+            )
+        screen(page, f"study?record={other}&{question}&versus={own}")
+        marker = page.get_by_role("status", name="Study progress")
+        for text in (
+            "6 of 9 runs finished",
+            "1 missing",
+            "1 different record",
+            "1 unreadable record",
+        ):
+            expect(marker).to_contain_text(text)
+        expect(status).to_contain_text("Not compared · 3 of 9 pairs")
+        disclosure.tap()
+        for label in ("Record missing", "Different record", "Unreadable record"):
+            expect(
+                details.get_by_text(f"This run · {label}", exact=True)
+            ).to_be_visible()
+    print(
+        "PASS comparable readings and three record states have separate labels",
         flush=True,
     )
 
@@ -5589,7 +5765,7 @@ def check_study_question_scope(
         link(page, "east").click()
         expect(link(page, "east")).to_have_attribute("aria-current", "true")
         unanswered = page.locator(".page.study p.note[role=status]").get_by_text(
-            "Unanswered", exact=True
+            "Question refused", exact=True
         )
         unanswered.hover()
         tooltip = page.get_by_role("tooltip")
@@ -9557,6 +9733,7 @@ SECTIONS = {
     "study-comparison-scope": check_study_comparison_scope,
     "study-comparison-labels": check_study_comparison_labels,
     "study-comparison-explanations": check_study_comparison_explanations,
+    "study-overview-review": check_study_overview_review,
     "study-redraw": check_study_redraw,
     "study-equipment-scroll": check_study_equipment_scroll,
     "failure-groups": check_failure_groups,

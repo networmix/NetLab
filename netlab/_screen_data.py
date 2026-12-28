@@ -287,7 +287,12 @@ _READING_REASONS = {
     "record-missing": ("Record missing", "Record not found"),
     "record-not-published": ("Not finished", "The record has no publication receipt."),
     "record-damaged": ("Unreadable record", "The record cannot be read."),
-    "question-unanswered": ("Unanswered", "The question was not answered."),
+    "record-reading": ("Reading…", "The published record is still being read."),
+    "run-refused": ("Run refused", "The run was refused."),
+    "run-timeout": ("Run timed out", "The run timed out."),
+    "run-failed": ("Run failed", "The run failed."),
+    "question-refused": ("Question refused", "The question was refused."),
+    "question-unanswered": ("Not answered", "The question was not answered."),
     "delivery-not-recorded": (
         _NOT_RECORDED,
         "Delivery over time is not recorded: set delivery: true under study.time_outputs.",

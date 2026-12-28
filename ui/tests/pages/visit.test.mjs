@@ -513,7 +513,7 @@ async function studyProgress(run_status, total) {
 
 test("Study names every kind of result in its progress line", async () => {
   assert.equal(await studyProgress({ completed: 3, refused: 2, timeout: 1, failed: 1, not_answered: 2, missing: 1 }, 10),
-    "9 of 10 runs finished · 2 refused · 1 timed out · 1 failed · 2 unanswered · 1 missing");
+    "9 of 10 runs finished · 2 refused · 1 timed out · 1 failed · 2 not answered · 1 missing");
 });
 
 test("Study distinguishes a timed out run from a failed run", async () => {
