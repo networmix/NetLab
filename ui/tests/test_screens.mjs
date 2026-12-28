@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exactInputText, exactText, isLong, nameText, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, runClock, scaleReading, timeText, timeTexts, tooltipQuantityText, volumeInUnit } from "../../netlab_ui/static/quantity.js";
+import { exactInputText, exactText, isLong, momentText, nameText, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, runClock, scaleReading, timeText, timeTexts, tooltipQuantityText, volumeInUnit } from "../../netlab_ui/static/quantity.js";
 
 const quantity = (exact, approx, unit = null) => ({ exact, approx, unit });
 
@@ -80,6 +80,12 @@ test("tooltips round decimal readings while fields keep their exact values", () 
   assert.equal(tooltipQuantityText(quantity("1/3", 1 / 3)), "≈ 0.333333");
   assert.equal(tooltipQuantityText(quantity("1/10000000", 1e-7)), "<0.000001");
   assert.equal(tooltipQuantityText(quantity("0/1", 0)), "0");
+
+  const s = (exact, approx) => quantity(exact, approx, "s");
+  assert.deepEqual([s("7000000001/10000000", 700.0000001), s("7000000002/10000000", 700.0000002), s("1000/1", 1000), s("0/1", 0)].map(momentText),
+    ["700.0000001 s", "700.0000002 s", "1,000 s", "0 s"]);
+  assert.equal(momentText(s("1/3", 1 / 3)), "≈ 0.333333 s (1/3 s)");
+  assert.equal(momentText(moment), "≈ 2,568,801,347.770021 ms (5387166884078595/2097152 ms)");
 
   const limit = volumeInUnit({ exact: "36/10", unit: "Mb" }, ["Mb/s", "ms"]);
   assert.deepEqual(limit.unit, ["Mb/s", "ms"]);

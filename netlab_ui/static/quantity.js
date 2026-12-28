@@ -301,6 +301,15 @@ export function tooltipQuantityText(quantity) {
   return unit ? `${label} ${unit}` : label;
 }
 
+/** A moment for a tooltip, which can stand close to another: its exact decimals, or where these are too many the fraction. */
+export function momentText(quantity) {
+  const amount = quantity?.exact && amountFraction(quantity);
+  if (!amount) return tooltipQuantityText(quantity);
+  const rounded = roundAtPlaces(...amount, 12);
+  if (amount[0] * rounded.scale !== rounded.number * amount[1]) return `${tooltipQuantityText(quantity)} (${exactText(quantity)})`;
+  return [decimalText(rounded), unitText(quantity.unit)].filter(Boolean).join(" ");
+}
+
 // Numbers of one unit that a reader compares: where different ones read alike, they get as many digits as it takes to
 // tell them apart. The others keep their text, and no two change their order.
 function distinct(quantities, write) {
