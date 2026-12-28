@@ -2751,7 +2751,7 @@ def check_model_short_texts(
             expect(page.get_by_role("menu")).to_have_count(0)
             expect(page.get_by_role("tooltip")).to_have_count(0)
             page.locator("[data-section=questions] .plus").click()
-            page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+            page.get_by_role("menuitem", name="Lost traffic over time").click()
             card, rows = page.locator(".times-card"), page.locator(".change-row")
             switchover = page.locator("[data-change=switchover]")
             admission = page.locator("[data-change=admission]")
@@ -2793,8 +2793,13 @@ def check_model_short_texts(
             button(card, "Use").click()
             expect(page.locator("footer")).to_contain_text("No errors")
             expect(page.locator("[data-section=questions]")).to_contain_text(
-                "Lost traffic during convergence"
+                "Lost traffic over time"
             )
+            # The form of the question has the same name for its type.
+            page.locator('[data-address="questions/time-one"]').click()
+            form = page.locator(".model .side")
+            expect(form).to_contain_text("Lost traffic over time")
+            expect(form).not_to_contain_text("during convergence")
     print("PASS changes beside the times are rows that explain themselves", flush=True)
 
 
@@ -2991,7 +2996,7 @@ def check_model_tooltips(
             show("file=steps.yaml&left=outline")
             expect(status).to_contain_text("No errors")
             page.locator("[data-section=questions] .plus").click()
-            page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+            page.get_by_role("menuitem", name="Lost traffic over time").click()
             explains(
                 card.get_by_text("From the recipe (part.yaml)", exact=True),
                 "Change it in the recipe (part.yaml).",
@@ -3084,7 +3089,7 @@ def check_simulate_rows(
     def add_times(page: Page) -> None:
         page.goto(page.url.split("#")[0] + "#/model?left=outline")
         page.locator("[data-section=questions] .plus").click()
-        page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+        page.get_by_role("menuitem", name="Lost traffic over time").click()
 
     for width in WIDTHS:
         project = root / f"simulate-rows-{width}"
