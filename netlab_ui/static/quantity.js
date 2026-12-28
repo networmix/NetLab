@@ -358,15 +358,18 @@ const roundStep = least => { const power = 10 ** Math.floor(Math.log10(least)); 
 
 /**
  * How the times of one run are written wherever they stand: on its axis, at its events and as its duration.
- * The unit is chosen once, from the time `length` that the run covers: ms below 10 s, s below 10 min, and from then on the
- * form "1 h 30 min 0.123 s", for which `unit` is null. Every text has up to as many decimal places as it takes to tell
- * the different `moments` apart, and at least three. The time since an event is not written here.
+ * The unit is chosen once, from the time `length` that the run covers: ms below 10 s, s below 10 min. There a text has up
+ * to as many decimal places as it takes to tell the different `moments` apart, and at least three. From 10 min on `unit`
+ * is null, a moment reads "24 d 22:31:47" or "3:05:12", and `duration` gives "1 h 30 min 0.123 s". A moment then has whole
+ * seconds, as on a clock that has not yet gone on, and decimals only where it would read as another one of `beside`, the
+ * moments that a reader sees next to each other, or as the start. The exact time belongs into its tooltip.
+ * The time since an event is not written here.
  */
-export function runClock(length, moments = []) {
+export function runClock(length, moments = [], beside = moments) {
   const timed = length.unit === "s" || length.unit === "ms", total = length.approx * (length.unit === "s" ? 1000 : 1);
   const long = timed && total >= displayUnits.longTime.ms, unit = !timed ? length.unit : long ? null : total < 10000 ? "ms" : "s";
   const [times, over] = !timed || (unit ?? "s") === length.unit ? [1n, 1n] : unit === "ms" ? [1000n, 1n] : [1n, 1000n];
-  const inUnit = at => { const [top, bottom] = amountFraction(at); return { top: top * times, bottom: bottom * over }; };
+  const inUnit = at => { const [top, bottom] = amountFraction(at); return { top: top * times, bottom: bottom * over, exact: Boolean(at.exact) }; };
   const known = [{ top: 0n, bottom: 1n }, ...moments.map(inUnit)].sort(compareBounds);
   let places = Math.max(3, 3 - Math.floor(Math.log10(length.approx * Number(times) / Number(over) || 1)));
   const alike = () => {
@@ -374,6 +377,22 @@ export function runClock(length, moments = []) {
     return shown.some((one, i) => i && one === shown[i - 1] && compareBounds(known[i - 1], known[i]) !== 0);
   };
   while (alike()) places += 1;
+  const floor = ({ top, bottom }, digits) => { const scale = 10n ** BigInt(digits); return { number: top * scale / bottom, scale, places: digits }; };
+  function onClock({ number, scale, places: digits }) {
+    const all = number / scale, rest = number % scale, days = all / 86400n, two = count => `${count}`.padStart(2, "0"), hours = all / 3600n % 24n;
+    return `${days ? `${whole(days)} d ${two(hours)}` : hours}:${two(all / 60n % 60n)}:${two(all % 60n)}${rest ? `.${`${rest}`.padStart(digits, "0")}` : ""}`;
+  }
+  // A number that a drawing has read back stands for the exact time next to it.
+  const same = (one, other) => one.exact && other.exact ? compareBounds(one, other) === 0 : roundAtPlaces(one.top, one.bottom, places).number === roundAtPlaces(other.top, other.bottom, places).number;
+  const neighbours = [{ top: 0n, bottom: 1n, exact: true }, ...beside.map(inUnit)];
+  /** A moment of a long run. `others` stand next to it, besides those that the clock knows. */
+  function moment(at, others) {
+    const mine = inUnit(at), second = floor(mine, 0);
+    const alike = [...neighbours, ...others.map(inUnit)].filter(one => floor(one, 0).number === second.number && !same(one, mine));
+    let digits = alike.length ? 3 : 0;
+    while (alike.some(one => floor(one, digits).number === floor(mine, digits).number)) digits += 1;
+    return onClock(floor(mine, digits));
+  }
   function write(at, digits, named = true) {
     const { top, bottom } = inUnit(at), rounded = roundAtPlaces(top, bottom, digits);
     if (!long) return [decimalText(rounded), named && unit].filter(Boolean).join(" ");
@@ -381,6 +400,7 @@ export function runClock(length, moments = []) {
     const parts = [[minutes / 1440n, "d"], [minutes / 60n % 24n, "h"], [minutes % 60n, "min"]].flatMap(([count, name]) => count ? [`${whole(count)} ${name}`] : []);
     return [...parts.length ? parts : ["0 min"], ...rest ? [`${decimalText({ ...rounded, number: rest })} s`] : []].join(" ");
   }
+  const axisTime = at => { const { top, bottom } = inUnit({ approx: at }); return [top, bottom]; };
   /** The marks of an axis, at most `most` round steps apart, between two numbers in the unit of the answer. The axis names the unit. */
   function ticks(start, end, most) {
     if (!(end > start)) return [];
@@ -389,11 +409,12 @@ export function runClock(length, moments = []) {
     const digits = Math.max(places, -Math.floor(Math.log10(step))), found = [];
     for (let i = Math.ceil(start / size / step - 1e-9); i * step * size <= end * (1 + 1e-12); i += 1) {
       const at = Number((i * step * size).toPrecision(12));
-      found.push({ at, text: write({ approx: at }, digits, false) });
+      found.push({ at, text: long && step < 60 ? onClock(roundAtPlaces(...axisTime(at), step < 1 ? digits : 0)) : write({ approx: at }, digits, false) });
     }
     return found;
   }
-  return { unit, text: at => absent(at) ? "–" : write(at, places), ticks };
+  const duration = at => absent(at) ? "–" : write(at, places);
+  return { unit, text: long ? (at, others = []) => absent(at) ? "–" : moment(at, others) : at => duration(at), duration, ticks };
 }
 
 export const atLeastMinute = ({ approx, unit }) => approx >= (unit === "ms" ? 60000 : 60);
