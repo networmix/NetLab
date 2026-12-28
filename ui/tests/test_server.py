@@ -568,10 +568,38 @@ def test_workspace_errors_and_unexpected_failures(service, capsys):
     assert json.loads(body)["error"]["code"] == "internal"
     assert b"private project data" not in body
     written = capsys.readouterr().err
-    assert "internal error RuntimeError" in written and "project_view" in written
-    assert "private project data" not in written
+    # Only the kind of the error and the lines of NetLab, without this test's own frame.
+    line = r"netlab_ui\.server:[0-9]+"
+    assert re.fullmatch(
+        rf"netlab ui: internal error RuntimeError at {line}(, {line})*\n", written
+    )
     service.workspace.failure = None
     assert request(service, "GET", "/api/v1/project")[0] == 200
+
+
+@pytest.mark.parametrize("failure", [BrokenPipeError(), ValueError("closed"), None])
+def test_an_unexpected_failure_is_answered_before_it_is_logged(
+    service, monkeypatch, capsys, failure
+):
+    connection = MemoryConnection(
+        f"GET /api/v1/project HTTP/1.1\r\n{AUTH}\r\n\r\n".encode()
+    )
+    seen = []
+
+    def write(text):
+        seen.append(connection.output.getvalue())
+        raise failure
+
+    log = failure and SimpleNamespace(write=write, flush=lambda: None)
+    monkeypatch.setattr(sys, "stderr", log)
+    service.workspace.failure = RuntimeError("private project data")
+    server.Handler(
+        cast(socket, connection), ("127.0.0.1", 1), cast(server.LocalServer, service)
+    )
+    answer = connection.output.getvalue()
+    assert b" 500 " in answer and b"NetLab could not do this." in answer
+    assert seen == ([answer] if failure else [])
+    assert not capsys.readouterr().out
 
 
 def test_event_reconnect_cancel_and_stream_capacity(service):

@@ -102,6 +102,7 @@ def test_retained_view_timeout_names_record_and_deadline(
     context.Process.return_value = Mock(pid=None)
     monkeypatch.setattr(inspection, "get_context", lambda _: context)
     monkeypatch.setattr(inspection, "stop_worker", Mock())
+    monkeypatch.setattr(inspection, "close_worker", Mock())
     source = Path("study.run.json")
     receive.recv_bytes.return_value = b'{"value": {}}'
     reader = inspection.RunReader(closing=Event())
@@ -125,6 +126,7 @@ def test_model_preview_deadline_names_the_opened_model(tmp_path, monkeypatch):
     context.Pipe.return_value = (MagicMock(), MagicMock())
     monkeypatch.setattr(inspection, "get_context", lambda _: context)
     monkeypatch.setattr(inspection, "stop_worker", Mock())
+    monkeypatch.setattr(inspection, "close_worker", Mock())
     monkeypatch.setattr(
         inspection,
         "_receive_reply",
@@ -151,6 +153,7 @@ def test_worker_without_a_reply_names_the_record(monkeypatch):
     context.Process.return_value = Mock(pid=None)
     monkeypatch.setattr(inspection, "get_context", lambda _: context)
     monkeypatch.setattr(inspection, "stop_worker", Mock())
+    monkeypatch.setattr(inspection, "close_worker", Mock())
     reader = inspection.RunReader(closing=Event())
     try:
         with pytest.raises(WorkspaceError) as error:
@@ -393,7 +396,7 @@ def test_stalled_frame_reaps_real_child_and_next_open_succeeds(monkeypatch):
 
 def test_a_worker_that_has_just_exited_is_stopped_without_an_error(monkeypatch):
     process = Mock(pid=12345)
-    process.is_alive.side_effect = [True, False, False]
+    process.is_alive.side_effect = [True, False]
     monkeypatch.setattr(_worker_limits.os, "getpgid", lambda pid: pid)
     refused = Mock(side_effect=PermissionError(1, "Operation not permitted"))
     monkeypatch.setattr(_worker_limits.os, "killpg", refused)

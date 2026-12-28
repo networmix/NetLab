@@ -30,6 +30,7 @@ from ._project_files import MAX_SOURCE, Artifact, ProjectFiles, digest, file_kin
 from ._worker_limits import (
     PROCESS_MEMORY,
     check_worker,
+    close_worker,
     enter_worker,
     stop_worker,
     worker_memory,
@@ -1701,9 +1702,7 @@ class RunReader:
             self._session = None
             send.close()
             receive.close()
-            stop_worker(process)
-            process.join()
-            process.close()
+            close_worker(process)
 
     def close(self) -> None:
         self._closed.set()
@@ -1727,8 +1726,7 @@ class _WarmReader:
 
     def close(self) -> None:
         self.pipe.close()
-        stop_worker(self.process)
-        self.process.close()
+        close_worker(self.process)
 
 
 class ScreenReaders:
@@ -1908,8 +1906,7 @@ def inspect(
                         )
                     finally:
                         process.join(0.1)
-                        stop_worker(process)
-                        process.close()
+                        close_worker(process)
             if operation in {"plan", "plan_source"}:
                 assert artifact is not None
                 sources = {Path(staging) / "plan.json": artifact.path}
