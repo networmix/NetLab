@@ -130,9 +130,9 @@ function effectOf(effect, metric, baseline, compact, cell, showSupport, format) 
   const words = text.effect, { pairs } = effect, good = goodOf(effect, metric), lines = effectLines(effect, metric, baseline, format);
   const { baseline_ratio: ratio, baseline_ratio_pairs: ratioPairs, baseline_ratio_zeros: ratioZeros } = cell;
   const display = effect.normalization === "difference" ? ratio : effect.estimate;
-  const mean = (compact ? display : effect.estimate)?.approx != null &&
-    (effect.normalization === "ratio" || compact && effect.normalization === "difference");
   const support = compact && ratioPairs ? ratioPairs : pairs;
+  const mean = support.usable > 1 && (compact ? display : effect.estimate)?.approx != null &&
+    (effect.normalization === "ratio" || compact && effect.normalization === "difference");
   if (compact && ratioPairs) lines.unshift([words.ratioPairs, words.of(support.usable, support.planned)]);
   if (display?.exact) lines.unshift([words.ratio(baseline), tooltipQuantityText(display)]);
   if (mean) {
@@ -173,7 +173,7 @@ function besideOf(metric, cell, other, format, medians) {
 
 /** The parts of one cell: the median, the effect, the other run and the single runs. */
 function cellOf(metric, cell, { baseline, other, range, overview, format, medians }) {
-  const lines = cell.median?.exact ? [[text.median, (metric.share ? tooltipShareText : tooltipQuantityText)(cell.median)]] : [];
+  const lines = cell.median?.exact ? [[cell.runs.used > 1 ? text.median : "", (metric.share ? tooltipShareText : tooltipQuantityText)(cell.median)]] : [];
   // A difference from the baseline that is too small to be written is only in the tooltip of the value.
   const unwritten = !overview && cell.effect && !cell.comparison_reason && !changeText(cell.effect, metric, format, cell.median?.unit);
   if (unwritten) lines.push(...effectLines(cell.effect, metric, baseline, format));
@@ -190,7 +190,7 @@ function cellOf(metric, cell, { baseline, other, range, overview, format, median
     : unwritten ? "" : effectOf(cell.effect, metric, baseline, overview, cell,
       incompleteMedian || pairs?.usable < pairs?.planned, format);
   const median = incompleteMedian ? element("span", {}, value, " ",
-    tip(element("small", { class: "compare-support" }, text.few(cell.runs.used, cell.runs.planned)), text.medianPointsTip)) : value;
+    tip(element("small", { class: "compare-support" }, text.few(cell.runs.used, cell.runs.planned)), text.measuredPointsTip)) : value;
   return { value: median, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect,
     beside: besideOf(metric, cell, match, format, medians), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
     dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
@@ -212,10 +212,11 @@ function offeredOf(load) {
 
 /** The comparison of `answer`. `choose` gets the variant whose name was pressed. */
 export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false, compactGrowth = false, axisLabel = text.variant }) {
-  const { variants } = answer, at = one => variants.findIndex(each => same(each.variant, one)), baseline = variants.find(one => one.baseline)?.label;
+  const { axis, variants } = answer, at = one => variants.findIndex(each => same(each.variant, one));
+  const base = variants.find(one => one.baseline), baseline = base && variantHeading(axis, base);
   const others = new Map((answer.other?.metrics ?? []).map(one => [one.metric, one]));
   const nameButton = (one, i) => {
-    const label = variantHeading(answer.axis, one);
+    const label = variantHeading(axis, one);
     return element("span", { class: "variant" }, swatch(i),
       button(label, () => choose(one), { class: "quiet", title: label, "aria-pressed": String(one === chosen), "data-action": `variant-${written(one.variant)}` }),
       one.baseline ? element("small", {}, text.isBaseline) : "");
@@ -322,8 +323,8 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   if (overview && !groups.length && !offered) return null;
   const span = variants.length + 1;
   const table = element("table", { class: `compare ${wide ? "columns" : "stacked"}`, "aria-label": text.comparison });
-  const median = metrics.length && (overview || answer.point_count > 1)
-    ? !overview || every && answer.point_count > 1 ? text.studyMedian(answer.point_label) : text.median : "";
+  const median = metrics.length && answer.point_count > 1
+    ? !overview || every ? text.studyMedian(answer.point_label) : text.median : "";
   if (median && (!overview || !wide)) table.append(element("caption", { class: "note" }, median));
   if (wide) {
     table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, axisLabel,
@@ -480,14 +481,15 @@ export function readingTable(variants, explanation, reading = null, axis = null)
     ));
 }
 
-export function pairedReadings(paired, title, other) {
+export function pairedReadings(paired, title, other, axis) {
   if (!paired?.length) return "";
   return element("section", { class: "paired-answers" },
     element("h2", {}, text.questionComparison),
     ...paired.map(pair => {
       const readings = [pair.own, pair.other];
-      return element("table", { "aria-label": pair.variant },
-        element("caption", {}, tip(element("span", {}, pair.variant), pair.rounding && roundingText(pair.rounding))),
+      const name = variantHeading(axis, { label: pair.variant });
+      return element("table", { "aria-label": name },
+        element("caption", {}, tip(element("span", {}, name), pair.rounding && roundingText(pair.rounding))),
         element("thead", {}, element("tr", {}, element("td", {}),
           element("th", { scope: "col" }, title, pair.seed ? element("small", {}, seedName(pair.seed)) : "",
             element("small", {}, subject(pair.own, pair.row))),

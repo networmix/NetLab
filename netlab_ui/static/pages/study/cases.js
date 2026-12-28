@@ -6,7 +6,7 @@ import { absent, axisPercent, exactInputText, numberFormat, quantityReadingTexts
 import { curves } from "./curve.js";
 import { lossCurves, saveLossCurve } from "./loss-curve.js";
 import { swatch } from "./marks.js";
-import { elementName, over, placeOf, stateTip } from "./names.js";
+import { elementName, over, placeOf, stateTip, variantHeading } from "./names.js";
 import { axisSelection } from "./selection.js";
 import { text } from "./text.js";
 
@@ -46,11 +46,12 @@ export const asked = (state, { question, study }) => {
 };
 
 /** `points` names what a variant takes together, if it has several. */
-export function distribution(found, variants, { width, move, table, every, points, record }) {
+export function distribution(found, variants, { axis: variantAxis, width, move, table, every, points, record }) {
   const { distribution: shown, limits, metrics, failure_kinds: failures } = found;
   if (!shown?.series.length) return element("p", {}, found.state ? stateTip(found)
     : tip(element("span", {}, words.none), words.noneTip));
   const { display, unit } = shown, limit = limits[shown.limit], at = one => placeOf(variants, one.variant_key);
+  const heading = one => variantHeading(variantAxis, variants[at(one)]);
   const bounded = shown.curve === "loss_bounds";
   const number = value => quantityText({ approx: value }, display);
   const tick = display === "percent" ? axisPercent : (value, digits) => `${numberFormat({ maximumSignificantDigits: digits })(value)}${display === "ratio" ? "×" : ""}`;
@@ -96,7 +97,7 @@ export function distribution(found, variants, { width, move, table, every, point
     if (!coverage.length) return [];
     const line = ({ used, total, weight_share, value }) => words.scaleMean(
       used ? quantityText(value, "ratio") : null, used, total, quantityText(weight_share, "percent"), kind);
-    const label = variants[at(one)].label;
+    const label = heading(one);
     if (coverage.length === 1 && !coverage[0].label) {
       return element("p", { class: "note" }, label ? `${label} · ` : "", line(coverage[0]));
     }
@@ -110,15 +111,14 @@ export function distribution(found, variants, { width, move, table, every, point
     // One seed is the whole curve already.
     const seeds = shown.series.filter(one => one.seed !== null && one.weight_kind === kind);
     const thin = seeds.filter(one => seeds.some(each => each.variant_key === one.variant_key && each.seed !== one.seed));
-    const name = one => variants[at(one)].label;
     const status = (reason, share) => reason ? stateTip(reason, `${reason.state} ${quantityText(share, "percent")}`) : "";
-    const note = (one, reason, share) => element("p", { class: "note" }, `${name(one)} · `, status(reason, share));
+    const note = (one, reason, share) => element("p", { class: "note" }, `${heading(one)} · `, status(reason, share));
     const missing = series.filter(one => one.unmeasured_state).map(one => note(one, one.unmeasured_state, one.unmeasured_share));
     const noTraffic = series.filter(one => one.no_traffic_state).map(one => note(one, one.no_traffic_state, one.no_traffic_share));
     const allNoTraffic = series.every(one => one.no_traffic_share?.exact === "1/1");
     const undecided = pastLabel ? series.filter(one => one.past.unmeasured_state)
       .map(one => note(one, one.past.unmeasured_state, one.past.unmeasured_share)) : [];
-    const key = one => element("span", {}, swatch(at(one)), name(one),
+    const key = one => element("span", {}, swatch(at(one)), heading(one),
       one.runs.used < one.runs.planned ? tip(over(one.runs), words.measuredRunsTip) : "");
     return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "",
       element("p", { class: "keys" }, ...series.map(key)), points ? element("p", { class: "note" }, text.taken.together(points)) : "",
@@ -128,7 +128,7 @@ export function distribution(found, variants, { width, move, table, every, point
   };
 
   function plot(series, seeds) {
-    const line = one => ({ at: at(one), name: variants[at(one)].label });
+    const line = one => ({ at: at(one), name: heading(one) });
     if (!bounded) {
       const step = one => ({ ...line(one), steps: one.steps.map(([cases, value]) => [cases, value, value, value]) });
       const lines = series.map(step);
@@ -164,7 +164,7 @@ export function distribution(found, variants, { width, move, table, every, point
   function inside({ focus, label, failure_address, rows, state, message }) {
     const same = failures.filter(one => one.weight_kind === focus.weight_kind && JSON.stringify(one.kinds) === JSON.stringify(focus.kinds)), id = one => one.variant_key;
     const own = pooled.find(one => one.weight_kind === focus.weight_kind && id(one) === id(focus));
-    const choice = same.length > 1 ? element("div", { class: "bar-line" }, segmented(text.variant, same.map(one => ({ id: id(one), label: variants[at(one)].label })), id(focus), next => choose(same.find(one => id(one) === next)))) : "";
+    const choice = same.length > 1 ? element("div", { class: "bar-line" }, segmented(text.variant, same.map(one => ({ id: id(one), label: heading(one) })), id(focus), next => choose(same.find(one => id(one) === next)))) : "";
     const visible = rows.slice(0, every ? rows.length : few);
     const labels = visible.map(row => shareTexts([row.shares.past, row.shares.alone, row.past_share]));
     const shares = [[words.failed, null], [pastLabel, (row, i) => linked(row.shares.past, row.table_query, labels[i][0])],
@@ -189,7 +189,7 @@ export function distribution(found, variants, { width, move, table, every, point
       if (cell) return linked(cell.share, cell.table_query, captions.get(cell.share));
       return absent(one.past.share) && one.past.share.reason !== "threshold-undecided" || own.some(row => !row.kinds) ? stateTip(one.past.missing_cause) : "0%";
     };
-    const name = one => [swatch(at(one)), variants[at(one)].label, decisionCoverage(one)];
+    const name = one => [swatch(at(one)), heading(one), decisionCoverage(one)];
     const lines = [...[...kinds].map(([id, row]) => ({
       label: tip(button(row.label, () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), row.failure_address), value: one => share(one, id),
     })), { label: words.all, class: "sum",

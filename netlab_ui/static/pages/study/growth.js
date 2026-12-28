@@ -3,7 +3,7 @@ import { element, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
 import { distinctTexts, quantityText, unitText } from "../../quantity.js";
-import { over, placeOf } from "./names.js";
+import { over, placeOf, variantHeading } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.growth;
@@ -30,7 +30,7 @@ export function limits({ bottleneck, axis, variants }, link) {
   const names = [text.variant, text.question, "", metricName("alpha_star"), metricName("boundary"), tip(element("span", { class: "metric-label" }, words.allow), words.allowTip), words.capacity, words.needed];
   return element("section", {}, element("h2", {}, words.limits), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.limits },
     element("thead", {}, element("tr", {}, ...names.map(one => element("th", { scope: "col" }, one)))),
-    element("tbody", {}, ...rows.sort((a, b) => rank(a) - rank(b)).map(row => element("tr", {}, element("th", { scope: "row" }, variants[rank(row)].label), element("td", {}, row.question), element("td", { class: "place" }, place(row)), element("td", { class: "number" }, largest(row)),
+    element("tbody", {}, ...rows.sort((a, b) => rank(a) - rank(b)).map(row => element("tr", {}, element("th", { scope: "row" }, variantHeading(axis, variants[rank(row)])), element("td", {}, row.question), element("td", { class: "place" }, place(row)), element("td", { class: "number" }, largest(row)),
       element("td", {}, unknown(row), tight(row)), element("td", { class: "number" }, times(row.boundary?.limit)), element("td", { class: "number" }, amount(row.boundary?.capacity)), element("td", { class: "number" }, lacks(row))))))));
 }
 
@@ -80,9 +80,9 @@ export function tightest(rows, target, boundary, network, choose, link) {
 }
 
 /** What the capacity of one variant adds to the baseline, and at what cost. `choice` has the other variants. */
-export function added({ extra_capacity: found, variants }, choice) {
+export function added({ extra_capacity: found, variants, axis }, choice) {
   if (!found) return "";
-  const [before, after] = [found.before_key, found.after_key].map(key => variants[placeOf(variants, key)].label);
+  const [before, after] = [found.before_key, found.after_key].map(key => variantHeading(axis, variants[placeOf(variants, key)]));
   return element("section", {}, element("h2", {}, words.added(after, before)), choice, element("dl", { class: "facts" }, ...found.fields.flatMap(one =>
     [element("dt", {}, one.label), element("dd", {}, tip(element("span", {}, one.text ?? amount(one.value)), one.notes.map(noteOf).join(" · ")), one.value ? over({ used: one.pairs.usable, planned: one.pairs.planned }, text.effect.few) : "")])));
 }

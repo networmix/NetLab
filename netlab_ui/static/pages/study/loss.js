@@ -8,7 +8,7 @@ import { ticks } from "../../metrics/values.js";
 import { axisPercent, quantityText } from "../../quantity.js";
 import { tickLabels } from "./curve.js";
 import { bar } from "./marks.js";
-import { elementName, over, same, stateTip } from "./names.js";
+import { elementName, over, same, stateTip, variantHeading } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.loss;
@@ -19,7 +19,7 @@ export function profile(answer, variant, width) {
   const found = answer.sources.find(one => same(one.variant, variant.variant)), data = found?.profile;
   if (!data) return "";
   const { limit } = data, labels = text.profile, across = Math.min(width, 940), margin = 52, to = across - 12;
-  const title = labels.title(variant.label), bottom = 164, range = bottom - 15;
+  const title = labels.title(variantHeading(answer.axis, variant)), bottom = 164, range = bottom - 15;
   const marks = ticks(Math.max(...data.bars.map(one => one.height.approx), limit?.value.approx ?? 0), 3).filter(one => one <= 1);
   const markLabels = tickLabels(marks, axisPercent);
   const max = Math.max(marks.at(-1), ...data.bars.map(one => one.height.approx));
@@ -91,7 +91,7 @@ export function sources(answer, variant, caseLink, all) {
 }
 
 /** How often every variant loses traffic and breaks a limit, by the priority of the traffic. */
-export function often({ draw_losses: found, point_count: points, point_label: label }) {
+export function often({ draw_losses: found, point_count: points, point_label: label, axis }) {
   if (!found) return "";
   // The shares of satisfied demand and the bandwidth of all traffic are in the comparison.
   const columns = [...found.columns.filter(one => found.priorities.length > 1 || ["losing", "volume"].includes(one.key)).map(one => ({ ...one, of: line => line.cells?.[one.key] })), ...found.limits.map(one => ({ key: one.key, label: one.text, note: "", of: (line, row) => line.priority == null ? row.limits?.[one.key] : null }))];
@@ -110,7 +110,7 @@ export function often({ draw_losses: found, point_count: points, point_label: la
     element("h2", {}, tip(element("span", {}, words.often), found.explanations?.join("\n"), { scroll: true })),
     sample ? element("p", { class: "note" }, sample) : "", element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.often },
     element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.variant), ...used.map(head))),
-    element("tbody", {}, ...lines.map(({ row, line }) => tipRow(element("tr", {}, element("th", { scope: "row" }, row.label, line?.priority == null ? "" : element("small", {}, ` ${words.priority(line.priority)}`), line ? over(row.runs) : "",
+    element("tbody", {}, ...lines.map(({ row, line }) => tipRow(element("tr", {}, element("th", { scope: "row" }, variantHeading(axis, row), line?.priority == null ? "" : element("small", {}, ` ${words.priority(line.priority)}`), line ? over(row.runs) : "",
       line && draws == null && row.draws != null ? element("small", {}, ` ${words.countDraws(row.draws)}`) : ""),
       ...line ? used.map(one => element("td", { class: "number" }, cell(one.of(line, row), row))) : [element("td", { colspan: Math.max(1, used.length) }, stateTip(row))])))))),
     ...found.findings?.map(finding => element("p", { class: "note" }, finding)) ?? []);

@@ -5342,6 +5342,8 @@ def check_study_tips(page: Page, *, width: int) -> None:
       document.querySelector('main').append(host);
     }""")
     host = page.locator("#study-tip-probe")
+    expect(host.locator(".answer-variant h3")).to_have_text("Design Plan")
+    expect(host.locator(".timed-stops h3")).to_contain_text("Design Plan")
     row = host.get_by_role("row", name=re.compile("Lost traffic during convergence"))
     expect(row.get_by_text("at least 25.0%", exact=True)).to_be_visible()
     count = row.get_by_text("2 of 5 measured", exact=True)
@@ -5483,10 +5485,23 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             assert all(offset >= 0 for _, offset in axis), (width, axis)
             button(page, "More metrics").click()
             baseline = page.get_by_role("combobox", name="Baseline", exact=True)
-            baseline.select_option(label="large")
-            expect(baseline.locator("option:checked")).to_have_text("large")
+            baseline.select_option(label="design large")
+            expect(baseline.locator("option:checked")).to_have_text("design large")
+            overview = page.locator(".study-overview-table")
+            expect(overview.get_by_text("Median", exact=True)).to_have_count(0)
+            expect(overview.get_by_text("Mean ratio", exact=False)).to_have_count(0)
+            expect(
+                page.locator(".availability .keys").get_by_role(
+                    "button", name="design large"
+                )
+            ).to_be_visible()
             for name in ("Cases", "Demands"):
                 link(page.locator(".study-navigation"), name).click()
+                expect(
+                    page.get_by_role(
+                        "combobox", name="Variant", exact=True
+                    ).get_by_role("option", name="design large", exact=True)
+                ).to_have_count(1)
                 scroller = page.get_by_role("region", name=name, exact=True)
                 cells = scroller.locator("tbody tr").first.locator("td")
                 expect(cells.last).to_be_visible()
@@ -6352,9 +6367,9 @@ def check_study_comparison_scope(
             expect(choices.locator("option:checked")).to_have_text("west · gone")
             violation = '[data-metric="draw_losses.violation_rate"]'
             rate = '[data-metric="cost_power.cost_per_healthy_delivery"]'
-            cedar = page.locator('.paired-answers table[aria-label="Cedar"]').filter(
-                has_text="Worst"
-            )
+            cedar = page.locator(
+                '.paired-answers table[aria-label="design Cedar"]'
+            ).filter(has_text="Worst")
             expect(cedar).to_contain_text("6 Gb/s")
             expect(other.locator(violation)).to_have_count(0)
             expect(other.locator(rate)).to_have_count(0)
@@ -6606,7 +6621,7 @@ def check_study_comparison_explanations(
                   text: '-5', interval_text: '-6.12 to 1', pairs: { usable: 3, planned: 3 }, unusable: [] },
               };
               host.append(
-                comparison({ variants: [{ variant: baseline, label: 'Base', baseline: true }, { variant, label: 'Test' }],
+                comparison({ axis: 'design', variants: [{ variant: baseline, label: 'Base', baseline: true }, { variant, label: 'Test' }],
                   metrics: [{ metric: 'draw_losses.lost_volume_ratio', share: true, units: [],
                     variants: [cell(baseline, share('1/4', 0.25), 3), test] },
                     { metric: 'time_metrics.lost_volume', label: 'Lost volume',
@@ -6649,7 +6664,7 @@ def check_study_comparison_explanations(
         check_study_tip(
             page,
             volume.get_by_text("×1.00", exact=True),
-            "Difference from Base",
+            "Difference from design Base",
             "−0.005 Gb",
             "95% interval",
             "−0.00612 Gb to +0.001 Gb",
@@ -6672,11 +6687,11 @@ def check_study_comparison_explanations(
             ),
             (
                 "1 of 3 runs",
-                ["The median uses measured points shared by all variants."],
+                ["The reading uses measured points shared by all variants."],
             ),
             (
-                "Mean ratio · 1 of 3 pairs",
-                ["The ratio pairs each run with Base at the same coordinates."],
+                "Ratio · 1 of 3 pairs",
+                ["The ratio pairs each run with design Base at the same coordinates."],
             ),
             (
                 "Zero baseline · 1 of 3 pairs",
@@ -7111,7 +7126,7 @@ def check_study_tables_question(
         progress(page, "9 of 9 runs finished")
         link(page, "Demands").click()
         page.get_by_role("combobox", name="Variant", exact=True).select_option(
-            label="Cedar"
+            label="design Cedar"
         )
         page.get_by_role("combobox", name="Seed", exact=True).select_option(label="12")
         link(page, "A → B").click()
@@ -7159,7 +7174,7 @@ def check_study_tables_question(
             case_table.get_by_text(re.compile(r"of 57 draws · all seeds")).first
         ).to_be_visible()
         study.get_by_role("combobox", name="Variant", exact=True).select_option(
-            label="Cedar"
+            label="design Cedar"
         )
         study.get_by_role("combobox", name="Seed", exact=True).select_option(label="12")
         expect(
@@ -7233,7 +7248,7 @@ def check_study_seed_picker(
         study = page.locator(".page.study:not([hidden])")
         link(study, "Cases").click()
         study.get_by_role("combobox", name="Variant", exact=True).select_option(
-            label="Cedar"
+            label="design Cedar"
         )
         seed = study.get_by_role("combobox", name="Seed", exact=True)
         seed.select_option(label="13")
@@ -7614,8 +7629,10 @@ def check_run_event_return(
                         comparison = page.get_by_role("combobox", name="Compare with")
                         comparison.select_option(value=str(other))
                         variant = page.get_by_role("combobox", name="Its variant")
-                        variant.select_option(label="Wide")
-                        expect(variant.locator("option:checked")).to_have_text("Wide")
+                        variant.select_option(label="design Wide")
+                        expect(variant.locator("option:checked")).to_have_text(
+                            "design Wide"
+                        )
                     parent, chosen = fragment(page)
                     assert source != "comparison" or chosen.get("other_variant"), chosen
                     opened.click()
@@ -7663,7 +7680,9 @@ def check_run_event_return(
                     expect(opened).to_be_visible()
                     if source == "comparison":
                         expect(comparison).to_have_value(str(other))
-                        expect(variant.locator("option:checked")).to_have_text("Wide")
+                        expect(variant.locator("option:checked")).to_have_text(
+                            "design Wide"
+                        )
                     print(
                         f"PASS {width} {source} {via}: event {second_page_event[0]} and original view",
                         flush=True,
@@ -8616,7 +8635,7 @@ def check_old_numbers(
     def another_baseline(page: Page) -> None:
         chooser = page.get_by_role("combobox", name="Baseline", exact=True)
         chooser.focus()
-        chooser.select_option(label="large")
+        chooser.select_option(label="design large")
 
     def another_study_question(page: Page) -> None:
         page.locator(".study-questions a:not([aria-current])").click()
@@ -10058,7 +10077,7 @@ def redrawn_in_place(page: Page) -> None:
 def walk_study(page: Page) -> None:
     room = page.locator(".study-map-room")
     expect(room.locator("[data-key]").first).to_be_visible()
-    design = button(page.locator("table.compare"), "large")
+    design = button(page.locator("table.compare"), "design large")
     press(design)
     expect(design).to_be_focused()
     chosen = page.url
