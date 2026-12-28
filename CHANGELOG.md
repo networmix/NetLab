@@ -311,6 +311,9 @@ and with `random_failures` over time.
 
 #### Runs over time
 
+- **Partial link failures**: the count sits at the middle of its line if it fits
+  around the node marks and names. The line's tooltip and card give the count.
+
 - **Failure of a static answer over time**: **Simulate** follows one failure of a
   placement, or all of them, through detection, new routes and their installation. In Python
   `failure_over_time` prepares the question, for one failure or for all of the placement,

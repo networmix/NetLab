@@ -60,7 +60,7 @@ export function readState(state, network, shortFailureCounts = false) {
         ...(load?.directions ?? []).flatMap((one, i) => one && one[0] !== null ? [text.load(name(text.along(...ways[i])), ...one, rate)] : [])];
     });
     const title = text.between(a.name, b.name);
-    return { failed, some, countGroup, said: [links.length > 1 ? `${title}, ${text.links(links.length)}` : title, failed ? text.failed : some, ...each, links.length > 6 ? text.more(links.length - 6) : null].filter(Boolean).join("\n") };
+    return { failed, some, countGroup, title, said: [links.length > 1 ? `${title}, ${text.links(links.length)}` : title, failed ? text.failed : some, ...each, links.length > 6 ? text.more(links.length - 6) : null].filter(Boolean).join("\n") };
   }
 
   function cable({ a, b, cables }) {

@@ -3,6 +3,8 @@ import { exactText } from "../../dom.js";
 import { tupleKey } from "../../identity.js";
 import { button, element } from "../../frame/controls.js";
 import { opensRow, tip } from "../../frame/tips.js";
+import { wireKey } from "../../map/network.js";
+import { text as mapText } from "../../map/text.js";
 import { metricName } from "../../metrics/metric.js";
 import { gapText, greatest } from "../../metrics/reading.js";
 import { percent, quantityText } from "../../quantity.js";
@@ -249,11 +251,15 @@ export function linksPanel({ moment, network, units, link, chosen, wire, wireGro
   const between = ([, a, b]) => text.between(names.node(a), names.node(b)), title = wire => tipOf(text.between(wire[1], wire[2]), between(wire));
   const { wires } = moment.down, ends = ([, a, b]) => [...names.words(a), ...names.words(b)], failed = wires.filter(one => has(words, one[0], ...ends(one))), { placement_loads: placed } = moment, all = loadsOf(placed ?? moment), known = all.filter(one => has(words, one.name, ...ends(one.wire)) || has(words, one.label));
   const rows = [...known.filter(one => chosen(one.wire)), ...known.filter(one => !chosen(one.wire))];
+  const failedKeys = wireGroup ? new Set(wires.map(wireKey)) : null;
+  const failedInGroup = wireGroup?.filter(wire => failedKeys.has(wireKey(wire))).length;
+  const partial = failedInGroup > 0 && failedInGroup < wireGroup.length;
   const loads = label => [loadsTable(label, rows.slice(0, most), units, link, names, chosen, all), rows.length > most ? note(text.links.more(rows.length - most)) : ""];
   return [
     ...wire ? linkCard({ network, down: moment.down, link, wire, names }) : [],
     ...detailError ? [note(detailError)] : [],
-    ...wireGroup ? [element("h3", {}, text.objects.links(wireGroup.length)), element("ul", {}, ...wireGroup.map(wire =>
+    ...wireGroup ? [element("h3", {}, text.objects.links(wireGroup.length)), partial ? note(mapText.someFailed(failedInGroup, wireGroup.length)) : "",
+      element("ul", {}, ...wireGroup.map(wire =>
       element("li", {}, element("a", { href: link({ tab: "links", ...wireAddress(wire) }) }, wire[0]), " · ", element("span", { title: title(wire) }, between(wire)))))] : [],
     find(inventory?.matched ?? failed.length + rows.length, inventory?.total ?? wires.length + all.length),
     ...failed.length ? [element("h3", {}, text.links.failed(failed.length)), table(text.links.failed(failed.length), "", failed.slice(0, most).map(wire => {

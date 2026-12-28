@@ -573,7 +573,8 @@ export function mount(host, app) {
         network = recordNetworkOf(await visit.request("/screens/record", { id: file.id, revision: data.revision, view: "record_map" }));
         map = createMap(element("div", {}), { network, layers: { ...resultOverlays(), ...isSchedule ? { defaultColor: "utilization" } : { color: null } },
           shortFailureCounts: isSchedule, legendBelow: isSchedule,
-          drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected => focus?.(selected) });
+          drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: (selected, _drawn, links) => focus?.(selected, links),
+          onOpen: () => host.querySelector(".run-link-card")?.replaceChildren() });
       } catch (error) {
         if (error.name === "AbortError" || error.code === "record_changed") throw error;
         if (error.code === "too_large") mapError = text.mapTooLarge;
@@ -591,12 +592,16 @@ export function mount(host, app) {
       try {
         const moment = await visit(momentOf(data.instant));
         const select = node => app.move({ node, at: data.instant.at.exact });
-        focus = picked => { if (!picked || picked.kind === "node") select(picked?.address ?? null); };
+        const linkCard = element("div", { class: "run-link-card", "aria-live": "polite" });
+        focus = (picked, links) => {
+          linkCard.replaceChildren(...links?.some ? [element("h2", {}, links.title), element("p", {}, links.some)] : []);
+          if (!picked || picked.kind === "node") select(picked?.address ?? null);
+        };
         map.show(moment);
         map.select(state.node ? { kind: "node", address: state.node } : null);
         const nodes = moment.nodes?.slice(0, 50) ?? [];
         const head = label => element("th", { scope: "col", class: "number" }, text.withUnit(label, unitText(network.units.rate)));
-        annotations.append(element("h2", {}, text.nodesAtTime), nodes.length ? grid(text.nodesAtTime, [text.node, head(text.delivered), head(text.offered)],
+        annotations.append(linkCard, element("h2", {}, text.nodesAtTime), nodes.length ? grid(text.nodesAtTime, [text.node, head(text.delivered), head(text.offered)],
           nodes.map(row => [element("td", {}, element("a", {
             href: app.href("run", { ...pinned, at: data.instant.at.exact, node: state.node === row.node ? null : row.node }),
             "aria-current": state.node === row.node ? "true" : null,

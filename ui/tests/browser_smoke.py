@@ -8215,13 +8215,10 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
     above = """cross => [...cross.closest('svg').querySelectorAll('.mark, .box')].every(
         mark => mark.compareDocumentPosition(cross) & Node.DOCUMENT_POSITION_FOLLOWING)"""
     whole = """cross => {
-        const box = one => one.getBoundingClientRect(), a = box(cross);
-        const window = box(cross.closest('.viewport'));
-        const said = box(cross.closest('svg').querySelector('.many'));
+        const a = cross.getBoundingClientRect();
+        const window = cross.closest('.viewport').getBoundingClientRect();
         return a.top >= window.top && a.bottom <= window.bottom
-            && a.left >= window.left && a.right <= window.right
-            && (a.right <= said.left || said.right <= a.left
-                || a.bottom <= said.top || said.bottom <= a.top);
+            && a.left >= window.left && a.right <= window.right;
     }"""
     apart = """drawing => {
         const boxes = [...drawing.querySelectorAll('.box > rect:first-of-type, .dot')]
@@ -8291,7 +8288,15 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
             cross = page.locator("svg.drawing:visible .way-blackhole .cross")
             expect(cross).to_have_count(1)
             assert cross.evaluate(above), "a node covers the cross of lost traffic"
-            assert cross.evaluate(whole), "the cross is cut or covers what failed"
+            assert cross.evaluate(whole), "the cross is cut"
+            drawing = page.locator("svg.drawing:visible")
+            expect(drawing.locator(".many")).to_have_count(0)
+            bundle = drawing.get_by_role("button", name=re.compile("a – b, 2 links"))
+            expect(bundle.locator("title")).to_contain_text("1 of 2 failed")
+            bundle.press("Enter")
+            expect(
+                page.locator(".side-body").get_by_text("1 of 2 failed")
+            ).to_be_visible()
     print("PASS a failed link between near nodes is seen and selected", flush=True)
 
 
