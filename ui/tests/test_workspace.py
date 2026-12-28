@@ -2564,6 +2564,44 @@ def test_published_studies_do_not_exhaust_the_file_registry(tmp_path, monkeypatc
         workspace.close()
 
 
+def test_a_result_is_listed_from_the_moment_when_it_can_be_opened(
+    tmp_path, monkeypatch
+):
+    make_example("shared", tmp_path)
+    source, seed = tmp_path / "shared.yaml", tmp_path.parent / "seed.run.json"
+    job = netlab.ModelJob("shared", source, seed, names="duct-cut", workers=1)
+    netlab.run_jobs([job], overwrite=True)
+    saved, seen = netlab.read_run(seed), []
+
+    @contextmanager
+    def two_written(jobs, *args, **kwargs):
+        def updates():
+            for one in jobs:
+                copyfile(seed, one.output)
+            seen.append(workspace.result_files({})["files"])
+            digests = saved.content_sha256, digest(seed.read_bytes())
+            yield "event", (jobs[0].row, None, "published", "completed", *digests)
+            seen.append(workspace.result_files({})["files"])
+            yield "cancelled", None
+
+        yield updates()
+
+    monkeypatch.setattr(service, "run_batch", two_written)
+    with closing(open_workspace(tmp_path)) as workspace:
+        jobs = (job, netlab.ModelJob("second", source, seed))
+        with workspace._changed:
+            started = workspace._launch(jobs, {}, None, 30)
+        finished = _finished(workspace, started)
+        assert finished["status"] == "cancelled"
+        path = finished["rows"][0]["record"]["path"]
+        before, after = seen
+        assert before == []
+        # The second file has no event, so the stopped run does not show it either.
+        for listed in (after, workspace.result_files({})["files"]):
+            assert [one["name"] for one in listed] == [path]
+        assert workspace.open_file({"id": path})["record_revision"]
+
+
 def test_result_grant_covers_only_the_published_numbers(tmp_path, monkeypatch):
     make_example("shared", tmp_path)
     source = tmp_path / "shared.yaml"

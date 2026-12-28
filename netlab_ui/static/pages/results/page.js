@@ -67,7 +67,7 @@ export function mount(host, app) {
   /** The run beside this one stays chosen while a failure is open. */
   const withVersus = () => ({ versus: app.state.versus, versus_revision: app.state.versus_revision });
   const earlier = element("span", { class: "earlier" }), versus = element("span", { class: "earlier" });
-  let asked = null, typing = null, shownBy = null, compared = null, last = null, following = null;
+  let asked = null, typing = null, shownBy = null, compared = null, last = null, following = null, picker = null;
 
   /** The runs of the project, when the address names no record. */
   function runs(rows) {
@@ -178,7 +178,7 @@ export function mount(host, app) {
       const { label = null, text: lines = [] } = list.question === question.name ? question.studies[list.study] ?? {} : {};
       const head = [label ? element("h3", {}, answerLine(label)) : "", ...words(lines)];
       if (alone(list)) return [...head, element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: list.question, study: list.study || null, case: 0, ...withVersus() }) }, text.healthy))];
-      return [...head, element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null }), "aria-current": shown ? "true" : null },
+      return [...head, element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null, ...withVersus() }), "aria-current": shown ? "true" : null },
         // The figures of the list that is shown stand below.
         text.kinds[kindOf(list)](list.failures)), ...shown ? [] : said)];
     })];
@@ -292,9 +292,10 @@ export function mount(host, app) {
     }
     if (found?.rounding) said.push(roundingText(found.rounding));
     if (found?.added) said.push(text.added(found.added, caseWord(list.kind), other.name));
-    const { changes = [] } = other?.reply ?? {}, value = one => one === null ? text.unset : typeof one === "string" ? one : JSON.stringify(one);
+    const { changes = [], warnings: told = [] } = other?.reply ?? {}, value = one => one === null ? text.unset : typeof one === "string" ? one : JSON.stringify(one);
     return element("div", { class: "versus" }, versus, said.length ? element("span", { class: "note", role: "status" }, said.join(". ")) : "",
-      changes.length ? more("changes", text.changes(changes.length), element("ul", {}, ...changes.map(one => element("li", {}, text.changed(one.path.join("."), value(one.before), value(one.after)))))) : "");
+      changes.length ? more("changes", text.changes(changes.length), element("ul", {}, ...changes.map(one => element("li", {}, text.changed(one.path.join("."), value(one.before), value(one.after)))))) : "",
+      warnings([...told, ...found?.warnings ?? []], "compared"));
   }
 
   function figures(list, units, view, other) {
@@ -411,9 +412,11 @@ export function mount(host, app) {
   }
 
   const more = (name, title, body) => element("details", { class: name }, element("summary", {}, title), body);
-  const warnings = list => list.length ? more("warnings", text.warnings(list.length), element("ul", {}, ...list.map(one => element("li", {}, one)))) : "";
+  const warnings = (list, name = "warnings") => list.length ? more(name, text.warnings(list.length), element("ul", {}, ...list.map(one => element("li", {}, one)))) : "";
 
-  function draw(view, tables, other) {
+  /** Draws the page. The lists beside the tabs and the numbers move from the old page to the new one, also with the focus. */
+  const draw = (...shown) => keepFocus(host, () => drawPage(...shown));
+  function drawPage(view, tables, other) {
     const { list } = view, now = simulated(view), tabs = tabsOf(view).map(one => now !== null && (one.question?.name === now || one.list?.question === now || one.list?.time_questions.includes(now)) ? { ...one, label: `${one.label} · ${text.simulating}` } : one), asked = tabs.find(one => one.question && one.question.name === app.state.answer);
     const shown = asked ?? tabs.find(one => one.list && isShown(one.list, list)) ?? tabs[0], chosen = shown?.list;
     // The rows of a question that only a run over time answers are its runs.
@@ -427,11 +430,10 @@ export function mount(host, app) {
         : [element("p", {}, element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.map))]];
     // What is open stays open while the same record is drawn again.
     const open = new Set([...host.querySelectorAll("details[open]")].map(one => one.className));
-    const told_apart = [...other?.reply?.warnings ?? [], ...chosen ? besideOf(chosen, other)?.warnings ?? [] : []];
-    const below = [warnings([...view.warnings, ...view.notice ? [] : view.issues, ...told_apart]), view.questions.length && !view.notice?.empty ? more("answers", text.answers, questions(view)) : ""];
+    const below = [warnings([...view.warnings, ...view.notice ? [] : view.issues]), view.questions.length && !view.notice?.empty ? more("answers", text.answers, questions(view)) : ""];
     const drawn = [head(tabs, shown, tables), ...body(), ...below];
     for (const one of drawn) if (one) for (const each of one.matches("details") ? [one] : one.querySelectorAll("details")) if (open.has(each.className)) each.open = true;
-    keepFocus(host, () => host.replaceChildren(recordNotice(app, view.notice), ...told, ...drawn));
+    host.replaceChildren(recordNotice(app, view.notice), ...told, ...drawn);
     // On a narrow screen the tabs scroll, and the chosen one may stand outside.
     host.querySelector(".head [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
@@ -459,7 +461,7 @@ export function mount(host, app) {
     const chosen = others.findIndex(one => one.name === state.versus);
     const groups = [[text.thisModel, options(true)], [text.otherModels, options(false)]].filter(([, found]) => found.length);
     if (groups.length) {
-      const list = select([["", text.noVersus], ...groups], state.versus ?? "");
+      const list = picker = select([["", text.noVersus], ...groups], state.versus ?? "");
       list.setAttribute("aria-label", text.versus);
       list.addEventListener("change", () => app.move({ versus: list.value || null, versus_revision: null }));
       nameSavedFiles(visit, others, differences => {
@@ -471,15 +473,18 @@ export function mount(host, app) {
     return chosen < 0 ? null : { ...others[chosen], label: nameOther(others[chosen], source.name), about: `${others[chosen].model ?? others[chosen].name} · ${at[chosen]}` };
   }
 
+  /** The comparison that the page has already read for this address, or null. */
+  const comparedFor = ({ revision, versus: name, versus_revision: version }) => name && compared?.key === JSON.stringify([revision, name])
+    && (!version || version === compared.other.reply.other_revision) ? compared.other : null;
+
   /** Reads the second record after this one is on the screen, because comparing them can take some seconds. */
   async function compare(view, tables, file, state, visit) {
-    const show = other => { last = { view, tables, other, visit }; draw(view, tables, other); };
-    const key = JSON.stringify([file.revision, state.versus]);
+    const show = other => { last = { view, tables, other, state, visit }; draw(view, tables, other); };
     const beside = await visit(listOthers(view.source, state.record, state, visit).catch(error => { if (state.versus) throw error; versus.replaceChildren(); return null; }));
     if (!state.versus) return;
     if (!beside) { app.say(text.lostOther); show(null); return; }
     const about = { name: beside.label, about: beside.about };
-    if (compared?.key !== key) show({ ...about, waiting: true });
+    if (!comparedFor(state)) show({ ...about, waiting: true });
     let reply;
     try {
       reply = await visit.request("/screens/compare", { id: file.id, revision: file.revision, other: beside.id, ...state.versus_revision ? { other_revision: state.versus_revision } : {} });
@@ -490,7 +495,7 @@ export function mount(host, app) {
     }
     if (!state.versus_revision) visit.pin({ versus_revision: reply.other_revision });
     visit.compared = { ...beside, revision: reply.other_revision };
-    compared = { key, other: { ...about, reply } };
+    compared = { key: JSON.stringify([file.revision, state.versus]), other: { ...about, reply } };
     show(compared.other);
   }
 
@@ -515,8 +520,16 @@ export function mount(host, app) {
   async function show(state, visit) {
     const { record, question, study, find, all } = state;
     clearTimeout(typing);
-    if (state.revision !== asked) { host.replaceChildren(); versus.replaceChildren(); }
+    if (state.revision !== asked) { host.replaceChildren(); versus.replaceChildren(); last = null; }
     asked = state.revision;
+    // This record stays as it is beside another one. The numbers and warnings of the comparison before go at once, and
+    // the links have the present choice.
+    if (last && ["versus", "versus_revision"].some(name => (last.state[name] ?? null) !== (state[name] ?? null))) {
+      if (picker) picker.value = state.versus ?? "";
+      shownBy = visit;
+      last = { ...last, other: comparedFor(state), state, visit };
+      draw(last.view, last.tables, last.other);
+    }
     const file = visit.record;
     // The newest results of the open model, or its study that is still computed. Results of another model are never shown
     // for it. Without an open model the page has all results of the folder, each with its model.
@@ -563,8 +576,8 @@ export function mount(host, app) {
       app.open("run", { record, ...view.only_run, study: view.only_run.study || null }, { replace: true });
       return;
     }
-    const known = state.versus && compared?.key === JSON.stringify([file.revision, state.versus]) ? compared.other : null;
-    last = { view, tables, other: known, visit };
+    const known = comparedFor(state);
+    last = { view, tables, other: known, state, visit };
     draw(view, tables, known);
     follow(last);
     // The results are on the screen already, so what stops the list does not take them away.
@@ -572,6 +585,8 @@ export function mount(host, app) {
     await visit(compare(view, tables, file, state, visit));
   }
   const list = ["question", "study", "answer", "list", "overview"];
-  return { show, numbers: [[".figures, .failures, .scroll, .key, .rest", list], [".scroll tbody, .rest", ["find", "all"]],
-    [".vs, .other, .versus .note, .versus details", ["versus", "versus_revision"]]] };
+  return { show, numbers: [
+    // The rest is of the record or of the one beside it. The model of that one differs in the same places for every list.
+    [":scope > :not(.head, .run-status-notice, .problems, .warnings, .answers, .versus), .versus .note, .versus .compared", list],
+    [".scroll tbody, .rest, .find .note", ["find"]], [".scroll tbody, .rest", ["all"]]] };
 }

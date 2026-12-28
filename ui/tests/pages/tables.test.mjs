@@ -106,3 +106,15 @@ test("the question chooser matches a missing state to the empty state and keeps 
     assert.deepEqual(shown.map(option => option.textContent), [`Choice ${wanted}`]);
   }
 });
+
+test("the question chooser marks the question of a selection without a study, and no other one when it has several", async () => {
+  const options = node => [...node.tag === "option" ? [node] : [], ...node.children.filter(child => child instanceof Node).flatMap(options)];
+  const choice = (question, study) => ({ question, study, state: [], label: study ? `${question} · ${study}` : question });
+  const choices = [choice("cut", "one"), choice("cut", "two"), choice("time:", null)];
+  for (const [question, wanted] of [["time:", ["time:"]], ["cut", ["cut"]], ["gone", ["gone"]]]) {
+    const { host, show } = tables(async () => ({ ...cases(false), selection: { question }, choices }));
+    await show({ ...address, record: plan }, planFile);
+    const chosen = options(host).filter(option => option.attributes.selected !== undefined && option.textContent !== "None");
+    assert.deepEqual(chosen.map(option => option.textContent), wanted);
+  }
+});
