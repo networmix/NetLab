@@ -298,19 +298,21 @@ export function mount(host, app) {
   /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
   const results = () => questionOf(app.state) !== known.question ? up(without(app.state, "above", ...object)) : known.failure.scale ? { page: "results", state: { record: app.state.record, ...pick(app.state, compared) } } : several() ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null, ...pick(app.state, compared) } });
 
+  /** The value of a figure. Words that stand where there is no number are small. */
+  const figure = (reading, write, options) => numberOf(reading) === null ? element("small", {}, readingText(reading, write, options)) : readingText(reading, write, options);
   function figures() {
     const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, fullest, readings } = row, last = simulated ?? after;
     // The placement answers for the network after convergence, whatever time is shown.
     const placed = full(fullest, course), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
-    if (whole) return element("div", { class: "figures" }, metric(least, readingText(readings.after, percent)), placed);
+    if (whole) return element("div", { class: "figures" }, metric(least, figure(readings.after, percent)), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
       readingText(course.volume, one => volume(one, units.rate, units.time), { display: "number", unit: [units.rate, units.time] }))) : "";
-    const settled = metric("loss_after", readingText(readings.after, percent)), during = stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : readingText(readings.during, percent));
+    const settled = metric("loss_after", figure(readings.after, percent)), during = stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : figure(readings.during, percent));
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
-      differs(row) ? metric("loss_simulated", readingText(readings.simulated, percent)) : "",
-      course ? metric("convergence", readingText(readings.convergence, one => time(one, units.time), { display: "number", unit: units.time }), { below: needed(readings.convergence) }) : "", placed, base > 0 ? metric(least, percent(base)) : "",
+      differs(row) ? metric("loss_simulated", figure(readings.simulated, percent)) : "",
+      course ? metric("convergence", figure(readings.convergence, one => time(one, units.time), { display: "number", unit: units.time }), { below: needed(readings.convergence) }) : "", placed, base > 0 ? metric(least, percent(base)) : "",
       course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", app.state.case_walk ? frequency(known.walk?.often) : "");
   }
   /** Up to where a run that was stopped has the numbers above. */

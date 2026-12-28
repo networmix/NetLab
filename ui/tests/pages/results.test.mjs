@@ -545,15 +545,15 @@ test("the end of a proposal stops its check", async () => {
 test("a case starts with its limits, and names the demands that are late", () => {
   const exact = (exact, unit = null) => ({ exact, unit }), rate = approx => ({ approx, unit: "Gb/s" }), flow = (name, late) => ({ leaf: [name, 0], from: ["A"], to: ["B"], offered: rate(10), late: rate(late) });
   const rows = [
-    { text: "max_loss 5 Gb/s", limit: exact("5/1", "Gb/s"), broken: true, value: { ...exact("9/1", "Gb/s"), text: "9 Gb/s" } }, { text: "max_utilization 80%", limit: exact("4/5"), broken: false, value: null },
-    { text: "max_delay 2 ms", limit: exact("2/1", "ms"), broken: true, value: { ...exact("7/19"), text: "36.8421%" }, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
+    { bound: "max_loss", text: "max_loss 5 Gb/s", limit: exact("5/1", "Gb/s"), broken: true, value: { ...exact("9/1", "Gb/s"), text: "9 Gb/s" } }, { bound: "max_utilization", text: "max_utilization 80%", limit: exact("4/5"), broken: false, value: null },
+    { bound: "max_delay", text: "max_delay 2 ms", limit: exact("2/1", "ms"), broken: true, value: { ...exact("7/19"), text: "36.8421%" }, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
   ];
   const said = shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows } }));
-  assert.equal(verdictOf({ verdict: "violated", rows }), "Limits violated: max_loss 5 Gb/s, max_delay 2 ms");
+  assert.equal(verdictOf({ verdict: "violated", rows }), "Over the limit: lost traffic 5 Gb/s, delay 2 ms");
   assert.equal(verdictOf({ verdict: "held", rows: [rows[1]] }), "Limits held");
-  assert.match(said, /max_loss 5 Gb\/sviolated9 Gb\/smax_utilization 80%heldmax_delay 2 msviolated14 of 38 Gb\/s in time, 36.8421%/);
+  assert.match(said, /lost traffic 5 Gb\/sviolated9 Gb\/slink utilization 80%helddelay 2 msviolated14 of 38 Gb\/s in time, 36.8421%/);
   // Both demands go from A to B, so their names tell them apart.
-  assert.match(said, /Late, max_delay 2 ms.*A → B · first1010A → B · second104/);
+  assert.match(said, /Late, delay 2 ms.*A → B · first1010A → B · second104/);
   const unknown = { ...rows[2], late: null, can_find_late: true };
   assert.match(shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows: [unknown] } })), /Find late demands$/);
   assert.deepEqual(limitsPanel({ ...parts, limits: null }), []);

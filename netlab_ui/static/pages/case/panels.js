@@ -46,8 +46,10 @@ function chosenDemand({ demands }, units, names) {
 /** Whether some texts together hold all the words that are looked for. */
 const has = (words, ...texts) => { const all = texts.join(" ").toLowerCase(); return words.every(one => all.includes(one)); };
 
+/** A limit in words, where the answer has the name of its field. */
+const limitName = ({ bound, text: said }) => said.replace(bound, text.limits.bounds[bound] ?? bound);
 /** Whether the case keeps the limits of its question, with the names of the broken ones. */
-export const verdictOf = ({ verdict, rows }) => verdict === "violated" ? `${text.limits.violated}: ${list(rows.filter(one => one.broken).map(one => one.text))}` : text.limits.held;
+export const verdictOf = ({ verdict, rows }) => verdict === "violated" ? `${text.limits.violated}: ${list(rows.filter(one => one.broken).map(limitName))}` : text.limits.held;
 
 /** What the case has instead of a broken limit, and the demands that are late. */
 export function limitsPanel({ limits, link, chosen, findLate, names = addresses }) {
@@ -59,8 +61,8 @@ export function limitsPanel({ limits, link, chosen, findLate, names = addresses 
   };
   const late = rows.filter(one => one.late?.total), pairs = Map.groupBy(new Map(late.flatMap(one => one.late.rows).map(one => [tupleKey(one.leaf), one])).values(), pairKey);
   return [
-    table(words.title, heads(words.limit, words.result, words.value), rows.map(one => element("tr", { class: one.broken ? "broken" : null }, element("td", {}, tip(element("span", {}, one.text), exactText(one.limit))), element("td", { class: "limit-value" }, one.broken ? words.broken : words.kept), element("td", {}, ...[said(one)].flat())))),
-    ...late.flatMap(({ text: limit, late: { rows: found, total } }) => [element("h3", {}, words.late(limit)), table(words.late(limit), heads(text.loss.demand, number("th", `${words.offered}, ${found[0].offered.unit ?? ""}`), number("th", words.missing)), found.map(one =>
+    table(words.title, heads(words.limit, words.result, words.value), rows.map(one => element("tr", { class: one.broken ? "broken" : null }, element("td", {}, tip(element("span", {}, limitName(one)), exactText(one.limit))), element("td", { class: "limit-value" }, one.broken ? words.broken : words.kept), element("td", {}, ...[said(one)].flat())))),
+    ...late.map(one => [limitName(one), one.late]).flatMap(([limit, { rows: found, total }]) => [element("h3", {}, words.late(limit)), table(words.late(limit), heads(text.loss.demand, number("th", `${words.offered}, ${found[0].offered.unit ?? ""}`), number("th", words.missing)), found.map(one =>
       opens(sameDemand(chosen, one.leaf), element("td", {}, element("a", { href: link(demandAddress(one.leaf)), title: flowTip(one, names, one.leaf[0]) }, ...namedDemand(one, pairs, flowName(one, names)))), number("td", amount(one.offered.approx)), number("td", amount(one.late.approx))))),
       total > found.length ? note(text.loss.more(total - found.length)) : ""]),
     ...rows.some(one => one.can_find_late) ? [element("p", {}, button(words.find, findLate))] : [],

@@ -77,7 +77,7 @@ export const text = {
   sameLoss: (n, one) => `${many(n, `more ${one}`)} ${n === 1 ? "loses" : "lose"} as much`,
   loss: { or: " or ", whole: all => `Delivered in full, ${all}`, of: (some, all, lost) => `Delivered ${some} of ${all}, lost ${lost}`, places: "Where traffic is lost", demands: "Lost traffic by demand", place: "Place", cause: "Cause", demand: "Demand", healthy: "Without failures", mean: "At mean demand", delivered: "Delivered", lost: "Lost", none: "Nothing is lost", notRecorded: "Lost traffic is not recorded", unknown: "Places of loss are not recorded", more: n => `${many(n, "more demand")}` },
   limits: {
-    title: "Limits", held: "Limits held", violated: "Limits violated", limit: "Limit", result: "Result", value: "In this case", broken: "violated", kept: "held", within: (some, all) => `${some} of ${all} in time`,
+    title: "Limits", held: "Limits held", violated: "Over the limit", bounds: { max_loss: "lost traffic", max_loss_ratio: "lost traffic", max_excused: "excused traffic", max_utilization: "link utilization", max_delay: "delay" }, limit: "Limit", result: "Result", value: "In this case", broken: "violated", kept: "held", within: (some, all) => `${some} of ${all} in time`,
     late: limit => `Late, ${limit}`, offered: "Offered", missing: "Late", find: "Find late demands",
   },
   demands: { from: "From", to: "To", corner: "Src \\ Dst", none: "No loss", lasting: "Not recovered", nextEvent: "Not recovered before the next event", upTo: value => `up to ${value}`, noTimes: "This answer has no times", notRecorded: "Recovery times are not recorded", full: "Congestion only", other: n => `${many(n, "demand")} without loss` },
