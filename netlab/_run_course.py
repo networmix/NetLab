@@ -306,8 +306,10 @@ class ConvergenceSpan:
     settled: Fraction | None
     """The last route change (the start if none changed), or None if it is unknown."""
     reading: PartReading
-    caused: bool
-    """Whether something changed the network at the start."""
+    events: tuple[int, ...]
+    """Places in ``TimeRun.events`` of the events at the start that changed the network."""
+    proven: bool
+    """Whether the run with its route changes would have the same part."""
 
 
 def spans_without_recovery(
@@ -361,13 +363,15 @@ def spans_without_recovery(
     unknown = PartReading(None, ReadingGap("not_recorded", NEEDS_RECOVERY))
     unfinished = unknown if gap is None else PartReading(None, gap)
 
-    def since(start: Fraction, end: Fraction) -> tuple[Fraction | None, PartReading]:
+    def since(
+        start: Fraction, end: Fraction
+    ) -> tuple[Fraction | None, PartReading, bool]:
         last = end == finish
         if start not in causes and (causes or changed is None):
             if changed is not None and controlled and not proven:
-                return None, unfinished if last else unknown
+                return None, unfinished if last else unknown, False
             why = gap if last and gap is not None else ReadingGap("no_change")
-            return None if last and gap else start, PartReading(None, why)
+            return None if last and gap else start, PartReading(None, why), True
         alone = (
             proven
             and len(causes) < 2
@@ -379,22 +383,23 @@ def spans_without_recovery(
         if alone or first or several and changed is None and gap is None:
             rest = start if changed is None else changed
             lasted = None if changed is None else Quantity(rest - start, run.time_unit)
-            return None if gap else rest, convergence_reading(lasted, gap)
-        return None, unfinished if last else unknown
+            return None if gap else rest, convergence_reading(lasted, gap), True
+        return None, unfinished if last else unknown, False
 
     cuts = [begin, *(at for at in causes if at > begin), finish]
-    spans = tuple(
-        ConvergenceSpan(start, end, *since(start, end), start in causes)
-        for start, end in pairwise(cuts)
-    )
+    spans = []
+    for start, end in pairwise(cuts):
+        settled, reading, proven_part = since(start, end)
+        events = tuple(index for index in acting if instants[index] == start)
+        spans.append(ConvergenceSpan(start, end, settled, reading, events, proven_part))
     if len(causes) < 2:
-        return spans, spans[-1].reading
+        return tuple(spans), spans[-1].reading
     if not several:
-        return spans, unfinished
+        return tuple(spans), unfinished
     if changed is None:
-        return spans, convergence_reading(None, gap)
+        return tuple(spans), convergence_reading(None, gap)
     lasted = Quantity(changed - causes[0], run.time_unit)
-    return spans, convergence_reading(lasted, gap)
+    return tuple(spans), convergence_reading(lasted, gap)
 
 
 class RoutingPeriod(NamedTuple):

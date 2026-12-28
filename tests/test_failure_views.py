@@ -576,6 +576,10 @@ def test_the_network_before_during_and_after(small):
     (row,) = [one for one in after["fib"]["rows"] if one["to"] == "D"]
     assert row["hops"] == [{"to": "C", "link": "ac"}]
     assert row["was"]["hops"] == [{"to": "B", "link": "ab"}]
+    # A node has a route to itself, which is not one of its destinations.
+    (own,) = [one for one in after["fib"]["rows"] if one["to"] == "A"]
+    assert (own["local"], own["hops"], row["local"]) == (True, [], False)
+    assert after["fib"]["total"] == len(after["fib"]["rows"]) - 1
     # An update tells the next hops that it took away and those that it wrote.
     updates = [one for one in after["updates"]["rows"] if one["node"] == "A"]
     moved = [
@@ -2383,11 +2387,9 @@ def test_an_outage_from_the_start_is_no_cause_after_its_end():
 
 @pytest.mark.parametrize(
     ("cut", "repair", "participation"),
-    [(3, None, 710), (30, None, 710), (31, None, 700), (3, 25, 0)],
+    [(3, None, 710), (30, None, 710), (31, None, 700), (3, 25, 220)],
 )
-def test_link_failure_joins_when_its_failed_endpoint_returns(
-    cut, repair, participation
-):
+def test_link_failure_overlapping_a_failure_of_its_endpoint(cut, repair, participation):
     model = yaml.safe_load(_MODEL)
     model["units"].update(time="ms", resolution=1)
     model["network"]["links"]["ac"]["capacity"] = 40
@@ -2411,12 +2413,13 @@ def test_link_failure_joins_when_its_failed_endpoint_returns(
     (study,) = netlab.run(build_model(model), workers=1, **_ALL)["timed"].time_studies
     run = study.runs[-1]
     during = netlab.losses(run, by="failure", within=(3, 30))
-    assert {row.key for row in during.rows} == {"router"}
+    before_return = {row.key: row.lost.amount for row in during.rows}
     accounted = netlab.losses(run, by="failure")
     by_failure = {
         row.key: (row.lost.amount, row.alone.amount) for row in accounted.rows
     }
-    if participation:
+    if repair is None:
+        assert set(before_return) == {"router"}
         assert accounted.lost.amount == run.lost.amount == 1010
         assert by_failure == {
             "router": (1010, 1010 - participation),
@@ -2428,7 +2431,14 @@ def test_link_failure_joins_when_its_failed_endpoint_returns(
             == participation
         )
     else:
-        assert set(by_failure) == {"router"}
+        # Here the routes settled before the link failed. Both active outages count.
+        assert run.convergence_periods[0].settled.amount == 1
+        assert before_return == {"router": 270, "link": participation}
+        assert accounted.lost.amount == run.lost.amount == 310
+        assert by_failure == {
+            "router": (310, 310 - participation),
+            "link": (participation, 0),
+        }
     assert accounted.no_failure.amount == accounted.unknown.amount == 0
 
 

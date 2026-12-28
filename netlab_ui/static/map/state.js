@@ -4,7 +4,7 @@
 //          alternatives: the elements of one of its lists failed, and it is not known of which
 //   loads: [{ wire: identity, directions: [[load, capacity], [load, capacity]], utilization: [{ share }, { share }] }]
 //   nodes: [{ node: address, offered, delivered, loss_share }]
-//   path:  { steps: [{ wire: identity, from: node, to: node, kind: "now" | "old" | "blackhole" | "loop" }], ends: [node] }
+//   path:  { steps: [{ wire: identity, from: node, to: node, kind: "now" | "old" | "blackhole" | "loop" }], ends: [node], title: the name of its demand }
 // What a state leaves out is unknown, and the map does not show it as zero.
 import { tupleKey } from "../identity.js";
 import { wireKey } from "./network.js";

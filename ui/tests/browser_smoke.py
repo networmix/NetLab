@@ -4701,7 +4701,7 @@ def check_old_numbers(
     timed = project / "timed.yaml"
     timed.write_text(KEYBOARD_MODEL, encoding="utf-8")
     run_jobs([ModelJob("timed", timed, project / "timed.run.json", workers=1)])
-    # The model has changed since this run, and the frame says so above the page.
+    # The model has changed since this run, and the status line says so.
     timed.write_text(KEYBOARD_MODEL.replace("rate: 6", "rate: 7"), encoding="utf-8")
     late = project / "late.yaml"
     late.write_text(TWO_EVENTS_MODEL, encoding="utf-8")
@@ -4746,7 +4746,7 @@ def check_old_numbers(
         page.locator(".tables-content thead button").first.click()
 
     def next_failure(page: Page) -> None:
-        page.locator(".head .go[href]").last.click()
+        page.locator(".case-way .go[href]").last.click()
 
     held: list[Route] | None = None
 
@@ -4769,13 +4769,15 @@ def check_old_numbers(
         expect(panel).to_be_visible()
         expect(map_paint).to_have_count(1)
         whole = case.locator(".figures").inner_text()
-        expect(button(page, "Input versions")).to_be_visible()
+        versions = page.get_by_role("region", name="Recorded input versions")
+        expect(versions).to_be_visible()
         page.evaluate(
             """() => {
               window.tops = [];
               const look = () => {
-                const { y } = document.querySelector("main").getBoundingClientRect();
-                if (tops.at(-1) !== y) tops.push(y);
+                const { y, bottom } = document.querySelector("main").getBoundingClientRect();
+                const place = `${y} to ${bottom}`;
+                if (tops.at(-1) !== place) tops.push(place);
                 requestAnimationFrame(look);
               };
               look();
@@ -4806,6 +4808,38 @@ def check_old_numbers(
         expect(page.locator("footer.status")).not_to_contain_text("Loading")
         assert len(page.evaluate("tops")) == 1, page.evaluate("tops")
         page.unroute(record, hold)
+
+    def the_model_of_the_run(page: Page) -> None:
+        """A changed model is said in the status line, which is as high without it."""
+        said = page.get_by_role("region", name="Recorded input versions")
+        with page.expect_response(re.compile("/screens/inputs$")):
+            screen(page, "results?record=new.run.json")
+        expect(page.locator("footer.status")).not_to_contain_text("Loading")
+        expect(said).to_be_hidden()
+        place = page.locator("main").bounding_box()
+        button(page, re.compile("net.yaml")).click()
+        use = page.get_by_role("menuitem", name="Use the model of this run")
+        expect(use).to_be_visible()
+        page.keyboard.press("Escape")
+        screen(page, "results?record=timed.run.json")
+        expect(said).to_contain_text("The model has changed since this run.")
+        assert page.locator("main").bounding_box() == place
+        assert not page.evaluate("document.body.scrollWidth > innerWidth")
+        shown = said.get_by_role("button")
+        if page.evaluate("innerWidth") < WIDTHS[0]:
+            button(said, "What to do").click()
+            shown = page.get_by_role("menuitem")
+        expect(shown).to_have_text(
+            ["Run again", "Use the model of this run", "Input versions"]
+        )
+        shown.last.click()
+        versions = page.get_by_role("dialog", name="Recorded input versions")
+        expect(versions).to_contain_text("timed.yaml")
+        button(versions, "Close").click()
+        if page.evaluate("innerWidth") < WIDTHS[0]:
+            button(said, "What to do").click()
+            screen(page, "results?record=new.run.json")
+            expect(page.get_by_role("menu")).to_have_count(0)
 
     def back_to_run(page: Page) -> None:
         """The way back is of the event that a person has chosen, also before the page has read it."""
@@ -4989,6 +5023,7 @@ def check_old_numbers(
                 page.unroute(answer, hold)
             later_then_loss(page)
             back_to_run(page)
+            the_model_of_the_run(page)
     print("PASS what a page says of a choice leaves with it", flush=True)
 
 
@@ -6770,6 +6805,29 @@ questions:
     )
     result = run_jobs((job,))
     assert result["square"].status == "completed", result["square"].reason
+    # The same event without the route changes, and a run that stopped at its start.
+    bare = TimeSelection(delivery=True)
+    run_jobs(
+        [
+            ModelJob(
+                "bare", source, project / "bare.run.json", workers=1, time_outputs=bare
+            )
+        ]
+    )
+    struck = project / "struck.yaml"
+    struck.write_text(
+        TWO_EVENTS_MODEL.replace("hub, start: 150", "hub, start: 0"), encoding="utf-8"
+    )
+    simulator, jobs = import_module("netlab_sim.frontend"), import_module("netlab.jobs")
+    solve = simulator.run
+    simulator.run = lambda *args, **more: solve(*args, event_budget=1, **more)
+    try:
+        job = ModelJob(
+            "struck", struck, project / "at-once.run.json", workers=1, time_outputs=bare
+        )
+        jobs._publish(job, jobs._run_job(job))
+    finally:
+        simulator.run = solve
 
     def box(part: Locator) -> tuple[float, float, float, float]:
         found = part.bounding_box()
@@ -6789,9 +6847,9 @@ questions:
             case = page.locator("section.page.case:not([hidden])")
             screen(page, "case?record=square.run.json&question=timed&run=0&event=10")
             title = case.get_by_role("heading", level=1)
-            expect(title).to_have_text("a – b fails")
+            expect(title).to_have_text("a – b down")
             events = case.get_by_role("navigation", name="The whole run")
-            expect(events).to_contain_text("1 of 2 events")
+            expect(events).to_contain_text("1 of 2")
             parts = case.get_by_role("navigation", name="Parts of the case")
             expect(parts.get_by_role("link")).to_have_text(
                 ["Nodes", "Demands", "Path", "FIB", "Loss", "Links"]
@@ -6810,6 +6868,10 @@ questions:
                 case.locator(".timeline"),
                 case.locator(".map-room .canvas"),
             )
+            # The whole run stands above the way back, with the way to the next event at its right.
+            whole, back = box(case.locator(".strip")), box(case.locator("a.up"))
+            assert whole[3] <= back[1] and back[3] <= box(title)[1]
+            assert abs(box(events)[2] - whole[2]) < 2 and box(events)[1] < back[3]
             left, upper, right, lower = box(chart)
             x, y, _, bottom = box(picture)
             if width > 1050:
@@ -6824,26 +6886,33 @@ questions:
             link(parts, "FIB").click()
             changes = table(page, "FIB updates")
             link(changes, "a").first.click()
-            expect(table(page, "Forwarding table")).to_contain_text("was b")
+            routes = table(page, "Forwarding table")
+            expect(routes).to_contain_text("was b")
+            # The node itself has a local route, and the path stays on the map.
+            expect(routes.locator("tbody tr").first).to_have_text("aLocal")
+            for name in ("FIB", "Nodes", "Loss", "Links"):
+                link(parts, name).click()
+                expect(link(parts, name)).to_have_attribute("aria-current", "true")
+                expect(case.locator(".map-room .way-now .head").first).to_be_visible()
             page.locator("body").press("ArrowRight")
-            expect(title).to_have_text("a – b recovers")
-            expect(events).to_contain_text("2 of 2 events")
+            expect(title).to_have_text("a – b up")
+            expect(events).to_contain_text("2 of 2")
             expect(link(events, "Next event")).to_have_count(0)
             fits(page)
             # What fails while routing still converges has a bar of its own.
             screen(page, "case?record=square.run.json&question=both&run=0&event=10")
-            expect(title).to_contain_text("a – b fails")
+            expect(title).to_contain_text("a – b down")
             expect(chart.locator(".outage")).to_have_count(2)
-            expect(events).to_contain_text("1 of 2 convergence periods")
+            expect(events).to_contain_text("1 of 2")
             fits(page)
             # Each event of the period opens the network as it is at its own time.
             ab, cd = "a – b", "c – d"
             for place, marked, since, failed in (
-                ("event=10", "a – b fails", "0 s", [ab]),
-                ("event=12", "c – d fails", "2 s", [ab, cd]),
-                ("event=12/1", "c – d fails", "2 s", [ab, cd]),
-                ("at=12/1", "c – d fails", "2 s", [ab, cd]),
-                ("event=13", "c – d recovers", "3 s", [ab]),
+                ("event=10", "a – b down", "0 s", [ab]),
+                ("event=12", "c – d down", "2 s", [ab, cd]),
+                ("event=12/1", "c – d down", "2 s", [ab, cd]),
+                ("at=12/1", "c – d down", "2 s", [ab, cd]),
+                ("event=13", "c – d up", "3 s", [ab]),
                 ("event=10&at=before", None, None, []),
             ):
                 screen(
@@ -6862,9 +6931,33 @@ questions:
                     expect(heading).to_have_text(f"Failed links ({len(failed)})")
                     rows = heading.locator("xpath=following-sibling::table[1]")
                     expect(rows.get_by_role("link")).to_have_text(failed)
-            expect(button(case, "Before this period")).to_have_attribute(
+            expect(button(case, "Before the event")).to_have_attribute(
                 "aria-pressed", "true"
             )
+            fits(page)
+            # Without the route changes the numbers are of the named moment too.
+            figures, still = case.locator(".figures"), "No route changed"
+            for place, shown in (
+                ("&event=0", "0 s"),
+                ("&at=0", "0 s"),
+                ("&event=10", None),
+                ("", None),
+            ):
+                screen(page, f"case?record=bare.run.json&question=timed&run=0{place}")
+                expect(figures).to_be_visible()
+                if shown:
+                    expect(figures).to_contain_text(still)
+                    expect(figures).not_to_contain_text("100%")
+                    expect(figures).not_to_contain_text("Lost volume")
+                    expect(case.locator(".when output")).to_have_text(shown)
+                else:
+                    expect(figures).not_to_contain_text(still)
+            # A run that stopped at its start would not tell more with them.
+            screen(page, "run?record=at-once.run.json&question=timed&run=1")
+            time = page.locator("section.page.run:not([hidden])").get_by_role(
+                "group", name="Convergence time", exact=True
+            )
+            expect(time).to_contain_text("Not reached before the end of the run")
             fits(page)
     print("PASS an event shows its time and its map together", flush=True)
 

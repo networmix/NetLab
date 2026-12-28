@@ -404,8 +404,22 @@ depends on the moment:
 
 - After forwarding has settled, everything that is still in force takes part.
 - While routes are rebuilt after an event, only what changed the network in this period
-  takes part. This can be the end of an outage or of work. If one of two overlapping
-  outages of a router ends, the router stays down, so this end has no part in the loss.
+  takes part. This can be the end of an outage or of work.
+
+  A failure of something that is already down changes nothing. If a router fails and
+  returns while its whole site is down, it has no part in the loss until the routes have
+  settled.
+
+  If one failure ends while another still keeps the same thing down, the network does
+  not change either. The second failure takes the place of the first only in a rebuild
+  in which the first took part because of that thing. For example, a fibre is down from
+  0 to 60 ms and its only link from 10 to 90 ms. While the routes are rebuilt, the fibre
+  takes part until 60 ms and the link after that.
+
+  The parts of the network that are down determine who takes part. If several failures
+  could take the place, it goes to one of the same element, then to one that takes down
+  exactly the same, then to one that takes down more, and among equals to the one that
+  began first.
 - If traffic was already lost immediately before the period began, everything still in
   force takes part as well. This is judged by the whole network, also by traffic that
   `where` leaves out.

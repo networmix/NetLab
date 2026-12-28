@@ -199,12 +199,13 @@ test("the map shows the ends of a demand whose path is not recorded", () => {
     chosen: { leaf: ["bulk", 0], from: ["nyc"], to: ["den"] },
     rows: [{ leaf: ["bulk:0", 0], from: ["bwi"], to: ["den"] }],
   };
-  assert.deepEqual(drawn({ down, demands }, ["bulk", 0], true), { down, path: { steps: [], ends: ["nyc", "den"] } });
-  assert.deepEqual(drawn({ down, demands }, ["bulk:0", 0], true), { down, path: { steps: [], ends: ["bwi", "den"] } });
-  assert.deepEqual(drawn({ down, demands }, ["bulk", 1], true), { down });
+  assert.deepEqual(drawn({ down, demands }, ["bulk", 0]), { down, path: { steps: [], ends: ["nyc", "den"], title: "nyc → den" } });
+  assert.deepEqual(drawn({ down, demands }, ["bulk:0", 0]), { down, path: { steps: [], ends: ["bwi", "den"], title: "bwi → den" } });
+  assert.deepEqual(drawn({ down, demands }, ["bulk", 1]), { down });
   const path = { from: "nyc", to: "den", steps: [["nyc", "chi", 1]] };
-  assert.deepEqual(drawn({ down, demands, path }, ["bulk", 0], true).path, { steps: path.steps, ends: ["nyc", "den"] });
-  assert.deepEqual(drawn({ down, demands, path }, undefined, false), { down });
+  assert.deepEqual(drawn({ down, demands, path }, ["bulk", 0]).path, { steps: path.steps, ends: ["nyc", "den"], title: "nyc → den" });
+  // Without a choice it is the path of the demand that waited longest.
+  assert.deepEqual(drawn({ down, demands, path }, undefined).path, { steps: path.steps, ends: ["nyc", "den"], title: "nyc → den" });
 });
 
 test("the links of a case start with all that failed", () => {
@@ -323,6 +324,11 @@ test("a case calls nodes and places as the answer does and keeps the addresses i
   assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den", "metro-1/pop[1] → den"]);
   const fib = { changed: 0, total: 1, demands: {}, rows: [{ to: "metro-1/pop[1]", hops: [{ to: "metro-1/pop[2]" }], tunnels: [], was: null, protocol: "igp", next: null }] };
   assert.match(shown(nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib, updates: { rows: [], total: 0 }, loads: [], path: null } })), /\|Atlanta, GA: pop\[3\]\|.*Atlanta, GA: pop\[1\]Atlanta, GA: pop\[2\]IGP/);
+  // The node itself has a local route and is not counted among the destinations.
+  const own = { ...fib, rows: [...fib.rows, { to: "metro-1/pop[3]", local: true, hops: [], tunnels: [], was: null, protocol: "local", next: null }] };
+  const table = shown(nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib: own, updates: { rows: [], total: 0 }, loads: [], path: null } }));
+  assert.match(table, /1 destination.*Atlanta, GA: pop\[3\]Local/);
+  assert.doesNotMatch(table, /No route|First|Locallocal/);
   const updates = { total: 1, rows: [{ at: "3", node: "metro-1/pop[1]", routes: 2, changes: [{ was: { hops: [{ to: "metro-2/pop[1]", link: "x" }], tunnels: [] }, now: { hops: [], tunnels: [] }, routes: 2, to: ["metro-1/pop[2]", "metro-2/pop[1]"] }] }] };
   const updated = nodesPanel({ ...all, fib: true, course, moment: { fib: null, updates, nodes: [], node_list: { names: [], total: 0 } } });
   assert.match(shown(updated), /3 sAtlanta, GA: pop\[1\]Atlanta, GA: metro-2\/pop\[1\] → No routeAtlanta, GA: pop\[2\], Atlanta, GA: metro-2\/pop\[1\]\|\|/);
@@ -531,15 +537,15 @@ test("the end of a proposal stops its check", async () => {
 test("a case starts with its limits, and names the demands that are late", () => {
   const exact = (exact, unit = null) => ({ exact, unit }), rate = approx => ({ approx, unit: "Gb/s" }), flow = (name, late) => ({ leaf: [name, 0], from: ["A"], to: ["B"], offered: rate(10), late: rate(late) });
   const rows = [
-    { text: "max_loss 5 Gb/s", limit: exact("5/1", "Gb/s"), broken: true, value: { ...exact("9/1", "Gb/s"), text: "9 Gb/s" } }, { text: "max_utilization 80%", limit: exact("4/5"), broken: false, value: null },
-    { text: "max_delay 2 ms", limit: exact("2/1", "ms"), broken: true, value: { ...exact("7/19"), text: "36.8421%" }, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
+    { bound: "max_loss", text: "max_loss 5 Gb/s", limit: exact("5/1", "Gb/s"), broken: true, value: { ...exact("9/1", "Gb/s"), text: "9 Gb/s" } }, { bound: "max_utilization", text: "max_utilization 80%", limit: exact("4/5"), broken: false, value: null },
+    { bound: "max_delay", text: "max_delay 2 ms", limit: exact("2/1", "ms"), broken: true, value: { ...exact("7/19"), text: "36.8421%" }, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
   ];
   const said = shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows } }));
-  assert.equal(verdictOf({ verdict: "violated", rows }), "Limits violated: max_loss 5 Gb/s, max_delay 2 ms");
+  assert.equal(verdictOf({ verdict: "violated", rows }), "Over the limit: lost traffic 5 Gb/s, delay 2 ms");
   assert.equal(verdictOf({ verdict: "held", rows: [rows[1]] }), "Limits held");
-  assert.match(said, /max_loss 5 Gb\/sviolated9 Gb\/smax_utilization 80%heldmax_delay 2 msviolated14 of 38 Gb\/s in time, 36.8421%/);
+  assert.match(said, /lost traffic 5 Gb\/sviolated9 Gb\/slink utilization 80%helddelay 2 msviolated14 of 38 Gb\/s in time, 36.8421%/);
   // Both demands go from A to B, so their names tell them apart.
-  assert.match(said, /Late, max_delay 2 ms.*A → B · first1010A → B · second104/);
+  assert.match(said, /Late, delay 2 ms.*A → B · first1010A → B · second104/);
   const unknown = { ...rows[2], late: null, can_find_late: true };
   assert.match(shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows: [unknown] } })), /Find late demands$/);
   assert.deepEqual(limitsPanel({ ...parts, limits: null }), []);
@@ -1052,47 +1058,64 @@ test("a run of an earlier model says so and leads to the run of the model as it 
     const visit = Object.assign(createVisit(async path => path === "/results" ? { files } : { changes }), { record: file }, more);
     const versions = createInputVersions(() => {}, { open: one => said.push(one.name), again: () => said.push("again") });
     await versions.read(visit);
-    return { line: versions.root.children[0].textContent, buttons: versions.root.children[1].children };
+    const { children: [line, actions] } = versions.root, menu = actions.children.at(-1);
+    assert.equal(menu.textContent, "⋯", "a phone has the same actions in a menu");
+    return { line: line.textContent, about: line.attributes.title, buttons: actions.children.slice(0, -1) };
   };
   const { line, buttons } = await notice([change("a.yaml", "sha256:now")]);
   assert.deepEqual([line, buttons.map(one => one.textContent)], ["The model has changed since this run.", ["Open the run of this model", "Run again", "Input versions"]]);
-  for (const one of buttons.slice(0, 2)) one.listeners.click();
+  for (const one of buttons.slice(0, 2)) one.listeners.click({ currentTarget: one });
   assert.deepEqual(said, ["new/plan.json", "again"]);
   // Without a run of the model as it is now there is only another run. An input beside the model is counted.
   const alone = await notice([change("a.yaml", "sha256:other"), change("map.csv", null)]);
   assert.deepEqual([alone.line, alone.buttons.map(one => one.textContent)], ["The model has changed since this run. · 1 other input changed or unavailable", ["Run again", "Input versions"]]);
-  // A model that is gone, and another input, keep their own words.
-  assert.match((await notice([change("a.yaml", null)])).line, /^a\.yaml · .* unavailable$/);
-  assert.match((await notice([change("map.csv", "sha256:now")])).line, /^map\.csv · /);
+  // A model that is gone, and another input, are named without their folders.
+  assert.equal((await notice([change("a.yaml", null)])).line, "a.yaml is unavailable");
+  const input = await notice([change("maps/map.csv", "sha256:now")]);
+  assert.deepEqual([input.line, input.about, input.buttons.map(one => one.textContent)],
+    ["map.csv has changed since this run", "old/plan.json\nmaps/map.csv", ["Input versions"]]);
+  // The other run can be of an earlier text of this model, or of another file.
+  const compared = { id: "2", name: "other/plan.json", kind: "plan", revision: "r", source: { name: "a.yaml", read: {} } };
+  const beside = async (name, source) => {
+    const visit = Object.assign(createVisit(async (path, { id }) => ({ changes: id === "2" ? [change(name, "sha256:now")] : [] })), { record: file, compared: { ...compared, source: { name: source } } });
+    const versions = createInputVersions(() => {}, { open() {}, again() {}, restore() {} });
+    await versions.read(visit);
+    return [versions.root.children[0].textContent, versions.root.children[1].children[0].textContent];
+  };
+  assert.deepEqual(await beside("a.yaml", "a.yaml"), ["The model has changed since the other run.", "Input versions"]);
+  assert.deepEqual(await beside("b.yaml", "b.yaml"), ["b.yaml has changed since the other run", "Input versions"]);
   assert.deepEqual(runLabels(saved, "sha256:now").map(([name, label]) => [name, label.endsWith("as the model is now")]), [["new/plan.json", true], ["old/plan.json", false]]);
   const libraryChanged = runLabels([{ ...saved[0], id: "new" }], "sha256:now", new Map([["new", "parts.yaml changed"]]));
   assert.match(libraryChanged[0][1], /^parts\.yaml changed · /);
 });
 
-test("the model of a run is offered before anybody has compared the inputs, and the answer moves nothing", async () => {
+test("nothing is said of a run of the present model, and its text can still be taken", async () => {
   const file = { id: "1", name: "a.run.json", kind: "run", revision: "r", source: { name: "a.yaml", read: {} } };
-  let answer = null;
   const restored = [];
-  const visit = Object.assign(createVisit(() => new Promise(resolve => { answer = resolve; })), { record: file });
+  const visit = Object.assign(createVisit(async () => ({ changes: [] })), { record: file });
   const versions = createInputVersions(() => {}, { open() {}, again() {}, restore: async one => restored.push(one) });
   versions.offer(visit);
-  const [button] = versions.root.children[1].children;
-  assert.deepEqual([versions.root.hidden, versions.root.textContent], [false, "Use the model of this run"]);
-  const reading = versions.read(visit);
-  assert.equal(versions.root.children[1].children[0], button);
-  answer({ changes: [] });
-  await reading;
-  assert.equal(versions.root.children[1].children[0], button, "the button under the pointer or the focus stays the same one");
-  // Another address of the same record keeps what is said, and its button works for the visit of the moment.
-  const later = Object.assign(createVisit(async (_, asked) => { restored.push(asked.restore); return { text: "a", changed_inputs: [] }; }), { record: file });
-  visit.end();
+  assert.equal(versions.root.hidden, true, "nothing stands there before the inputs have been compared");
+  await versions.read(visit);
+  assert.equal(versions.root.hidden, true);
+  const [[label, use]] = versions.restoring();
+  assert.equal(label, "Use the model of this run");
+  // Another address of the same record keeps what is said, and the action works for the visit of the moment.
+  let changes = [{ name: "a.yaml", recorded: ["sha256:old"], current: "sha256:now" }];
+  const answers = async (path, asked) => path === "/results" ? { files: [] } : asked.restore ? { text: "a", changed_inputs: [] } : { changes };
+  const second = Object.assign(createVisit(answers), { record: file });
+  await versions.read(second);
+  const button = versions.root.children[1].children[1];
+  assert.equal(button.textContent, label);
+  const later = Object.assign(createVisit(answers), { record: file });
+  second.end();
   versions.offer(later);
-  assert.equal(versions.root.children[1].children[0], button);
-  await button.listeners.click({ currentTarget: button });
-  assert.deepEqual(restored, [true, later]);
+  assert.deepEqual([versions.root.hidden, versions.root.children[1].children[1]], [false, button]);
+  await use();
+  assert.deepEqual(restored, [later]);
   // A record without its model has nothing to offer.
   versions.offer(Object.assign(createVisit(async () => ({ changes: [] })), { record: { ...file, id: "2", source: null } }));
-  assert.equal(versions.root.hidden, true);
+  assert.deepEqual([versions.root.hidden, versions.restoring()], [true, []]);
 });
 
 test("saved run names use Model's wording for failures and sizing in a recipe", () => {

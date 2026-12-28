@@ -12,7 +12,7 @@ from fractions import Fraction
 from functools import cached_property, partial
 from itertools import pairwise, zip_longest
 from math import ceil, floor
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from netlab_model import Index, fraction_text, model_number, read_fraction
 
@@ -48,6 +48,7 @@ from ._losses import _identity, losses
 from ._place_names import PlaceNames
 from ._question_traffic import stated, traffic_share
 from ._recovery import _Walks
+from ._run_course import ConvergencePeriod, ConvergenceSpan
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import _FAILURE_EVENTS, operation_label, phase_reader, timeline_facts
 from ._time_losses import operation_events
@@ -179,6 +180,37 @@ def _held(run: TimeRun, end: Fraction) -> str | None:
         and (event["kind"] in _FAILURE_EVENTS or "task" in event["element"])
     }
     return "_".join(sorted(found)) or None
+
+
+class _Part(NamedTuple):
+    """One part of a run between its events."""
+
+    start: Fraction
+    settled: Fraction | None
+    events: tuple[int, ...]
+    of: ConvergencePeriod | ConvergenceSpan
+
+    def followed(self, whole: Followed) -> Followed:
+        if isinstance(self.of, ConvergenceSpan):
+            return replace(whole, span=self.of)
+        return replace(whole, period=self.of)
+
+
+def _parts(followed: Followed) -> list[_Part]:
+    """The parts of a run between its events, in the order of time."""
+    if followed.spans:
+        return [
+            _Part(one.start, one.settled, one.events, one) for one in followed.spans
+        ]
+    return [
+        _Part(
+            one.start.amount,
+            None if one.settled is None else one.settled.amount,
+            one.events,
+            one,
+        )
+        for one in followed.run.convergence_periods or ()
+    ]
 
 
 class Course:
@@ -572,8 +604,9 @@ class Course:
 
     def _hops(self, node: str, route: Route | None) -> dict:
         if route is None:
-            return {"hops": [], "tunnels": []}
+            return {"local": False, "hops": [], "tunnels": []}
         return {
+            "local": route.protocol == "local",
             "hops": [
                 {"to": self._to(hop.link, node, hop.to), "link": hop.link}
                 for hop in route.next_hops
@@ -588,7 +621,7 @@ class Course:
         """The routes of a node at an instant, each with what it was and its next change.
 
         What a route was is that before the event, and at the start of the run if the
-        run begins with it.
+        run begins with it. ``total`` and ``changed`` count the routes to other nodes.
         """
         assert self.recovery is not None
         known = self.recovery
@@ -636,11 +669,12 @@ class Course:
             choices["total"] += 1
             if len(choices["leaves"]) < _LOSING:
                 choices["leaves"].append(list(leaf))
+        others = [row for row in rows if row["to"] != node]
         return {
             "node": node,
             "rows": visible,
-            "total": len(rows),
-            "changed": sum(row["was"] is not None for row in rows),
+            "total": len(others),
+            "changed": sum(row["was"] is not None for row in others),
             "demands": demands,
         }
 
@@ -788,9 +822,10 @@ class Reference:
             return (end, None) if covered >= end else (covered, "not_reached")
         if not self.course.found_at_rest:
             return start, "not_at_rest"
-        events, period = self.course.timed.events, self.course.followed.period
-        assert period is not None
-        others = [events[place]["instant"].amount for place in period.events]
+        events = self.course.timed.events
+        others = [
+            events[place]["instant"].amount for place in self.course.followed.events
+        ]
         changes = [at for at in others if at > start]
         changes += [
             at
@@ -837,7 +872,8 @@ class Reference:
         if self.course is None:
             loss, course = self.loss(None), []
         else:
-            loss = self.loss(self.last)
+            unproven = self.course.followed.unproven is not None
+            loss = None if unproven else self.loss(self.last)
             known, why = self.until
             if why is not None:
                 until = {"at": _number(known), "kind": why}
@@ -991,7 +1027,10 @@ class Failures:
     def _course(
         self, failure: Failure | None, at: str | None = None, *, whole: bool = False
     ) -> Course | None:
-        """The run of a failure. Of a run with several events, the part around a time."""
+        """The run of a failure. Of a run with several events, the part around a time.
+
+        Without its route changes, a run is one whole until a time is named.
+        """
         followed = None if failure is None else failure.timed
         if followed is None:
             return None
@@ -999,16 +1038,15 @@ class Failures:
         if failure.case is not None and followed.start == followed.end:
             # The run stopped before it covered any time, and the placement answers.
             return None
-        periods = followed.run.convergence_periods
+        named = None if at in (None, "before", "after") else _exact(at)
+        parts = _parts(followed)
         place = None
-        if periods and len(periods) > 1 and not whole:
-            first = next((one for one in periods if one.events), periods[0])
-            when = first.start.amount
-            if at not in (None, "before", "after"):
-                when = _exact(at)
+        if len(parts) > 1 and not whole and (named is not None or not followed.spans):
+            when = named
+            if when is None:
+                when = next((one for one in parts if one.events), parts[0]).start
             place = max(
-                (i for i, one in enumerate(periods) if one.start.amount <= when),
-                default=0,
+                (i for i, one in enumerate(parts) if one.start <= when), default=0
             )
         key = followed.question, followed.study, followed.position, place
         if key not in self._courses:
@@ -1016,11 +1054,10 @@ class Failures:
                 self._courses.pop(next(iter(self._courses)))
             part, at_rest = followed, True
             if place is not None:
-                assert periods is not None
-                part = replace(followed, period=periods[place])
+                part = parts[place].followed(followed)
                 if place:
-                    settled = periods[place - 1].settled
-                    at_rest = settled is not None and settled.amount < part.start
+                    settled = parts[place - 1].settled
+                    at_rest = settled is not None and settled < part.start
             self._courses[key] = Course(
                 self.run, part, self.topology, found_at_rest=at_rest
             )
@@ -1741,8 +1778,9 @@ class Failures:
                 "static": self._static_twin(one, course)
             }
             part = course.followed
-            if part.period is not None:
-                after, during = part.after, part.during
+            if part.is_part:
+                known = part.unproven is None
+                after, during = (part.after, part.during) if known else (None, None)
                 view["row"] |= {
                     "after": None if after is None else after.view(),
                     "during": None if during is None else during.view(),
@@ -1759,17 +1797,7 @@ class Failures:
                         "during": reading_view(part.loss_during),
                     },
                 }
-            span = part.span(
-                _exact(at) if at not in (None, "before", "after") else None
-            )
-            view["time"]["convergence_in"] = (
-                None
-                if span is None
-                else {"start": _number(span.start), "end": _number(span.end)}
-            )
-            view["row"]["readings"]["convergence"] = reading_view(
-                part.convergence if span is None else span.reading
-            )
+            view["row"]["readings"]["convergence"] = reading_view(part.convergence)
         return view
 
     def _filled(self, one: Failure, course: Course | None) -> dict:
@@ -1988,7 +2016,7 @@ class Failures:
     def _static_twin(self, one: Failure, course: Course) -> dict | None:
         """The placement with what this part of a run takes down, and what it loses."""
         part = course.followed
-        if one.case is not None or part.period is None:
+        if one.case is not None or not part.is_part:
             return None
         found = static_case(
             self.run,
@@ -2084,7 +2112,8 @@ class Failures:
             "question": part.question,
             "study": part.study,
             "run": part.position,
-            "part": part.period is not None,
+            "part": part.is_part,
+            "has_parts": not part.is_part and len(part.spans) > 1,
             "whole_run": self._whole_run(part),
             "several_events": not part.one_state,
             "events": self._events(part),
@@ -2131,11 +2160,10 @@ class Failures:
     @staticmethod
     def _whole_run(part: Followed) -> dict | None:
         """The run around one of its convergence periods."""
-        if part.period is None:
+        if not part.is_part:
             return None
-        periods = part.run.convergence_periods
-        assert periods is not None
-        begun = [one.start.amount for one in periods if one.events]
+        parts = _parts(part)
+        begun = [one.start for one in parts if one.events]
         later = bisect_right(begun, part.start)
         here = later - 1 if later and begun[later - 1] == part.start else None
         earlier = (later if here is None else here) - 1
@@ -2159,7 +2187,7 @@ class Failures:
             "end": _number(end),
             "position": here,
             "total": len(begun),
-            "events": sum(len(one.events) for one in periods),
+            "events": sum(len(one.events) for one in parts),
             "previous": instant(begun[earlier]) if earlier >= 0 else None,
             "next": instant(begun[later]) if later < len(begun) else None,
             "peaks": [0 if one is None else _number(one.share) for one in peaks]
@@ -2169,10 +2197,8 @@ class Failures:
 
     def _events(self, part: Followed) -> list[dict]:
         """The elements that change in the part of a run with several events."""
-        if part.period is None:
-            return []
         found = []
-        for place in part.period.events:
+        for place in part.events:
             event = part.run.events[place]
             if "element" in event:
                 element = cause_view(
@@ -2200,7 +2226,7 @@ class Failures:
         run = part.run
         events = run._row["events"]
         start, end = part.start, part.end
-        if part.period is None:
+        if not part.is_part:
             if at in (None, "before", "after"):
                 return {"works": [], "work_unknown": None}
             start = _exact(at)

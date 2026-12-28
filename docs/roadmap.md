@@ -90,6 +90,8 @@ These items are not scheduled. Each entry says what the item is and why it waits
   forwarding history. This needs a way to follow that history through convergence
   and to report where the trace leaves causation unresolved.
 
+- **Explain unknown loss when work overlaps an outage chain.** In six reviewed pairs the split outage has `unknown` loss while the uninterrupted outage has none, a difference present before the change to rebuilding attribution.
+
 - **Reuse resolved models in Study network comparisons.** Comparing a pair with 4,000 nodes
   and 8,000 links took 1.05 s to build each recorded model (1.05 s for the first and 1.05 s
   for the second) and 0.65 s for `model_changes`. Study can show the readings while this work

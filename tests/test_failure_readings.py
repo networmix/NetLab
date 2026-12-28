@@ -427,6 +427,56 @@ def _said_everywhere(run, index):
     return _plain(reading_view(known)), _plain(screen["convergence_reading"]), cases
 
 
+def _case(run, index, at=None):
+    """The part of a run that Case shows at a time, and each number beside it."""
+    case = RunExplorer(run).failure("timed", run=index, at=at)
+    readings, time = case["row"]["readings"], case["time"]
+    numbers = [_plain(readings[name]) for name in ("during", "after")]
+    return (time["start"], time["end"]), [*numbers, _plain(time["volume"])], case
+
+
+def test_each_moment_of_a_run_without_recovery_has_its_own_losses(solve):
+    question = _outages(("one", 60), horizon=300)
+    kept = solve(timed=question)
+    bare = solve(kept=TimeSelection(delivery=True), timed=question)
+    for at, part in (("0", (0, 60)), ("60", (60, 300)), ("200", (60, 300))):
+        assert _case(bare, 0, at)[:2] == _case(kept, 0, at)[:2]
+        assert _case(bare, 0, at)[0] == part
+    # Nothing was lost before the failure, and the map opens at that time.
+    _, (during, after, volume), case = _case(bare, 0, "0")
+    assert during == _STILL and after == volume == (0, "exact", None)
+    assert case["time"]["instants"] == [{"exact": "0", "at": 0}]
+    assert case["time"]["has_parts"] is False
+    # An address without a time is of the whole run.
+    span, (during, _, volume), case = _case(bare, 0)
+    assert span == (0, 300) and case["time"]["has_parts"] is True
+    assert during == (0.5, "exact", None) and volume[0] > 0
+
+
+def test_losses_of_a_part_that_is_not_proven_are_not_recorded(solve):
+    # Without the route changes nobody knows whether the second failure comes before
+    # the routes are at rest after the first, and both would then share one part.
+    question = _outages(("one", 60), ("hub", 80), horizon=300)
+    bare = solve(kept=TimeSelection(delivery=True), timed=question)
+    unknown = (None, None, frozenset({"not_recorded"}))
+    for at in ("60", "80"):
+        _, numbers, case = _case(bare, 0, at)
+        assert numbers == [unknown] * 3
+        assert "recovery" in case["row"]["readings"]["during"]["gap"]["reason"]
+        assert case["reference"] is None or case["reference"]["loss"] is None
+    assert _case(bare, 0, "0")[1][1:] == [(0, "exact", None)] * 2
+
+
+def test_a_run_that_stops_at_once_says_so_without_recovery(solve):
+    question = {"type": "loss_over_time", "demands": "**", "horizon": 300}
+    for kept in (_KEPT, TimeSelection(delivery=True)):
+        run = solve(kept=kept, budget=1, timed=question | {"failures": "one"})
+        assert _runs(run)[1].covered[1].amount == 0
+        screen = RunExplorer(run).time_screen(question="timed", run=1)
+        reading = _plain(screen["convergence_reading"])
+        assert reading == (None, None, frozenset({"stopped"}))
+
+
 _WORK_DOWN = {
     "select": {"links": "ab"},
     "duration": 60,

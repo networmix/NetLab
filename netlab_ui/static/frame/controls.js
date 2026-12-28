@@ -148,7 +148,9 @@ export function openMenu(anchor, label, items, { onClose } = {}) {
   closeMenu = close;
   document.body.append(menu);
   const at = anchor.getBoundingClientRect();
-  menu.style.top = `${at.bottom + 4}px`;
+  // From the line at the bottom a menu opens upwards.
+  const above = at.top - 4 - menu.offsetHeight, below = at.bottom + 4;
+  menu.style.top = `${below + menu.offsetHeight > innerHeight && above >= 0 ? above : below}px`;
   menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
   document.addEventListener("pointerdown", away);
   document.addEventListener("keydown", keys, true);
@@ -156,7 +158,8 @@ export function openMenu(anchor, label, items, { onClose } = {}) {
   return close;
 }
 
-/** A menu of [label, what it does, its explanation if it needs one]. */
+/** A menu of [label, what it does, its explanation if it needs one]. Returns what closes it. */
 export function choose(anchor, label, choices) {
   const close = openMenu(anchor, label, choices.map(([name, run, about]) => button(name, () => { close(); run(); }, { role: "menuitem", title: about ?? null })));
+  return close;
 }
