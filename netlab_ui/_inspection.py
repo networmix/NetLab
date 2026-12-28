@@ -9,7 +9,7 @@ import pickle
 import tempfile
 from base64 import b64decode, b64encode
 from collections import Counter, deque
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import asdict
 from functools import partial
@@ -668,6 +668,7 @@ def _render(operation: str, values: tuple) -> dict:
             }
         screen = {
             "input_files": plan.input_files,
+            "sources": _plan_sources(plan),
             "report": screen_report(
                 plan.report,
                 title=artifact.path.parent.name,
@@ -1090,6 +1091,39 @@ def _artifact_error(
     if isinstance(artifact, Artifact):
         return error.for_file(artifact.path, size=artifact.stamp[2])
     return error if artifact is None else error.for_file(artifact)
+
+
+def record_source(facts: Iterable[Mapping]) -> dict | None:
+    """The study, or the model, that these recorded inputs came from, if it is one file."""
+    studies, models = {}, {}
+    for fact in facts:
+        if fact["kind"] == "study":
+            studies[fact["path"]] = fact
+        elif fact["kind"] in {"model", "recipe"}:
+            models[fact["path"]] = fact
+    sources = studies or models
+    return dict(next(iter(sources.values()))) if len(sources) == 1 else None
+
+
+def _plan_sources(plan: Any) -> list[dict]:
+    """The files that the rows of a plan came from, if they are not one, with their rows and inputs."""
+    if record_source(plan.input_files) is not None:
+        return []
+    sources: dict[str, dict] = {}
+    for job in plan.rows:
+        facts = plan.row_input_files(job.row)
+        if (source := record_source(facts)) is None:
+            continue
+        one = sources.setdefault(
+            source["path"], {"source": source, "rows": [], "input_files": {}}
+        )
+        one["rows"].append(job.row)
+        for fact in facts:
+            one["input_files"].setdefault((fact["path"], fact["sha256"]), fact)
+    return [
+        {**one, "input_files": tuple(one["input_files"].values())}
+        for one in sources.values()
+    ]
 
 
 def _published_plan_source(

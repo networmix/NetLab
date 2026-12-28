@@ -15,7 +15,7 @@ export const text = {
     storage: "Allow this page to store data, and open the address again.", failed: "The project did not open.", again: "Try again",
   },
   run: {
-    start: n => n > 1 ? `Run ${n.toLocaleString("en-US")}` : "Run", checking: "Checking the model", good: "✓ No errors", checkFailed: "Model check failed", sourceUnavailable: "The source or its inputs are unavailable.",
+    start: n => n > 1 ? `Run ${n.toLocaleString("en-US")}` : "Run", checking: "Checking the model", good: "✓ No errors", checkFailed: "Model check failed", sourceUnavailable: "The source or its inputs are unavailable.", chooseRun: "Choose a run of the study.",
     progress: "Progress", preparing: "Preparing", running: "Running", ready: (done, total) => `${done} of ${total} ${total === 1 ? "run" : "runs"} finished`, seconds: n => `${n} s`, stop: "Stop", stopping: "Stopping",
     stopFile: name => `Stop ${name}`, forFile: name => `${name} · `,
     done: "The run has finished.",
@@ -23,7 +23,6 @@ export const text = {
   },
   record: {
     modelChanged: "The model has changed since this run.", sameModel: "Open the run of this model", again: "Run again",
-    modelChangedBeside: "The model has changed since the other run.",
     restore: "Use the model of this run", versions: "Input versions", versionsUnavailable: "Input versions unavailable", ways: "What to do",
     hasChanged: other => ` has changed since ${other ? "the other" : "this"} run`, isUnavailable: " is unavailable",
     inputsChanged: (n, more = "") => `${n} ${more}${n === 1 ? "input" : "inputs"} changed or unavailable`,

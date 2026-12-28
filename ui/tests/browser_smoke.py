@@ -4445,6 +4445,72 @@ def check_project_notices(
         print(f"PASS example run notices and results at {width} px", flush=True)
 
 
+def check_study_files(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """A study of two files has its own name, and Run is for the file of the chosen run."""
+    project = root / "sizes"
+    project.mkdir()
+    report = {
+        "metrics": ["delivered"],
+        "placement": "by-link",
+        "axis": "size",
+        "baseline": "small",
+    }
+    jobs = []
+    for name, capacity in (("small", 10), ("large", 20)):
+        model = project / f"{name}.yaml"
+        text = RESULTS_MODEL.replace("capacity: 10", f"capacity: {capacity}")
+        model.write_text(text, encoding="utf-8")
+        jobs.append(
+            ModelJob(
+                name,
+                model,
+                project / f"{name}.run.json",
+                workers=1,
+                coordinates={"size": name},
+                **readings(report),
+            )
+        )
+    write_plan(project / "sizes.plan.json", run_jobs(jobs, report=report).study)
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"study-files-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            screen(page, "study?record=sizes.plan.json")
+            file = page.locator("header [data-action=file]")
+            status = page.locator("footer.status")
+            said = page.get_by_role("region", name="Recorded input versions")
+            expect(status).to_contain_text("small.yaml · ✓ No errors", timeout=JOB_WAIT)
+            expect(file).to_have_text(re.compile("^sizes"))
+            expect(file).to_have_attribute(
+                "title", "small.yaml\nlarge.yaml\nsizes.plan.json"
+            )
+            expect(said).to_be_hidden()
+            fits(page)
+            page.locator(".study-overview-table thead").get_by_text(
+                "large", exact=True
+            ).click()
+            expect(status).to_contain_text("large.yaml · ✓ No errors")
+            expect(file).to_have_text(re.compile("^sizes"))
+            if width == WIDTHS[0]:
+                model = project / "small.yaml"
+                kept = model.read_bytes()
+                model.write_bytes(kept + b"# later\n")
+                page.reload()
+                expect(said).to_contain_text("small.yaml has changed since this run")
+                model.write_bytes(kept)
+                expect(status).to_contain_text("large.yaml · ✓ No errors")
+            with page.expect_response("**/api/v1/jobs") as started:
+                page.locator("header [data-action=run]").click()
+            assert started.value.ok
+            expect(file).to_have_text(re.compile(r"^large\.yaml"), timeout=JOB_WAIT)
+    print(
+        "PASS a study of several files is named, and its chosen file runs", flush=True
+    )
+
+
 def check_record_header(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -7079,6 +7145,7 @@ SECTIONS = {
     "launch": check_launch,
     "project-notices": check_project_notices,
     "record-header": check_record_header,
+    "study-files": check_study_files,
     "frame-switch": check_frame_switch,
     "busy-server": check_busy_server,
     "old-numbers": check_old_numbers,

@@ -1,4 +1,5 @@
-// A result names the model that was run. Check the saved source and its inputs before offering another run.
+// A result names the model that was run. Check the saved source and its inputs before offering another run. A study of
+// several files has a source only for the run that is chosen.
 import { text } from "./text.js";
 
 export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
@@ -15,11 +16,10 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
     }
   }
 
-  async function check(record, signal, again = false) {
-    const source = record?.source;
+  async function check(source, signal, again = false) {
     if (!source?.id || !source.read || signal.aborted) return;
-    if (current?.record === record && current.signal === signal && (!again || current.checking || current.starting)) return;
-    const mine = current = { record, signal, body: null, rows: 0, problem: text.run.checking, checking: true, starting: false };
+    if (current?.source === source && current.signal === signal && (!again || current.checking || current.starting)) return;
+    const mine = current = { source, signal, body: null, rows: 0, problem: text.run.checking, checking: true, starting: false };
     changed();
     const revision = id => request("/input", { id }, { signal });
     try {
@@ -44,16 +44,19 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
 
   return {
     check,
-    action(record, signal, dirty, running) {
+    action(record, source, signal, dirty, running) {
       if (!record) return null;
-      const checked = current?.record === record && current.signal === signal && !signal.aborted ? current : null;
-      const problem = dirty ? text.unsaved : checked ? checked.problem : record.source?.read ? text.run.checking : text.run.sourceUnavailable;
+      const checked = current && current.source === source && current.signal === signal && !signal.aborted ? current : null;
+      const missing = source || !record.study ? text.run.sourceUnavailable : text.run.chooseRun;
+      const problem = dirty ? text.unsaved : checked ? checked.problem : source?.read ? text.run.checking : missing;
+      const status = dirty ? [text.unsaved] : checked?.body ? [text.run.good, text.saved]
+        : !source?.read ? source || !record.study ? [missing] : [] : !checked || checked.checking ? [text.run.checking]
+        : problem === text.record.noQuestions ? [problem] : [text.run.checkFailed];
       return {
         id: "run", label: text.run.start(checked?.rows), primary: true, disabled: running || !checked?.body || dirty || checked.starting,
         about: problem,
-        status: dirty ? [text.unsaved] : checked?.body ? [text.run.good, text.saved]
-          : !record.source?.read ? [text.run.sourceUnavailable] : !checked || checked.checking ? [text.run.checking]
-          : problem === text.record.noQuestions ? [problem] : [text.run.checkFailed],
+        // The header names the study, so the file that would be run is named here.
+        status: record.study && source ? status.map((one, at) => at ? one : `${text.run.forFile(source.name)}${one}`) : status,
         async run() {
           if (!checked?.body || checked.starting || current !== checked || signal.aborted) return;
           checked.starting = true;
@@ -64,7 +67,7 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
             throw error;
           } finally {
             checked.starting = false;
-            if (stale && current === checked) check(record, signal, true);
+            if (stale && current === checked) check(source, signal, true);
             else changed();
           }
         },

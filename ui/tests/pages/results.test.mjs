@@ -1061,7 +1061,7 @@ test("a run of an earlier model says so and leads to the run of the model as it 
     await versions.read(visit);
     return [versions.root.children[0].textContent, versions.root.children[1].children[0].textContent];
   };
-  assert.deepEqual(await beside("a.yaml", "a.yaml"), ["The model has changed since the other run.", "Input versions"]);
+  assert.deepEqual(await beside("a.yaml", "a.yaml"), ["a.yaml has changed since the other run", "Input versions"]);
   assert.deepEqual(await beside("b.yaml", "b.yaml"), ["b.yaml has changed since the other run", "Input versions"]);
   assert.deepEqual(runLabels(saved, "sha256:now").map(([name, label]) => [name, label.endsWith("as the model is now")]), [["new/plan.json", true], ["old/plan.json", false]]);
   const libraryChanged = runLabels([{ ...saved[0], id: "new" }], "sha256:now", new Map([["new", "parts.yaml changed"]]));
