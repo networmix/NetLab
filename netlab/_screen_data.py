@@ -48,6 +48,7 @@ DISPLAY = {"delivery": "percent", "p99": "ratio", "scale": "ratio"}
 _INAPPLICABLE_READINGS = {
     "replay-loss",
     "closed-link",
+    "zero-healthy-delivery",
     "placement-unavailable",
     "inapplicable",
 }
@@ -57,6 +58,13 @@ _UNRECORDED_READINGS = {
     "path-costs-incomplete",
     "equipment-prices-unavailable",
 }
+
+
+_NOT_REACHED = "Not reached"
+_NOT_RECORDED = "Not recorded"
+_NO_TRAFFIC = "No traffic"
+_NOT_CALCULATED = "Not calculated"
+_NOT_COMPARED = "Not compared"
 
 
 class ScreenReason(TypedDict):
@@ -69,7 +77,7 @@ class ScreenReason(TypedDict):
 
 _READING_REASONS = {
     "path-costs-incomplete": (
-        "Not recorded",
+        _NOT_RECORDED,
         "The record lacks path costs or healthy references for some delivered traffic.",
     ),
     "inapplicable": (
@@ -81,16 +89,16 @@ _READING_REASONS = {
         "The selected cases lack readings for different reasons.",
     ),
     "path-costs-unpublished": (
-        "Not recorded",
+        _NOT_RECORDED,
         "The record does not contain healthy reference path costs.",
     ),
     "no-delivered-paths": ("No delivered paths", "No traffic reached a destination."),
-    "no-offered-traffic": ("No traffic", "No traffic was offered."),
+    "no-offered-traffic": (_NO_TRAFFIC, "No traffic was offered."),
     "incomplete-horizon": (
-        "Incomplete horizon",
+        _NOT_REACHED,
         "The run does not cover the full horizon.",
     ),
-    "did-not-converge": ("Not reached", "The network did not converge."),
+    "did-not-converge": (_NOT_REACHED, "The network did not converge."),
     "no-route-changed": ("No route changed", "No route changed."),
     "no-time-elapsed": ("No time elapsed", "No time elapsed before convergence."),
     "no-time-after-convergence": (
@@ -107,19 +115,19 @@ _READING_REASONS = {
         "No point has a reading for every measured variant.",
     ),
     "not-recorded": (
-        "Not recorded",
+        _NOT_RECORDED,
         "The selected records do not contain this reading.",
     ),
-    "routes-not-recorded": ("Not recorded", NEEDS_RECOVERY),
+    "routes-not-recorded": (_NOT_RECORDED, f"{NEEDS_RECOVERY}."),
     "closed-link": (
         "Not applicable",
         "Utilization is undefined at zero open capacity.",
     ),
     "mixed-units": ("Different units", "The readings use different units."),
     "different-units": ("Different units", "The readings use different units."),
-    "placement-unavailable": ("Not calculated", "This case has no measured placement."),
+    "placement-unavailable": (_NOT_CALCULATED, "This case has no measured placement."),
     "solver-refused": (
-        "Not calculated",
+        _NOT_CALCULATED,
         "The solver did not return a measurement for this case.",
     ),
     "no-weight": ("No weighted draws", "The selection has no weighted draws."),
@@ -132,15 +140,15 @@ _READING_REASONS = {
         "No weighted draws have the required measurements.",
     ),
     "loss-unavailable": (
-        "Not recorded",
+        _NOT_RECORDED,
         "Loss over the measured window is unavailable.",
     ),
     "equipment-prices-unavailable": (
-        "Not recorded",
+        _NOT_RECORDED,
         "This run has no published equipment prices.",
     ),
     "cause-weights-unpublished": (
-        "Not recorded",
+        _NOT_RECORDED,
         "These records do not give the weights of each combination of causes.",
     ),
     "mixed-weight-kinds": (
@@ -151,25 +159,181 @@ _READING_REASONS = {
         "Not applicable",
         "A replay reports admitted, unadmitted and dropped rates.",
     ),
-    "scale-no-demand": ("No traffic", None),
+    "scale-no-demand": (_NO_TRAFFIC, None),
     "scale-unbounded": ("Unbounded", None),
     "no-feasible-scale": ("No feasible scale", None),
     "scale-offer-range": ("Offer beyond range", None),
+    "reading-unavailable": (
+        "Not available",
+        "The selected records do not give this reading.",
+    ),
+    "healthy-delivery-unavailable": (
+        _NOT_RECORDED,
+        "The selected records do not give healthy delivery.",
+    ),
+    "zero-healthy-delivery": (
+        "Not applicable",
+        "The rate cannot be normalized by zero healthy delivery.",
+    ),
+    "choose-failure-kinds": (
+        "No values",
+        "No measured draws match this failure selection.",
+    ),
+    "placement-required": (
+        "Not applicable",
+        "Demand summaries need static placement results.",
+    ),
+    "table:readings-unavailable": (
+        _NOT_RECORDED,
+        "No recorded readings for this selection.",
+    ),
+    "record-pending": ("Not recorded", "The record has not been published yet."),
+    "record-unavailable": ("Not recorded", "Published record is unavailable."),
+    "record-refused": ("Refused", "The run was refused."),
+    "record-incomplete": ("Incomplete run", "The record lacks a completed result."),
+    "loads-unpublished": (
+        _NOT_CALCULATED,
+        "Link loads can be recomputed for this case.",
+    ),
+    "loads-calculation-failed": (
+        _NOT_CALCULATED,
+        "The calculation did not give link loads.",
+    ),
+    "case-has-no-result": (
+        _NOT_CALCULATED,
+        "Link loads are not available: this case has no result.",
+    ),
+    "given-forwarding-table": (
+        "Not applicable",
+        "Link loads are not available for a given forwarding table.",
+    ),
+    "case-has-no-placement": (
+        _NOT_CALCULATED,
+        "Link loads are unavailable because this case has no computed placement.",
+    ),
+    "time-loads-unavailable": (
+        _NOT_RECORDED,
+        "The selected time window has no recorded link loads.",
+    ),
+    "zero_capacity": (
+        "Not applicable",
+        "Utilization is undefined at zero open capacity.",
+    ),
+    "loads:not_requested": (
+        _NOT_RECORDED,
+        "Link loads were not requested for this run.",
+    ),
+    "loads:size_limit": (
+        _NOT_RECORDED,
+        "Link loads exceeded the recording size limit.",
+    ),
+    "loads:unknown": (_NOT_RECORDED, "Link loads were not recorded for this run."),
+    "loads:not_selected": (
+        _NOT_RECORDED,
+        "This direction is outside the recorded load scope.",
+    ),
+    "comparison:mixed-weight-kinds": (
+        _NOT_COMPARED,
+        "Compare chance and draw counts separately.",
+    ),
+    "comparison:no-planned-pairs": (
+        _NOT_COMPARED,
+        "No rows match the baseline coordinates.",
+    ),
+    "comparison:reading-unavailable": (
+        _NOT_COMPARED,
+        "A paired reading is unavailable.",
+    ),
+    "comparison:different-units": (
+        _NOT_COMPARED,
+        "Paired readings have different units.",
+    ),
+    "comparison:different-horizons": (
+        _NOT_COMPARED,
+        "Paired readings cover different horizons.",
+    ),
+    "comparison:different-weight-kinds": (
+        _NOT_COMPARED,
+        "Paired readings use different kinds of weight.",
+    ),
+    "comparison:ratio-undefined": (
+        _NOT_COMPARED,
+        "The ratio needs two positive readings.",
+    ),
+    "comparison:no-usable-pairs": (
+        _NOT_COMPARED,
+        "No planned pairs have comparable readings.",
+    ),
+    "comparison:missing-pairs": (_NOT_COMPARED, "Some planned pairs are unavailable."),
+    "comparison:comparison-unavailable": (
+        _NOT_COMPARED,
+        "The paired comparison could not be calculated.",
+    ),
+    "stopped": (_NOT_REACHED, "Not reached before the end of the run."),
+    "not_reached": (_NOT_REACHED, "Not reached before the end of the run."),
+    "calculation_failed": (_NOT_CALCULATED, "The calculation gave no result."),
+    "no_traffic": (_NO_TRAFFIC, "No traffic was offered."),
+    "no_change": ("No route changed", "No route changed."),
+    "no_delay": ("No time elapsed", "No time elapsed."),
+    "no_time": ("No interval", "There is no time before the next event."),
+    "not_in_interval": (
+        "Outside interval",
+        "This is not in the interval that is shown.",
+    ),
+    "interrupted": ("Interrupted", "Interrupted by the next event."),
+    "not_recorded": (
+        _NOT_RECORDED,
+        "The selected records do not contain this reading.",
+    ),
+    "not_run": ("Not simulated", "The selected run has no simulation result yet."),
 }
-_UNKNOWN_READING = ("Not available", "The selected records do not give this reading.")
 
 
-def _reading_reason(reason: str) -> ScreenReason:
-    state, message = _READING_REASONS.get(reason, _UNKNOWN_READING)
-    return {
-        "reason": reason,
-        "state": state,
-        "message": message if message is not None else f"{scale_message(reason)}.",
-    }
+def _reading_reason(
+    reason: str, *, scope: str | None = None, message: str | None = None
+) -> ScreenReason:
+    key = f"{scope}:{reason}" if scope else reason
+    try:
+        state, explanation = _READING_REASONS[key]
+    except KeyError:
+        raise ValueError(f"Unknown screen reason: {key!r}") from None
+    said = message or explanation or scale_message(reason)
+    assert said is not None, f"Screen reason {key!r} lacks an explanation"
+    return {"reason": reason, "state": state, "message": said}
+
+
+def _gap_reason(kind: str, reason: str | None) -> ScreenReason:
+    detail = _reading_reason(kind)
+    if not reason:
+        return detail
+    if reason in _READING_REASONS:
+        detail["message"] = _reading_reason(reason)["message"]
+    elif kind == "stopped":
+        detail["message"] = (
+            f"{detail['message'].removesuffix('.')}: {reason.replace('_', ' ')}."
+        )
+    else:
+        suffix = "" if reason.endswith((".", "!", "?")) else "."
+        detail["message"] = reason[0].upper() + reason[1:] + suffix
+    return detail
+
+
+# Terminal and CSV captions predate the screen states.
+_PRINTED_REASONS = {
+    "routes-not-recorded": NEEDS_RECOVERY,
+    "did-not-converge": "Did not converge",
+    "no-route-changed": "No route changed",
+    "no-time-elapsed": "No time elapsed",
+    "no-time-after-convergence": "No interval after convergence",
+    "not-recorded": "Not recorded",
+    "different-units": "The selected records do not give this reading.",
+    "healthy-delivery-unavailable": "The selected records do not give this reading.",
+    "zero-healthy-delivery": "The selected records do not give this reading.",
+}
 
 
 def _reading_message(reason: str) -> str:
-    return _reading_reason(reason)["message"]
+    return _PRINTED_REASONS.get(reason) or _reading_reason(reason)["message"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,7 +513,9 @@ def time_part(row: Observation, key: str) -> tuple[PartReading, str | None]:
     elif reason == "did-not-converge":
         gap = ReadingGap("not_reached", reason)
     else:
-        gap = ReadingGap("not_recorded")
+        gap = ReadingGap(
+            "not_recorded", NEEDS_RECOVERY if reason == "routes-not-recorded" else None
+        )
     return PartReading(None, gap), reason
 
 

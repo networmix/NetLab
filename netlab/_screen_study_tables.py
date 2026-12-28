@@ -8,7 +8,7 @@ from hashlib import sha256
 from itertools import groupby
 
 from ._screen_cost import equipment_rows
-from ._screen_data import Object, Reading, Unit, runs_view
+from ._screen_data import Object, Reading, Unit, _reading_reason, runs_view
 from ._screen_study import ScreenStudy, _key, only_variant, page_start
 from ._screen_table import (
     _COORDINATE,
@@ -545,15 +545,9 @@ def study_table(
     elif table == "demand_summary" and any(
         obs.ref.timed for *_, obs in study.select(selection, axis)
     ):
-        reason = {
-            "reason": "placement-required",
-            "message": "Demand summaries need static placement results.",
-        }
+        reason = dict(_reading_reason("placement-required"))
     else:
-        reason = {
-            "reason": "readings-unavailable",
-            "message": "No recorded readings for this selection.",
-        }
+        reason = dict(_reading_reason("readings-unavailable", scope="table"))
     return dict(
         table=table,
         snapshot=study.snapshot,

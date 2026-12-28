@@ -15,6 +15,7 @@ from ._screen_data import (
     CaseRef,
     Object,
     Reading,
+    _reading_reason,
     screen_source_fact,
     source_view,
 )
@@ -780,7 +781,10 @@ def record_case_view(
             }
     elif chosen is None or timeline is None:
         map_view = _unavailable_map(message)
-        response["loads"] = dict(source="unavailable", message=message)
+        response["loads"] = {
+            "source": "unavailable",
+            **_reading_reason("time-loads-unavailable", message=message),
+        }
     else:
         start, stop = _bounds(timeline)
         map_view = explorer.sites_at(
@@ -802,8 +806,7 @@ def record_case_view(
         else:
             response["loads"] = dict(
                 source="unavailable",
-                reason=chosen.loads.status,
-                message="Link loads were not recorded for this run.",
+                **_reading_reason(chosen.loads.status, scope="loads"),
             )
     response["map"] = map_view
     if failure_group is not None and "sites" in map_view:
@@ -1073,7 +1076,9 @@ def _map_loads(
             **(
                 dict(utilization=_quantity(share), step=min(int(4 * share), 4))
                 if capacity
-                else dict(utilization=None, step=None, reason="zero_capacity")
+                else dict(
+                    utilization=None, step=None, **_reading_reason("zero_capacity")
+                )
             ),
             direction=list(direction),
         )

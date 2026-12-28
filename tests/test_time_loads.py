@@ -775,6 +775,8 @@ def test_timeline_describes_loads_and_reads_one_direction(tmp_path):
         "status": "unavailable",
         "value": None,
         "reason": "zero_capacity",
+        "state": "Not applicable",
+        "message": "Utilization is undefined at zero open capacity.",
         "basis": "in_force",
     }
     listed = views.timeline_view(outcome, 0, 1, list_directions=True)
@@ -792,6 +794,9 @@ def test_timeline_describes_loads_and_reads_one_direction(tmp_path):
         "direction": ["A-B", "A", "B"],
         "status": "not_selected",
         "value": None,
+        "reason": "not_selected",
+        "state": "Not recorded",
+        "message": "This direction is outside the recorded load scope.",
     }
     for direction in ("A-C", ("A-C",), ("A-C", "A", None), {"link": "A-C"}):
         with pytest.raises(ValueError, match="needs link, from and to addresses"):
@@ -803,6 +808,9 @@ def test_timeline_gives_the_reason_for_missing_loads(tmp_path, monkeypatch):
     assert views.timeline_view(plain["timed"], 0, 1)["loads"] == {
         "status": "not_requested",
         "value": None,
+        "reason": "not_requested",
+        "state": "Not recorded",
+        "message": "Link loads were not requested for this run.",
         "loss": {"status": "not_requested", "value": None},
     }
     limited(monkeypatch, 460)
@@ -812,6 +820,9 @@ def test_timeline_gives_the_reason_for_missing_loads(tmp_path, monkeypatch):
         "direction": list(AC),
         "status": "size_limit",
         "value": None,
+        "reason": "size_limit",
+        "state": "Not recorded",
+        "message": "Link loads exceeded the recording size limit.",
     }
     expected = record["provenance"]["loads"]["questions"]["timed"]
     del expected["answer_sha256"]

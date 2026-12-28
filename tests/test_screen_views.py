@@ -2773,7 +2773,11 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
     filtered_variant = filtered["variants"][1]
     area = filtered_variant["values"]["area"]
     assert area["ratio"]["approx"] == pytest.approx(7 / 5)
-    assert area["comparison"]["reason"] == "missing-pairs"
+    assert area["comparison"] == {
+        "reason": "missing-pairs",
+        "state": "Not compared",
+        "message": "Some planned pairs are unavailable.",
+    }
     assert area["comparison"]["message"]
     assert area == filtered_variant["values_by_weight_kind"]["chance"]["area"]
     old1, new1, old2, new2 = study.rows
@@ -2815,13 +2819,19 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
         {
             "row": new2.row,
             "reason": "record-unavailable",
+            "state": "Not recorded",
             "message": "Published record is unavailable.",
         }
     ]
     refused_table = table_view(with_refusal, selection={})
     assert refused_table["status"] == "partial"
     assert refused_table["missing"] == [
-        {"row": new2.row, "reason": "record-refused", "message": "Run was refused."}
+        {
+            "row": new2.row,
+            "reason": "record-refused",
+            "state": "Refused",
+            "message": "Run was refused.",
+        }
     ]
 
 

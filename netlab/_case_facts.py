@@ -136,10 +136,12 @@ def load_row(
     capacity: Quantity,
 ) -> dict:
     """Name a direction's load in one scope and its share of the capacity left."""
+    from ._screen_data import _reading_reason
+
     share = (
         _reading("observed", _exact(amount.amount / capacity.amount))
         if capacity.amount
-        else _reading("unavailable", reason="zero_capacity")
+        else _reading("unavailable") | _reading_reason("zero_capacity")
     )
     return {
         "direction": list(direction.identity),

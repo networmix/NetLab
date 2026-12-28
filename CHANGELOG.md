@@ -475,6 +475,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 #### Python
 
+- `ReadingGap.view()` uses the same states as screen readings and keeps the reason supplied by the run.
+  Missing loads, unavailable tables and comparisons also give their state and explanation.
 - **Missing readings on screens**: the Study, Tables and Case views give a short
   `state` and an explanatory `message` for missing readings. The `reason` code
   identifies the cause, and partial readings can give each omission and its count.

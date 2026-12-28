@@ -81,13 +81,17 @@ class ReadingGap:
 
     def view(self) -> dict:
         """The gap as JSON."""
+        from ._screen_data import _gap_reason
         from .views import json_value
 
+        display = _gap_reason(self.kind, self.reason)
         start, end = self.covered or (None, None)
         return json_value(
             {
                 "kind": self.kind,
                 "reason": self.reason,
+                "state": display["state"],
+                "message": display["message"],
                 "start": start,
                 "end": end,
                 "horizon": self.horizon,
