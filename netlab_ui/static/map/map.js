@@ -30,7 +30,7 @@ const lowMap = 480;
  * legendAction(layer, part) adds editing controls to the active legend, whose marked part is `part`, and onPart() tells
  * that a person marked another one. While assigning() gives the number of an AS, the map is colored by AS, that AS stands
  * out, and onAssign(item) gets each mark that a person picks in place of onSelect. An optional overlay shares the map's canvas
- * and keeps labels out of the area that it occupies.
+ * and keeps labels out of the area that it occupies. onSelect(object, drawn, links) also gets the reading for a selected bundle.
  */
 export function createMap(host, { view, network: prepared, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null, drawingFallback = null, legendBelow = false, overlay = null, shortFailureCounts = false }) {
   const landPath = svg("path", { class: "land" }), statePath = svg("path", { class: "states" }), sea = svg("rect", { class: "sea" }), ground = svg("g", {}, sea, landPath, statePath), marks = svg("g");
@@ -243,30 +243,26 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : []) };
   }
 
-  /** How many links a line has, in its middle. What failed of them stands beside the line where a cross or the marks take
-   * the middle. Gives the labels, and the boxes of what failed, which the names of the nodes leave free. */
-  function countsOf(wires, lost) {
-    const tall = flat() ? plan.height : height, all = [...spots.values()].map(one => ({ ...one, w: one.width / 2 || one.reach, h: one.height / 2 || one.reach })), taken = [];
-    const groups = new Set();
-    const counted = wires.filter(({ count, said: { countGroup } }) => {
-      if (!count || groups.has(countGroup)) return false;
-      if (countGroup !== undefined) groups.add(countGroup);
-      return true;
-    });
-    const labels = counted.map(({ drawn: { a, b, key }, said, parts, count }) => {
-      const half = count.length * 4 + 6, middle = middleOf(parts, a, b), { turn } = middle, [from, to] = [spots.get(a.key), spots.get(b.key)];
-      const near = Math.hypot(from.x - to.x, from.y - to.y) - room(a, turn) - room(b, turn) < 2 * half;
-      let at = middle;
-      if (said.some && (near || lost.some(one => one.between.includes(a) && one.between.includes(b)))) {
-        const up = Math.cos(turn) < 0 ? -1 : 1, [nx, ny] = [up * Math.sin(turn), -up * Math.cos(turn)], across = (w, h) => Math.abs(nx) * w + Math.abs(ny) * h;
-        const mark = ({ width: w, height: h, reach }) => w ? across(w / 2, h / 2) : reach + 5, away = across(half, 9) + (near ? Math.max(10, mark(from), mark(to)) : 10) + 4;
-        const places = [away, -away].map(far => ({ x: middle.x + far * nx, y: middle.y + far * ny })).filter(one => one.x >= half && one.x <= width - half && one.y >= 9 && one.y <= tall - 9);
-        at = places.find(one => all.every(other => Math.abs(one.x - other.x) >= half + other.w || Math.abs(one.y - other.y) >= 9 + other.h)) ?? places[0] ?? middle;
+  /** A partial failure is labeled only where the middle of its line is clear. */
+  function countsOf(wires, lost, names = []) {
+    const tall = flat() ? plan.height : height, groups = new Set(), occupied = [...names];
+    for (const { x, y, width: w, height: h, reach } of spots.values()) {
+      const across = w / 2 || reach, down = h / 2 || reach;
+      occupied.push([x - across, y - down, x + across, y + down]);
+    }
+    return wires.flatMap(({ drawn: { a, b, key }, said, parts, count }) => {
+      if (!count || groups.has(said.countGroup)) return [];
+      if (said.countGroup !== undefined) groups.add(said.countGroup);
+      const half = count.length * 4 + 6, { x, y } = middleOf(parts, a, b);
+      if (said.some) {
+        const [left, top, right, bottom] = [x - half, y - 9, x + half, y + 9];
+        if (left < 0 || top < 0 || right > width || bottom > tall
+          || occupied.some(box => left < box[2] && box[0] < right && top < box[3] && box[1] < bottom)
+          || lost.some(one => one.between.includes(a) && one.between.includes(b))) return [];
+        occupied.push([left, top, right, bottom]);
       }
-      if (said.some) taken.push([at.x - half, at.y - 9, at.x + half, at.y + 9]);
-      return svg("g", { class: "many", "data-key": key, "aria-hidden": "true", transform: `translate(${at.x} ${at.y})` }, svg("title", {}, said.said), svg("rect", { x: -half, y: -9, width: 2 * half, height: 18, rx: 4 }), svg("text", { y: 4 }, count));
+      return [svg("g", { class: "many", "data-key": key, "aria-hidden": "true", transform: `translate(${x} ${y})` }, svg("title", {}, said.said), svg("rect", { x: -half, y: -9, width: 2 * half, height: 18, rx: 4 }), svg("text", { y: 4 }, count))];
     });
-    return { labels, taken };
   }
 
   /** A cable lies beside the links, so that both can be seen and picked. */
@@ -329,12 +325,13 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
         svg("circle", { class: "reach", r: item.way ? 6 : 17 }), ...dot(reach, paints), ...count > 1 ? [svg("text", { y: 4 }, String(count))] : [],
         ...shortFailureCounts && said.some ? [svg("text", { class: "some", y: reach + 13 }, said.some)] : []);
     });
-    const wires = now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint)), cables = drawnCables(), way = ways(id, wires), counts = countsOf(wires, way.lost), lines = all => all.map(one => one.line);
-    const names = placeLabels(placed.filter(item => !item.way).map(item => ({ ...spots.get(item.key), label: `${shortName(item.name, 22)}    ` })), width, height, [...counts.taken, ...covered()])
-      .map(({ box: [left, , right], base, label }) => svg("text", { class: "name", x: (left + right) / 2, y: base }, label.trim()));
+    const wires = now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint)), cables = drawnCables(), way = ways(id, wires), lines = all => all.map(one => one.line);
+    const coveredAreas = covered(), namesAt = placeLabels(placed.filter(item => !item.way).map(item => ({ ...spots.get(item.key), label: `${shortName(item.name, 22)}    ` })), width, height, coveredAreas);
+    const counts = countsOf(wires, way.lost, [...coveredAreas, ...namesAt.map(one => one.box)]);
+    const names = namesAt.map(({ box: [left, , right], base, label }) => svg("text", { class: "name", x: (left + right) / 2, y: base }, label.trim()));
     const feet = apart ? placed.filter(item => item.nodes.length).map(item => [spots.get(item.key), onPlane(lower, toScreen(item.spot))]) : [];
     marks.replaceChildren(...apart ? [...lines(cables), ...feet.flatMap(([top, [x, y]]) => [svg("line", { class: "upright", x1: top.x, y1: top.y, x2: x, y2: y }), svg("circle", { class: "foot", cx: x, cy: y, r: 3 })]),
-      svg("rect", { class: "plane", width, height, transform: `matrix(${upper.matrix.join(" ")})` }), ...lines(wires)] : [...lines(wires), ...lines(cables)], ...counts.labels,
+      svg("rect", { class: "plane", width, height, transform: `matrix(${upper.matrix.join(" ")})` }), ...lines(wires)] : [...lines(wires), ...lines(cables)], ...counts,
       ...drawn.filter((_, i) => shown[i].way), ...way.lines, ...names, ...drawn.filter((_, i) => !shown[i].way && !(sought && isChosen(shown[i]))),
       ...drawn.filter((_, i) => !shown[i].way && sought && isChosen(shown[i])), ...crosses([...wires, ...cables]), ...way.lost.map(one => one.mark));
     // A generated map can have many places without nodes, and the outline lists them.
@@ -366,7 +363,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
         edgeText(stub, stub.x, stub.y - (beside ? 8 : 6), beside ? 22 : 14));
     });
     const wires = near.map(one => wire(one, paint)), lines = [...wires, ...plan.grid ? [] : drawnCables()], way = ways(id, wires);
-    marks.replaceChildren(...stubs, ...lines.map(one => one.line), ...countsOf(wires, way.lost).labels, ...way.lines, ...items.map(({ item, label }) => {
+    marks.replaceChildren(...stubs, ...lines.map(one => one.line), ...countsOf(wires, way.lost), ...way.lines, ...items.map(({ item, label }) => {
       const { x, y, width: w, height: h } = spots.get(item.key), said = look.item(item), paints = said.failed ? null : paint?.item(item), [only] = paints?.length === 1 ? paints : [];
       const measured = measurements?.item(item.nodes);
       return pickable({ class: classes("box", item.kind, only && only.look !== "as-none" && !only.pale && `painted ${only.look}`, isChosen(item) && "chosen", onSide(item) && "aside", said.failed && "failed"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
@@ -521,7 +518,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     chosen = isChosen(drawn) ? null : objectOf(drawn);
     sought = false;
     draw();
-    onSelect(chosen, chosen ? drawn : null);
+    onSelect(chosen, chosen ? drawn : null, chosen && drawn.links ? look.bundle(drawn) : null);
   }
   function go(path) { chosen = null; show(path); onOpen(at); }
   const open = item => go(opened(index, item.path));

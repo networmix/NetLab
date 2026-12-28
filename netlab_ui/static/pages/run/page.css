@@ -107,9 +107,13 @@
 }
 .run-moment { grid-area: moment; min-width: 0; }
 .run-moment h2 { margin: 0; }
+.run-link-card:not(:empty) { margin-block-end: var(--space-4); padding: var(--space-3);
+  border: 1px solid var(--line); border-radius: var(--round-panel); overflow-wrap: anywhere; }
+.run-link-card p { margin: var(--space-1) 0 0; }
 .run-moment .rows :is(th, td) { padding-inline-end: var(--space-3); }
 .run-moment .rows :is(th, td):last-child { padding-inline-end: 0; }
-.run-moment-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: var(--space-3); }
+.run-moment-nav { display: flex; align-items: center; gap: var(--space-2); margin-block-start: var(--space-3); }
+.run-moment-nav > button { flex-shrink: 0; }
 .run-moment-reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
 .run-losing { color: var(--danger); font-weight: 600; }
 .run-at { color: var(--focus); font-weight: 600; }
@@ -150,8 +154,8 @@
   .run-layout { grid-template-areas: "time" "map" "details"; grid-template-columns: minmax(0, 1fr); }
   .run-schedule-layout { grid-template-areas: "time" "map" "moment" "loss" "details"; }
   .run-schedule-layout:not(:has(.run-schedule-loss)) { grid-template-areas: "time" "map" "moment" "details"; }
-  .run-failure-axis { --run-axis-name: 6rem; --run-reading-width: 5.25rem; --run-axis-end: var(--run-reading-width); }
-  .failures .run-participant { grid-template-columns: var(--run-axis-name) minmax(0, 1fr) var(--run-reading-width); }
+  .run-failure-axis { --run-axis-name: 6rem; --run-reading-width: 5.25rem; --run-axis-end: calc(2 * var(--run-reading-width)); }
+  .failures .run-participant { grid-template-columns: var(--run-axis-name) minmax(0, 1fr) repeat(2, var(--run-reading-width)); }
   .run-extra-reading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .run-map { position: static; height: clamp(240px, 42vh, 380px); }
 }
