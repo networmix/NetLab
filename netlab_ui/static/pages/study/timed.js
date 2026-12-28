@@ -86,8 +86,7 @@ function stoppedRuns(rows, variants, link) {
 
 const isPhase = key => key.startsWith("loss_");
 
-function maximumTexts(key, rows) {
-  const readings = rows.map(row => row?.metrics[key]);
+function maximumTexts(key, readings) {
   if (isPhase(key)) return quantityReadingTexts(readings, { display: "percent" });
   return readableReadingFormatter(readings.map(reading => reading?.value))(readings);
 }
@@ -130,7 +129,7 @@ function worstCases(rows, variants, link) {
         element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ??
           amountTip(row.worst.readings[key], readableQuantities([row.worst.readings[key]])[0])),
       ]), ...different.flatMap(key => [
-        element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link, maximumTexts(key, [row])[0], variant)),
+        element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link, maximumTexts(key, [row.metrics[key]])[0], variant)),
       ])))];
   });
 }
@@ -161,8 +160,7 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
     element("th", { scope: "col" }, axis ?? text.variant), ...headings)));
   const body = keys.map(key => {
     const beside = variants.map(variant => other.find(line => line.own_variants.some(value => same(value, variant.variant)))?.phases?.[key]);
-    const values = maximumTexts(key, compared);
-    const theirValues = quantityReadingTexts(beside, { display: "percent" });
+    const texts = maximumTexts(key, [...compared.map(row => row?.metrics[key]), ...beside]), values = texts.slice(0, variants.length), theirValues = texts.slice(variants.length);
     const cells = variants.map((variant, i) =>
       element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i], variant),
         beside[i]?.value ? element("span", { class: "beside" }, text.vs(beside[i].bound === "at_least" ? words.atLeast(theirValues[i]) : theirValues[i])) : ""));

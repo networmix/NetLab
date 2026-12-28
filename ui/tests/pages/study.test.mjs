@@ -663,6 +663,16 @@ test("a stopped run keeps its loss after convergence with the mark of the stop",
   assert.equal(line("Lost traffic during convergence"), "Lost traffic during convergence–2 stopped");
 });
 
+test("the losses over time of two studies read alike only if they are equal", () => {
+  const share = approx => ({ value: { approx, unit: null }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } });
+  const row = { variant_key: "a", metrics: Object.fromEntries(["loss_after", "loss_during", "loss_simulated", "loss_at_end", "loss", "convergence"].map(key => [key, share(0.2251)])), stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
+  const value = { type: "str", value: "a" }, variant = { variant_key: "a", variant: value, label: "a", rows: [] };
+  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false, null, [{ own_variants: [value], phases: { loss_after: share(0.2254), loss_during: share(0.2251) } }]);
+  const line = name => table.find("tr").find(one => one.textContent.startsWith(name)).textContent;
+  assert.match(line("Lost traffic after convergence"), /up to 22\.51%.*vs 22\.54%/);
+  assert.match(line("Lost traffic during convergence"), /up to 22\.5%.*vs 22\.5%/);
+});
+
 test("timed comparisons share the quantity unit and use the longest run's clock", () => {
   const amount = (approx, unit) => ({ approx, exact: `${approx}/1`, unit });
   const own = { values: { lost_volume: amount(2318772, ["Gb/s", "ms"]), stable_from: amount(928, "ms") }, horizon: amount(10000, "ms") };
