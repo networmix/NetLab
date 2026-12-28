@@ -19,7 +19,7 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 
 .record-notice { grid-row: 2; display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-1) var(--space-4); background: var(--warn-light); border-bottom: 1px solid var(--warn-line); }
 .record-notice[hidden] { display: none; }
-.record-notice-text { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.record-notice-text { min-width: 0; flex: 1; }
 .record-notice button, .input-versions-list button { min-height: var(--control-small); }
 .input-versions-list { display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
 .input-versions-list button { margin-inline-start: var(--space-2); }
@@ -50,7 +50,7 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .input-versions-text > .versions-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .version-actions { display: flex; flex: none; gap: var(--space-1); }
 .version-actions button { height: var(--control-least); min-height: 0; padding-block: 0; }
-.versions-menu { display: none; }
+.versions-menu, .run-target { display: none; }
 @media (max-width: 1199px) {
   .version-actions > :not(.versions-menu) { display: none; }
   .versions-menu { display: block; }
@@ -122,6 +122,8 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
   .input-versions { font-size: var(--text-small); }
   /* There is room for one thing, and the sentence is whole or absent: it gives way only while NetLab waits. */
   .versions-more, .status:has(> .input-versions:not([hidden])) > :is(.draft-status, .file-status), .status:has(> .waiting) > .input-versions { display: none; }
+  /* The status line has no room for the file that Run is for, so the button names it. */
+  :root:has(.input-versions:not([hidden])) .run-target { display: block; max-width: 40vw; overflow: hidden; font-size: var(--text-mark); text-overflow: ellipsis; white-space: nowrap; }
   .model-status-state:has(> button) .model-status-count { display: none; }
   .model-status-good { order: -1; }
   .top { grid-template-columns: minmax(0, 1fr) auto; }

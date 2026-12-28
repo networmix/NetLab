@@ -3150,7 +3150,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(column).to_have_text(shown)
             publish("more", "more.run.json", 5, 1600)
             page.reload()
-            button(page, "Show current records").click()
+            button(page, "Show new results").click()
             expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
             expect(column).not_to_have_text(shown)
             # The same when it is published after the answer and before the question about its inputs.
@@ -3158,7 +3158,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             before_inputs_of_the_second(
                 page, lambda: publish("more", "more.run.json", 6, 1700)
             )
-            button(page, "Show current records").click()
+            button(page, "Show new results").click()
             expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
             expect(column).not_to_have_text(shown)
             chooser.select_option("")
@@ -4475,7 +4475,11 @@ def check_study_files(
     write_plan(project / "sizes.plan.json", run_jobs(jobs, report=report).study)
     for width in WIDTHS:
         with workspace(
-            browser, entrypoint, root / f"study-files-{width}", project
+            browser,
+            entrypoint,
+            root / f"study-files-{width}",
+            project,
+            touch=width == WIDTHS[1],
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, "study?record=sizes.plan.json")
@@ -4494,16 +4498,43 @@ def check_study_files(
             ).click()
             expect(status).to_contain_text("large.yaml · ✓ No errors")
             expect(file).to_have_text(re.compile("^sizes"))
-            if width == WIDTHS[0]:
-                model = project / "small.yaml"
-                kept = model.read_bytes()
-                model.write_bytes(kept + b"# later\n")
-                page.reload()
-                expect(said).to_contain_text("small.yaml has changed since this run")
-                model.write_bytes(kept)
-                expect(status).to_contain_text("large.yaml · ✓ No errors")
+            run = page.locator("header [data-action=run]")
+            # The other file has changed. What Run is for stays in sight, on a phone on the button.
+            model = project / "small.yaml"
+            kept = model.read_bytes()
+            model.write_bytes(kept + b"# later\n")
+            page.reload()
+            expect(said).to_contain_text("small.yaml has changed since this run")
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
+            phone = width != WIDTHS[0]
+            named = run.get_by_text("large.yaml") if phone else status
+            expect(named).to_be_visible()
+            expect(named).to_contain_text("large.yaml")
+            fits(page)
+            model.write_bytes(kept)
+            page.reload()
+            expect(status).to_contain_text("large.yaml · ✓ No errors")
+            expect(run).to_have_text(re.compile(r"^Run"))
+            expect(run.locator(".run-target")).to_be_hidden()
+            # Results lead back to the study and the chosen variant, and its file is open in the editor by then.
+            sections = page.locator("header nav.tabs")
+            link(sections, "Model").click()
+            expect(file).to_have_text(re.compile(r"^large\.yaml"))
+            expect(status).to_contain_text("No errors", timeout=JOB_WAIT)
+            link(sections, "Results").click()
+            expect(page).to_have_url(
+                re.compile(r"study\?record=sizes\.plan\.json.*variant=[^&]*large")
+            )
+            expect(status).to_contain_text("large.yaml · ✓ No errors")
+            # Nobody has chosen a run in Tables, and that is told without a pointer over the button.
+            study = page.evaluate("location.hash")
+            screen(page, "tables?record=sizes.plan.json&table=runs")
+            expect(status).to_have_text("Choose a run of the study.")
+            expect(run).to_be_disabled()
+            page.evaluate("address => { location.hash = address; }", study)
+            expect(status).to_contain_text("large.yaml · ✓ No errors")
             with page.expect_response("**/api/v1/jobs") as started:
-                page.locator("header [data-action=run]").click()
+                run.click()
             assert started.value.ok
             expect(file).to_have_text(re.compile(r"^large\.yaml"), timeout=JOB_WAIT)
     print(

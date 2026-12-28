@@ -26,7 +26,7 @@ export const text = {
     restore: "Use the model of this run", versions: "Input versions", versionsUnavailable: "Input versions unavailable", ways: "What to do",
     hasChanged: other => ` has changed since ${other ? "the other" : "this"} run`, isUnavailable: " is unavailable",
     inputsChanged: (n, more = "") => `${n} ${more}${n === 1 ? "input" : "inputs"} changed or unavailable`,
-    changed: "Records changed after this link was made", current: "Show current records",
+    changed: "The results have changed since this link was made.", current: "Show new results",
     status: { refused: "Run refused", timeout: "Run timed out", failed: "Run failed", not_answered: "Run not answered" },
     noQuestions: "The model has no questions.", addQuestion: "Add a question", whereToAdd: "To add a question, open the model and use + in Questions.", model: "Open the model",
     historicalLine: " (line at the time of the run)", fullReason: "Show full reason", missingInputs: "Missing inputs",

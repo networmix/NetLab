@@ -50,20 +50,20 @@ test("the Run label counts the rows of the checked source study", async () => {
   assert.deepEqual(started, [{ study: { id: "net", revision: "one" } }]);
 });
 
-test("in a study of several files the file of the chosen run can run, and is named", async () => {
+test("in a study of several files the file of the chosen run can run", async () => {
   const files = ["small", "large"].map(id => ({ id, name: `${id}.yaml`, read: {}, rows: [id] }));
   const study = { study: { name: "sizes", sources: files } }, place = new AbortController(), started = [];
   const run = createRecordRun(async path => path === "/input" ? { revision: "one" } : { study: false, questions: ["q"] },
     async body => { started.push(body); }, () => {}, { pause: 0 });
   const action = source => run.action(study, source, place.signal, false, false);
   await run.check(undefined, place.signal);
-  assert.deepEqual([action().status, action().about, action().disabled], [[], "Choose a run of the study.", true]);
+  assert.deepEqual([action().status, action().about, action().disabled], [["Choose a run of the study."], "Choose a run of the study.", true]);
   for (const file of files) {
     await run.check(file, place.signal);
-    assert.deepEqual([action(file).status, action(file).disabled], [[`${file.name} · ✓ No errors`, "Saved"], false]);
+    assert.deepEqual([action(file).status, action(file).disabled], [["✓ No errors", "Saved"], false]);
     await action(file).run();
   }
   assert.deepEqual(started.map(one => one.model.id), ["small", "large"]);
-  assert.deepEqual(action(files[0]).status, ["small.yaml · Checking the model"], "what was checked is of the other file");
-  assert.deepEqual(action({ name: "gone.yaml", id: null }).status, ["gone.yaml · The source or its inputs are unavailable."]);
+  assert.deepEqual(action(files[0]).status, ["Checking the model"], "what was checked is of the other file");
+  assert.deepEqual(action({ name: "gone.yaml", id: null }).status, ["The source or its inputs are unavailable."]);
 });

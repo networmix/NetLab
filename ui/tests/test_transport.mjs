@@ -11,6 +11,8 @@ test("the transport keeps an unexpected response body with its status and reason
   await assert.rejects(transport.request("/preview/drawing", {}), {
     status: 400, message: "The preview request has no text", code: "invalid", body,
   });
+  t.mock.method(globalThis, "fetch", () => new Response("<html>", { status: 502 }));
+  await assert.rejects(transport.request("/preview/drawing", {}), { status: 502, message: "NetLab could not do this (502)." });
 });
 
 test("the job stream applies changed rows in the original order and starts fresh on reconnect", async t => {

@@ -50,13 +50,12 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
       const missing = source || !record.study ? text.run.sourceUnavailable : text.run.chooseRun;
       const problem = dirty ? text.unsaved : checked ? checked.problem : source?.read ? text.run.checking : missing;
       const status = dirty ? [text.unsaved] : checked?.body ? [text.run.good, text.saved]
-        : !source?.read ? source || !record.study ? [missing] : [] : !checked || checked.checking ? [text.run.checking]
+        : !source?.read ? [missing] : !checked || checked.checking ? [text.run.checking]
         : problem === text.record.noQuestions ? [problem] : [text.run.checkFailed];
       return {
         id: "run", label: text.run.start(checked?.rows), primary: true, disabled: running || !checked?.body || dirty || checked.starting,
         about: problem,
-        // The header names the study, so the file that would be run is named here.
-        status: record.study && source ? status.map((one, at) => at ? one : `${text.run.forFile(source.name)}${one}`) : status,
+        status,
         async run() {
           if (!checked?.body || checked.starting || current !== checked || signal.aborted) return;
           checked.starting = true;

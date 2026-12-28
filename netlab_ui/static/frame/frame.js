@@ -208,10 +208,11 @@ export async function openFrame(root, { transport, files, pages }) {
     return found.length === 1 ? found[0] : undefined;
   }
 
-  /** Results return to their address only for the model they are about. */
+  /** Results return to their address only for the models they are about. A study of several files is about each of them. */
   function remember({ page, state, record, address }) {
-    const { section } = known.get(page), source = sourceOf(record);
-    last[section] = { address, model: record ? source?.id && source.name || files.project.record_model || null : state.file ?? null };
+    const { section } = known.get(page), sources = record?.study?.sources ?? [record?.source];
+    const named = sources.filter(one => one?.id).map(one => one.name);
+    last[section] = { address, models: !record ? [state.file ?? null] : named.length ? named : [files.project.record_model ?? null] };
   }
 
   /** What the page shows has changed: another file is being read, has been read, or could not be. */
@@ -420,12 +421,15 @@ export async function openFrame(root, { transport, files, pages }) {
   }
 
   function resultAction() {
-    const { record } = stage.shown ?? {};
-    const action = stage.shown && draftRun(stage.shown);
-    if (action) return { ...action, status: [action.waits ?? (action.disabled && !app.running ? action.about : text.run.good),
-      draft.changed ? text.unsaved : text.saved] };
-    const source = sourceOf(record);
-    return recordRun.action(record, source, stage.place, draft.changed && Boolean(source) && draft.file === source.name, app.running);
+    const { record } = stage.shown ?? {}, source = sourceOf(record);
+    const own = stage.shown && draftRun(stage.shown);
+    const action = own ? { ...own, status: [own.waits ?? (own.disabled && !app.running ? own.about : text.run.good), draft.changed ? text.unsaved : text.saved] }
+      : recordRun.action(record, source, stage.place, draft.changed && Boolean(source) && draft.file === source.name, app.running);
+    if (!record?.study) return action;
+    // The page has not yet said which run is chosen.
+    if (!source) return loading ? { ...action, status: [] } : action;
+    // The header names the study, so the file that would be run is named with Run.
+    return { ...action, target: source.name.split("/").at(-1), status: action.status.map((one, at) => at ? one : `${text.run.forFile(source.name)}${one}`) };
   }
 
   /** Runs an action of the page if it is possible at this moment. One that is off tells why, if it can. */
@@ -438,11 +442,12 @@ export async function openFrame(root, { transport, files, pages }) {
     }); else if (now?.waits) say(now.waits);
   }
 
-  function action({ id, label, icon, disabled, primary, about }) {
+  function action({ id, label, icon, disabled, primary, about, target }) {
     const node = button(icon ?? label, () => press(id), {
       class: primary ? "primary" : icon ? "icon" : null, "data-action": id, disabled: disabled ? "" : null,
       ...icon ? { "aria-label": label, title: label } : {},
     });
+    if (target) node.append(element("span", { class: "run-target" }, " ", target));
     return tip(node, about);
   }
 
@@ -460,7 +465,7 @@ export async function openFrame(root, { transport, files, pages }) {
     // A model that is still being read counts already, so that Results never lead to those of the one before.
     const opens = stage.opening && known.get(stage.page).section === "model", model = opens ? stage.state.file ?? null : draft.file;
     // On a page of Results the tab keeps to what is shown, whatever model the editor has.
-    const back = name => last[name] && (name === section && !opens || name === "model" || last[name].model === model);
+    const back = name => last[name] && (name === section && !opens || name === "model" || last[name].models.includes(model));
     return element("nav", { class: "tabs" }, ...names.flatMap(name => {
       const source = sourceOf(stage.shown?.record);
       const file = name === "model" ? source?.id && source.name || files.project.record_model : model;
