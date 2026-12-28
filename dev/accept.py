@@ -25,7 +25,12 @@ PROJECTS = {
 }
 VERSIONS = ("3.11", "3.12", "3.13")
 PARTS = ("part-1", "part-2", "part-3")
-UI_STAGES = ("node", "browser")
+BROWSER_PART_COUNT = 10
+BROWSER_PARTS = {
+    f"browser-{part}": f"{part}/{BROWSER_PART_COUNT}"
+    for part in range(1, BROWSER_PART_COUNT + 1)
+}
+UI_STAGES = ("node", "browser-environment", *BROWSER_PARTS)
 STAGES = (
     "packages",
     "environment",
@@ -137,6 +142,14 @@ def test_result(report: Path) -> tuple[str, str]:
     if skips:
         details += f", {len(skips)} skipped: " + ", ".join(sorted(set(skips)))
     return status, details
+
+
+def check_browser_log(log: Path, part: str) -> None:
+    if log.read_text(errors="replace").splitlines()[-2:] != [
+        f"PASS installed NetLab UI browser smoke part {part}",
+        "Finished installed check: browser",
+    ]:
+        raise ValueError(f"browser part {part} did not finish")
 
 
 @dataclass
@@ -283,30 +296,35 @@ def check_version(work: Path, version: str, rows: dict[str, Row]) -> None:
                 )
                 log = work / "coverage.log"
                 command = [python, "-m", "coverage", "report", "--show-missing"]
+            elif stage in BROWSER_PARTS:
+                command = [*installed, "browser", "--part", BROWSER_PARTS[stage]]
             else:
                 command = [*installed, stage]
 
+            browser = stage in BROWSER_PARTS
             run(
                 command,
                 repo,
                 log,
                 options,
-                terminal=stage in reports or stage == "browser",
-                timeout={"metrics": 120, "node": 600, "browser": 600}.get(stage, 1800),
+                terminal=stage in reports or browser,
+                timeout=600
+                if browser
+                else {
+                    "metrics": 120,
+                    "node": 600,
+                    "browser-environment": 600,
+                }.get(stage, 1800),
             )
-            if command[: len(installed)] == installed:
+            if browser:
+                check_browser_log(log, BROWSER_PARTS[stage])
+            elif command[: len(installed)] == installed:
                 marker = f"Finished installed check: {command[-1]}"
                 if marker not in log.read_text(errors="replace").splitlines():
                     raise ValueError(f"{stage} did not finish")
             row.status, row.note = "PASS", ""
             if stage in reports:
                 row.status, row.note = test_result(reports[stage])
-            elif (
-                stage == "browser"
-                and "PASS installed NetLab UI browser smoke"
-                not in log.read_text().splitlines()
-            ):
-                raise ValueError("browser did not finish")
             elif stage in ("imports", "each-test-once"):
                 row.note = log.read_text().strip().splitlines()[-1]
         except subprocess.CalledProcessError as error:
@@ -334,7 +352,15 @@ def check_version(work: Path, version: str, rows: dict[str, Row]) -> None:
     if rows["packages"].status != "PASS":
         return
     with ThreadPoolExecutor(max_workers=min(5, os.cpu_count() or 1)) as pool:
-        independent = [pool.submit(check, s) for s in independent_stages if s in rows]
+        independent = [pool.submit(check, "wheel")]
+        if "node" in rows:
+            independent.append(pool.submit(check, "node"))
+            pool.submit(check, "browser-environment").result()
+            if rows["browser-environment"].status == "PASS":
+                independent.extend(pool.submit(check, stage) for stage in BROWSER_PARTS)
+            else:
+                for stage in BROWSER_PARTS:
+                    rows[stage].note = "browser environment unavailable"
         for stage in ("environment", "imports"):
             pool.submit(check, stage).result()
             if rows[stage].status != "PASS":
