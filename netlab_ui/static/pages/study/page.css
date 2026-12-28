@@ -1,5 +1,5 @@
 /* The page of a study. */
-.study { padding: var(--space-6) var(--space-8); }
+.study { --study-swatch-size: 10px; padding: var(--space-6) var(--space-8); }
 .study h1 { overflow-wrap: anywhere; }
 .study .solving { margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-4); border-radius: var(--round); background: var(--accent-light); font-weight: 600; }
 .study section { margin-top: var(--space-6); }
@@ -20,7 +20,8 @@
 .study-questions a[aria-current] { color: var(--accent); background: var(--accent-light); }
 .study-navigation > .study-design { margin-inline-start: auto; }
 .study-runs, .study-run-controls { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); min-width: 0; }
-.study-run-controls { align-items: end; }
+.study-run-controls { align-items: end; justify-content: flex-end; margin-inline-start: auto; }
+.study-run-controls > .study-versus { justify-content: flex-end; margin-inline-start: auto; }
 .study .study-runs select { inline-size: auto; max-inline-size: 15rem; min-inline-size: 0; }
 .study .study-runs:has(.picker + .picker) select:where(:not(.study-run-name)) { max-inline-size: 12.5rem; }
 .study .study-axes select { max-inline-size: 11rem; }
@@ -62,7 +63,7 @@
 .study .study-equipment-bar { display: inline-block; block-size: 8px; border-radius: var(--round-mark); background: var(--accent); }
 .study .bar-line { margin-bottom: var(--space-4); overflow-x: auto; }
 .study .scroll { overflow-x: auto; }
-.swatch { display: inline-block; width: 10px; height: 10px; margin-inline-end: var(--space-2); vertical-align: baseline; flex: none; }
+.swatch { display: inline-block; width: var(--study-swatch-size, 10px); height: var(--study-swatch-size, 10px); margin-inline-end: var(--space-2); vertical-align: baseline; flex: none; }
 
 .dashed { width: 24px; height: 10px; margin-inline-end: var(--space-2); }
 .dashed line { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 4; }
@@ -106,13 +107,14 @@
 .study .sum :is(th, td) { font-weight: 600; }
 .study .sum small { font-weight: 400; }
 
-.compare { width: 100%; table-layout: fixed; }
+.compare { --variant-inset: calc(var(--study-swatch-size) + var(--space-2)); width: 100%; table-layout: fixed; }
 .compare .group th { padding-top: var(--space-4); color: var(--muted); font-weight: 600; }
 .compare .chosen { background: var(--accent-light); }
-.compare .variant { display: flex; flex-wrap: wrap; align-items: center; }
-.compare .variant button { max-width: 100%; color: var(--ink); font-weight: 600; text-align: start; overflow-wrap: anywhere; }
+.compare .variant { display: grid; grid-template-columns: var(--study-swatch-size) minmax(0, 1fr); column-gap: var(--space-2); align-items: center; }
+.compare .variant .swatch { margin-inline-end: 0; }
+.compare .variant button { justify-self: start; min-inline-size: 0; max-width: 100%; border-inline-width: 0; color: var(--ink); font-weight: 600; text-align: start; overflow-wrap: anywhere; }
 .study :is(.variant, .keys) button[aria-pressed="true"] { text-decoration: underline; }
-.compare .variant small { flex: 0 0 100%; padding-inline-start: var(--space-4); }
+.compare .variant small { grid-column: 2; }
 .compare .value { font-size: var(--text-head); }
 .compare .effect { white-space: nowrap; margin-inline-start: var(--space-1); }
 .compare .unclear, .compare .beside, .compare .few { color: var(--muted); }
@@ -122,6 +124,11 @@
 .compare .beside { overflow-wrap: anywhere; }
 .compare .beside .effect { display: inline-block; margin-inline-start: 0; }
 .compare.columns thead th:first-child { width: 41%; }
+.study .compare td.number, .study .compare.columns tbody td:not([colspan]) {
+  padding-inline-start: calc(var(--space-3) + var(--variant-inset));
+  text-align: start;
+}
+.study .compare th.number > .few { padding-inline-start: var(--variant-inset); }
 .compare :is(.metric-label small, .metric-limit) { display: block; color: var(--muted); }
 .compare.stacked th { width: 28%; }
 .compare.stacked :is(th, td) { padding-inline: var(--space-2); }
