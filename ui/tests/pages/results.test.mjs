@@ -10,7 +10,8 @@ import { runLabels } from "../../../netlab_ui/static/pages/results/labels.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { metricText } from "../../../netlab_ui/static/metrics/text.js";
-import { exactNumber, percent, ticks, time, timeAtMost, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
+import { greatest, readingText } from "../../../netlab_ui/static/metrics/reading.js";
+import { exactNumber, percent, ticks, time, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { text as caseText } from "../../../netlab_ui/static/pages/case/text.js";
 import { text as studyText } from "../../../netlab_ui/static/pages/study/text.js";
@@ -1031,11 +1032,16 @@ test("missing input names distinguish reasons even when no message was recorded"
   ), ['row-1, row-2Run not answeredMissing inputs: "delay", "rate"', 'row-3Run not answeredMissing inputs: "rate"']);
 });
 
-test("a time that is promised as the longest is rounded up", () => {
-  assert.equal(time(18.000004, "ms"), "18 ms");
-  assert.equal(timeAtMost(18.000004, "ms"), "18.00001 ms", "the run takes 4500001/250000 ms");
-  assert.equal(timeAtMost(12345691, "ms"), "12,345,700 ms");
-  for (const [value, said] of [[12, "12 s"], [0.6, "0.6 s"], [12.6, "12.6 s"], [350, "350 s"]]) assert.equal(timeAtMost(value, "s"), said, "a short number stays as it is");
+test("the greatest of several measured values reads as its own row, and only an unknown value is rounded outward", () => {
+  // The share is 97.2222…%.
+  const share = more => ({ value: { exact: "35/36", approx: 35 / 36 }, bound: "exact", gaps: [], ...more });
+  assert.equal(readingText(share(), percent), "97.2%");
+  assert.equal(readingText(share(), percent, { largest: true }), "up to 97.2%");
+  assert.equal(readingText(share({ bound: "at_most" }), percent, { largest: true }), "up to 97.3%");
+  assert.equal(readingText({ ...share(), value: { exact: "35/36", approx: 35 / 36 }, bound: "at_least" }, percent, { largest: true }), "at least 97.2%");
+  assert.equal(greatest(time(18.000004, "ms"), 18.000004), "up to 18 ms");
+  // These say themselves on which side the value is, and nothing is no greatest value.
+  assert.deepEqual([0.0002, 0.9999, 0].map(value => greatest(percent(value), value)), ["<0.1%", ">99.9%", "0%"]);
 });
 
 test("a run of an earlier model says so and leads to the run of the model as it is now", async () => {

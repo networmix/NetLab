@@ -14,7 +14,7 @@ export const text = {
     stopped: (variant, count) => `${variant} · ${count} ${count === 1 ? "case" : "cases"} stopped`,
     stopReason: (count, reason) => `${count} · ${reason}`,
     covered: (from, to, end) => `Covered ${from} to ${to} of ${end}`,
-    case: index => `case ${index}`, maximum: label => `Maximum · ${label}`, upTo: value => `up to ${value}`,
+    case: index => `case ${index}`, maximum: label => `Maximum · ${label}`,
     failures: (losing, total) => `${losing} of ${total} ${total === 1 ? "failure" : "failures"}`,
     atLeast: value => `at least ${value}`,
     measured: (known, total) => `${known} of ${total} failures measured`,

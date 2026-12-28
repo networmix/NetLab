@@ -10,7 +10,7 @@ import { jobMessage } from "../../frame/jobs.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
-import { leftOut, lacking, needed, numberOf, readingText, readingTexts } from "../../metrics/reading.js";
+import { greatest, leftOut, lacking, needed, numberOf, readingText, readingTexts } from "../../metrics/reading.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { percent, ticks, time } from "../../metrics/values.js";
 import { isStudy } from "../study/running.js";
@@ -96,18 +96,17 @@ export function mount(host, app) {
   const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
   /** A measured value in a unit that is easy to read. The tooltip has it in the unit of the model. */
-  const readable = reading => {
+  const readable = (reading, { largest = false } = {}) => {
     const { value: quantity, bound } = reading;
     const [value] = readableReadingFormatter([quantity])([reading]);
     return element("span", { title: time(quantity.approx, quantity.unit) },
-      bound === "at_least" ? text.atLeast(value) : bound === "at_most" ? text.upTo(value) : value);
+      bound === "at_least" ? text.atLeast(value) : bound === "at_most" ? text.upTo(value) : largest ? greatest(value, quantity.approx) : value);
   };
   const settled = (time, unit) => numberOf(time) === null ? lacking(time) : readable({
     ...time, value: { exact: time.value?.exact, approx: numberOf(time), unit },
-    bound: time.bound === "at_least" || time.same ? time.bound : "at_most",
-  });
+  }, { largest: !time.same });
   /** The largest loss of several failures. */
-  const lossText = reading => readingText(reading, percent, { largest: text.upTo });
+  const lossText = reading => readingText(reading, percent, { largest: true });
   const lostShare = share => share > 0 ? percent(share) : "0";
   /** What stands below a reading that rests on a part of the failures: how many say nothing, and why. */
   function unknown(reading, phase, none = text.noLossIn) {
@@ -289,10 +288,9 @@ export function mount(host, app) {
     if (two) return text.noComparison(text.neither);
     return text.noComparison(`${one.run === "after" ? name : text.thisRun} ${text.lacks[one.lacks]}${one.reason ? `: ${one.reason.replace(/\.$/, "")}` : ""}`);
   }
-  const percentBound = reading => quantityReadingText(reading, { display: "percent", digits: 1 });
-  const upperShare = value => value.approx > 0 ? text.upTo(percentBound({ value, bound: "at_most" })) : percent(value.approx);
-  const stretchText = value => value.approx > 1 ? text.upTo(`${quantityReadingText({ value, bound: "at_most" }, { digits: 3 })}×`) : text.times(value.approx);
-  const writes = { excused: value => readable({ value, bound: value.approx > 0 ? "at_most" : undefined }), case_stretch: stretchText,
+  const greatestShare = ({ approx }) => greatest(percent(approx), approx);
+  const stretchText = ({ approx }) => approx > 1 ? greatest(text.times(approx), approx) : text.times(approx);
+  const writes = { excused: value => readable({ value }, { largest: true }), case_stretch: stretchText,
     loss_healthy: ({ approx }) => percent(approx), loss_mean_demand: ({ approx }) => percent(approx) };
 
   /** The record that stands beside this one, and what keeps the two apart. */
@@ -324,7 +322,7 @@ export function mount(host, app) {
     const metric = (id, value, options) => {
       const name = figuresOf[id], node = plainMetric(id, value, options), one = second?.metrics[name], said = second?.theirs[name], apart = second && whyApart(second, other.name);
       if (said) node.append(element("small", { class: "vs" }, `${other.name}: `, tip(theirs(name, said), apart ?? (one?.reason ? text.noDifference(one.reason) : ""))));
-      else if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, writes[name] ?? upperShare, apart)));
+      else if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, writes[name] ?? greatestShare, apart)));
       return node;
     };
     const { runs } = list, { during, simulated, convergence, excused, fullest, stretch } = list.summary, one = caseWord(list.kind);
@@ -346,7 +344,7 @@ export function mount(host, app) {
       ...list.summary.after.base > 0 && list.failures ? [metric(calmMetric(list), percent(list.summary.after.base))] : [],
       ...fullestFigure(list.summary, metric),
       ...stretch ? [metric("case_stretch", stretchText({ approx: stretch.most }), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
-      ...excused > 0 ? [metric("excused", readable({ value: { approx: excused, unit: units.rate }, bound: "at_most" }))] : []);
+      ...excused > 0 ? [metric("excused", readable({ value: { approx: excused, unit: units.rate } }, { largest: true }))] : []);
   }
 
   /** The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero. */

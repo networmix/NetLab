@@ -21,7 +21,6 @@ export const text = {
   simulate: {
     run: "Simulate", going: "Simulating…", save: "Save and simulate", cancel: "Cancel", times: "Times of the simulation", time: "Time", value: "Value", from: "From", file: "Model", standard: "Default", of: "Of", many: n => `${n} places`, missing: "Not stated",
     again: "Check again",
-    upTo: value => `up to ${value}`,
     steps: { changed: () => "", asking: () => "Preparing the question…", checking: (n, counted) => `The simulator checks the question… ${counted?.runs > 1 ? `${counted.checked} of ${counted.runs} failures, ` : ""}${n} s`, ready: () => "" },
     adds: "Changes to the model", exists: name => `The model already asks this in ${name}`, unsaved: "Your other changes to the model are saved too",
     noFile: "The model of this record is not in the project", connect: name => `Connect the recorded model ${name} to this project before continuing.`, other: name => `${name} has unsaved changes`, untitled: "The new model", tooLarge: "The model is too large to change here",
@@ -80,7 +79,7 @@ export const text = {
     title: "Limits", held: "Limits held", violated: "Limits violated", limit: "Limit", result: "Result", value: "In this case", broken: "violated", kept: "held", within: (some, all) => `${some} of ${all} in time`,
     late: limit => `Late, ${limit}`, offered: "Offered", missing: "Late", find: "Find late demands",
   },
-  demands: { from: "From", to: "To", corner: "Src \\ Dst", none: "No loss", lasting: "Not recovered", nextEvent: "Not recovered before the next event", upTo: value => `up to ${value}`, noTimes: "This answer has no times", notRecorded: "Recovery times are not recorded", full: "Congestion only", other: n => `${many(n, "demand")} without loss` },
+  demands: { from: "From", to: "To", corner: "Src \\ Dst", none: "No loss", lasting: "Not recovered", nextEvent: "Not recovered before the next event", noTimes: "This answer has no times", notRecorded: "Recovery times are not recorded", full: "Congestion only", other: n => `${many(n, "demand")} without loss` },
   path: { choose: "Choose a demand", none: "Paths are not recorded", ways: "Paths at this time", changes: "Path over time", step: "Step", node: "Node", share: "Share", ends: { delivered: "", no_route: "no route", blackhole: "blackhole", loop: "loop" }, more: n => `+ ${many(n, "path")}` },
   nodes: { title: "Traffic to each node", node: "Node", received: "Delivered", offered: "Offered", all: "All nodes", updates: "FIB updates", none: "No FIB updates", unknown: "FIBs are not recorded", notRecorded: "Received traffic is not recorded", several: "No demand ends at a single node", more: n => many(n, "more node"), of: name => `Links of ${name}`, routes: n => many(n, "destination") },
   fib: {

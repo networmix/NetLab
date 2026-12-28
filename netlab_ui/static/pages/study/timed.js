@@ -1,5 +1,6 @@
 import { exactText, svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
+import { greatest } from "../../metrics/reading.js";
 import { quantityReadingTexts, quantityText } from "../../quantity.js";
 import { swatch } from "./marks.js";
 import { over } from "./names.js";
@@ -71,10 +72,7 @@ const isPhase = key => phases.includes(key) || key === "loss_at_end";
 
 function maximumTexts(key, rows) {
   const phase = isPhase(key);
-  return quantityReadingTexts(rows.map(row => {
-    const measured = row?.metrics[key];
-    return measured?.bound === "exact" ? { ...measured, bound: "at_most" } : measured;
-  }), { display: phase ? "percent" : "number", showUnit: !phase });
+  return quantityReadingTexts(rows.map(row => row?.metrics[key]), { display: phase ? "percent" : "number", showUnit: !phase });
 }
 
 function reading(key, row, link, value) {
@@ -91,7 +89,7 @@ function reading(key, row, link, value) {
   if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
   if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
   return [element("span", { class: "timed-reading" },
-    element("strong", { title: exactText(maximum) }, bound === "at_least" ? words.atLeast(value) : words.upTo(value)),
+    element("strong", { title: exactText(maximum) }, bound === "at_least" ? words.atLeast(value) : greatest(value, maximum.approx)),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
     phase ? element("small", {}, words.failures(positive, known)) : "",
     ...notes,
