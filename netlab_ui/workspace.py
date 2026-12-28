@@ -48,13 +48,14 @@ from ._project_files import (
 )
 from ._reader_budget import (
     STUDY_BASELINE_MEMORY_ALLOWANCE,
+    default_row_memory,
     study_memory_budget,
     study_reader_limit,
     study_row_memory,
 )
 from ._screen_networks import ScreenNetworks
 from ._step_build import StepBuild
-from ._worker_limits import CENSUS_MEMORY, PROCESS_MEMORY
+from ._worker_limits import CENSUS_MEMORY, MIB, PROCESS_MEMORY, memory_label
 from .errors import LINK_LOADS_SIZE_HINT, WorkspaceError
 
 if TYPE_CHECKING:
@@ -570,6 +571,7 @@ class Workspace:
         solve_seconds: int = SOLVE_SECONDS,
         build_seconds: int | None = None,
         rows_at_once: int = 1,
+        row_memory_mib: int | None = None,
     ) -> None:
         _deadline(solve_seconds, MAX_SOLVE_SECONDS)
         if build_seconds is not None:
@@ -593,6 +595,18 @@ class Workspace:
         )
         self._checked: Path | None = None
         self._rows_at_once = rows_at_once
+        if row_memory_mib is not None and (
+            type(row_memory_mib) is not int or not 1 <= row_memory_mib < 2**43
+        ):
+            raise WorkspaceError(
+                "Choose a positive whole number of MiB for each run row."
+            )
+        self.row_memory_bytes = (
+            default_row_memory(rows_at_once)
+            if row_memory_mib is None
+            else row_memory_mib * MIB
+        )
+        self._batch_memory = 0
         self._changed = RLock()
         self._progress = Condition()
         self._reader = Lock()
@@ -919,7 +933,7 @@ class Workspace:
                     "build_seconds": self._build_seconds,
                     "longest_build_seconds": self._longest_build,
                     "rows_at_once": self._rows_at_once,
-                    "row_memory_bytes": PROCESS_MEMORY,
+                    "row_memory_bytes": self.row_memory_bytes,
                     "folder_depth": MAX_DEPTH,
                     "editor_bytes": MAX_SOURCE,
                 },
@@ -1750,7 +1764,12 @@ class Workspace:
         busy_memory = sum(busy)
         budget = study_memory_budget()
         baseline_budget = budget
-        if budget is None:
+        if self._batch_memory:
+            if budget is None:
+                return
+            budget -= self._batch_memory
+            baseline_budget = budget
+        elif budget is None:
             limit = min(limit, _SCREEN_READERS)
         else:
             baseline_budget = budget + STUDY_BASELINE_MEMORY_ALLOWANCE
@@ -1758,7 +1777,11 @@ class Workspace:
             key = next(iter(self._screen_row_queue))
             reading = self._screen_reads[key]
             entry = next(iter(reading.pending))
-            memory = study_row_memory(entry.artifact.stamp[2])
+            memory = (
+                PROCESS_MEMORY
+                if self._batch_memory
+                else study_row_memory(entry.artifact.stamp[2])
+            )
             available = (
                 baseline_budget
                 if self._screen_rows_active < _SCREEN_READERS
@@ -1775,7 +1798,7 @@ class Workspace:
             # One reader can make progress under pressure. No other reader is
             # admitted until there is room for it and the rows already in flight.
             if (
-                self._screen_rows_active
+                (self._screen_rows_active or self._batch_memory)
                 and available is not None
                 and self._screen_rows_memory + memory > available
             ):
@@ -4482,7 +4505,6 @@ class Workspace:
                 build_timeout,
                 study=study,
                 model="/".join(entry.relative),
-                census=declared["census"],
             )
             self._close_run_reader()
         return result
@@ -4537,7 +4559,6 @@ class Workspace:
                 None,
                 build_timeout,
                 model="/".join(entry.relative),
-                census=checked["census"],
             )
             self._close_run_reader()
         return result
@@ -4557,12 +4578,22 @@ class Workspace:
         *,
         model: str | None = None,
         source: str | None = None,
-        census: bool = False,
     ) -> dict:
         from netlab.views import screen_report
 
         if not jobs:
             raise WorkspaceError("Choose at least one source to run.")
+        reserved = self.row_memory_bytes * min(self._rows_at_once, len(jobs))
+        available = study_memory_budget()
+        if available is not None and (
+            reserved + self._screen_rows_active * PROCESS_MEMORY > available
+        ):
+            raise WorkspaceError(
+                f"The run needs a {memory_label(reserved)} memory budget, so free memory "
+                "or lower --rows-at-once or --row-memory-mib.",
+                code="too_large",
+                status=413,
+            )
         folder_name = f"results-{token_hex(8)}"
         location = self._project.path / folder_name
         pending = tuple(
@@ -4621,14 +4652,16 @@ class Workspace:
                 build_timeout,
                 folder,
                 study,
-                CENSUS_MEMORY if census else PROCESS_MEMORY,
+                self.row_memory_bytes,
             ),
             daemon=True,
         )
+        self._batch_memory = reserved
         try:
             thread.start()
         except RuntimeError as error:
             folder.close()
+            self._batch_memory = 0
             with self._progress:
                 view.status = "failed"
                 view.reason = f"The local batch could not start: {error}"
@@ -4693,6 +4726,7 @@ class Workspace:
         finally:
             folder.close()
             with self._changed, self._progress:
+                self._batch_memory = 0
                 job.status, job.reason = status, reason
                 job.ended = monotonic()
                 job.revision += 1
@@ -4703,6 +4737,8 @@ class Workspace:
                             row.update(stage=None, state="cancelled", status=None)
                             job.row_changed(name)
                 self._progress.notify_all()
+            with self._changed:
+                self._dispatch_screen_rows()
 
     def _job_event(
         self,
@@ -4893,11 +4929,13 @@ def open_workspace(
     solve_seconds: int = SOLVE_SECONDS,
     build_seconds: int | None = None,
     rows_at_once: int = 1,
+    row_memory_mib: int | None = None,
 ) -> Workspace:
     workspace = Workspace(
         solve_seconds=solve_seconds,
         build_seconds=build_seconds,
         rows_at_once=rows_at_once,
+        row_memory_mib=row_memory_mib,
     )
     try:
         if project is None:

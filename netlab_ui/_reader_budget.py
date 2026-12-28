@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ._worker_limits import PROCESS_MEMORY
+from ._worker_limits import MIB, PROCESS_MEMORY
 
 MAX_STUDY_READERS = 8
 _FOREGROUND_MEMORY = 2 * 1024**3
@@ -34,6 +34,14 @@ def study_reader_limit() -> int:
 def study_row_memory(file_size: int) -> int:
     """A budget for admission only; the worker's own memory limit still applies."""
     return min(PROCESS_MEMORY, max(_MIN_ROW_MEMORY, _RECORD_EXPANSION * file_size))
+
+
+def default_row_memory(rows_at_once: int) -> int:
+    available = study_memory_budget()
+    if available is None:
+        return (PROCESS_MEMORY // (rows_at_once * MIB)) * MIB
+    # Leave half of the available memory for readers and other work.
+    return max(1, available // (2 * rows_at_once * MIB)) * MIB
 
 
 def _mac_memory_available() -> int:

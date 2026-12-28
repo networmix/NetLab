@@ -709,6 +709,24 @@ def test_worker_evidence_cannot_replace_the_previous_record(
     assert job.output.read_bytes() == previous
 
 
+def test_changed_worker_file_cannot_replace_the_previous_record(tmp_path, monkeypatch):
+    job = _row(tmp_path, "same", names="healthy", workers=1)
+    run_jobs([job])
+    previous = job.output.read_bytes()
+    publish = jobs._publish
+
+    def change_file(job, result, **kwargs):
+        assert result.file is not None
+        assert "questions" not in result.record
+        result.file.path.write_bytes(b"changed after the solver sealed the file")
+        return publish(job, result, **kwargs)
+
+    monkeypatch.setattr(jobs, "_publish", change_file)
+    with pytest.raises(jobs.PublicationError, match="Temporary output changed"):
+        run_jobs([job], overwrite=True)
+    assert job.output.read_bytes() == previous
+
+
 def test_temporary_run_changed_after_writing_cannot_replace_previous_bytes(
     tmp_path, monkeypatch
 ):

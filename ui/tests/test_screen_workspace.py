@@ -139,6 +139,36 @@ def test_study_row_admission(monkeypatch, tmp_path, cores, budget, sizes, starte
         assert workspace._screen_rows_memory == 0
 
 
+def test_study_readers_wait_for_run_memory(tmp_path, monkeypatch):
+    gib = 1024**3
+    monkeypatch.setattr(workspace_module, "study_memory_budget", lambda: 7 * gib)
+    release = Event()
+
+    def read_row(_entry, _report):
+        assert release.wait(10)
+        return {"revision": "checked"}
+
+    with closing(ProjectFiles(tmp_path)) as project, closing(Workspace()) as workspace:
+        monkeypatch.setattr(workspace, "_read_screen_row", read_row)
+        entries = study_entries(project, [50] * 2)
+        reading = workspace_module._ScreenRead({})
+        try:
+            with workspace._changed:
+                workspace._batch_memory = 5 * gib
+                workspace._queue_study_rows(
+                    (project, "study", "report"), reading, entries
+                )
+                assert len(reading.active) == 0
+                assert len(reading.pending) == 2
+                workspace._batch_memory = 0
+                workspace._dispatch_screen_rows()
+                assert len(reading.active) == 2
+        finally:
+            release.set()
+        wait_for_screen_rows(workspace, timeout=10)
+        assert reading.rows.keys() == set(entries)
+
+
 def test_study_keeps_three_readers_as_they_use_memory(monkeypatch, tmp_path):
     gib = 1024**3
     peak = 960 * 1024**2

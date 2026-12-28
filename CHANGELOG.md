@@ -217,8 +217,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   build in a draft or a run. In 0.11.0, the build limits were 10 seconds in a draft
   and 30 seconds in a run.
   `--solve-seconds` raises the first up to 3600 and `--build-seconds` the second up to 600.
-  Rows run one at a time, or up to six together with `--rows-at-once`, each with a memory
-  budget of 3 GiB.
+  Rows run one at a time, or up to six together with `--rows-at-once`. Their memory
+  budget now follows available memory and is divided among concurrent rows. Use
+  `--row-memory-mib` (or Python’s `row_memory_mib`) to set the budget per row. The UI
+  accounts for background Study readers before starting a run.
 - **Run options** selects the questions of a single model. The file of a study says itself
   which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.

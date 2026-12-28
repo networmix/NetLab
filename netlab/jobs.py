@@ -18,11 +18,12 @@ from fractions import Fraction
 from functools import partial
 from pathlib import Path
 from queue import Empty, SimpleQueue
+from shutil import copyfileobj
 from sys import float_info
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Event
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast
 
 from numpy import floating, generic, ndarray
 
@@ -1381,9 +1382,17 @@ def _seal_job(
 
 
 @dataclass(frozen=True, slots=True)
+class _RecordFile:
+    path: Path
+    digest: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
 class _SealedJob:
     record: _JobRecord
     projection: dict | None = None
+    file: _RecordFile | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1404,6 +1413,44 @@ def _finish_worker_record(
     if run.reuse_key is None and "answers_from" in record.get("provenance", {}):
         return _InvalidPublication("The reused answers lost their package evidence")
     return _SealedJob(record, None if project_run is None else project_run(run))
+
+
+def _record_bytes(record: _JobRecord) -> bytes:
+    header_keys = ("schema", "row", "coordinates", "status", "source")
+    header = {key: record[key] for key in header_keys if key in record}
+    return (
+        json.dumps({**header, **record}, allow_nan=False, separators=(",", ":")) + "\n"
+    ).encode()
+
+
+def _stage_record(
+    result: _SealedJob, staging: Path
+) -> _SealedJob | _InvalidPublication:
+    record = result.record
+    if record["content_sha256"] != _content_digest(record):
+        return _InvalidPublication(
+            f"Worker result for row {record['row']!r} does not match its content_sha256"
+        )
+    data = _record_bytes(record)
+    try:
+        with NamedTemporaryFile(dir=staging, suffix=".run.json", delete=False) as file:
+            file.write(data)
+    except OSError as error:
+        return _InvalidPublication(str(error))
+    retained = (
+        "row",
+        "coordinates",
+        "study",
+        "status",
+        "content_sha256",
+        "provenance",
+        "build",
+    )
+    return _SealedJob(
+        {key: record[key] for key in retained if key in record},
+        result.projection,
+        _RecordFile(Path(file.name), _digest(data).removeprefix("sha256:"), len(data)),
+    )
 
 
 def _with_prepared_model(record: _JobRecord, expected: dict | None) -> None:
@@ -1502,6 +1549,7 @@ def _publish(
 
     worker_sealed = isinstance(result, _SealedJob)
     record = result.record if isinstance(result, _SealedJob) else result
+    staged = result.file if isinstance(result, _SealedJob) else None
     run = None if worker_sealed else _seal_job(job, record)
     if worker_sealed and (
         record["row"] != job.row
@@ -1512,7 +1560,7 @@ def _publish(
             f"Worker result for row {job.row!r} does not match its row and coordinates"
         )
     digest = record["content_sha256"]
-    if worker_sealed and digest != _content_digest(record):
+    if worker_sealed and staged is None and digest != _content_digest(record):
         raise PublicationError(
             f"Worker result for row {job.row!r} does not match its content_sha256"
         )
@@ -1564,36 +1612,40 @@ def _publish(
                 if problems:
                     raise PublicationError("; ".join(problems))
 
-    header_keys = ("schema", "row", "coordinates", "status", "source")
-    header = {key: record[key] for key in header_keys if key in record}
-    data_record = {**header, **record}
-    data = (
-        json.dumps(data_record, allow_nan=False, separators=(",", ":")) + "\n"
-    ).encode()
-    bytes_digest = _digest(data)
+    data = _record_bytes(record) if staged is None else b""
+    bytes_digest = (
+        _digest(data).removeprefix("sha256:") if staged is None else staged.digest
+    )
+
+    def write(file: BinaryIO) -> None:
+        if staged is None:
+            file.write(data)
+        else:
+            with staged.path.open("rb") as source:
+                copyfileobj(source, file, length=1024**2)
+
     if target is None:
 
         def check() -> None:
             verify()
             with temporary.open("rb") as stream:
-                if (
-                    "sha256:" + file_digest(stream, "sha256").hexdigest()
-                    != bytes_digest
-                ):
+                if file_digest(stream, "sha256").hexdigest() != bytes_digest:
                     raise PublicationError(f"Temporary output changed: {job.output}")
             if before_replace is not None:
                 before_replace()
 
         with atomic_path(job.output, before_replace=check) as temporary:
             with temporary.open("wb") as stream:
-                stream.write(data)
+                write(stream)
     else:
         with target.open(
             validate=verify,
             before_replace=before_replace,
-            expected_digest=bytes_digest.removeprefix("sha256:"),
+            expected_digest=bytes_digest,
         ) as file:
-            file.write(data)
+            write(file)
+    if staged is not None:
+        staged.path.unlink()
     if run is not None and not publication:
         return run
     if isinstance(result, _SealedJob):
@@ -1605,8 +1657,8 @@ def _publish(
         job.row,
         record["status"],
         digest,
-        bytes_digest.removeprefix("sha256:"),
-        len(data),
+        bytes_digest,
+        len(data) if staged is None else staged.size,
         projection,
     )
 
@@ -1654,7 +1706,7 @@ class _BatchCancelled(Exception):
 
 
 def _timed(
-    function: Callable, arguments: tuple, clock: Path | None
+    function: Callable, arguments: tuple, clock: Path | None, staging: Path
 ) -> tuple[float, Any]:
     if clock is None:
         start = perf_counter()
@@ -1663,7 +1715,10 @@ def _timed(
             start = perf_counter()
             file.write(struct.pack("d", start))
     try:
-        return start, function(*arguments)
+        value = function(*arguments)
+        return start, _stage_record(value, staging) if isinstance(
+            value, _SealedJob
+        ) else value
     except TimeoutError as error:
         # A callable's failure must not look like the pool's watchdog.
         return start, _WorkerTimeout(error)
@@ -1893,7 +1948,7 @@ def _execute_jobs(
                 lane=lanes.get(job.row, 0) if building else 0,
                 expected=expected,
             )
-            task = (_timed, (function, arguments, clock), limit, stage)
+            task = (_timed, (function, arguments, clock, Path(staging)), limit, stage)
             if protected and stage.lane:
                 protected -= 1
             if stage.lane or (active[0] < solve_slots and not queued):

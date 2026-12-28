@@ -999,6 +999,7 @@ def _cmd_ui(args: argparse.Namespace, machine: bool) -> _Reply:
             solve_seconds=args.solve_seconds,
             build_seconds=args.build_seconds,
             rows_at_once=args.rows_at_once,
+            row_memory_mib=args.row_memory_mib,
         )
     )
 
@@ -1257,6 +1258,12 @@ def _parser() -> _Parser:
         help="Solve time per row (1–3600 s, default: 60)",
     )
     ui.add_argument(
+        "--row-memory-mib",
+        type=int,
+        metavar="MIB",
+        help="Memory per run row in MiB (default: based on available memory)",
+    )
+    ui.add_argument(
         "--build-seconds",
         type=int,
         metavar="SECONDS",
@@ -1268,7 +1275,7 @@ def _parser() -> _Parser:
         type=int,
         default=1,
         metavar="COUNT",
-        help="Rows to run at once (1–6, default: 1, 3 GiB per row)",
+        help="Rows to run at once (1–6, default: 1)",
     )
     return parser
 

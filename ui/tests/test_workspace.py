@@ -24,7 +24,7 @@ import netlab
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
 from netlab_ui import _job_runner as controller
-from netlab_ui import _project_files
+from netlab_ui import _project_files, _reader_budget
 from netlab_ui import workspace as service
 from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui._worker_limits import check_worker
@@ -1945,7 +1945,8 @@ def test_bad_model_settings_do_not_stop_the_next_launch(tmp_path, invalid):
         },
     ],
 )
-def test_invalid_request_does_not_dispatch_a_model(tmp_path, invalid):
+def test_invalid_request_does_not_dispatch_a_model(tmp_path, monkeypatch, invalid):
+    monkeypatch.setattr(_reader_budget, "study_memory_budget", lambda: 16 * 1024**3)
     (tmp_path / "model.yaml").write_text("network: {}\n", encoding="utf-8")
     workspace = open_workspace(tmp_path)
     try:
@@ -1955,7 +1956,7 @@ def test_invalid_request_does_not_dispatch_a_model(tmp_path, invalid):
             "build_seconds": 60,
             "longest_build_seconds": 600,
             "rows_at_once": 1,
-            "row_memory_bytes": 3 * 1024**3,
+            "row_memory_bytes": 8 * 1024**3,
             "folder_depth": _project_files.MAX_DEPTH,
             "editor_bytes": _project_files.MAX_SOURCE,
         }
@@ -1970,6 +1971,16 @@ def test_invalid_request_does_not_dispatch_a_model(tmp_path, invalid):
         assert list(tmp_path.iterdir()) == [tmp_path / "model.yaml"]
     finally:
         workspace.close()
+
+
+def test_workspace_row_memory(tmp_path, monkeypatch):
+    monkeypatch.setattr(_reader_budget, "study_memory_budget", lambda: 16 * 1024**3)
+    with closing(open_workspace(tmp_path, rows_at_once=4)) as workspace:
+        assert workspace.project_view()["limits"]["row_memory_bytes"] == 2 * 1024**3
+    with closing(open_workspace(tmp_path, row_memory_mib=1536)) as workspace:
+        assert workspace.project_view()["limits"]["row_memory_bytes"] == 1536 * 1024**2
+    with pytest.raises(WorkspaceError, match="positive whole number of MiB"):
+        open_workspace(tmp_path, row_memory_mib=0)
 
 
 def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypatch):
@@ -2009,7 +2020,7 @@ def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypa
         pipe.send.side_effect = messages.append
         stop = Mock()
         stop.poll.side_effect = lambda timeout=0.0: cancel.wait(timeout)
-        controller._execute(pipe, stop, *args, **kwargs)
+        controller._execute(pipe, stop, *args, staging=str(tmp_path), **kwargs)
         yield iter(messages)
 
     monkeypatch.setattr(netlab, "run_jobs", replace_before_display)
