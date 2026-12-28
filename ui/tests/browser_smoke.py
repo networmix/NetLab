@@ -974,6 +974,61 @@ def check_model_issue_sources(
             )
 
 
+def check_model_issue_click(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    source = root / "model.yaml"
+    source.write_text(
+        IMMEDIATE_MODEL.replace("capacity: $cap", "capacity: 400")
+        .replace(
+            "nodes: {A: {}, B: {}}",
+            "nodes: {A: {attrs.lat: 48.86, attrs.lon: 2.35}, B: {attrs.lat: 40.42, attrs.lon: -3.70}}",
+        )
+        .replace("rate: 10", "rate: $cap")
+        .replace("placement: delivery", "placement: missing"),
+        encoding="utf-8",
+    )
+    with workspace(
+        browser,
+        entrypoint,
+        root / "issue-click",
+        source,
+        address="/#/model?file=model.yaml&left=none",
+        allow_refusal=lambda path, status, body: path == "/api/v1/preview/row"
+        and status == 400
+        and "Unknown placement question 'missing'" in body,
+    ) as page:
+        page.set_viewport_size({"width": 1280, "height": 844})
+        strip = page.locator(".model .issues")
+        jump = button(strip, re.compile(r"^Line \d+$"))
+        expect(jump).to_be_visible()
+        page.locator(".model .drawing-host .wire").click()
+        capacity = page.locator(".model .side").get_by_role("textbox", name="Capacity")
+        capacity.fill("800")
+        box = jump.bounding_box()
+        assert box
+        jump.evaluate("""node => {
+            document.addEventListener('pointerup', () => {
+                window.issueSurvived = node.isConnected;
+            }, { once: true });
+        }""")
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        with page.expect_response(
+            lambda reply: reply.url.endswith("/preview/drawing")
+            and "capacity: 800" in reply.request.post_data_json["text"]
+        ):
+            page.mouse.down()
+        expect(page.locator("footer.status")).not_to_contain_text("Checking")
+        page.mouse.up()
+        assert "capacity: 800" in model_text(page)
+        assert page.evaluate("window.issueSurvived"), (
+            "The strip replaced the pressed button"
+        )
+        expect(page.get_by_role("textbox", name="Model", exact=True)).to_be_focused()
+        expect(page.locator(".cm-activeLine")).to_contain_text("placement: missing")
+    print("PASS one click commits the link capacity and jumps to the error", flush=True)
+
+
 def check_model_short_cable(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -7546,6 +7601,7 @@ SECTIONS = {
     "model-outline-draft": check_model_outline_draft,
     "model-words": check_model_words,
     "model-issue-sources": check_model_issue_sources,
+    "model-issue-click": check_model_issue_click,
     "model-short-cable": check_model_short_cable,
     "model-optic-price": check_model_optic_price,
     "model-immediate-kinds": lambda *args: check_model_immediate_edit(*args, "kinds"),

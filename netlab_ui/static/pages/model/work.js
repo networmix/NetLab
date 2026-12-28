@@ -771,13 +771,14 @@ export function createWork(host, app) {
     const distinct = new Map(known.map(place => [JSON.stringify([place.source, place.line, place.column]), place]));
     const positions = [...distinct.values()].map(({ source: path, line, column }) => {
       const position = line > 0 ? text.status.line(line) : "";
-      if (path === own) return button(position, () => app.move({ left: "yaml", line, column }, { replace: true }));
+      const coordinates = { "data-column": column };
+      if (path === own) return button(position, () => app.move({ left: "yaml", line, column }, { replace: true }), coordinates);
       const relative = path.startsWith(root) ? path.slice(root.length) : null;
       const name = relative ?? path.split("/").at(-1);
       const label = [name, position].filter(Boolean).join(" · ");
       const target = inventory.find(file => file.name === relative && ["model", "recipe"].includes(file.kind));
       return target && position
-        ? button(label, () => app.open("model", { file: target.name, left: "yaml", line, column }))
+        ? button(label, () => app.open("model", { file: target.name, left: "yaml", line, column }), coordinates)
         : element("span", { title: path }, label);
     });
     return element("p", {}, element("span", {}, message), positions.length ? element("span", { class: "issue-places" }, ...positions) : "");
@@ -816,8 +817,12 @@ export function createWork(host, app) {
     paintBar();
     paintStepExit();
     issues.hidden = !refusals.length;
-    issues.classList.toggle("waits", unbuilt(refusals));
-    keepFocus(issues, () => issues.replaceChildren(...unbuilt(refusals) ? census() : refusals.slice(0, 6).map(problem)));
+    const waits = unbuilt(refusals), lines = waits ? census() : refusals.slice(0, 6).map(problem);
+    issues.classList.toggle("waits", waits);
+    // A check can finish between pressing and releasing a button in the strip.
+    if (waits || lines.length !== issues.childElementCount || lines.some((line, at) => !line.isEqualNode(issues.children[at]))) {
+      keepFocus(issues, () => issues.replaceChildren(...lines));
+    }
     const selected = readObject(state().select);
     if (!selected || selected.kind === "after") back = false;
     const chosen = readOnly() || selected?.kind === "after" ? null : selected, panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
