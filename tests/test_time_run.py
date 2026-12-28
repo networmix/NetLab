@@ -141,7 +141,7 @@ def test_time_dispatch_uses_real_engines_and_exact_offsets(
     (study,) = timed.answer.studies
     assert (timed.status, timed.failure_seeds) == ("answered", (None,))
     assert study.value("lost", 0) == 4
-    assert study.value("convergence", 0) == 3
+    assert study.value("stable_from", 0) == 3
     assert study.value("downtime", 0) == (2,)
     (row,) = study.runs
     assert (row.run["status"], row.covered) == ("converged", (0, 4))
@@ -548,7 +548,7 @@ def _row(loss, convergence, *, case, coverage=4):
             "rate_unit": "Gb/s",
         },
         "loss": [{"period": [0, coverage], "volume": loss}],
-        "convergence": {"start": convergence},
+        "convergence": {"stable_from": convergence},
     }
 
 

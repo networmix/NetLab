@@ -19,7 +19,7 @@ def _run(*volumes, weight, end=4, status="completed", convergence=3):
             *({"period": [0, end], "volume": volume} for volume in volumes),
             {"period": [0, 1], "volume": 10},
         ],
-        "convergence": {"start": convergence},
+        "convergence": {"stable_from": convergence},
     }
 
 

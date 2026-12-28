@@ -74,7 +74,7 @@ def test_repair(tmp_path):
     assert timed.status == "answered"
     (answer,) = timed.answer.studies
     assert answer.value("lost", 0) == 4
-    assert answer.value("convergence", 0) == 3
+    assert answer.value("stable_from", 0) == 3
 
 
 def test_plain_file_keeps_original_variables(tmp_path):
