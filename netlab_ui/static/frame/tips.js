@@ -6,7 +6,7 @@ import { placeTip } from "./tip-place.js";
 
 const notes = new WeakMap(), own = "button, a, input, select, textarea, summary";
 const controls = `${own}, [role=button], [role=link], [role=tab], [contenteditable=true], [data-opens-row]`;
-/** The tooltip that the mouse has opened, and that of the node with the focus: { node, box, closed }. */
+/** The tooltip that the pointer has opened, and that of the node with the focus: { node, box, closed, position }. */
 let pointed = null, focused = null;
 let timer = null, resting = null, frame = null, openTopic = () => {};
 /** Help calls this to open its topics from tooltips. */
@@ -81,11 +81,13 @@ export function hideTip() {
   focused = drop(focused);
 }
 
+const gone = node => node && (!node.isConnected || node.closest("[hidden]") !== null);
+
 /** Closes tips whose controls were replaced or hidden by a page update. */
 export function dropDetachedTips() {
-  const gone = node => !node.isConnected || node.closest("[hidden]") !== null;
-  if (pointed && gone(pointed.node)) pointed = drop(pointed);
-  if (focused && gone(focused.node)) focused = drop(focused);
+  if (gone(resting)) moved();
+  if (gone(pointed?.node)) pointed = drop(pointed);
+  if (gone(focused?.node)) focused = drop(focused);
   follow();
 }
 
@@ -96,10 +98,13 @@ function open(node, id) {
     ...lines.map(([name, value]) => element("p", { class: "tip-line" }, element("span", {}, name), " ", ...rich(value))),
     topic ? button(text.help.more, () => { hideTip(); openTopic(topic, node); }, { class: "quiet" }) : "");
   host.append(box);
-  box.addEventListener("pointerleave", () => rest(null));
+  box.addEventListener("pointerleave", event => { if (event.pointerType !== "touch") rest(null); });
   node.setAttribute("aria-describedby", id);
-  placeTip(node, box, controls);
-  return { node, box, closed: false };
+  return { node, box, closed: false, position: placeTip(node, box, controls) };
+}
+
+function place(tooltip) {
+  tooltip.position = placeTip(tooltip.node, tooltip.box, controls, tooltip.position);
 }
 
 /** Whether a part of a node is in the window and in everything around it that scrolls. */
@@ -123,7 +128,7 @@ function follow() {
   if (active !== node && !box.contains(active)) { focused = drop(focused); return; }
   const seen = !pointed && !closed && inView(node);
   box.style.visibility = seen ? "" : "hidden";
-  if (seen) placeTip(node, box, controls);
+  if (seen) place(focused);
 }
 
 /**
@@ -151,6 +156,7 @@ function point(node) {
   leave();
   if (focused?.node === node) {
     focused.closed = false;
+    focused.position = null;
     watch();
   } else pointed = open(node, "tip");
   follow();
@@ -164,6 +170,10 @@ const held = event => {
 
 /** Shows the tooltips of this page. The frame calls it once. */
 export function watchTips() {
+  // A page may draw again after its own request finishes, without redrawing the frame. Drop old tips before the next paint.
+  new MutationObserver(() => {
+    if (gone(pointed?.node) || gone(focused?.node) || gone(resting)) dropDetachedTips();
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("pointerover", event => {
     if (event.pointerType === "touch") return;
     moved();
@@ -209,12 +219,16 @@ export function watchTips() {
   // not move again. A name that the scroll has taken from under it stays closed.
   document.addEventListener("scroll", event => {
     if (inBox(event.target)) return;
+    if (pointed && inView(pointed.node) && (pointed.node.matches(":hover") || pointed.box.matches(":hover"))) {
+      place(pointed);
+      return;
+    }
     const node = resting ?? pointed?.node;
     leave();
     if (node) rest(node);
   }, true);
   window.addEventListener("resize", () => {
-    if (pointed && inView(pointed.node)) placeTip(pointed.node, pointed.box, controls);
+    if (pointed && inView(pointed.node)) place(pointed);
     else leave();
   });
 }

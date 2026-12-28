@@ -1,8 +1,10 @@
 // Place an explanation around its trigger, leaving as much of the surrounding controls usable as possible.
 const margin = 8, gap = 6;
 const clamp = (value, least, most) => Math.max(least, Math.min(most, value));
-const rect = (left, top, width, height, fromBottom = false) => ({ left, top, right: left + width, bottom: top + height, width, height, fromBottom });
+const rect = (left, top, width, height, fromBottom = false, side) => ({ left, top, right: left + width, bottom: top + height, width, height, fromBottom, side });
 const meets = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+const fits = (room, at, right, bottom) => room.left >= margin && room.right <= right && room.top >= margin && room.bottom <= bottom
+  && room.width > 0 && room.height > 0 && !meets(room, at);
 const overlap = (a, b) => {
   const left = Math.max(a.left, b.left), top = Math.max(a.top, b.top);
   return rect(left, top, Math.min(a.right, b.right) - left, Math.min(a.bottom, b.bottom) - top);
@@ -54,8 +56,27 @@ function covered(room, controls) {
   return { area, clear };
 }
 
-export function placeTip(trigger, box, selector) {
+/** Move an open tip with its trigger. Score other positions only when it can no longer fit on this side. */
+function followSide(at, { side, width, height, offset }, right, bottom) {
+  if (side === "above" || side === "below") {
+    const top = side === "above" ? at.top - gap - height : Math.max(margin, at.bottom + gap);
+    return rect(clamp(at.left + offset, margin, right - width), top, width, height);
+  }
+  const left = side === "left" ? at.left - gap - width : at.right + gap;
+  return rect(left, clamp(at.top + offset, margin, bottom - height), width, height);
+}
+
+export function placeTip(trigger, box, selector, previous) {
   const at = trigger.getBoundingClientRect(), { style } = box, right = innerWidth - margin, bottom = innerHeight - margin;
+  function move({ left, top }) {
+    style.left = `${left}px`;
+    style.top = `${top}px`;
+    style.visibility = "";
+  }
+  if (previous) {
+    const room = followSide(at, previous, right, bottom);
+    if (fits(room, at, right, bottom)) { move(room); return previous; }
+  }
   const scroll = box.scrollTop;
   style.visibility = "hidden";
   style.width = style.maxHeight = "";
@@ -63,14 +84,14 @@ export function placeTip(trigger, box, selector) {
   const below = bottom - at.bottom - gap, above = at.top - gap - margin;
   const x = clamp(at.left, margin, right - width);
   const vertical = [];
-  if (below > 0) vertical.push(rect(x, Math.max(margin, at.bottom + gap), width, Math.min(height, below)));
+  if (below > 0) vertical.push(rect(x, Math.max(margin, at.bottom + gap), width, Math.min(height, below), false, "below"));
   if (above > 0) {
-    const h = Math.min(height, above), room = rect(x, at.top - gap - h, width, h, true);
+    const h = Math.min(height, above), room = rect(x, at.top - gap - h, width, h, true, "above");
     if (below < height && above > below) vertical.unshift(room);
     else vertical.push(room);
   }
   const end = clamp(at.right - width, margin, right - width);
-  const rooms = [...vertical, ...end === x ? [] : vertical.map(room => rect(end, room.top, width, room.height, room.fromBottom))];
+  const rooms = [...vertical, ...end === x ? [] : vertical.map(room => ({ ...room, left: end, right: end + width }))];
   for (const [side, available] of [["right", right - at.right - gap], ["left", at.left - gap - margin]]) {
     if (available < Math.min(width, 120)) continue;
     const w = Math.min(width, available);
@@ -78,12 +99,11 @@ export function placeTip(trigger, box, selector) {
     const h = Math.min(box.getBoundingClientRect().height, bottom - margin);
     const left = side === "left" ? at.left - gap - w : at.right + gap;
     const top = clamp(at.top, margin, bottom - h), alignBottom = clamp(at.bottom - h, margin, bottom - h);
-    rooms.push(rect(left, top, w, h));
-    if (top !== alignBottom) rooms.push(rect(left, alignBottom, w, h, true));
+    rooms.push(rect(left, top, w, h, false, side));
+    if (top !== alignBottom) rooms.push(rect(left, alignBottom, w, h, true, side));
   }
-  const valid = rooms.filter(room => room.left >= margin && room.right <= right && room.top >= margin && room.bottom <= bottom
-    && room.width > 0 && room.height > 0 && !meets(room, at));
-  if (!valid.length) return;
+  const valid = rooms.filter(room => fits(room, at, right, bottom));
+  if (!valid.length) return null;
   // Keep a useful reading area when there is space for it. In a short window, use what fits.
   const minimum = Math.min(48, height, Math.max(...valid.map(room => room.height)));
   const places = valid.filter(room => room.height >= minimum);
@@ -95,15 +115,16 @@ export function placeTip(trigger, box, selector) {
     if (!area) break;
     if (clear >= minimum && (!shorter || clear > shorter.height)) {
       const top = room.fromBottom ? room.bottom - clear : room.top;
-      shorter = rect(room.left, top, room.width, clear);
+      shorter = rect(room.left, top, room.width, clear, room.fromBottom, room.side);
     }
   }
   // When every full-sized position covers a control, stop before a control if enough text will still fit.
   if (least && shorter) best = shorter;
-  style.left = `${best.left}px`;
-  style.top = `${best.top}px`;
   style.width = `${best.width}px`;
   style.maxHeight = `${best.height}px`;
-  style.visibility = "";
+  move(best);
   if (scroll) box.scrollTop = scroll;
+  const { side, width: placedWidth, height: placedHeight } = best;
+  const offset = side === "left" || side === "right" ? best.top - at.top : best.left - at.left;
+  return { side, width: placedWidth, height: placedHeight, offset };
 }

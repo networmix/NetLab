@@ -6062,6 +6062,43 @@ def check_old_numbers(
         else:
             held.append(route)
 
+    def warning_arrives_under_tooltip(page: Page) -> None:
+        nonlocal held
+        compare = "**/api/v1/screens/compare"
+        held = []
+        page.route(compare, hold)
+        with page.expect_request(compare):
+            screen(page, "results?record=old.run.json&versus=other.run.json")
+        trigger = button(page, "One node fails (3)")
+        trigger.hover()
+        expect(page.locator("#tip")).to_have_text("Question by-node")
+        trigger.evaluate("""trigger => {
+          window.warningPress = new Promise(resolve => {
+            const tip = document.querySelector('#tip');
+            const drawn = new MutationObserver(() => {
+              const summary = document.querySelector('.results details.compared summary');
+              if (!summary || trigger.isConnected) return;
+              drawn.disconnect();
+              // Press where the pointer would land, after the draw and before the browser can paint.
+              queueMicrotask(() => {
+                const { left, top, width, height } = summary.getBoundingClientRect();
+                const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+                const oldTip = tip.isConnected;
+                hit?.click();
+                resolve([oldTip, summary.contains(hit), summary.parentElement.open]);
+              });
+            });
+            drawn.observe(document.querySelector('main'), { childList: true, subtree: true });
+            setTimeout(() => { drawn.disconnect(); resolve(null); }, 10000);
+          });
+        }""")
+        waiting, held = held, None
+        for route in waiting:
+            route.continue_()
+        expect(page.locator(".results details.compared summary")).to_be_visible()
+        assert page.evaluate("window.warningPress") == [False, True, True]
+        page.unroute(compare, hold)
+
     def later_then_loss(page: Page) -> None:
         """The time and the tab are two choices, and the second does not wait for the answer to the first."""
         nonlocal held
@@ -6310,6 +6347,8 @@ def check_old_numbers(
             page.set_viewport_size({"width": width, "height": 844})
             # A page that was open before stays in the document.
             shown = page.locator("main > section:not([hidden])")
+            warning_arrives_under_tooltip(page)
+            screen(page, "results?record=old.run.json")
             for address, answer, choose, leaves, stays, links in choices:
                 screen(page, address)
                 for one in leaves:
