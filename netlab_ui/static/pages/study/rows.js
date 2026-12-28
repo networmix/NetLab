@@ -79,7 +79,10 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
   const changePage = cursor => move({ cursor, snapshot: found.snapshot });
   const line = found.rows.length ? words.page(found.offset + 1, found.offset + found.rows.length, found.total) : words.noRows;
 
-  const labels = cases ? words.caseColumns : direct ? {} : words.demandColumns;
+  const labels = cases ? words.caseColumns : direct ? {} : {
+    ...words.demandColumns,
+    offered: found.rows.some(row => row.runs?.used > 1) ? words.offeredAverage : null,
+  };
   const losses = new Map();
   if (timed && cases) {
     const format = readableReadingFormatter(found.rows.map(row => row.lost));
@@ -117,6 +120,17 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     }
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
     const amount = number(value.approx) + units;
+    if (key === "most" && row.most_case_ref && row.most_case) {
+      const { affected, kind, seed, offered } = row.most_case;
+      const href = value.approx > 0 ? open(row.most_case_ref, row) : null;
+      const name = affected.length ? affected.join(", ") : kind;
+      const lines = [
+        [words.case, `${row.most_case_ref.case_index} · ${name}`],
+        ...seed == null ? [] : [[text.seed, String(seed)]],
+        [words.offered, tooltipQuantityText(offered)],
+      ];
+      return { control: tip(element(href ? "a" : "span", { href }, amount), tooltipQuantityText(value), { lines }) };
+    }
     return {
       text: column.kind === "metric" ? column.display === "percent" ? percent(value) : amount : undefined,
       title: key === "path_share" && !absent(row.path) ? `${tooltipQuantityText(value)} · ${tooltipQuantityText(row.path)}` : value.exact ? tooltipQuantityText(value) : undefined,

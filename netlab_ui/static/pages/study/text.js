@@ -37,6 +37,7 @@ export const text = {
     findCase: "Find a failure", findDemand: "Find a demand", csv: "CSV",
     caseColumns: { name: "Failed", kind: "Kind of failure", occurrences: "Times", path_share: "No path", loss_share: "Lost traffic in one case" },
     demandColumns: { most: "Most lost in one case", loss: "Lost on average" },
+    offered: "Offered", offeredAverage: "Offered on average", case: "Case",
     allDemands: "All demands", noRows: "No rows match the selection", pages: "Pages", previous: "Previous", next: "Next",
     reload: "Reset table", page: (start, end, total) => `${start}–${end} of ${total}`,
     occurrences: (count, total) => `${count} of ${total}`,
