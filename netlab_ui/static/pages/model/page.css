@@ -94,6 +94,19 @@
 .model .danger, .sheet .danger { color: var(--danger); border-color: var(--danger-line); }
 .model fieldset { min-width: 0; margin: 0 0 var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--round-panel); }
 .model legend { max-width: 100%; padding: 0 var(--space-1); font-weight: 600; }
+.model .mix-head, .model .mode { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 0 var(--space-2); padding-inline-start: var(--space-4); }
+.model .mix-head { padding-bottom: var(--space-1); color: var(--muted); font-size: var(--text-small); font-weight: 600; }
+.model .mix-head > span { justify-self: start; }
+.model .mode { position: relative; align-items: center; padding-block: var(--space-1); border-top: 1px solid var(--line); }
+.model .mode > .with-unit input { flex: none; width: 54px; }
+.model .mode > .problem { grid-column: 1 / -1; order: 1; margin: 0; }
+.model .mode-name { min-height: var(--control); padding: 0; border: 0; background: none; font-weight: 500; text-align: start; overflow-wrap: anywhere; }
+.model .mode-name::before { content: "▸"; position: absolute; inset-inline-start: 0; color: var(--muted); font-size: var(--text-mark); }
+.model .mode-name[aria-expanded=true]::before { content: "▾"; }
+.model .mode-name:hover { color: var(--accent); }
+.model .mode.bad .mode-name { color: var(--danger); }
+.model .mode-fields { grid-column: 1 / -1; order: 2; min-width: 0; padding-top: var(--space-2); }
+.model .mix > .quiet { margin-top: var(--space-2); }
 .model .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .model .warn { padding: var(--space-2) var(--space-3); border: 1px solid var(--warn-line); border-radius: var(--round); background: var(--warn-light); }
 

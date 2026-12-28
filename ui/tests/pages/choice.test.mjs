@@ -22,12 +22,18 @@ async function page(text, run = text) {
     desk, panel(address) { const body = new Node("div"); body.append(...record.panel(address)); return body; }, value: name => draft.value(["failures", name]),
     async check() { desk.view = modelView({ ...await drawing(draft.text), ...study }, draft); desk.checked = true; },
     /** What the panel of a failure shows now, and what a person can do there. */
-    open(name) {
-      const body = new Node("div");
-      body.append(...record.panel(`failures/${name}`));
+    open(name, kind) {
+      const body = new Node("div"), draw = () => body.replaceChildren(...record.panel(`failures/${name}`));
+      draw();
+      if (kind !== undefined) {
+        const row = all(body, one => one.attributes.class === "mode-name")[kind];
+        row.closest = () => ({ querySelector: () => null });
+        if (row.attributes["aria-expanded"] === "false") { row.listeners.click(); draw(); }
+      }
       const find = test => all(body, test), control = one => ["input", "select", "textarea"].includes(one.tag), labelled = said => find(one => one.attributes["aria-label"] === said).flatMap(one => all(one, control)), chips = () => find(one => one.attributes.class === "chip");
       return {
         chips: () => chips().map(one => [one.children[0], one.children[1]?.textContent ?? null, one.attributes["aria-pressed"] === "true"]),
+        rows: () => find(one => one.attributes.class === "mode-name").map(one => [one.textContent, one.attributes["aria-expanded"] === "true"]),
         notes: () => find(one => one.attributes.class === "note").map(one => one.textContent), counts: () => find(one => one.attributes.class === "found-count").map(one => one.textContent),
         fields: said => labelled(said), chosen: (said, i = 0) => all(labelled(said)[i], one => one.tag === "option" && one.attributes.selected === "").map(one => one.textContent)[0],
         offers: (said, i = 0) => all(labelled(said)[i], one => one.tag === "option").map(one => one.textContent),
@@ -167,12 +173,23 @@ failures:
 `;
 
 test("a variant that is not on the page shows no numbers and no values of the one that is", async () => {
-  const text = `${compared}${tiny(single)}`, before = await page(text, tiny(single)), card = before.open("mix");
-  assert.deepEqual([card.chips(), card.counts()], [[], ["1 link"]]);
-  assert.deepEqual([card.chosen("Which of them", 1), card.offers("Which of them", 1)], ["Condition", ["Any", "Names", "Condition"]]);
+  const text = `${compared}${tiny(single)}`, before = await page(text, tiny(single));
+  assert.deepEqual([before.open("mix", 0).chips(), before.open("mix", 0).counts()], [[], ["1 link"]]);
+  const card = before.open("mix", 1);
+  assert.deepEqual([card.chips(), card.counts()], [[], []]);
+  assert.deepEqual([card.chosen("Which of them"), card.offers("Which of them")], ["Condition", ["Any", "Names", "Condition"]]);
   const after = await page(text, tiny(clos)), { rows } = after.desk.view;
   after.desk.view.row = rows.findIndex(one => one.coordinates.design === "clos");
-  assert.deepEqual([after.open("mix").chips(), after.open("mix").counts()], [[["leaf", "1", true], ["core", "1", false]], ["1 link", "1 node"]]);
+  assert.deepEqual([after.open("mix", 1).chips(), after.open("mix", 1).counts()], [[["leaf", "1", true], ["core", "1", false]], ["1 node"]]);
+});
+
+test("a mix is a table of shares in which one row is open", async () => {
+  const text = `${compared}${tiny(single)}`, { open } = await page(text, tiny(single)), closed = open("mix");
+  assert.deepEqual(closed.rows(), [["1 × links", false], ["Nothing fails / 1 × nodes: leaf", false]], "a kind that differs says what each variant takes");
+  assert.deepEqual([closed.fields("Share: 1 × links").length, closed.fields("Which of them").length], [1, 0]);
+  assert.deepEqual(open("mix", 0).rows().map(([, on]) => on), [true, false]);
+  assert.deepEqual(open("mix", 1).rows().map(([, on]) => on), [false, true], "the row that was open closes");
+  assert.deepEqual(open("mix").rows().map(([, on]) => on), [false, true], "and an edit elsewhere leaves it open");
 });
 
 test("the number of a selection that differs between runs stands with the variant on the page", async () => {

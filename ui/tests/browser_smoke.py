@@ -1158,11 +1158,8 @@ def check_model_immediate_edit(
             assert model_text(page) == original
 
             def delete_kind(name: str, card: Locator = card) -> None:
-                kind = card.locator("fieldset").filter(
-                    has=page.locator("legend").filter(
-                        has_text=re.compile(rf": {name}$")
-                    )
-                )
+                kind = card.get_by_role("group", name=re.compile(rf": {name}$"))
+                kind.get_by_role("button", name=re.compile(rf": {name}$")).click()
                 button(kind, "Delete this kind").click()
 
             def duplicate(card: Locator = card) -> None:
@@ -1178,7 +1175,7 @@ def check_model_immediate_edit(
                 edited = model_text(page)
                 assert "failures: [{nodes: B}]" not in edited
                 assert "failures: [{nodes: A}]" in edited
-                expect(card.locator("fieldset")).to_have_count(1)
+                expect(card.locator(".mode")).to_have_count(1)
             elif action == "undo-typing":
                 button(card, "Actions").click()
                 page.get_by_role(

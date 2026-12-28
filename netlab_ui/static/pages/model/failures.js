@@ -1,7 +1,7 @@
 // What can fail: a choice of elements of one kind, or a mix of several kinds with their shares.
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
-import { axisOf, variableOf } from "../../editing/vary.js";
+import { axisOf, valueIn, variableOf } from "../../editing/vary.js";
 import { flow } from "../../editing/yaml.js";
 import { amount } from "./parts.js";
 import { choice, control, line, raw, typed } from "./values.js";
@@ -137,25 +137,50 @@ function orNothing(failures, set, more, option) {
 /** The controls for a list of choices: those of its only one, or its text. */
 const choices = (failures, set, more) => Array.isArray(failures) && failures.length === 1 && isMap(failures[0]) ? whatFails(failures[0], next => set([next]), more) : [labelled(raw(failures, next => set(next ?? [])), words.what)];
 
-/** The controls for a mix: each kind of failure has a share and its own elements. `own(name)` holds what was just chosen in one of its fields. */
+/** The name of a kind of failure in a table: what each variant takes, where the variants differ. */
+function kindName(draft, value) {
+  const variable = variableOf(value), axis = variable && axisOf(draft, variable), names = axis?.options ? [...new Set(axis.options.map(one => nameIn(draft, valueIn(draft, axis, one, variable))))] : [];
+  return names.length && names.length < 4 ? names.join(" / ") : nameIn(draft, value);
+}
+
+/**
+ * The table of a mix: the share of each kind of failure and what fails, and below the open row the controls for its
+ * elements. One row is open at a time. `own(name)` holds what was just chosen in one of its fields, and which row is open.
+ */
 export function mix(path, { modes }, { put, desk, names, own }) {
-  const name = path.slice(1).join("/"), shares = desk.checked ? desk.view.modeShares.get(name) : null, counts = desk.checked ? desk.view.selections.failures?.[name]?.modes : null;
-  return [
+  const name = path.slice(1).join("/"), shares = desk.checked ? desk.view.modeShares.get(name) : null, counts = desk.checked ? desk.view.selections.failures?.[name]?.modes : null, table = own("table");
+
+  function controls(failures, i, label) {
+    const at = [...path, "modes", i], what = [...at, "failures"], more = { names, desk, own: own(`${i}`), count: counts?.[i]?.length === 1 ? counts[i][0] : undefined };
+    // The numbers are those of the variant on the page.
+    const each = desk.compare.varied(failures, (now, set, option) => orNothing(now, set, { ...more, own: own(`${i}/${option}`), ...desk.compare.shows(failures, option) ? {} : { here: false, count: undefined } }, option)), items = desk.compare.items(what, failures, words.what);
+    return element("div", { class: "mode-fields" }, ...each ? [each] : choices(failures, next => put(what, next), more),
+      element("div", { class: "buttons" }, items.length ? button(items[0][0], items[0][1]) : "",
+        modes.length > 1 ? button(words.remove, event => {
+          const gone = event.currentTarget.closest(".mode");
+          table.open = null;
+          desk.edit(draft => draft.remove(at), { deleted: label, after: () => desk.follow({ kind: "record", address: path.join("/") }, gone) });
+        }, { class: "danger" }) : ""));
+  }
+
+  return [element("div", { class: "mix" },
+    element("div", { class: "mix-head" }, tip(element("span", {}, words.share), words.tips.share), element("span", {}, words.what)),
     ...modes.map(({ weight, failures }, i) => {
-      const at = [...path, "modes", i], what = [...at, "failures"], more = { names, desk, own: own(`${i}`), count: counts?.[i]?.length === 1 ? counts[i][0] : undefined };
-      // The numbers are those of the variant on the page.
-      const each = desk.compare.varied(failures, (now, set, option) => orNothing(now, set, { ...more, own: own(`${i}/${option}`), ...desk.compare.shows(failures, option) ? {} : { here: false, count: undefined } }, option)), items = desk.compare.items(what, failures, words.what);
+      const at = [...path, "modes", i], label = kindName(desk.source.draft, failures), open = table.open === i;
       const share = line(weight, next => next === undefined ? words.needShare : put([...at, "weight"], next), { read: said => { const n = amount(said); return n >= 0 ? n : undefined; }, bad: words.needShare, inputmode: "decimal" });
-      const label = nameIn(desk.source.draft, failures);
-      return element("fieldset", {}, element("legend", {}, label),
-        row(words.share, words.tips.share, labelled(share, words.share), shares?.length === modes.length ? element("span", {}, new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 }).format(shares[i].approx)) : ""),
-        ...each ? [each] : choices(failures, next => put(what, next), more),
-        element("div", { class: "buttons" }, items.length ? button(items[0][0], items[0][1], { class: "quiet" }) : "",
-          modes.length > 1 ? button(words.remove, event => {
-            const gone = event.currentTarget.closest("fieldset");
-            desk.edit(draft => draft.remove(at), { deleted: label, after: () => desk.follow({ kind: "record", address: path.join("/") }, gone) });
-          }, { class: "danger" }) : ""));
+      const opener = button(label, () => {
+        // A value that the model does not take stays in sight until the person has changed it or taken it back.
+        const refused = opener.closest(".mix").querySelector(".mode-fields :invalid");
+        if (refused) { refused.focus(); return; }
+        table.open = open ? null : i;
+        desk.repaint();
+      }, { class: "mode-name", "aria-expanded": String(open) });
+      return element("div", { class: `mode${desk.problems(at).length ? " bad" : ""}`, role: "group", "aria-label": label, "data-record": at.join("/") },
+        element("span", { class: "with-unit" }, labelled(share, `${words.share}: ${label}`), shares?.length === modes.length ? element("small", {}, new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 }).format(shares[i].approx)) : ""),
+        opener, open ? controls(failures, i, label) : "");
     }),
-    button(words.add, () => desk.edit(draft => draft.insert([...path, "modes"], modes.length, { weight: 10, failures: [{ links: "**", any: 1 }] }))),
-  ];
+    button(`+ ${words.add}`, () => {
+      table.open = modes.length;
+      desk.edit(draft => draft.insert([...path, "modes"], modes.length, { weight: 10, failures: [{ links: "**", any: 1 }] }), { after: () => desk.repaint() });
+    }, { class: "quiet" }))];
 }
