@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from ._combined import PartReading, ReadingGap
 from .results import Quantity, _LossByReason
@@ -45,22 +45,24 @@ class ConvergencePeriod:
     lost_after: Quantity | None
     excused: Quantity | None
     peak: DirectionPeak | None
-    last_change: Quantity | None = None
-    """The last observed routing change, even if the run did not confirm settlement."""
+    lasted: Quantity | None = None
+    """The longest time from an event to the last route change that it caused.
+
+    None if no route changed. A lower bound if the run did not confirm settlement.
+    """
 
     def convergence(self, run: TimeRun) -> PartReading:
-        """The time from the start to the last route change, as `convergence_reading`."""
-        return explained(self._lasted(run), run, self.start.amount, self.end.amount)
+        """The longest time from an event to its last route change.
+
+        Events that overlap share a period, but each has its own time.
+        """
+        return explained(self._lasted(run), run)
 
     def _lasted(self, run: TimeRun) -> PartReading:
         gap = convergence_gap(run, self.end.amount) if self.settled is None else None
         if gap is not None and gap.kind == "interrupted":
             return PartReading(None, gap)
-        last = self.settled or self.last_change
-        if last is None:
-            return convergence_reading(None, gap)
-        lasted = Quantity(last.amount - self.start.amount, last.unit)
-        return convergence_reading(lasted, gap)
+        return convergence_reading(self.lasted, gap)
 
 
 def convergence_gap(run: TimeRun, end: Fraction) -> ReadingGap:
@@ -75,11 +77,14 @@ def convergence_reading(lasted: Quantity | None, gap: ReadingGap | None) -> Part
 
     ``lasted`` is the time from an event to the last change of a route that it caused.
     ``gap`` says why the run does not know that the routes were at rest then. The time
-    is then a lower bound. Without any change there is no convergence to measure.
+    is then a lower bound. Without any change there is no convergence to measure, and
+    changes that took no time leave none either.
     """
     if lasted is not None and lasted.amount:
         return PartReading(lasted, gap)
-    return PartReading(None, gap or ReadingGap("no_change"))
+    return PartReading(
+        None, gap or ReadingGap("no_change" if lasted is None else "no_delay")
+    )
 
 
 NEEDS_RECOVERY = (
@@ -88,30 +93,11 @@ NEEDS_RECOVERY = (
 """Why a convergence time is not known, and how to have it. Every page and text says it."""
 
 
-def without_time(run: TimeRun, start: Fraction, end: Fraction) -> ReadingGap:
-    """Why no time passed until routes were at rest: none changed, or all at once."""
-    from netlab_model import read_fraction
-
-    recorded = () if run.recovery is None else run.recovery.changes
-    changes = [change.instant.amount for change in recorded]
-    # A run without its route changes, or without traffic, still has the last table.
-    if (table := run._row["convergence"].get("last_fib_update")) is not None:
-        changes.append(read_fraction(table))
-    moved = any(start <= at < end for at in changes)
-    return ReadingGap("no_delay" if moved else "no_change")
-
-
-def explained(
-    part: PartReading, run: TimeRun, start: Fraction, end: Fraction
-) -> PartReading:
-    """A convergence time whose gap says what the run shows or what it had to record."""
-    if part.gap is None:
+def explained(part: PartReading, run: TimeRun) -> PartReading:
+    """A convergence time whose gap says what an unknown one had to record."""
+    if part.gap is None or part.gap.kind != "not_recorded" or run.recovery is not None:
         return part
-    if part.gap.kind == "no_change":
-        return PartReading(None, without_time(run, start, end))
-    if part.gap.kind == "not_recorded" and run.recovery is None:
-        return PartReading(None, ReadingGap("not_recorded", NEEDS_RECOVERY))
-    return part
+    return PartReading(None, ReadingGap("not_recorded", NEEDS_RECOVERY))
 
 
 def convergence_reason(gaps: Iterable[ReadingGap]) -> str | None:
@@ -241,22 +227,201 @@ def _peaks(run: TimeRun, cuts: list[Fraction]) -> dict[int, DirectionPeak]:
     return peaks
 
 
-def _changes_network(event: Mapping[str, object]) -> bool:
-    # Redundant actions can change the network together without an individual effect.
-    settings = event.get("set")
-    return (
-        ("change" in event or "batch" in event)
-        and (event.get("work_effect") != "none" or bool(event.get("change")))
-        or event["kind"] == "task_end"
-        and isinstance(settings, Mapping)
-        and "capacity" in settings
+def _instants(run: TimeRun, without: tuple[str, ...]) -> set[Fraction]:
+    from netlab_model import read_fraction
+
+    return {
+        read_fraction(event["instant"])
+        for event in run._row["events"]
+        if event["kind"] not in without
+    }
+
+
+_TUNNELS = "tunnel_down", "tunnels_installed"
+"""Events that change paths themselves, as a consequence of others."""
+
+
+def last_change(run: TimeRun) -> Fraction | None:
+    """When the last route of a run changed, or None if its quiet time does not say.
+
+    ``run.stable_from`` begins the final quiet time. An event begins it anew even if it
+    changes no route, so only a start without an event is the change of a route.
+    """
+    if run.stable_from is None:
+        return None
+    quiet = run.stable_from.amount
+    # The simulator does not count these two as the end of a quiet time.
+    events = _instants(run, ("demand_change", "outage_notice", *_TUNNELS))
+    # A run in which nothing changed is quiet from its start.
+    return None if quiet in events or quiet == run.covered[0].amount else quiet
+
+
+def last_table_change(run: TimeRun) -> Fraction | None:
+    """When the last table changed until the run stopped, or None if none did."""
+    from netlab_model import read_fraction
+
+    at = run._row["convergence"].get("last_fib_update")
+    return None if at is None else read_fraction(at)
+
+
+def _network_changes(events: Sequence[Mapping[str, object]]) -> list[bool]:
+    """Whether each event changed the network, also one that took effect with others.
+
+    A failure of what is already down changes nothing, and neither does its end. It has
+    its row in the record all the same, so it neither ends nor begins a period.
+    """
+    changes = {
+        (str(event["instant"]), event["position"]): bool(event["change"])
+        for event in events
+        if "change" in event
+    }
+    found = []
+    for event in events:
+        settings = event.get("set")
+        # Work ends with a capacity of its own.
+        settles = isinstance(settings, Mapping) and "capacity" in settings
+        if "change" not in event and "batch" not in event:
+            acts = False
+        elif "work_effect" in event:
+            # Redundant actions can change the network together without an own effect.
+            acts = event["work_effect"] != "none" or bool(event.get("change"))
+        else:
+            head = str(event["instant"]), event.get("batch", event["position"])
+            acts = changes[head]
+        found.append(acts or settles and event["kind"] == "task_end")
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class ConvergenceSpan:
+    """The convergence time from one cause to the next in a run without recovery."""
+
+    start: Fraction
+    end: Fraction
+    settled: Fraction | None
+    """The last route change (the start if none changed), or None if it is unknown."""
+    reading: PartReading
+    caused: bool
+    """Whether something changed the network at the start."""
+
+
+def spans_without_recovery(
+    run: TimeRun,
+) -> tuple[tuple[ConvergenceSpan, ...], PartReading]:
+    """What a run tells of its convergence without its route changes.
+
+    It has the last change of a table and the start of its final quiet time. They
+    belong to a cause only if no other one was there until then. Everything else is
+    ``not_recorded``, and no value differs from that of the same run with recovery.
+    Returns the spans between the causes and the longest time of the whole run.
+    """
+    from netlab_model import read_fraction
+
+    begin, finish = (bound.amount for bound in run.covered)
+    raw = run._row["events"]
+    instants = [read_fraction(event["instant"]) for event in raw]
+    acting = [
+        index
+        for index, acts in enumerate(_network_changes(raw))
+        if acts and instants[index] < finish
+    ]
+    causes = sorted({instants[index] for index in acting})
+    quiet, table = last_change(run), last_table_change(run)
+    changed = table if quiet is None else quiet
+    gap = None if run.stable_from is not None else convergence_gap(run, finish)
+    controlled = run.controller is not None
+    # A controller can move tunnels after a change of the demand. A member of a bundle
+    # can fail without a new table.
+    proven = not any("circuits" in raw[index].get("change", ()) for index in acting)
+    if controlled and changed is not None:
+        proven = (
+            proven
+            and quiet is not None
+            and not any(
+                event["kind"] == "demand_change" and at <= changed
+                for event, at in zip(raw, instants, strict=True)
+            )
+        )
+    # The end of a failure can hide a change that no table shows.
+    several = (
+        proven
+        and len(causes) > 1
+        and not controlled
+        and (changed is None or causes[0] <= changed < causes[1])
+        and all(
+            raw[index]["kind"] in ("failed", "outage_start", "task_start")
+            for index in acting
+        )
     )
+    unknown = PartReading(None, ReadingGap("not_recorded", NEEDS_RECOVERY))
+    unfinished = unknown if gap is None else PartReading(None, gap)
+
+    def since(start: Fraction, end: Fraction) -> tuple[Fraction | None, PartReading]:
+        last = end == finish
+        if start not in causes and (causes or changed is None):
+            if changed is not None and controlled and not proven:
+                return None, unfinished if last else unknown
+            why = gap if last and gap is not None else ReadingGap("no_change")
+            return None if last and gap else start, PartReading(None, why)
+        alone = (
+            proven
+            and len(causes) < 2
+            # Without an event the controller moved the tunnels by itself.
+            and (bool(causes) or not controlled)
+            and (changed is None or changed >= start)
+        )
+        first = several and start == causes[0] and gap is None
+        if alone or first or several and changed is None and gap is None:
+            rest = start if changed is None else changed
+            lasted = None if changed is None else Quantity(rest - start, run.time_unit)
+            return None if gap else rest, convergence_reading(lasted, gap)
+        return None, unfinished if last else unknown
+
+    cuts = [begin, *(at for at in causes if at > begin), finish]
+    spans = tuple(
+        ConvergenceSpan(start, end, *since(start, end), start in causes)
+        for start, end in pairwise(cuts)
+    )
+    if len(causes) < 2:
+        return spans, spans[-1].reading
+    if not several:
+        return spans, unfinished
+    if changed is None:
+        return spans, convergence_reading(None, gap)
+    lasted = Quantity(changed - causes[0], run.time_unit)
+    return spans, convergence_reading(lasted, gap)
+
+
+class RoutingPeriod(NamedTuple):
+    start: Fraction
+    settled: Fraction | None
+    """The last change (the start if there was none), or None if interrupted."""
+    end: Fraction
+    events: tuple[int, ...]
+    lasted: Fraction | None
+    """The longest time from a cause to its last change, or None without a change."""
+
+
+def _latest_causes(
+    recovery: Recovery, instants: Sequence[Fraction]
+) -> list[Fraction | None]:
+    """The event behind each step. Where several joined it, the latest one."""
+    found: list[Fraction | None] = []
+    for step in recovery.steps:
+        if step.event is not None:
+            found.append(instants[step.event])
+            continue
+        before = (*(() if step.after is None else (step.after,)), *step.joined)
+        found.append(
+            max((at for i in before if (at := found[i]) is not None), default=None)
+        )
+    return found
 
 
 def routing_periods(
     run: TimeRun,
     recovery: Recovery | None,
-) -> tuple[tuple[Fraction, Fraction | None, Fraction, tuple[int, ...]], ...] | None:
+) -> tuple[RoutingPeriod, ...] | None:
     """Cuts and settling instants without reading traffic or loads."""
     from netlab_model import read_fraction
 
@@ -269,8 +434,8 @@ def routing_periods(
     instants = [read_fraction(event["instant"]) for event in raw_events]
     triggers = [
         index
-        for index, event in enumerate(raw_events)
-        if instants[index] < finish and _changes_network(event)
+        for index, changed in enumerate(_network_changes(raw_events))
+        if changed and instants[index] < finish
     ]
 
     # Use the cause of each change to assign it to a period. A change at the
@@ -287,21 +452,32 @@ def routing_periods(
         )
         origins.append(origin)
         windows[origin] = max(windows.get(origin, origin), step.end.amount)
-    changes: list[tuple[Fraction, Fraction]] = []
+    # The periods join causes that overlap. The time of convergence is that of each cause.
+    causes = sorted({begin, *(instants[index] for index in triggers)})
+    behind = _latest_causes(recovery, instants)
+
+    def lasted(cause: Fraction | None, at: Fraction) -> Fraction:
+        last = at if cause is None else min(cause, at)
+        return at - causes[max(0, bisect_right(causes, last) - 1)]
+
+    changes: list[tuple[Fraction, Fraction, Fraction]] = []
     observed: set[tuple[Fraction, Fraction]] = set()
     for change in recovery.changes:
         at = change.instant.amount
         if (controller := change.controller) is not None:
-            origin = at
+            origin, delay = at, Fraction(0)
             if controller.events is not None:
                 first, last = controller.events
                 origin = last.amount
                 observed.add((first.amount, origin))
+                delay = lasted(origin, at)
         elif change.event is not None:
             origin = instants[change.event]
+            delay = lasted(origin, at)
         else:
             origin = at if change.step is None else origins[change.step]
-        changes.append((origin, at))
+            delay = lasted(None if change.step is None else behind[change.step], at)
+        changes.append((origin, at, delay))
         windows[origin] = max(windows.get(origin, origin), at)
 
     busy: list[tuple[Fraction, Fraction]] = []
@@ -328,15 +504,22 @@ def routing_periods(
     for index in triggers:
         event_groups[bisect_right(cuts, instants[index]) - 1].append(index)
     latest: dict[int, Fraction] = {}
-    for origin, at in changes:
+    delays: dict[int, Fraction] = {}
+    for origin, at, delay in changes:
         index = bisect_right(cuts, origin) - 1
         latest[index] = max(latest.get(index, at), at)
-    if run.stable_from is not None:
-        # Only the routes to destinations with traffic are recorded. The run knows when
-        # the last of all routes changed.
-        last = len(cuts) - 2
-        rest = max(cuts[last], run.stable_from.amount)
-        latest[last] = max(latest.get(last, rest), rest)
+        delays[index] = max(delays.get(index, delay), delay)
+    recorded = {at for _, at, _ in changes}
+    # Only the routes to destinations with traffic are recorded. The run knows when the
+    # last of all routes changed, or at least the last table.
+    quiet, table = last_change(run), last_table_change(run)
+    for known in (quiet, table):
+        if known is None or known in recorded:
+            continue
+        index = bisect_right(cuts, known) - 1
+        delay = lasted(None, known)
+        latest[index] = max(latest.get(index, known), known)
+        delays[index] = max(delays.get(index, delay), delay)
 
     # Earlier periods the answer still accounts for ended before its last cause.
     interrupted: set[int] = set()
@@ -346,11 +529,12 @@ def routing_periods(
         )
 
     return tuple(
-        (
+        RoutingPeriod(
             start,
             None if index in interrupted else min(end, latest.get(index, start)),
             end,
             tuple(event_groups[index]),
+            delays.get(index),
         )
         for index, (start, end) in enumerate(pairwise(cuts))
     )
@@ -368,7 +552,7 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
     peaks = _peaks(run, cuts)
     unit = run.rate_unit, run.time_unit
     found = []
-    for index, (start, changed, end, events) in enumerate(windows):
+    for index, (start, changed, end, events, lasted) in enumerate(windows):
         settled = changed
         if index == len(windows) - 1 and run.stable_from is None:
             settled = None
@@ -393,7 +577,7 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
                 lost_after,
                 excused,
                 peaks.get(index),
-                None if changed is None else Quantity(changed, run.time_unit),
+                None if lasted is None else Quantity(lasted, run.time_unit),
             )
         )
     return tuple(found)

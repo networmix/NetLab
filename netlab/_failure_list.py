@@ -15,11 +15,13 @@ from netlab_model import fraction_text
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
 from ._run_course import (
+    ConvergenceSpan,
     convergence_gap,
     convergence_reading,
     explained,
+    last_change,
     routing_periods,
-    without_time,
+    spans_without_recovery,
 )
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
@@ -115,6 +117,17 @@ class Followed:
         ]
         settled = run.stable_from if period is None else period.settled
         self.settled = None if settled is None else settled.amount
+        self.spans: tuple[ConvergenceSpan, ...] = ()
+        """The parts between the causes, if the run did not record its route changes."""
+        self._longest: PartReading | None = None
+        if run.recovery is None and self.start < self.end:
+            self.spans, self._longest = spans_without_recovery(run)
+        if period is None and settled is not None and last_change(run) is None:
+            # The run was quiet from its last event, and its routes maybe before that.
+            if windows := routing_periods(run, run.recovery):
+                self.settled = windows[-1].settled
+            elif self.spans and (rest := self.spans[-1].settled) is not None:
+                self.settled = rest
 
     @property
     def has_after(self) -> bool:
@@ -167,7 +180,10 @@ class Followed:
     @property
     def without_time(self) -> ReadingGap:
         """Why this part has no time during convergence, if its routes were at rest."""
-        return without_time(self.run, self.start, self.end)
+        gap = self.convergence.gap
+        if gap is not None and gap.kind == "no_delay":
+            return gap
+        return ReadingGap("no_change")
 
     @property
     def loss_during(self) -> PartReading:
@@ -240,7 +256,7 @@ class Followed:
     @property
     def convergence(self) -> PartReading:
         """The longest time from an event until the last change of a route it caused."""
-        return explained(self._lasted, self.run, self.start, self.end)
+        return explained(self._lasted, self.run)
 
     @property
     def _lasted(self) -> PartReading:
@@ -248,18 +264,26 @@ class Followed:
             return self.period.convergence(self.run)
         unit = self.run.time_unit
         if windows := routing_periods(self.run, self.run.recovery):
-            longest = max(
-                (
-                    changed - start
-                    for start, changed, *_ in windows
-                    if changed is not None
-                ),
-                default=Fraction(0),
+            lasted = [one.lasted for one in windows if one.settled is not None]
+            longest = max((one for one in lasted if one is not None), default=None)
+            return convergence_reading(
+                None if longest is None else Quantity(longest, unit), self.unsettled
             )
-            return convergence_reading(Quantity(longest, unit), self.unsettled)
-        if self.settled is not None and self.one_state:
-            return convergence_reading(Quantity(self.settled - self.start, unit), None)
+        if self._longest is not None:
+            return self._longest
         return PartReading(None, self.unsettled or ReadingGap("not_recorded"))
+
+    def span(self, at: Fraction | None) -> ConvergenceSpan | None:
+        """The part of a run without recovery around a time, or after its first cause."""
+        if not self.spans:
+            return None
+        if at is None:
+            found = next((one for one in self.spans if one.caused), self.spans[0])
+        else:
+            found = next(
+                (one for one in reversed(self.spans) if one.start <= at), self.spans[0]
+            )
+        return found
 
 
 @dataclass(eq=False)

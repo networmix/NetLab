@@ -1960,8 +1960,8 @@ class TimeRun:
     def convergence(self) -> PartReading:
         """The longest time from an event until the last change of a route it caused.
 
-        A run that stopped early gives a lower bound. With several events the time is
-        known only if the run kept its ``recovery``. A gap says what is missing.
+        A run that stopped early gives a lower bound. With several events the time can
+        need the ``recovery`` of the run. A gap says what is missing.
         """
         from ._failure_list import Followed
 

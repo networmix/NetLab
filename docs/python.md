@@ -1550,7 +1550,7 @@ A `placement` has the largest reading over its failures as `largest.lost_share`,
 the greatest loss at any moment while routes change, and `largest.end.lost_share`, that
 at the end of the runs whose routes came to rest. `largest.convergence` is the longest
 time from an event until the last change of a route that it caused, and a run in which no
-route changed has none. With several events in a run it needs `recovery` in the record.
+route changed has none. With several events in a run it can need `recovery` in the record.
 Its `cases` are the runs with one failure from start to end. They are matched by what
 fails, or by the number of the draw if the demand is drawn. A run is left out if another
 one of the question fails the same.
