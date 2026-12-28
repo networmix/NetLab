@@ -141,7 +141,7 @@ export function mount(host, app) {
     if (state.tab === "demands" && state.cursor && state.cursor !== drawn?.state.cursor && drawn?.rows
       && state.snapshot === drawn.rows.snapshot
       && keyOf({ ...state, cursor: drawn.state.cursor, snapshot: drawn.state.snapshot }) === drawn.key) {
-      paging = { state, place: readingPlace(host) };
+      paging = { state, place: readingPlace(host, visit.signal) };
     }
     const distributionChanged = state.tab === "distribution" && ["tab", "limit", "metric", "kind", "objects"].some(name => state[name] !== drawn?.state[name]);
     if (kept) draw({ ...drawn, state, title, saveCsv: null, saveRows: null, cases: distributionChanged ? null : drawn.cases,
@@ -370,6 +370,7 @@ export function mount(host, app) {
     keepFocus(host, () => {
       const parts = drawnPage(next);
       places.unfold(parts);
+      if (paging?.state === next.state) paging.place.clear();
       replaceParts(host, parts, { keep, holders: ".overview, .overview > div" });
       if (paging?.state === next.state && !next.rows && !next.rowError) paging.place.wait();
     });

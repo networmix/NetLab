@@ -2,7 +2,7 @@
 import { dataTable } from "../../data-table.js";
 import { chooser, exactText, redraw } from "../../dom.js";
 import { absent, nameText, numberFormat, quantityText, unitText } from "../../quantity.js";
-import { button, element, input } from "../../frame/controls.js";
+import { button, element, input, readingPlace } from "../../frame/controls.js";
 import { isRecordChange, recordNotice, recordNotices, recordReason, recordStatus } from "../../frame/record.js";
 import { upLink } from "../../frame/tabs.js";
 import { readingEnds, whileReading } from "../../frame/visit.js";
@@ -130,7 +130,11 @@ export function mount(host, app) {
     // Which table opens by itself, and with it the columns, depends on the records. Link loads come with their rows.
     if (!reading || (scope.linkLoads ? some && answer.available > 0 : some || scope.state.table)) {
       scope.shown = null;
+      const { state } = scope;
+      const place = state.cursor && state.snapshot && answer.table === host.dataset.table &&
+        state.record === host.dataset.record && state.revision === host.dataset.revision ? readingPlace(host) : null;
       draw(scope, answer, reading);
+      place?.restore();
       scope.shown = { answer, body: scope.body };
       host.dataset.record = scope.state.record;
       host.dataset.revision = scope.state.revision;

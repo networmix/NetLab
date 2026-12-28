@@ -803,8 +803,12 @@ def check_demands_paging(
                 expect(rows).to_have_count(count)
                 expect(next_page).to_be_enabled()
                 old = rows.first.inner_text()
-                next_page.evaluate("el => el.scrollIntoView({block: 'center'})")
+                next_page.evaluate(
+                    "(el, block) => el.scrollIntoView({block})",
+                    "center" if owner == "study" else "start",
+                )
                 top = current.evaluate("el => el.scrollTop")
+                assert top > 0, (owner, width, top)
                 waiting = []
 
                 page.route("**/api/v1/screens/table", hold_page(current, waiting))
@@ -5882,7 +5886,7 @@ def check_run_event_return(
 
     def check_sort_at_width(
         page: Page, width: int
-    ) -> tuple[int, int, int, int, bool, bool]:
+    ) -> tuple[int, int, int, int, int, bool, bool]:
         page.set_viewport_size({"width": width, "height": 844})
         screen(page, f"study?record={own}&tab=cases")
         page.locator('main a[href^="#/run?"]:visible').first.click()
@@ -5896,8 +5900,10 @@ def check_run_event_return(
         assert before > 0, (width, before)
 
         during: list[int] = []
+        wanted = before
 
         def hold_sort(route: Route) -> None:
+            nonlocal wanted
             body = route.request.post_data_json
             try:
                 if body.get("event_order") == "time" and not body.get(
@@ -5912,6 +5918,15 @@ def check_run_event_return(
                     expect(
                         run.locator(".figures, .run-map, .run-details")
                     ).to_have_count(0)
+                    reading = run.locator(".reading-here")
+                    expect(reading).to_have_text("Reading…")
+                    expect(reading).to_be_in_viewport()
+                    if width == 390:
+                        wanted = run.evaluate(
+                            "el => { el.scrollTop -= 120; return el.scrollTop; }"
+                        )
+                        assert wanted < before
+                        expect(reading).to_be_in_viewport()
             finally:
                 route.fallback()
 
@@ -5922,11 +5937,12 @@ def check_run_event_return(
         after = run.evaluate("el => el.scrollTop")
         focused = order.evaluate("el => el === document.activeElement")
         opened = limits.get_attribute("aria-expanded") == "true"
+        expect(run.locator(".reading-here")).to_have_count(0)
         print(
-            f"Time at {width} px: scroll {before} → {pending} → {after}, focus {focused}, range open {opened}",
+            f"Time at {width} px: scroll {before} → {pending} → {wanted} → {after}, focus {focused}, range open {opened}",
             flush=True,
         )
-        return width, before, pending, after, focused, opened
+        return width, before, pending, wanted, after, focused, opened
 
     positions = []
     for width in WIDTHS:
@@ -5935,8 +5951,8 @@ def check_run_event_return(
         ) as page:
             positions.append(check_sort_at_width(page, width))
     assert all(
-        before == pending == after and focused and opened
-        for _, before, pending, after, focused, opened in positions
+        before == pending and wanted == after and focused and opened
+        for _, before, pending, wanted, after, focused, opened in positions
     ), positions
 
     for width in WIDTHS:

@@ -30,6 +30,7 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 /* The numbers of the choice before. An answer that comes at once takes their place without a flicker. */
 [data-old] { visibility: hidden; transition: visibility 0s .15s; }
 .page { height: 100%; overflow: auto; background: var(--surface); }
+.reading-here { position: sticky; inset-block-start: 0; margin: 0; }
 .record-problem { padding: var(--space-6); }
 .empty { display: grid; place-content: center; height: 100%; margin: 0; padding: var(--space-6); color: var(--muted); text-align: center; }
 .up { display: inline-block; min-height: var(--control-least); text-decoration: none; }

@@ -1,5 +1,6 @@
 // The controls that every page uses.
 import { element } from "../dom.js";
+import { text } from "./text.js";
 
 export { element };
 
@@ -53,21 +54,38 @@ export function keepFocus(host, change) {
 }
 
 /** Holds the height and remembers focus while the previous answer is off the page. */
-export function readingPlace(host) {
-  const { scrollHeight: height, scrollTop: top } = host;
+export function readingPlace(host, signal) {
+  const { scrollHeight: height } = host;
+  let top = host.scrollTop;
   const old = host.contains(document.activeElement) ? document.activeElement : null;
   const among = old ? alike(old, host).indexOf(old) : 0;
-  const space = element("div", { "aria-hidden": "true" });
+  const label = element("p", { class: "reading-here" }, text.waits.reading);
+  const space = element("div", { "aria-hidden": "true" }, label);
   const position = () => { if (host.scrollTop !== top) host.scrollTop = top; };
+  const remember = () => {
+    top = host.scrollTop;
+    label.hidden = !top;
+  };
+  const clear = () => {
+    host.removeEventListener("scroll", remember);
+    signal?.removeEventListener("abort", clear);
+    if (space.parentNode === host) {
+      remember();
+      space.remove();
+    }
+  };
   return {
     wait() {
-      if (height <= host.clientHeight || !height) return;
+      if (height <= host.clientHeight || signal?.aborted) return;
       space.style.height = `${height}px`;
       host.append(space);
       space.style.height = `${Math.max(0, 2 * height - host.scrollHeight)}px`;
       position();
+      label.hidden = !host.scrollTop;
+      host.addEventListener("scroll", remember);
+      signal?.addEventListener("abort", clear, { once: true });
     },
-    clear() { if (host.contains(space)) host.removeChild(space); },
+    clear,
     restore() {
       position();
       if (old && document.activeElement === document.body) focusOn(old, host, among);

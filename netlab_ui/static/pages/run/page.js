@@ -385,7 +385,7 @@ export function mount(host, app) {
     const staying = drawnAt && (drawnAt.place === app.place || project && drawnAt.project === project &&
       drawnAt.file.id === file?.id && drawnAt.file.revision === file.revision);
     drawnAt = null;
-    const place = staying ? readingPlace(host) : null;
+    const place = staying ? readingPlace(host, visit.signal) : null;
     const detailsOpen = (staying ? host.querySelector(".run-details details")?.open : undefined) ?? (state.tab === "work");
     const back = toList(app, state);
     if (staying) places.read(); else places.clear();
