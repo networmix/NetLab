@@ -208,6 +208,14 @@
 
 @media (max-width: 599px) {
   .study .study-toolbar input[type=search] { width: min(14rem, 70%); }
+  .compare.columns { --variant-inset: calc(var(--study-swatch-size) + var(--space-1)); }
+  .compare.columns .variant { column-gap: var(--space-1); }
+  .study .compare.columns :is(th, td) { padding-inline: var(--space-1); }
+  .study .compare.columns tbody td:not([colspan]) { padding-inline-start: calc(var(--space-1) + var(--variant-inset)); }
+  .compare.columns [data-metric] td > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); }
+  .compare.columns [data-metric] .value { font-size: var(--text-body); }
+  .compare.columns [data-metric] td > div .effect { margin-inline-start: 0; font-size: var(--text-small); }
+  .study .compare td.number:has(.timed-reading) { white-space: normal; }
   .study .equipment-totals { width: max-content; min-width: 100%; }
   .study .equipment-totals :is(th, td) { white-space: nowrap; }
   .study .equipment-totals tbody th { min-width: 9rem; white-space: normal; overflow-wrap: anywhere; }
