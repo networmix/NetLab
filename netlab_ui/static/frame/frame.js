@@ -52,7 +52,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" }, inputVersions.root);
   const runSeconds = element("span", { role: "timer" });
   let ticker = null;
-  const narrow = matchMedia("(max-width: 839px)");
+  const narrow = matchMedia("(max-width: 839px)"), phone = matchMedia("(max-width: 599px)");
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))], {
     changed: blockCovered, fallback: () => header.querySelector("[data-action=help]")?.focus(),
   });
@@ -350,17 +350,23 @@ export async function openFrame(root, { transport, files, pages }) {
     const usable = stage.usable && !switching, state = stage.shown?.state ?? {}, local = current.actions?.() ?? [];
     const result = resultAction(), run = result ?? local.find(one => one.id === "run");
     const actions = local.filter(one => one.id !== "run");
-    const buttons = actions.map(one => action(usable ? one : { ...one, disabled: true }));
+    const modelHeader = page === "model";
+    const commonAction = one => modelHeader && phone.matches && one.id === "options";
+    const drawAction = one => action(usable ? one : { ...one, disabled: true });
+    const buttons = actions.filter(one => !commonAction(one)).map(drawAction);
+    const besideHelp = actions.find(commonAction);
     const stop = app.running ? stopButton() : null;
     if (!stop && run) buttons.push(action(usable ? run : { ...run, disabled: true }));
     const file = fileButton(state, stage.shown?.record);
     const openedFile = stage.shown?.record?.source?.name ?? state.file;
     header.classList.toggle("running", Boolean(stop));
+    header.classList.toggle("model-header", modelHeader);
+    header.classList.toggle("has-edits", modelHeader && draft.changed);
     keepFocus(header, () => header.replaceChildren(logo(), file,
       sections(known.get(page).section), element("div", { class: "right" },
       element("div", { class: "actions controls" }, element("div", { class: "actions page-actions" }, ...buttons),
         stop ? element("div", { class: "actions run-controls" }, progress(openedFile), stop) : ""),
-      element("div", { class: "actions common" }, iconButton(text.theme.title, "◐", themeMenu),
+      element("div", { class: "actions common" }, besideHelp ? drawAction(besideHelp) : "", iconButton(text.theme.title, "◐", themeMenu),
         button("?", event => help.toggle(page, event.currentTarget), { class: "icon", title: text.help.title, "aria-label": text.help.title, "data-action": "help" })))));
     if (stop && focusStop && !stop.disabled) { focusStop = null; focusOn(stop); }
     // Whether the model is saved is not told below the name of a record.
@@ -626,6 +632,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   // Keys -----------------------------------------------------------------------------------------------------
   narrow.addEventListener("change", refresh);
+  phone.addEventListener("change", refresh);
 
   const writes = node => node.closest?.("input:not([type=checkbox]), select, textarea, .cm-editor");
   document.addEventListener("keydown", event => {
