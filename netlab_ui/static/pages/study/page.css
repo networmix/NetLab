@@ -63,6 +63,7 @@
 .study .study-equipment-bar { display: inline-block; block-size: 8px; border-radius: var(--round-mark); background: var(--accent); }
 .study .bar-line { margin-bottom: var(--space-4); overflow-x: auto; }
 .study .scroll { overflow-x: auto; }
+.study-overview-table { container-type: inline-size; }
 .swatch { display: inline-block; width: var(--study-swatch-size, 10px); height: var(--study-swatch-size, 10px); margin-inline-end: var(--space-2); vertical-align: baseline; flex: none; }
 
 .dashed { width: 24px; height: 10px; margin-inline-end: var(--space-2); }
@@ -123,10 +124,28 @@
 .compare .beside, .compare .few, .compare .effect small { display: block; font-weight: 400; }
 .compare .beside { overflow-wrap: anywhere; }
 .compare .beside .effect { display: inline-block; margin-inline-start: 0; }
-.compare.columns thead th:first-child { width: 41%; }
+.compare.columns { --compare-padding: var(--space-3); }
+.compare.columns thead th:first-child { width: clamp(118px, 27%, 220px); }
+.study .compare.columns :is(th, td) { padding-inline: var(--compare-padding); }
 .study .compare td.number, .study .compare.columns tbody td:not([colspan]) {
-  padding-inline-start: calc(var(--space-3) + var(--variant-inset));
+  padding-inline-start: calc(var(--compare-padding, var(--space-3)) + var(--variant-inset));
   text-align: start;
+}
+.compare.columns [data-metric] td > div {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-1);
+}
+.compare.columns [data-metric] td > div .effect { margin-inline-start: 0; }
+@container (max-width: 720px) {
+  .compare.columns { --compare-padding: var(--space-1); --variant-inset: calc(var(--study-swatch-size) + var(--space-1)); }
+  .compare.columns .variant { column-gap: var(--space-1); }
+}
+@container (max-width: 100px) {
+  .compare.columns [data-metric] .value { font-size: var(--text-body); }
+  .compare.columns [data-metric] td > div .effect { font-size: var(--text-small); }
 }
 .study .compare th.number > .few { padding-inline-start: var(--variant-inset); }
 .compare :is(.metric-label small, .metric-limit) { display: block; color: var(--muted); }
@@ -208,13 +227,6 @@
 
 @media (max-width: 599px) {
   .study .study-toolbar input[type=search] { width: min(14rem, 70%); }
-  .compare.columns { --variant-inset: calc(var(--study-swatch-size) + var(--space-1)); }
-  .compare.columns .variant { column-gap: var(--space-1); }
-  .study .compare.columns :is(th, td) { padding-inline: var(--space-1); }
-  .study .compare.columns tbody td:not([colspan]) { padding-inline-start: calc(var(--space-1) + var(--variant-inset)); }
-  .compare.columns [data-metric] td > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); }
-  .compare.columns [data-metric] .value { font-size: var(--text-body); }
-  .compare.columns [data-metric] td > div .effect { margin-inline-start: 0; font-size: var(--text-small); }
   .study .compare td.number:has(.timed-reading) { white-space: normal; }
   .study .equipment-totals { width: max-content; min-width: 100%; }
   .study .equipment-totals :is(th, td) { white-space: nowrap; }
