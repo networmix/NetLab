@@ -362,16 +362,11 @@ def _request(record: Run, name: str) -> Request:
     return prepare(name)
 
 
-def case_loads(
-    record: Run, answer: Object, study_index: int, index: int, *, replay: bool = True
-) -> Object:
-    """Read the link loads of a case, or solve it again if the record has none.
+def kept_loads(answer: Object, study_index: int, index: int) -> Object | None:
+    """Read the link loads that a record has for a case, or why there can be none.
 
-    If that is refused or does not match the record, say so instead.
+    None if the record has none and solving the case again can give them.
     """
-    from netlab_model import Refused
-    from ngraph import InputError
-
     case = answer["result"]["studies"][study_index]["cases"][index]
     recorded = case.get("selected_loads")
     if isinstance(recorded, dict):
@@ -394,18 +389,37 @@ def case_loads(
             ],
         }
     kind = answer["result"]["kind"]
-    if kind == "max_scale" and case.get("scale") is None:
-        return {
-            "source": "unavailable",
-            "reason": "no-feasible-scale",
-            "message": _NO_FEASIBLE_SCALE,
-        }
-    if kind not in {"placement", "max_scale"}:
-        return {
-            "source": "unavailable",
-            "reason": "case-has-no-placement",
-            "message": "Link loads are unavailable because this case has no computed placement.",
-        }
+    if "failed" in case:
+        reason = "case-has-no-result"
+        message = "Link loads are not available: this case has no result."
+    elif kind == "replay":
+        reason = "given-forwarding-table"
+        message = "Link loads are not available for a given forwarding table."
+    elif kind == "max_scale" and case.get("scale") is None:
+        reason, message = "no-feasible-scale", _NO_FEASIBLE_SCALE
+    elif kind not in {"placement", "max_scale"}:
+        reason = "case-has-no-placement"
+        message = (
+            "Link loads are unavailable because this case has no computed placement."
+        )
+    else:
+        return None
+    return {"source": "unavailable", "reason": reason, "message": message}
+
+
+def case_loads(
+    record: Run, answer: Object, study_index: int, index: int, *, replay: bool = True
+) -> Object:
+    """Read the link loads of a case, or solve it again if the record has none.
+
+    If that is refused or does not match the record, say so instead.
+    """
+    from netlab_model import Refused
+    from ngraph import InputError
+
+    kept = kept_loads(answer, study_index, index)
+    if kept is not None:
+        return kept
     if not replay:
         return {
             "source": "unavailable",
@@ -418,4 +432,4 @@ def case_loads(
         )
     except (Refused, InputError, ValueError) as error:
         return {"source": "unavailable", "reason": str(error), "message": str(error)}
-    return {"source": "recomputed", "unit": unit, "scopes": scopes}
+    return {"source": "recomputed", "unit": answer["rate_unit"], "scopes": scopes}

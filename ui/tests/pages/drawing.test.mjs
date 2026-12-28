@@ -33,6 +33,19 @@ test("a diagram with enough room keeps the height of its window", () => {
   assert.equal(arrange(items(names), between(star), [], 800, 393).height, 393);
 });
 
+test("a narrow diagram leaves room for external labels at both ends", () => {
+  const nodes = items(["Lincoln", "MIT", "HARVARD", "BBN", "BBN-2"]);
+  const out = nodes.map(item => ({ item }));
+  const links = between([["Lincoln", "MIT"], ["MIT", "HARVARD"], ["HARVARD", "BBN"], ["BBN", "BBN-2"]]);
+  for (const height of [90, 300, 385]) {
+    const diagram = arrange(nodes, links, out, 372, height);
+    for (const spot of diagram.spots.values()) {
+      assert.ok(spot.y - spot.height / 2 >= 45, "the top label fits above the box");
+      assert.ok(diagram.height - spot.y - spot.height / 2 >= 45, "the bottom label fits below the box");
+    }
+  }
+});
+
 test("a map moves to what is chosen only when it cannot be seen", () => {
   const camera = { x: 100, y: 100, scale: 2 }, seen = (next, [x, y]) => [(x - next.x) * next.scale + 400, (y - next.y) * next.scale + 200];
   assert.equal(cameraFor(camera, [[110, 90]], 800, 400), camera, "a mark in the window");

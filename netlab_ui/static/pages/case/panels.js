@@ -261,8 +261,8 @@ export function linksPanel({ moment, network, units, link, chosen, wire, wireGro
       return opens(chosen(wire), element("td", {}, element("a", { href: link({ tab: "links", ...wireAddress(chosen(wire) ? null : wire) }), title: title(wire) }, between(wire))), element("td", {}, name));
     })), failed.length > most ? note(text.links.others(failed.length - most)) : "", element("h3", {}, text.links.load)] : [],
     ...moment.loads ? loads(text.tabs.links)
-      : [note(text.links.unknown), ...moment.can_compute_loads ? [button(text.links.compute, compute)] : [],
-        ...placed ? [element("h3", {}, text.links.settled), note(text.links.source(placed.question)), ...placed.loads ? loads(text.links.settled) : [button(text.links.show, compute)]] : []],
+      : [note(text.links.unknown), ...moment.can_compute_loads ? [button(text.links.compute, compute)] : moment.no_loads_reason ? [note(moment.no_loads_reason)] : [],
+        ...placed ? [element("h3", {}, text.links.settled), note(text.links.source(placed.question)), ...placed.loads ? loads(text.links.settled) : [placed.no_loads_reason ? note(placed.no_loads_reason) : button(text.links.show, compute)]] : []],
     ...inventory ? [
       element("h3", {}, text.links.inventory(inventory.matched)),
       table(text.links.inventory(inventory.matched), heads(text.links.link, text.links.from, text.links.to,

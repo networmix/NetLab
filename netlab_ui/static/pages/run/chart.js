@@ -67,7 +67,7 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
     "data-cause": cause, d: path.join(" "),
   })), ...selected && variant !== "schedule" ? [svgElement("rect", { x: selected[0] * width, y: 0, width: (selected[1] - selected[0]) * width,
     height, class: "run-selection" })] : [], drag, ...instant ? [line(at, "run-cursor")] : [],
-  ...deadline ? [line(deadline.approx * width, "run-deadline")] : []);
+  ...deadline && variant !== "schedule" ? [line(deadline.approx * width, "run-deadline")] : []);
 
   let origin = null;
   const position = event => {
@@ -107,7 +107,7 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
     node.style[axis] = `${100 * position}%`;
     return node;
   };
-  const timeTicks = axis.marks.map(one => mark(one.text, one.position, "left",
+  const timeTicks = axis.marks.map(one => mark(one.at === 0 ? "0" : one.text, one.position, "left",
     `run-tick${one.position === 0 ? " run-tick-start" : one.position === 1 ? " run-tick-end" : ""}`));
   const timeAxis = element("div", { class: "run-x-axis" }, ...timeTicks,
     ...quiet.map(([from, to]) => mark("//", (from.approx + to.approx) / 2, "left", "run-quiet", text.quiet)));

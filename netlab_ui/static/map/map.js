@@ -235,7 +235,13 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
    * the middle. Gives the labels, and the boxes of what failed, which the names of the nodes leave free. */
   function countsOf(wires, lost) {
     const tall = flat() ? plan.height : height, all = [...spots.values()].map(one => ({ ...one, w: one.width / 2 || one.reach, h: one.height / 2 || one.reach })), taken = [];
-    const labels = wires.filter(one => one.count).map(({ drawn: { a, b, key }, said, parts, count }) => {
+    const groups = new Set();
+    const counted = wires.filter(({ count, said: { countGroup } }) => {
+      if (!count || groups.has(countGroup)) return false;
+      if (countGroup !== undefined) groups.add(countGroup);
+      return true;
+    });
+    const labels = counted.map(({ drawn: { a, b, key }, said, parts, count }) => {
       const half = count.length * 4 + 6, middle = middleOf(parts, a, b), { turn } = middle, [from, to] = [spots.get(a.key), spots.get(b.key)];
       const near = Math.hypot(from.x - to.x, from.y - to.y) - room(a, turn) - room(b, turn) < 2 * half;
       let at = middle;
@@ -334,7 +340,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     root.style.height = plan.height > height ? `${plan.height}px` : "";
     spots = plan.spots;
     const picked = drawnChoice(), near = plan.grid ? now.bundles.filter(one => one === picked || one.a === picked || one.b === picked) : now.bundles;
-    const stubs = (plan.grid ? [] : edgeStubs(now.out, spots, width, height)).map(stub => {
+    const stubs = (plan.grid ? [] : edgeStubs(now.out, spots, width, plan.height)).map(stub => {
       const beside = ["left", "right"].includes(stub.side), [dx, dy] = { left: [8, 0], right: [-8, 0], top: [0, 12], bottom: [0, -20] }[stub.side];
       return svg("g", { class: `stub ${stub.side}` }, svg("line", { x1: stub.from.x, y1: stub.from.y, x2: stub.x + dx, y2: stub.y + dy }),
         svg("text", { x: stub.x, y: stub.y - (beside ? 8 : 6) }, svg("tspan", { class: "far" }, stub.name === stub.far.id ? "" : shortName(stub.name, 18)), svg("tspan", { x: stub.x, dy: beside ? 22 : 14 }, shortName(stub.far.id, 18))));
@@ -374,7 +380,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), ...action ?? []] : [], ...cables.length > cut.length ? [key("line cables", text.overlays.cables)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [],
       ...cut.some(group => look.cable(group).failed) ? [key("line failed cables", text.failedCable)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...gridHint ? [element("span", { class: "note" }, text.gridHint)] : [],
-      ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note omitted" }, text.omitted(network.omitted))] : []];
+      ...look.shows.missing && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note omitted" }, text.omitted(network.omitted))] : []];
     legend.classList.toggle("with-actions", Boolean(action));
     legend.hidden = !rows.length && !rooms?.[0];
     [legend, foot].forEach((node, i) => { node.style.minHeight = rooms?.[i] ? `${rooms[i]}px` : ""; });
@@ -444,7 +450,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     if (blocked) { drawTools(false); drawCrumbs(); return; }
     const focused = node.contains(document.activeElement) ? document.activeElement.dataset?.key : null, map = !flat(),
       // A state that has gone leaves only the colors of the network itself, and only where they were chosen.
-      layer = coloring(network, state, assigning() !== null ? "as" : rooms && !colorsOf(network, state).some(one => one.id === color) ? null : color), paint = layer?.paint(network, part, look.loads);
+      layer = coloring(network, state, assigning() !== null ? "as" : rooms && !colorsOf(network, state).some(one => one.id === color) ? null : color,
+        layers.defaultColor), paint = layer?.paint(network, part, look.loads);
     canvas.classList.toggle("map", map);
     canvas.classList.toggle("stacked", isStacked());
     canvas.classList.toggle("pale", locked);

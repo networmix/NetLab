@@ -755,6 +755,7 @@ export function createWork(host, app) {
     finder.node.hidden = settings;
     hint.hidden = settings || diagram || inside || readOnly();
     hint.textContent = assigning === null ? text.start.drawTip : text.as.hint(assigning);
+    hint.classList.toggle("needs-new-place", assigning === null && Boolean(desk.view.nodes.length || desk.view.places.length));
     // The field stays where it is, because a person may be typing into it when an answer comes.
     keepFocus(tools, () => tools.replaceChildren(element("div", { class: "segmented", role: "group" },
       ...[["outline", text.outline.title], ["yaml", text.bar.source]].map(([id, label]) => button(label, () => {

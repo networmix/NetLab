@@ -1683,7 +1683,8 @@ def test_loads_that_a_case_did_not_record_are_computed_when_asked(tmp_path):
     kept = _publish(tmp_path / "all", model, outputs=StaticSelection(loads=True))
     for case in left:
         ask = {"case": case, "at": "after"}
-        assert explorer.failure_moment("static", **ask)["loads"] is None
+        offered = explorer.failure_moment("static", **ask)
+        assert (offered["loads"], offered["no_loads_reason"]) == (None, None)
         computed = explorer.failure_moment("static", **ask, loads=True)
         assert computed["loads_recorded"] is False
         recorded = kept.failure_moment("static", **ask)
@@ -1727,7 +1728,11 @@ def test_loads_of_the_placement_stand_beside_a_run_that_kept_none(tmp_path):
     for row in explorer.failures(question="static")["list"]["rows"]:
         ask = {"case": row["case"], "at": "after"}
         offered = explorer.failure_moment("static", **ask)
-        assert offered["placement_loads"] == {"question": "static", "loads": None}
+        assert offered["placement_loads"] == {
+            "question": "static",
+            "loads": None,
+            "no_loads_reason": None,
+        }
         shown = explorer.failure_moment("static", **ask, loads=True)
         assert (shown["loads"], shown["loads_recorded"]) == (None, False)
         settled = full.failure_moment("static", **ask)

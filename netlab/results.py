@@ -2722,14 +2722,24 @@ class Run(Mapping[str, Outcome]):
 
     def loads_of(self, case: Case) -> dict[tuple[str, str], dict[_Direction, Quantity]]:
         """Read a case's loads or recompute them from this checked record."""
-        outcome = self.get(case.question) if isinstance(case, Case) else None
-        if outcome is None or case not in outcome.cases:
-            raise ValueError("The case belongs to another run")
-        if case.has_loads or case._live is not None or case.failure is not None:
+        saved = self._saved_answer(case)
+        if case.has_loads or saved is None:
             return case.loads
 
         from ._screen_loads import case_loads
 
+        loads = case_loads(self, *saved)
+        if loads["source"] == "unavailable":
+            raise case._error("loads", loads["message"])
+        return _scope_loads(loads["scopes"], loads["unit"])
+
+    def _saved_answer(self, case: Case) -> tuple[_Data, int, int] | None:
+        """The answer of a saved case, with the places of its study and of the case."""
+        outcome = self.get(case.question) if isinstance(case, Case) else None
+        if outcome is None or case not in outcome.cases:
+            raise ValueError("The case belongs to another run")
+        if case._live is not None:
+            return None
         answer = outcome._inner
         assert answer is not None
         study = next(
@@ -2737,10 +2747,21 @@ class Run(Mapping[str, Outcome]):
             for index, row in enumerate(answer["result"]["studies"])
             if row is case._saved_study
         )
-        loads = case_loads(self, answer, study, case.index)
-        if loads["source"] == "unavailable":
-            raise case._error("loads", loads["message"])
-        return _scope_loads(loads["scopes"], loads["unit"])
+        return answer, study, case.index
+
+    def _why_no_loads(self, case: Case) -> str | None:
+        """Why ``loads_of`` refuses this case, as far as that is known before solving it."""
+        from ._screen_loads import kept_loads
+
+        saved = self._saved_answer(case)
+        if saved is None:
+            try:
+                self.loads_of(case)
+            except ValueError as error:
+                return str(error)
+            return None
+        kept = kept_loads(*saved)
+        return None if kept is None else kept.get("message")
 
     @property
     def warnings(self) -> tuple[_Data, ...]:

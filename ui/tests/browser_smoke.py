@@ -1044,12 +1044,18 @@ def check_model_issue_click(
         }""")
         page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         with page.expect_response(
-            lambda reply: reply.url.endswith("/preview/drawing")
+            lambda reply: reply.url.endswith("/preview/row")
+            and reply.status == 400
             and "capacity: 800" in reply.request.post_data_json["text"]
-        ):
-            page.mouse.down()
-        expect(page.locator("footer.status")).not_to_contain_text("Checking")
-        page.mouse.up()
+        ) as refused:
+            with page.expect_response(
+                lambda reply: reply.url.endswith("/preview/drawing")
+                and "capacity: 800" in reply.request.post_data_json["text"]
+            ):
+                page.mouse.down()
+            expect(page.locator("footer.status")).not_to_contain_text("Checking")
+            page.mouse.up()
+        assert "Unknown placement question 'missing'" in refused.value.text()
         assert "capacity: 800" in model_text(page)
         assert page.evaluate("window.issueSurvived"), (
             "The strip replaced the pressed button"
@@ -1368,7 +1374,13 @@ def check_model_immediate_edit(
                 button(dialog, "Apply binding").click()
                 expect(page.locator(".model .issues")).to_be_hidden()
                 assert "placement: reserve" in model_text(page)
-                undo.click()
+                with page.expect_response(
+                    lambda reply, edited=edited: reply.url.endswith("/preview/row")
+                    and reply.status == 400
+                    and reply.request.post_data_json["text"] == edited
+                ) as refused:
+                    undo.click()
+                assert "Select one placement question" in refused.value.text()
                 assert model_text(page) == edited
             print(
                 f"PASS immediate {action} with exact Undo and Redo at {width} px",
@@ -6600,13 +6612,17 @@ def walk_model(page: Page) -> None:
     expect(button(page, "Save")).to_be_disabled()
 
     finder = page.get_by_placeholder(re.compile("^Find a city"))
+    hint = page.get_by_text(re.compile("^Find a city or click the map"))
+    expect(hint).to_be_hidden()
     finder.focus()
     page.keyboard.type("Denver")
     expect(page.get_by_role("button", name=re.compile("^Denver.*Add"))).to_be_visible()
     page.keyboard.press("Enter")
     expect(page.locator("form.new-place :focus")).to_have_count(1)
+    expect(hint).to_be_visible()
     page.keyboard.press("Escape")
     expect(finder).to_be_focused()
+    expect(hint).to_be_hidden()
 
     layers = button(page, "Layers")
     press(layers)
