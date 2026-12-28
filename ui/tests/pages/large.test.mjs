@@ -39,7 +39,7 @@ const checks = sent => sent.filter(([path]) => path === "/preview/file").length;
 
 test("a large model runs as the file that was checked", async () => {
   const { page, host, runs, sent } = await opened(good), [run] = page.actions();
-  assert.match(host.textContent, /3 MB.*2\.1 MB.*NetLab accepts this model/);
+  assert.match(host.textContent, /^3 MB, limit 2\.1 MB✓ No errors$/);
   assert.deepEqual(sent.find(([path]) => path === "/preview/file")[1], { id: "0", revision: "r", inputs: [], libraries: [], results: [] });
   assert.equal(run.disabled, false);
   await run.run();

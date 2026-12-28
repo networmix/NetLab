@@ -12,11 +12,13 @@ class Node {
   append(...nodes) { for (const one of nodes) { if (one instanceof Node) one.parent = this; this.children.push(one); } }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   remove() { const { children } = this.parent; children.splice(children.indexOf(this), 1); this.parent = null; }
+  matches(selector) { return selector.split(", ").includes(this.tagName); }
   contains(node) { return node === this || this.children.some(one => one instanceof Node && one.contains(node)); }
   querySelectorAll(selector) {
     const [, tag, name, value] = /^(\w+)(?:\[(\w+)=(\w+)\])?$/.exec(selector);
     return this.children.filter(one => one instanceof Node).flatMap(one => [...one.tagName === tag && (!name || one.attributes[name] === value) ? [one] : [], ...one.querySelectorAll(selector)]);
   }
+  matches(selector) { return selector.split(",").some(tag => tag.trim() === this.tagName); }
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
   addEventListener(name, run) { (this.listeners[name] ??= []).push(run); }
   /** Every listener runs at the event itself, as in a browser. Resolves when all of them have finished. */
@@ -25,6 +27,7 @@ class Node {
     for (let node = this; node; node = node.parent) all.push(...(node.listeners[type] ?? []).map(run => run({ type, target: this, preventDefault() {} })));
     return Promise.all(all);
   }
+  matches() { return false; }
   focus() {}
   showModal() {}
   show() {}

@@ -2,6 +2,8 @@
 import { button, element } from "../../frame/controls.js";
 import { createSeen } from "../../frame/seen.js";
 import { byFile } from "../../frame/send.js";
+import { text as frameText } from "../../frame/text.js";
+import { tip } from "../../frame/tips.js";
 import { chooseFiles, chosenFiles, readWith } from "./inputs.js";
 import { askOptions, chosen, missing, run, standard } from "./run.js";
 import { text } from "./text.js";
@@ -16,8 +18,8 @@ export function createLarge(app) {
   const seen = createSeen({ holds, changed: () => app.refresh(), place: () => app.place });
 
   function paint() {
-    said.replaceChildren(problem ?? (seen.answer ? words.good : text.status.check));
-    node.replaceChildren(element("p", {}, words.size(draft.size, files.project.limits.editor_bytes)), element("p", {}, words.change), said,
+    said.replaceChildren(problem ?? (seen.answer ? frameText.run.good : text.status.check));
+    node.replaceChildren(element("p", {}, tip(element("span", {}, words.size(draft.size, files.project.limits.editor_bytes)), words.change)), said,
       problem ? element("p", {}, button(words.again, () => app.open("model", state, { again: true, replace: true }))) : "");
     app.refresh();
   }

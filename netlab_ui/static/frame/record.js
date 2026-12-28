@@ -1,4 +1,5 @@
 import { button, choose, dialog, element } from "./controls.js";
+import { tip } from "./tips.js";
 import { text } from "./text.js";
 
 // A link within the same record keeps the revision of the answer it came from.
@@ -42,24 +43,25 @@ export function launchInputVersions(changes) {
   const field = one => (one.count ? [`${one.count} ${one.kind}`, one.field]
     : [one.kind, one.address, one.field]).filter(Boolean).join(" / ");
   const value = one => one === null ? "unset" : typeof one === "string" ? one : JSON.stringify(one);
+  const row = (name, shown, description) => tip(element("span", {}, name, " · ", shown), description);
   const describe = one => {
     if (one.status === "changed") {
       const remainder = one.count - (one.addresses?.length ?? 0);
-      const members = one.addresses?.length ? ` (${one.addresses.join(", ")}${remainder > 0 ? ` and ${remainder} more` : ""})` : "";
-      return `${field(one)} changed from ${value(one.before)} to ${value(one.after)}${members}`;
+      const members = one.addresses?.length ? ` · ${one.addresses.join(", ")}${remainder > 0 ? ` and ${remainder} more` : ""}` : "";
+      return row(field(one), value(one.after), `Previous value: ${value(one.before)}${members}`);
     }
     const details = one.after && Object.entries(one.after).map(([name, item]) => `${name} ${value(item)}`).join(", ");
-    return `${field(one)} ${one.status}${details ? ` (${details})` : ""}`;
+    return row(field(one), one.status, details);
   };
   const studyDetails = study => {
     const lines = [
       study.declaration ? `Study declaration ${study.declaration}` : "",
-      study.rows ? `Rows changed from ${study.rows.before} to ${study.rows.after}` : "",
+      study.rows ? row("Rows", study.rows.after, `Previous value: ${study.rows.before}`) : "",
       study.axes ? `Row definitions changed for ${study.axes.join(", ")}` : "",
-      study.axis_order ? `Axis order changed from ${study.axis_order.before.join(", ")} to ${study.axis_order.after.join(", ")}` : "",
+      study.axis_order ? row("Axis order", study.axis_order.after.join(", "), `Previous order: ${study.axis_order.before.join(", ")}`) : "",
       study.vars ? `Variables changed for ${study.vars.join(", ")}` : "",
-      ...(study.settings ?? []).map(one => `${one.field} changed from ${value(one.before)} to ${value(one.after)}`),
-      study.definition_unavailable ? "This record does not preserve the original row definitions or variables." : "",
+      ...(study.settings ?? []).map(one => row(one.field, value(one.after), `Previous value: ${value(one.before)}`)),
+      study.definition_unavailable ? tip(element("span", {}, "Definitions not recorded"), "This record does not preserve the original row definitions or variables.") : "",
     ];
     return element("details", { open: true }, element("summary", {}, "Study changes"),
       element("ul", {}, ...lines.filter(Boolean).map(line => element("li", {}, line))));
@@ -73,7 +75,6 @@ export function launchInputVersions(changes) {
       shown < fields.total ? element("p", {}, `Showing ${shown} of ${fields.total} changes`) : "");
   };
   return element("section", { "aria-label": "Recorded input versions" },
-    element("p", { class: "note" }, "Inputs differ from the recorded calculation. This run uses the versions shown here."),
     element("ul", { class: "input-versions-list" }, ...changes.map(change =>
       element("li", {}, element("span", {}, versions({ change })),
         change.comparison_too_large ? element("span", {}, "Too large to compare") : "",
@@ -125,10 +126,11 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
    * What is said, in parts, and what can be done about it: [name, what it does]. A long name of a file gives way to the
    * words around it. On a phone the actions are in one menu, and what is said besides is left to the list of versions.
    */
-  function show({ name = "", said = "", more = "", about = null } = {}, ways = []) {
-    status.replaceChildren(...name ? [element("span", { class: "versions-name" }, name)] : [], element("span", {}, said),
-      ...more ? [element("span", { class: "versions-more" }, more)] : []);
-    if (about) status.setAttribute("title", about); else status.removeAttribute("title");
+  function show({ name = "", said = "", more = "", about = "", reason = "" } = {}, ways = []) {
+    const words = text.record;
+    status.replaceChildren(...name ? [element("span", { class: "versions-name" }, name), " · "] : [],
+      tip(element("span", {}, said), [reason, about].filter(Boolean).join(" ")),
+      ...more ? [tip(element("span", { class: "versions-more" }, ` · ${more}`), words.affectedHelp)] : []);
     actions.replaceChildren(...ways.map(([label, run]) => button(label, event => run(event.currentTarget))),
       ...ways.length ? [button("⋯", event => { closeWays = choose(event.currentTarget, text.record.ways, ways); }, {
         class: "versions-menu", "aria-label": text.record.ways, title: text.record.ways, "aria-haspopup": "menu" })] : []);
@@ -231,9 +233,16 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
           closeButton()));
       }
       const list = [words.versions, expand];
-      const model = changes.find(item => item.file === file && item.change.current !== null && ofModel(file, item.change));
+      const model = changes.find(item => item.file === file && ofModel(file, item.change));
+      if (model?.change.current === null) {
+        const others = changes.length - 1;
+        show({ name: last(model.change.name), said: words.isUnavailable, reason: words.unavailableHelp, about,
+          more: others ? words.inputsChanged(others, "other ") : "" }, [...restoring(), list]);
+        return;
+      }
       if (model) {
-        const others = changes.length - 1, said = { said: words.modelChanged, more: others ? ` · ${words.inputsChanged(others, "other ")}` : "", about };
+        const others = changes.length - 1;
+        const said = { said: words.modelChanged, more: others ? words.inputsChanged(others, "other ") : "", about, reason: words.modelChangedHelp };
         const ways = alternatives => show(said, [...alternatives, [words.again, () => again()], ...restoring(), list]);
         ways([]);
         const { files: saved } = await visit.request("/results", { model: file.source.name });
@@ -241,11 +250,20 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
         if (reading === mine && shown === key && same) ways([[words.sameModel, () => open(same)]]);
         return;
       }
-      // The model of this run is the one on disk if only the run beside it has changed inputs.
+      const missingBeside = changes.find(item => item.file !== file && item.change.current === null
+        && (changes.length === 1 || ofModel(item.file, item.change)));
+      if (missingBeside) {
+        const { file: compared, change } = missingBeside, others = changes.length - 1;
+        show({ name: last(change.name), said: words.isUnavailable, reason: words.comparedUnavailable, about,
+          more: others ? words.inputsChanged(others, "other ") : "" },
+          [[words.openCompared, () => open(compared)], list]);
+        return;
+      }
       const ways = [...changes.some(item => item.file === file) ? restoring() : [], list];
-      if (changes.length > 1) { show({ said: words.inputsChanged(changes.length), about }, ways); return; }
+      if (changes.length > 1) { show({ said: words.inputsChanged(changes.length), about, reason: words.affectedHelp }, ways); return; }
       const [{ file: of, change }] = changes, other = of !== file;
-      show({ name: last(change.name), said: change.current === null ? words.isUnavailable : words.hasChanged(other), about }, ways);
+      show({ name: last(change.name), said: change.current === null ? words.isUnavailable : words.inputChanged, about,
+        reason: change.current === null ? words.unavailableHelp : words.changedSince(other) }, ways);
     } catch (error) {
       if (reading !== mine) return;
       // The next check says all of it again.
@@ -311,10 +329,9 @@ function noticeGroup(app, notices) {
   const rows = notices.map(notice => notice.row).filter(Boolean);
   return element("section", { class: "run-status-notice" },
     rows.length ? element("h3", {}, rows.join(", ")) : "",
-    element("p", { role: "status" }, noQuestions ? words.noQuestions : words.status[status] ?? status),
+    element("p", { role: "status" }, noQuestions ? tip(element("span", {}, words.noQuestions), sources.size ? null : words.whereToAdd) : words.status[status] ?? status),
     issues.length ? element("ul", {}, ...issues) : "",
-    ...sourceLinks,
-    noQuestions && !sources.size ? element("p", {}, words.whereToAdd) : "");
+    ...sourceLinks);
 }
 
 export function recordNotices(app, notices, { reading = true } = {}) {

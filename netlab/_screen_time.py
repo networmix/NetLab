@@ -106,12 +106,16 @@ _BOUNDS = {
 }
 
 
-def _forecasts(reason: Mapping[str, Any], run: TimeRun) -> Iterator[str]:
-    """What a gate foresaw with the work, which the run itself need not show."""
+def _gate_forecasts(
+    reason: Mapping[str, Any], run: TimeRun
+) -> Iterator[tuple[str, Object]]:
+    """A gate's forecasts and refusals, with the readings that their lines describe."""
     for check in _time_reason(reason, run.rate_unit, run.time_unit)["checks"]:
-        lead = f"gate {check['question']}"
-        if check.get("message"):
-            yield f"{lead} refused: {check['message']}"
+        name = check["question"]
+        common = {"gate": name, "at": check["at"]}
+        lead = f"gate {name}"
+        if message := check.get("message"):
+            yield f"{lead} refused: {message}", {**common, "message": message}
         at = instant_text(Quantity(read_fraction(check["at"]["exact"]), run.time_unit))
         for witness in check.get("violations", ()):
             pair = witness["value"], witness["limit"]
@@ -122,12 +126,36 @@ def _forecasts(reason: Mapping[str, Any], run: TimeRun) -> Iterator[str]:
                     _in_order(amounts, 4, number_text), pair, strict=True
                 )
             )
-            subject = f" for {name}" if (name := witness.get("demands")) else ""
-            case = f" in a case of {name}" if (name := witness.get("study")) else ""
+            subject = f" for {one}" if (one := witness.get("demands")) else ""
+            case = f" in a case of {one}" if (one := witness.get("study")) else ""
+            metric = _BOUNDS[witness["bound"]]
             yield (
-                f"{lead}, forecast {_BOUNDS[witness['bound']]}{subject} {value} "
-                f"at {at}{case}, limit {limit}"
+                f"{lead}, forecast {metric}{subject} {value} at {at}{case}, limit {limit}",
+                {
+                    **common,
+                    "metric": metric,
+                    "demands": witness.get("demands"),
+                    "study": witness.get("study"),
+                    "value": pair[0],
+                    "limit": pair[1],
+                },
             )
+
+
+def _forecasts(reason: Mapping[str, Any], run: TimeRun) -> Iterator[str]:
+    """What a gate foresaw with the work, which the run itself need not show."""
+    return (text for text, _ in _gate_forecasts(reason, run))
+
+
+def gate_wait(reason: Mapping[str, Any], run: TimeRun) -> tuple[str, Object] | None:
+    """The first distinct forecast of a gate and the number of others."""
+    if reason["kind"] != "gate":
+        return None
+    found = dict(_gate_forecasts(reason, run))
+    if not found:
+        return None
+    first, *more = found
+    return first, {"forecast": found[first], "more": len(more)}
 
 
 def phase_reader(model: Model) -> _Phase:
@@ -171,6 +199,58 @@ def _work_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str:
     if "breaches" in event and kind == "health_broken":
         return f"{text}: {_breaches_text(event['breaches'])}"
     return text
+
+
+def event_display(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> Object:
+    """Short event names and their fields for Run and Case."""
+    kind = event["kind"]
+    if kind == "task_wait" and (reason := event.get("reason")):
+        gate = gate_wait(reason, run)
+        if gate:
+            return {
+                "display": {
+                    "name": _TASK_EVENTS[kind],
+                    "fields": [member_text(event["element"]["task"])],
+                    **gate[1],
+                }
+            }
+    if kind in {"task_phase", "health_phase"}:
+        task = kind == "task_phase"
+        member = event["element"]["task" if task else "group"]
+        phase = action("maintenance" if task else "health", member[0], event["phase"])
+        return {
+            "display": {
+                "name": (_TASK_EVENTS if task else _HEALTH_EVENTS)[kind],
+                "fields": [member_text(member), phase.replace(": ", " ", 1)],
+            }
+        }
+    if kind == "tunnels_installed":
+        read = event["read"]
+        if str(read.unit) == "ms" and read.amount >= 1000:
+            read = Quantity(read.amount / 1000, "s")
+        return {
+            "display": {
+                "name": f"Controller cycle {event['cycle']}",
+                "fields": [
+                    event["element"]["domain"],
+                    f"Read {instant_text(read)}",
+                    f"Tunnels −{len(event['removed'])} +{len(event['added'])}",
+                ],
+            }
+        }
+    if kind == "tunnel_down":
+        tunnel = event["element"]["tunnel"]
+        return {
+            "display": {
+                "name": "Tunnel break",
+                "fields": [
+                    _element_text(event["cause"]),
+                    tunnel["mesh"],
+                    f"{tunnel['head']} → {tunnel['tail']}",
+                ],
+            }
+        }
+    return {}
 
 
 def _set_text(values: Mapping[str, Mapping[str, Any]]) -> str:
@@ -755,6 +835,17 @@ def time_tracks(
     )
 
 
+def incomplete_window(run: TimeRun) -> str:
+    """The extent of a window that ended early, with the run's status."""
+    start, stop = run.covered
+    status = run.status.replace("_", " ")
+    return (
+        "Incomplete window. Covered "
+        f"{_period_text(start.amount, stop.amount, run.time_unit)} "
+        f"of {instant_text(run.horizon)} ({status})."
+    )
+
+
 def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str]]:
     """The events of a run with their times, and what explains the run as a whole."""
     details = []
@@ -784,18 +875,17 @@ def timeline_facts(run: TimeRun, action: _Phase) -> tuple[list[Object], list[str
         if text is None:
             continue
         events.append(
-            dict(kind=event["kind"], instant=json_value(event["instant"]), text=text)
+            dict(
+                kind=event["kind"],
+                instant=json_value(event["instant"]),
+                text=text,
+                **event_display(event, action, run),
+            )
         )
     if (finish := run.finish) is not None:
         details.append(finish_line(finish))
     if (stable := run.stable_from) is not None:
         details.append(f"Certified stable from {instant_text(stable)}")
     if not run.complete:
-        start, stop = run.covered
-        status = run.status.replace("_", " ")
-        details.append(
-            "Incomplete window. Covered "
-            f"{_period_text(start.amount, stop.amount, run.time_unit)} "
-            f"of {instant_text(run.horizon)} ({status})."
-        )
+        details.append(incomplete_window(run))
     return events, list(dict.fromkeys(details))

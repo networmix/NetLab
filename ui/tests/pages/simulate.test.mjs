@@ -8,6 +8,7 @@ import { failureKey } from "../../../netlab_ui/static/pages/case/page.js";
 import { emptyAnswer } from "../../../netlab_ui/static/editing/view.js";
 import { simulate, undo } from "../../../netlab_ui/static/pages/case/simulate.js";
 import "./dialog.mjs";
+import { tipsIn } from "./tips.mjs";
 
 const question = "  timed: {type: loss_over_time, demands: all, failures: cut, horizon: 6}\n";
 const plain = `demands: {all: {file: table.csv}}\ndomains:\n  net: {nodes: "**"}\nfailures: {}\nquestions:\n  static: {type: placement}\n`;
@@ -58,7 +59,7 @@ async function page(text, held) {
   const failure = { ask: { question: "static", causes: [] }, source: { id: "a", row: "a" }, still: () => key === failureKey(app.state) };
   await draft.open({ id: "a" }, "a.yaml", app);
   return {
-    app, disk, sent, tried, checked, drawings, said, visit, sheet, held, project,
+    app, failure, disk, sent, tried, checked, drawings, said, visit, sheet, held, project,
     follow: () => simulate(app, failure, "A – B", visit).catch(error => { if (error.name !== "AbortError") throw error; }),
     type(value) { const box = sheet().querySelector("input"); box.value = value; box.send("input"); },
     release() { held.path = null; for (const go of waiting.splice(0)) go(); },
@@ -112,9 +113,9 @@ test("Simulate shows the effective changes and pins before starting a run", asyn
   await turn();
   const shown = one.sheet();
   assert.match(shown.textContent, /a.yaml · Recorded 01234567 · Draft abcdef01/);
-  assert.match(shown.querySelector("details").textContent, /18 nodes \/ detection_time changed from unset to 1 \(A, B, C and 15 more\)/);
-  assert.match(shown.querySelector("details").textContent, /2 links \/ capacity changed from 10 to 20 \(east, west\)/);
-  assert.match(shown.querySelector("details").textContent, /demands \/ d \/ rate changed from 2 to 8/);
+  const changed = shown.querySelector("details").querySelectorAll("span");
+  assert.deepEqual(changed.map(node => node.textContent), ["18 nodes / detection_time · 1", "2 links / capacity · 20", "demands / d / rate · 8"]);
+  assert.ok(changed.every(node => Object.hasOwn(node.dataset, "tip")));
   assert.match(shown.textContent, /Showing 21 of 22 changes/);
   assert.deepEqual(one.sent, []);
   await one.press();
@@ -232,7 +233,7 @@ for (const [name, action] of Object.entries(actions)) {
       await turn();
       // A write that was sent is finished, and the page says that no run has followed it.
       assert.deepEqual([one.sent.map(([path]) => path), one.disk.a.text === action.text], [held === action.path ? [] : [held], !wrote]);
-      if (wrote) assert.equal(one.said.at(-1)[0], "a.yaml is saved with the question. The run has not started, because its page or window was closed.");
+      if (wrote) assert.equal(one.said.at(-1)[0], "a.yaml saved. The run has not started, because its page or window was closed.");
       assert.equal(document.body.children.length, 0);
     }
   });
@@ -325,7 +326,7 @@ test("a model without times gets the form of times with its proposed values, and
   await one.follow();
   await turn();
   const labels = one.sheet().querySelectorAll("label").map(label => label.textContent);
-  assert.deepEqual(labels, ["Failure detectionsdetection_time", "SPF delaysspf_delay", "FIB updatesfib_update_time", "Simulated timeshorizon", "Local repairlocal_repair"]);
+  assert.deepEqual(labels, ["Failure detectionExamplesdetection_time", "SPF delayExamplesspf_delay", "FIB updateExamplesfib_update_time", "Simulated timeExampleshorizon", "Local repairExamplelocal_repair"]);
   assert.deepEqual(one.drawings.map(({ text, inputs }) => [text, inputs]), [[plain, [{ id: "t", revision: "t1" }]]]);
   assert.deepEqual([one.sent, one.disk.a.text], [[], plain], "nothing is written before the person agrees");
   one.sheet().querySelectorAll("input")[3].value = "90";
@@ -345,6 +346,80 @@ test("a model without times gets the form of times with its proposed values, and
 const again = async one => { await one.sheet().querySelectorAll("button").find(node => node.textContent === "Check again").send("click"); await turn(); };
 const boxes = one => one.sheet().querySelectorAll("input").map(node => node.value);
 
+/** The rows above the lines of the list of changes, by what they are about. */
+const rowsOf = sheet => Object.fromEntries(sheet.querySelectorAll("div").filter(one => one.attributes["data-change"]).map(one => [one.attributes["data-change"], one.children.map(part => part.textContent)]));
+
+test("the changes to the model name the admission that the simulation turns off", async () => {
+  const [domain] = drawn.domains;
+  domain.admission = "controlled";
+  try {
+    const one = await page(plain, {});
+    await one.follow();
+    await turn();
+    assert.deepEqual(rowsOf(one.sheet()).admission, ["Admissionnet", "controlled → none"]);
+  } finally { domain.admission = "none"; }
+});
+
+test("what the draft has changed before is named too when Simulate saves it", async () => {
+  const one = await page(`${filled}rules: [{nodes: a, set: {switchover: true}}]\n`, {});
+  one.app.draft.edit(one.app.draft.text.replace("switchover: true", "switchover: false").replace("spf_delay: 1", "spf_delay: 2, forwarding: {admission: none}"));
+  await one.follow();
+  await turn();
+  const rows = rowsOf(one.sheet());
+  assert.deepEqual(rows, { spf_delay: ["SPF delaynet", "1 → 2"], admission: ["Admissionnet", "not set → none"], switchover: ["Tunnel head switchovera", "on → off"] });
+  await one.press();
+  assert.match(one.disk.a.text, /switchover: false/);
+});
+
+test("the times are those of the draft while it has changes that are not saved", async () => {
+  const row = (field, label, value, targets) => ({ field, label, value, unit: "s", stated: true, targets, count: targets.length });
+  const one = await page(filled, { times: [row("detection_time", "Failure detection", 3, ["a"]), row("spf_delay", "SPF delay", 1, ["net"]), row("horizon", "Simulated time", 6, ["static"])] });
+  one.app.draft.edit(`${filled}rules: [{nodes: a, set: {detection_time: 3}}]\n`);
+  await one.follow();
+  await turn();
+  const origins = one.sheet().querySelectorAll("div").filter(node => node.attributes.class === "time-row").map(node => node.children[0].textContent);
+  assert.deepEqual(origins, ["Failure detectionFrom the draft · a", "SPF delayFrom the draft · net", "Simulated timeFrom the draft · static"]);
+  assert.equal(one.sheet().querySelectorAll("h3").at(-1).textContent, "Changes to the saved file");
+});
+
+test("a value that changes with a variable of the draft is not called one of the model", async () => {
+  const beat = `${filled}vars: {beat: 1}\nrules: [{nodes: a, set: {detection_time: $beat}}]\n`;
+  const one = await page(beat, { times: [{ field: "detection_time", label: "Failure detection", value: 2, unit: "s", stated: true, targets: ["a"], count: 1 }] });
+  one.app.draft.edit(beat.replace("beat: 1", "beat: 2"));
+  await one.follow();
+  await turn();
+  const [row] = one.sheet().querySelectorAll("div").filter(node => node.attributes.class === "time-row");
+  assert.equal(row.children[0].textContent, "Failure detectionFrom the draft · a");
+  assert.deepEqual(rowsOf(one.sheet()).beat.at(-1), "1 → 2");
+});
+
+test("a field of the form names the draft or the model as the origin of its value", async () => {
+  const [before, was] = [drawn.times, "rules: [{nodes: a, set: {detection_time: 3}}]\n"];
+  drawn.times = { ...before, detection_time: { stated: [{ value: 3, count: 1, places: [{ source: drawn.source, key_path: ["rules", { position: 0 }, "set", "detection_time"] }] }], without: [] } };
+  try {
+    const one = await page(plain, {}), note = () => one.sheet().querySelector("label").querySelector("small").textContent;
+    one.app.draft.edit(plain + was);
+    await one.follow();
+    await turn();
+    assert.equal(note(), "From the draft");
+    one.type("4");
+    assert.equal(note(), "Entered here, 3 in the draft");
+    one.sheet().close();
+    const saved = await page(plain + was, {});
+    await saved.follow();
+    await turn();
+    assert.equal(saved.sheet().querySelector("label").querySelector("small").textContent, "From the model");
+  } finally { drawn.times = before; }
+});
+
+test("a time that the draft has changed before has a row beside its field", async () => {
+  const one = await page(plain, {});
+  one.app.draft.edit(`${plain}rules: [{nodes: a, set: {detection_time: 3}}]\n`);
+  await one.follow();
+  await turn();
+  assert.deepEqual(rowsOf(one.sheet()).detection_time, ["Failure detectiona", "not set → 3"]);
+});
+
 test("what was typed goes over into the form about the text that the file has now", async () => {
   const one = await page(plain, { path: null }), open = text => one.app.draft.open({ id: "a" }, "a.yaml", { opened() {}, request: async () => { Object.assign(one.disk.a, { text, turn: one.disk.a.turn + 1 }); return { text, revision: `a${one.disk.a.turn}` }; } });
   await one.follow();
@@ -359,7 +434,7 @@ test("what was typed goes over into the form about the text that the file has no
   await again(one);
   assert.equal(document.body.children.length, 1);
   assert.deepEqual(boxes(one).slice(0, 4), ["4", proposed[1], proposed[2], "90"]);
-  assert.doesNotMatch(one.sheet().textContent, /Typed before/);
+  assert.doesNotMatch(one.sheet().textContent, /Not used/);
   await one.press();
   assert.deepEqual(one.sent.map(([path]) => path), ["/save", "/jobs"]);
   for (const line of [/# later/, /detection_time: 4/, /horizon: 90/]) assert.match(one.disk.a.text, line);
@@ -374,7 +449,20 @@ test("a typed time that the file has no place for any more is named with its val
   await one.app.draft.open({ id: "a" }, "a.yaml", { opened() {}, request: async () => { Object.assign(one.disk.a, { text: filled, turn: 2 }); return { text: filled, revision: "a2" }; } });
   await again(one);
   assert.equal(boxes(one)[0], "4", "the file has its times now, and the form still opens for what was typed");
-  assert.match(one.sheet().textContent, /Typed before, with no place in the model as it is now: Simulated time: 90 s/);
+  assert.match(one.sheet().textContent, /Not used: Simulated time: 90 s/);
+  const tips = new Map(tipsIn(one.sheet()));
+  assert.match(tips.get("Not used: Simulated time: 90 s"), /no place in the model as it is now/);
+  assert.match(tips.get("Existing question: timed"), /asks this already/);
+});
+
+test("the list of changes says that it has those of the draft too, and one of several equal failures says what is followed", async () => {
+  const one = await page(filled.replace(question, ""), { path: null });
+  one.app.draft.edit(`${one.app.draft.text}# mine\n`);
+  await simulate(one.app, { ...one.failure, equal: 3 }, "A – B", one.visit);
+  await turn();
+  const tips = new Map(tipsIn(one.sheet()));
+  assert.match(tips.get("1 of 3 equal failures"), /leaves the same network/);
+  assert.match(tips.get("Changes to the saved file"), /your unsaved changes too/);
 });
 
 test("a form that cannot open leaves the one before with all that was typed", async () => {
@@ -400,7 +488,7 @@ test("a time that only the simulator misses opens the same form, and a question 
   await turn();
   const sheet = one.sheet(), lines = sheet.querySelectorAll("label");
   assert.equal(document.body.children.length, 1);
-  assert.deepEqual(lines.map(line => [line.textContent, line.hidden]).slice(-2), [["Simulated timeFrom the modelshorizon", true], ["Local repairlocal_repair", false]]);
+  assert.deepEqual(lines.map(line => [line.textContent, line.hidden]).slice(-2), [["Simulated timeFrom the draftshorizon", true], ["Local repairExamplelocal_repair", false]]);
   // The simulator still misses it, so the reason is shown and the form stays.
   assert.match(sheet.querySelectorAll("p").map(line => line.textContent).join(), /a: write local_repair/);
   assert.equal(one.checked.at(-1).match(/horizon: 6/g).length, 1);
@@ -419,7 +507,7 @@ test("Undo waits for the end of the run, and stays when the server is still at i
   Object.assign(one.app, { running: true, ended: () => new Promise(done => { end = done; }) });
   const work = undo(one.app, back, filled, { disk: plain, draft: plain });
   await turn();
-  assert.deepEqual([one.tried, one.said.at(-1)], [[], ["a.yaml will be as it was before when the run has ended"]]);
+  assert.deepEqual([one.tried, one.said.at(-1)], [[], ["Undo after the run: a.yaml"]]);
   one.app.running = false;
   one.held.refuse = "running";
   end();

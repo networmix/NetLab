@@ -26,6 +26,7 @@ import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
 import { lossLegend } from "../../../netlab_ui/static/pages/run/chart.js";
 import { caseName, caseWord, failureName, mount, planned } from "../../../netlab_ui/static/pages/results/page.js";
 import { Node } from "./document.mjs";
+import { tipsIn } from "./tips.mjs";
 
 test("the time of a mark or of an address need not be one that the part of a run has", () => {
   const instants = ["1", "4/3", "2"].map(exact => ({ exact, at: exactNumber(exact) })), to = (exact, by) => beside(instants, exact, by)?.exact;
@@ -75,7 +76,7 @@ test("a completed model without questions opens the questions control", () => {
   let link;
   const shown = recordNotice({ href(page, state) { link = writeAddress(page, state); return link; } },
     { status: "completed", no_questions: true, source: "model.yaml", issues: [] });
-  assert.match(shown.textContent, /The model has no questions/);
+  assert.match(shown.textContent, /No questions/);
   assert.deepEqual(readAddress(link), {
     page: "model", state: { file: "model.yaml", left: "outline", focus: "questions" },
   });
@@ -162,12 +163,13 @@ const shown = nodes => nodes.map(one => one.textContent ?? String(one)).join("|"
 test("a part of a case that the run did not record says so and claims no loss", () => {
   const moment = { demands: null, nodes: null, places: null, loads: null, down: { wires: [], nodes: [], physical: [] },
     node_list: { names: ["A", "B"], total: 2 } }, course = { flows: null, routes: true };
-  assert.equal(shown(lossPanel({ ...parts, moment, course })), "Lost traffic is not recorded");
-  assert.match(shown(lossPanel({ ...parts, moment: { ...moment, demands: { rows: [], found: 0, total: 0 } }, course })), /^Nothing is lost$/);
-  assert.equal(shown(demandsPanel({ ...parts, moment, course })), "Recovery times are not recorded");
+  assert.equal(shown(lossPanel({ ...parts, moment, course })), "Not recorded");
+  assert.match(shown(lossPanel({ ...parts, moment: { ...moment, demands: { rows: [], found: 0, total: 0 } }, course })), /^No loss$/);
+  assert.equal(shown(demandsPanel({ ...parts, moment, course })), "Recovery time|Not recorded");
+  assert.equal(shown(demandsPanel({ ...parts, moment, course: null })), "Not simulated");
   // Every node still leads to its forwarding table.
   const nodes = shown(nodesPanel({ ...parts, moment, course }));
-  assert.match(nodes, /Received traffic is not recorded/);
+  assert.match(nodes, /^\|?Traffic to each node\|Not recorded\|/);
   assert.match(nodes, /NodeAB/);
 });
 
@@ -221,28 +223,32 @@ test("the links of a case start with all that failed", () => {
 });
 
 test("loads are computed on demand only where they can be, and otherwise the case says why not", () => {
-  const down = { wires: [] }, why = "This case has no placement.", asks = moment => {
+  const down = { wires: [] }, why = { reason: "case-has-no-placement", state: "Not calculated", message: "This case has no placement." }, asks = moment => {
     const drawn = linksPanel({ ...parts, moment: { down, loads: null, ...moment }, chosen: () => false });
-    return [drawn.filter(one => one.tag === "button").map(one => shown([one])), shown(drawn).includes(why)];
+    return [drawn.filter(one => one.tag === "button").map(one => shown([one])), /Not calculated/.test(shown(drawn)), /This case has no/.test(shown(drawn))];
   };
-  assert.deepEqual(asks({ can_compute_loads: true, no_loads_reason: null }), [["Compute loads"], false]);
-  assert.deepEqual(asks({ can_compute_loads: false, no_loads_reason: why }), [[], true]);
-  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: null } }), [["Show loads"], false]);
-  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: why } }), [[], true]);
+  assert.deepEqual(asks({ can_compute_loads: true, no_loads_reason: null }), [["Compute loads"], false, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, no_loads_reason: why }), [[], true, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: null } }), [["Show loads"], false, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: why } }), [[], true, false]);
 });
 
 test("the page of the largest scale starts with the links that limit it, and says when none is found", () => {
   const corridor = (from, to, wires, load) => ({ ends: [to, from], from, to, wires, load: { approx: load }, capacity: { approx: 60 } });
   const boundary = { capacity: { approx: 100, unit: "Gb/s" }, corridor_count: 3, corridors: [corridor("Chicago", "Denver", [["c1", "chi", "den"], ["c2", "chi", "den"]], 58.75), corridor("Atlanta", "Denver", [["a1", "atl", "den"]], 0)] };
-  const scale = { text: "scale 1.27", bottleneck: { text: ["bottleneck: Denver, in, 3 corridors", "100 Gb/s of capacity, 100.001 needed at 1.28"], boundary } };
+  const scale = { text: "scale 1.27", bottleneck: { facts: [{ label: "Bottleneck", value: "Denver, in", message: null }, { label: "Capacity", value: "100 Gb/s", message: null }, { label: "Needed at scale 1.28", value: "100.001 Gb/s", message: null }], boundary } };
   const said = shown(limitPanel({ ...parts, moment: { demands: null }, scale }));
-  assert.match(said, /^Bottleneck: Denver, in, 3 corridors\|100 Gb\/s of capacity, 100\.001 needed at 1\.28\|/);
+  assert.match(said, /^BottleneckDenver, inCapacity100 Gb\/sNeeded at scale 1\.28100\.001 Gb\/s\|/);
   assert.match(said, /Chicago → Denverc1c258\.7560/);
+  // Two of the three pairs are listed, and the header counts all.
+  assert.match(said, /Between places \(3\)/);
   assert.match(said, /\+ 1 more pair of places$/);
   assert.deepEqual(limiting({ scale }).map(([id]) => id), ["c1", "c2", "a1"]);
   // The search can stop at its own limit, and then nothing is known to hold the traffic.
   const open = { text: "scale at least 4 (max_scale)", bottleneck: null };
   assert.equal(shown(limitPanel({ ...parts, moment: { demands: null }, scale: open })), "Scale at least 4 (max_scale)");
+  const none = { text: "No scale fits at this resolution", stop: { reason: "no-feasible-scale", state: "No feasible scale", message: "No scale fits at this resolution." }, bottleneck: null };
+  assert.equal(shown(limitPanel({ ...parts, moment: { demands: null }, scale: none })), "No feasible scale");
   assert.deepEqual(limiting({ scale: open }), []);
   assert.deepEqual([{ scale }, { scale: null }].map(one => partsOf(one)[0].id), ["limit", "nodes"]);
   // The parts are those that the answer can have, and the path of the demand that waited longest opens first.
@@ -447,7 +453,9 @@ test("Simulate leaves another draft alone, and says why NetLab refuses a questio
   assert.deepEqual(refused.asked, [["/preview/over-time", { id: "7", revision: "r", text: file, name: "a", ...failure.ask, record: refused.visit.record }]]);
   const gone = desk({}, () => assert.fail("nothing is asked"));
   await simulate(gone.app, { ...failure, source: { id: null, row: "a" } }, "A – B", gone.visit);
-  assert.deepEqual(gone.said, ["The model of this record is not in the project"]);
+  assert.deepEqual(gone.said, ["Model not found: open the project of this run to continue."]);
+  await simulate(gone.app, { ...failure, source: { id: null, row: "a", name: "backbone.yaml" } }, "A – B", gone.visit);
+  assert.equal(gone.said.at(-1), "Model not found: connect backbone.yaml to this project to continue.");
 });
 
 const later = () => { const one = {}; one.promise = new Promise((resolve, reject) => Object.assign(one, { resolve, reject })); return one; };
@@ -591,7 +599,8 @@ test("a demand is told from the others between its ends wherever it is named", (
 const all = (node, wanted) => [...wanted(node) ? [node] : [], ...(node.children ?? []).flatMap(one => all(one, wanted))];
 const tagged = (node, tag) => all(node, one => one.tag === tag);
 const classed = (node, name) => all(node, one => one.attributes?.class?.split(" ").includes(name));
-const line = (text, name = null, capitalize = true) => ({ text, name, capitalize });
+const fact = (label, value, more) => ({ label, metric: null, value, bound: null, ...more });
+const line = (text, name = null, capitalize = true, facts = []) => ({ text, name, capitalize, facts });
 const question = (name, more) => ({ name, type: "placement", status: "answered", messages: [], text: [], studies: [], scales: [], broken: [], ...more });
 /** A reading of several failures as the server says it, and that of a single row. */
 const states = { stopped: "Not reached", not_reached: "Not reached", not_recorded: "Not recorded", not_run: "Not simulated", calculation_failed: "Not calculated", no_traffic: "No traffic", no_change: "No route changed", no_time: "No interval", interrupted: "Interrupted" };
@@ -633,25 +642,29 @@ test("two losses of one failure have one decimal place each", async () => {
   assert.deepEqual(shown, [["22.5%", "22.5%"], ["40.0%", "22.5%"], ["0.05%", "0%"]]);
 });
 
-test("Results capitalizes its words and keeps the spelling of names and keywords", async () => {
-  const deadline = "finish_by 1 d 1 h: missed, the work was not over when the run ended";
+test("an answer stands as names and values, and the line of NetLab is its tooltip", async () => {
+  const deadline = "finish_by 1 d 1 h: missed, the work was not over when the run ended", late = [fact("finish_by 1 d 1 h", "Not finished")], unit = "Gb/s";
+  const lost = [fact(null, { approx: 3563.390625, exact: "228057/64", unit: [unit, "s"] }, { metric: "lost_volume", bound: "at_least" }), fact("Stopped at", { approx: 12, exact: "12", unit: "s" })];
+  const shares = [fact(null, { approx: 0.0662, exact: "331/5000", unit: null }, { metric: "lost_volume_ratio" }), fact("Highest loss", { approx: 6, exact: "6", unit }, { bound: "exact" }), fact("BW@90", { approx: 0.7981, exact: "7981/10000", unit: null })];
   const { host } = await results({
     questions: [question("nights", {
-      text: [line("no loss"), line(deadline, "cuts", false), line(deadline, "dark", false), line(deadline, null, false)],
-      studies: [{ label: line("under cuts"), text: [line("healthy 18 Gb/s")] }],
+      text: [line("lost at least 3563.390625 Gb, the run stopped at 12 s", null, true, lost), line(deadline, "cuts", false, late), line(deadline, null, false, late)],
+      studies: [{ label: line("under cuts"), text: [line("6.6% of the offered volume", null, true, shares)] }],
     })],
     lists: [list("nights", null, 0)], list: { ...list("nights", null, 0), rows: [] },
   });
   const [table] = classed(host, "questions"), answer = table.children[1].children[0].children[1];
-  assert.deepEqual(answer.children.slice(0, 6).map(one => one.textContent),
-    ["No loss", `cuts: ${deadline}`, `dark: ${deadline}`, deadline, "Under cuts", "Healthy 18 Gb/s"]);
-  assert.equal(answer.children[4].tag, "h3");
+  const shown = ["Lost volume at least 3,563 Gb · Stopped at 12 s", "cuts: finish_by 1 d 1 h Not finished", "finish_by 1 d 1 h Not finished", "Lost traffic 6.6% · Highest loss 6 Gb/s · BW@90 79.8%"];
+  assert.deepEqual(answer.children.slice(0, 5).map(one => one.textContent), [...shown.slice(0, 3), "Under cuts", shown[3]]);
+  assert.equal(answer.children[3].tag, "h3");
+  // A name keeps its spelling, and other words begin with a capital.
+  assert.deepEqual(tipsIn(answer).slice(0, 4), [[shown[0], "Lost at least 3563.390625 Gb, the run stopped at 12 s"], [shown[1], `cuts: ${deadline}`], [shown[2], deadline], [shown[3], "6.6% of the offered volume"]]);
 });
 
 test("Results begin with the kinds of failure, and all that is said in words is closed below", async () => {
   const links = list("lost-traffic", "link", 22), nodes = list("lost-traffic-2", "node", 18, { apart: [{ label: "Scale", value: "2" }] });
   const { host, moves } = await results({
-    questions: [question("growth", { type: "max_scale", text: [line("scale 1.25")] }), question("lost-traffic"), question("lost-traffic-2")],
+    questions: [question("growth", { type: "max_scale", text: [line("scale 1.25", null, true, [fact("Largest scale", "1.25")])] }), question("lost-traffic"), question("lost-traffic-2")],
     lists: [links, nodes], list: { ...links, rows: [lost("a-b", 0.25), lost("b-c", 0)], found: 2, rest: null }, warnings: ["The unit looks like a slip"],
   });
   const [tabs] = classed(host, "segmented");
@@ -727,7 +740,8 @@ test("Case opens a failed calculation without figures and keeps the next address
   assert.equal(readAddress(next.attributes.href).state.case, "2");
   app.state = { ...app.state, tab: "loss" };
   await page.show(app.state, visit);
-  assert.match(host.textContent, /Loss details are unavailable because the calculation gave no result/);
+  assert.match(host.textContent, /Not calculated$/);
+  assert.deepEqual(tipsIn(host).at(-1), ["Not calculated", failure]);
 });
 
 test("a simulated case from the list of a study begins with its lost volume", async () => {
@@ -852,12 +866,13 @@ test("one list of failures has no tabs", async () => {
 test("a refused question and a broken limit stand above the results", async () => {
   const { host } = await results({
     questions: [question("fast", { status: "refused", messages: ["must state resolution"] }), question("late", { status: "not_answered" }),
-      question("kept"), question("tight", { broken: [line("violated in 2 of 5 cases: max_loss 0 Gb/s", null, false), line("violated: max_loss 1", "cuts", false)] })],
+      question("kept"), question("tight", { broken: [line("violated in 2 of 5 cases: max_loss 0 Gb/s", null, false, [fact("Violated cases", "2 of 5"), fact(null, "max_loss 0 Gb/s")]), line("violated: max_loss 1", "cuts", false, [fact(null, "max_loss 1")])] })],
     lists: [list("kept", "link", 2)], list: { ...list("kept", "link", 2), rows: [], found: 0, rest: null },
   });
   const [refused, broken, head] = host.children.filter(one => one !== "");
-  assert.deepEqual(refused.children.map(one => one.textContent), ["NetLab could not answer", "fast: must state resolution", "late: Not answered"]);
-  assert.deepEqual(broken.children.map(one => one.textContent), ["Broken limits", "tight: violated in 2 of 5 cases: max_loss 0 Gb/s", "tight: cuts: violated: max_loss 1"]);
+  assert.deepEqual(refused.children.map(one => one.textContent), ["No answer", "fast: must state resolution", "late: Not answered"]);
+  assert.deepEqual(broken.children.map(one => one.textContent), ["Broken limits", "tight: Violated cases 2 of 5 · max_loss 0 Gb/s", "tight: cuts: max_loss 1"]);
+  assert.deepEqual(tipsIn(broken).map(([, said]) => said), ["violated in 2 of 5 cases: max_loss 0 Gb/s", "cuts: violated: max_loss 1"]);
   assert.equal(head.attributes.class, "head");
 });
 
@@ -896,7 +911,7 @@ test("a loss of which a part is unknown is a lower bound, and no loss in a part 
   });
   const reason = "Routing changes are not recorded: set recovery: true under study.time_outputs";
   const unrecorded = { ...part(50), gaps: [told({ kind: "not_recorded", reason, count: 4 })], same: false };
-  assert.deepEqual((await figures({ convergence: unrecorded })).convergence, ["at least 50 ms", `4 not recorded · ${reason}`]);
+  assert.deepEqual((await figures({ convergence: unrecorded })).convergence, ["at least 50 ms", "4 not recorded"]);
   assert.deepEqual((await figures({ after: part(0.455) })).loss_after, ["at least 45.5%", "2 of 5 failures · 4 not reached"]);
   // Where nothing is known, the word for the reason stands in place of the number, another one for each reason.
   const none = kind => read(null, 0, { total: kind.startsWith("no_") ? 0 : 5, gaps: [{ kind, count: 5 }] });
@@ -933,6 +948,25 @@ test("the tooltip of a reading names every cause that it lacks something for, wi
   assert.deepEqual([read(0.25, 3), null].map(lackingTip), [[null, { lines: [], scroll: false }], [null, { lines: [], scroll: false }]]);
 });
 
+test("Results attaches every reason and count to the visible convergence and loss bounds", async () => {
+  const gaps = [
+    { kind: "not_recorded", count: 2, message: "Set recovery: true to record routing changes." },
+    { kind: "not_recorded", count: 1, message: "The recorded times use mixed units." },
+    { kind: "calculation_failed", count: 1, message: "The iteration budget was exceeded." },
+  ];
+  const one = list("late", "link", 5, { units: { rate: "Gb/s", time: "ms" }, time_questions: ["late"], runs: { timed: 5, total: 5 } });
+  const bound = value => read(value, 1, { bound: "at_least", total: 5, gaps, losing: 1 });
+  one.summary = { ...one.summary, during: bound(0.5), convergence: bound(50) };
+  const { host } = await results({ questions: [question("late")], lists: [one], list: { ...one, rows: [], found: 0, rest: null } });
+  for (const [id, shown] of [["loss_before", "at least 50.0%"], ["convergence", "at least 50 ms"]]) {
+    const reading = classed(host, "metric").find(node => node.attributes["data-metric"] === id);
+    const [, explanation = ""] = tipsIn(reading).find(([value]) => value === shown) ?? [];
+    assert.match(explanation, /2 not recorded: Set recovery: true to record routing changes\./);
+    assert.match(explanation, /1 not recorded: The recorded times use mixed units\./);
+    assert.match(explanation, /1 not calculated: The iteration budget was exceeded\./);
+  }
+});
+
 test("the failures that are not shown say what is known of them", async () => {
   const one = list("late", "link", 9);
   const said = async rest => classed((await results({ questions: [question("late")], lists: [one], list: { ...one, rows: [lost("a-b", 0.5)], found: 7, rest } })).host, "note").map(node => node.children.slice(0, -1).map(part => part.textContent ?? part).join(""));
@@ -947,8 +981,10 @@ test("the lost volume of a run that ended early is a bound, and the list says th
   const row = (run, approx, reading) => ({ run, lost: quantity(approx), bar: { approx: 1 }, broken: false, reading, readings: {} });
   const { host } = await results({ questions: [question("late", { type: "loss_over_time" })], lists: [one], list: { ...one, rows: [], found: 3 }, course: { question: "late", study: 0, count: 3, schedule: false },
     course_runs: { rows: [row(3, 1.5, exact(1.5)), row(5, 0.375, cut(0.375)), row(2, 0, cut(null))], remaining: 0, lost: read(1.5, 1, { bound: "at_least", total: 3, gaps: [{ kind: "stopped", count: 2 }] }), curves: {} } });
-  assert.deepEqual(classed(host, "losses")[0].children[1].children.map(node => node.children[1].textContent), ["1.5 Gb", "at least 0.375 Gbended at 150 ms of 300 ms", "–ended at 150 ms of 300 ms"]);
-  assert.match(classed(host, "note")[0].textContent, /^2 not reached: .*order/);
+  assert.deepEqual(classed(host, "losses")[0].children[1].children.map(node => node.children[1].textContent), ["1.5 Gb", "at least 0.375 Gbended at 150 ms of 300 ms", "Not reachedended at 150 ms of 300 ms"]);
+  const early = classed(host, "note")[0].children[0];
+  assert.equal(early.textContent, "2 not reached");
+  assert.ok(Object.hasOwn(early.dataset, "tip"));
 });
 
 test("All answers say a time as words", async () => {
@@ -976,7 +1012,7 @@ test("the only run of a question opens at once, unless a limit is broken or the 
   assert.deepEqual([opened, host.children.length], [[["run", { record: "a.run.json", question: "nights", study: null, run: 4 }, { replace: true }]], 1]);
   assert.deepEqual(asked.map(([path, { view, open_run }]) => [path, view, open_run]), [["/screens/record", "failures", true]]);
   const one = list("nights", null, 1, { several_events: true }), row = { case: 4, draw: null, readings: { peak: exact(0.3) } };
-  const answer = { questions: [question("nights", { type: "loss_over_time", broken: [line("finish_by 1 h: missed", null, false)] })], lists: [one], list: { ...one, rows: [row], found: 1, rest: null } };
+  const answer = { questions: [question("nights", { type: "loss_over_time", broken: [line("finish_by 1 h: missed", null, false, [fact("finish_by 1 h", "Late")])] })], lists: [one], list: { ...one, rows: [row], found: 1, rest: null } };
   for (const [state, wanted] of [[{}, true], [{ list: "1" }, undefined], [{ find: "4" }, undefined], [{ answer: "nights" }, undefined]]) {
     const { opened, host, asked } = await results(answer, { state });
     assert.deepEqual([opened, asked[0][1].open_run, tagged(classed(host, "losses")[0], "a")[0].textContent], [[], wanted, "Run 4"]);
@@ -1000,13 +1036,33 @@ test("the loss curve plots every run and only the outlier's volume bar is broken
   assert.deepEqual(curve.attributes.points.split(" ").map(point => point.split(",")[0]), ["0", "50", "100"]);
 });
 
+test("the work deadline keeps the range of possible finishes and the time left in one early run", async () => {
+  const one = list("nights", null, 1, { several_events: true });
+  const time = seconds => ({ exact: `${seconds}/1`, approx: seconds, unit: "s" });
+  for (const [finish, shown] of [
+    [{ in_time: null, in_time_bounds: [exact(0).value, exact(1).value], runs: { stopped: 1 }, text: "finish_by 300 s: not known, the run stopped before it" },
+      "0%–100% · Stopped 1/1"],
+    [{ in_time: exact(1).value, in_time_bounds: [exact(1).value, exact(1).value], runs: { in_time: 1 }, slack: time(30), text: "finish_by 300 s: met, work ended 30 s before" },
+      "100% · 30 s early"],
+  ]) {
+    const { host } = await results({
+      questions: [question("nights", { type: "loss_over_time" })], lists: [one], list: { ...one, rows: [], found: 1 },
+      course: { question: "nights", study: 0, count: 1, schedule: false },
+      course_runs: { rows: [], remaining: 0, lost: read(0, 0), finish: { ...finish, finish_by: time(300) } },
+    });
+    const deadline = tagged(classed(host, "failures")[0], "p")[0];
+    assert.equal(deadline.textContent, `Finish by 300 s · ${shown}`);
+    assert.deepEqual(tipsIn(deadline), [[shown, finish.text]]);
+  }
+});
+
 test("the results of a folder are listed when no model is open", async () => {
   const files = [{ name: "results-1/1.run.json", kind: "run", model: "net.yaml", status: "completed", changed: 0 }, { name: "s/plan.json", kind: "plan", model: "study.yaml", status: null, changed: 0 }];
   const { host, asked } = await results({}, { state: { record: undefined }, files });
   assert.deepEqual(asked, [["/results", { model: null }]]);
   assert.deepEqual(tagged(host, "tr").slice(1).map(row => [row.children[0].textContent, row.children[2].textContent]), [["net.yaml", "completed"], ["study.yaml", "Study"]]);
   assert.equal((await results({}, { state: { record: undefined } })).host.textContent, "No results");
-  assert.match((await results({}, { state: { record: undefined }, files, truncated: true })).host.textContent, /The newest 2 are listed, and the file menu opens the others$/);
+  assert.match((await results({}, { state: { record: undefined }, files, truncated: true })).host.textContent, /Newest 2$/);
 });
 
 test("a run that was stopped before its first record shows its count, above the earlier results of the model", async () => {
@@ -1074,7 +1130,7 @@ test("another run stands below each figure and in a column of the list", async (
   const [table] = classed(host, "losses");
   assert.deepEqual(table.children[0].children[0].children.map(one => one.textContent).slice(0, 3), ["Failed link", "Lost traffic after convergence", "big"]);
   assert.deepEqual(classed(table, "other").slice(1).map(one => one.textContent), ["10.0%", "–"]);
-  assert.match(classed(host, "versus")[0].textContent, /1 failure only in big1 change in the modeldemands\.d\.rate: 8 → 7/);
+  assert.match(classed(host, "versus")[0].textContent, /1 failure only in big1 change in the modeldemands\.d\.rate · 8 → 7/);
   // A warning about the comparison stands with it, and not among those of this record.
   assert.match(classed(classed(host, "versus")[0], "compared")[0].textContent, /Equal seeds/);
   assert.deepEqual(classed(host, "warnings"), []);
@@ -1110,30 +1166,34 @@ test("another tab and search read ranked rows without comparing the records agai
   ]);
 });
 
-test("two runs without a difference say why, and keep the readings that they have", async () => {
+test("incomparable runs say why and keep the readings that they have", async () => {
   const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25), saved("c.run.json", "old/net.yaml", 25)], reason = "different offered traffic";
   const reply = more => () => ({ other_revision: "two", warnings: [], changes: [], lists: [{ question: "lost", study: 0, reason: null, unanswered: [], warnings: [], theirs: {}, added: 0, ...more }] });
   const said = async (versus, more) => {
     const { host, asked } = await results(two(), { files, state: { versus, versus_revision: "two" }, compared: reply(more) });
     assert.equal(asked.at(-1)[1].other_revision, "two");
-    return [classed(classed(host, "versus")[0], "note").map(one => one.textContent), classed(host, "vs").map(one => one.textContent)];
+    const notices = classed(classed(host, "versus")[0], "note");
+    assert.ok(notices.every(one => one.children.some(child => child.dataset && Object.hasOwn(child.dataset, "tip"))));
+    return [notices.map(one => one.textContent), classed(host, "vs").map(one => one.textContent), tipsIn(...notices)];
   };
-  assert.deepEqual(await said("b.run.json", { metrics: { after: reading(0.25, 0.1, reason) }, rows: [{ case: 1, after: reading(0.25, 0.1, reason) }] }), [[`No difference is given: ${reason}`], ["other run: up to 10.0%"]]);
+  assert.deepEqual(await said("b.run.json", { metrics: { after: reading(0.25, 0.1, reason) }, rows: [{ case: 1, after: reading(0.25, 0.1, reason) }] }),
+    [["Not compared"], ["other run: up to 10.0%"], [["Not compared", "No comparison: different offered traffic"]]]);
   // A difference that stands beside another rounding of the traffic says so.
   const quantum = ["1/8192", "1/4096"].map(exact => ({ exact, approx: 0.0002, unit: "Gb/s" })), moved = { exact: "1/8192", approx: 0.0001220703125, unit: "Gb/s" };
-  assert.deepEqual((await said("b.run.json", { rounding: { quantum, moved, text: "unused" }, metrics: { after: reading(0.25, 0.1) }, rows: [] }))[0],
-    ["Amounts rounded by 1/8192 and 1/4096 Gb/s, which moved 0.0001221 Gb/s to other pairs"]);
+  const [rounded, , roundingTips] = await said("b.run.json", { rounding: { quantum, moved, text: "unused" }, metrics: { after: reading(0.25, 0.1) }, rows: [] });
+  assert.deepEqual(rounded, ["Rounding step 1/8192 → 1/4096 Gb/s · Moved 0.0001221 Gb/s"]);
+  assert.deepEqual(roundingTips, [[rounded[0], "Amounts rounded by 1/8192 and 1/4096 Gb/s, which moved 0.0001221 Gb/s to other pairs"]]);
   // A model of the same name in another folder is called by its path.
   // Which of the two has no answer is said by its name on the page.
   const lacking = async (versus, ...unanswered) => {
     const [[line], [figure]] = await said(versus, { reason: "of the API", unanswered, metrics: { after: reading(0.25, null, "of the API") }, rows: [] });
-    return [line.replace("No comparison: ", ""), figure];
+    return [line, figure];
   };
-  assert.deepEqual(await lacking("c.run.json", { run: "after", lacks: "answers", reason: "did not find expected key." }), ["old/net.yaml has no answers: did not find expected key", "old/net.yaml: –"]);
-  assert.deepEqual(await lacking("b.run.json", { run: "after", lacks: "question", reason: null }), ["other run does not ask this question", "other run: –"]);
-  assert.deepEqual(await lacking("b.run.json", { run: "after", lacks: "study", reason: null }), ["other run answers this question only for other failures or states", "other run: –"]);
-  assert.deepEqual(await lacking("b.run.json", { run: "before", lacks: "answer", reason: "too many cases" }), ["this run has no answer to this question: too many cases", "other run: –"]);
-  assert.deepEqual(await lacking("b.run.json", ...["before", "after"].map(run => ({ run, lacks: "answer", reason: null }))), ["neither run has an answer to this question", "other run: –"]);
+  assert.deepEqual(await lacking("c.run.json", { run: "after", lacks: "answers", reason: "did not find expected key." }), ["Not compared", "old/net.yaml: –"]);
+  assert.deepEqual(await lacking("b.run.json", { run: "after", lacks: "question", reason: null }), ["Not compared", "other run: –"]);
+  assert.deepEqual(await lacking("b.run.json", { run: "after", lacks: "study", reason: null }), ["Not compared", "other run: –"]);
+  assert.deepEqual(await lacking("b.run.json", { run: "before", lacks: "answer", reason: "too many cases" }), ["Not compared", "other run: –"]);
+  assert.deepEqual(await lacking("b.run.json", ...["before", "after"].map(run => ({ run, lacks: "answer", reason: null }))), ["Not compared", "other run: –"]);
 });
 
 test("a second run that ended early says so at its number, and the line above says whose window is short", async () => {
@@ -1142,7 +1202,7 @@ test("a second run that ended early says so at its number, and the line above sa
     theirs: { after: read(null, 1, { total: 5, gaps }) }, metrics: { after: reading(0.25, 0, "incomplete time window") }, rows: [{ case: 1, after: reading(0.25, null, "incomplete time window"), their_after: cut(null) }] }] });
   const { host } = await results(two(), { files, state: { versus: "b.run.json", versus_revision: "two" }, compared });
   assert.deepEqual(classed(host, "vs").map(one => one.textContent), ["other run: – · no loss in 1 of 5, 4 not reached"]);
-  assert.equal(classed(classed(host, "versus")[0], "note")[0].textContent, "No comparison: incomplete time window in other run");
+  assert.equal(classed(classed(host, "versus")[0], "note")[0].textContent, "Not compared");
   assert.deepEqual(classed(classed(host, "losses")[0], "other").slice(1).map(one => one.textContent), ["Not reached", "–"]);
 });
 
@@ -1197,7 +1257,7 @@ test("results that cannot be compared leave this record on the screen", async ()
   assert.equal(classed(host, "losses").length, 1);
   await assert.rejects(results(two(), { files, state: { versus: "b.run.json" }, compared: fail({ code: "comparison_changed" }) }), { code: "comparison_changed" });
   const gone = await results(two(), { files, state: { versus: "x.run.json" } });
-  assert.deepEqual([gone.said, gone.asked.some(([path]) => path === "/screens/compare")], [["The results to compare with are not in this folder"], false]);
+  assert.deepEqual([gone.said, gone.asked.some(([path]) => path === "/screens/compare")], [["The comparison record is missing from this folder, so choose another record."], false]);
 });
 
 test("the tab of a question says that its failures are simulated, up to the end of the run", async () => {
@@ -1308,20 +1368,20 @@ test("a run of an earlier model says so and leads to the run of the model as it 
     await versions.read(visit);
     const { children: [line, actions] } = versions.root, menu = actions.children.at(-1);
     assert.equal(menu.textContent, "⋯", "a phone has the same actions in a menu");
-    return { line: line.textContent, about: line.attributes.title, buttons: actions.children.slice(0, -1) };
+    return { line: line.textContent, explained: line.children.some(one => one.dataset && Object.hasOwn(one.dataset, "tip")), buttons: actions.children.slice(0, -1) };
   };
   const { line, buttons } = await notice([change("a.yaml", "sha256:now")]);
-  assert.deepEqual([line, buttons.map(one => one.textContent)], ["The model has changed since this run.", ["Open the run of this model", "Run again", "Input versions"]]);
+  assert.deepEqual([line, buttons.map(one => one.textContent)], ["Model changed", ["Open the run of this model", "Run again", "Input versions"]]);
   for (const one of buttons.slice(0, 2)) one.listeners.click({ currentTarget: one });
   assert.deepEqual(said, ["new/plan.json", "again"]);
   // Without a run of the model as it is now there is only another run. An input beside the model is counted.
   const alone = await notice([change("a.yaml", "sha256:other"), change("map.csv", null)]);
-  assert.deepEqual([alone.line, alone.buttons.map(one => one.textContent)], ["The model has changed since this run. · 1 other input changed or unavailable", ["Run again", "Input versions"]]);
+  assert.deepEqual([alone.line, alone.buttons.map(one => one.textContent)], ["Model changed · 1 other input affected", ["Run again", "Input versions"]]);
   // A model that is gone, and another input, are named without their folders.
-  assert.equal((await notice([change("a.yaml", null)])).line, "a.yaml is unavailable");
+  assert.equal((await notice([change("a.yaml", null)])).line, "a.yaml · Unavailable");
   const input = await notice([change("maps/map.csv", "sha256:now")]);
-  assert.deepEqual([input.line, input.about, input.buttons.map(one => one.textContent)],
-    ["map.csv has changed since this run", "old/plan.json\nmaps/map.csv", ["Input versions"]]);
+  assert.deepEqual([input.line, input.explained, input.buttons.map(one => one.textContent)],
+    ["map.csv · Changed", true, ["Input versions"]]);
   // The other run can be of an earlier text of this model, or of another file.
   const compared = { id: "2", name: "other/plan.json", kind: "plan", revision: "r", source: { name: "a.yaml", read: {} } };
   const beside = async (name, source) => {
@@ -1330,8 +1390,8 @@ test("a run of an earlier model says so and leads to the run of the model as it 
     await versions.read(visit);
     return [versions.root.children[0].textContent, versions.root.children[1].children[0].textContent];
   };
-  assert.deepEqual(await beside("a.yaml", "a.yaml"), ["a.yaml has changed since the other run", "Input versions"]);
-  assert.deepEqual(await beside("b.yaml", "b.yaml"), ["b.yaml has changed since the other run", "Input versions"]);
+  assert.deepEqual(await beside("a.yaml", "a.yaml"), ["a.yaml · Changed", "Input versions"]);
+  assert.deepEqual(await beside("b.yaml", "b.yaml"), ["b.yaml · Changed", "Input versions"]);
   assert.deepEqual(runLabels(saved, "sha256:now").map(([name, label]) => [name, label.endsWith("as the model is now")]), [["new/plan.json", true], ["old/plan.json", false]]);
   const libraryChanged = runLabels([{ ...saved[0], id: "new" }], "sha256:now", new Map([["new", "parts.yaml changed"]]));
   assert.match(libraryChanged[0][1], /^parts\.yaml changed · /);

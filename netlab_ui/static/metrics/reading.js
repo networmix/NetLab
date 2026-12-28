@@ -5,7 +5,7 @@ import { metricText } from "./text.js";
 
 const nothing = new Set(["no_traffic", "no_change", "no_delay", "no_time", "not_in_interval", "interrupted"]);  // There is nothing to measure, so nothing is unknown.
 /** How many readings have a state. */
-const counted = (count, state) => `${count.toLocaleString("en-US")} ${state[0].toLowerCase()}${state.slice(1)}`;
+export const counted = (count, state) => `${count.toLocaleString("en-US")} ${state[0].toLowerCase()}${state.slice(1)}`;
 
 /** The reading as a number, or null where there is none. */
 export const numberOf = reading => reading?.value?.approx ?? null;

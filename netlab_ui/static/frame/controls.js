@@ -1,5 +1,6 @@
 // The controls that every page uses.
 import { element } from "../dom.js";
+import { text } from "./text.js";
 
 export { element };
 
@@ -18,7 +19,9 @@ const alike = (old, host) => [...host.querySelectorAll("button, a, input, select
  * one with the same place `among` those that read alike, such as the cells of a table.
  */
 export function focusOn(old, host = document, among = 0) {
-  const found = old.isConnected ? [old] : alike(old, host), node = found[among] ?? found[0];
+  const found = old.isConnected ? [old] : alike(old, host);
+  const node = found[among] ?? found[0] ?? (old.dataset.focus && [...host.querySelectorAll("[data-focus]")]
+    .find(one => one.tagName === old.tagName && one.dataset.focus === old.dataset.focus));
   node?.focus({ preventScroll: true });
   return node;
 }
@@ -50,6 +53,46 @@ export function keepFocus(host, change) {
   } finally { restoringFocus = wasRestoring; }
 }
 
+/** Holds the height and remembers focus while the previous answer is off the page. */
+export function readingPlace(host, signal) {
+  const { scrollHeight: height } = host;
+  let top = host.scrollTop;
+  const old = host.contains(document.activeElement) ? document.activeElement : null;
+  const among = old ? alike(old, host).indexOf(old) : 0;
+  const label = element("p", { class: "reading-here" }, text.waits.reading);
+  const space = element("div", { "aria-hidden": "true" }, label);
+  const position = () => { if (host.scrollTop !== top) host.scrollTop = top; };
+  const remember = () => {
+    top = host.scrollTop;
+    label.hidden = !top;
+  };
+  const clear = () => {
+    host.removeEventListener("scroll", remember);
+    signal?.removeEventListener("abort", clear);
+    if (space.parentNode === host) {
+      remember();
+      space.remove();
+    }
+  };
+  return {
+    wait() {
+      if (height <= host.clientHeight || signal?.aborted) return;
+      space.style.height = `${height}px`;
+      host.append(space);
+      space.style.height = `${Math.max(0, 2 * height - host.scrollHeight)}px`;
+      position();
+      label.hidden = !host.scrollTop;
+      host.addEventListener("scroll", remember);
+      signal?.addEventListener("abort", clear, { once: true });
+    },
+    clear,
+    restore() {
+      position();
+      if (old && document.activeElement === document.body) focusOn(old, host, among);
+    },
+  };
+}
+
 /** The nodes of `selector` with their names. Those of one name are counted. */
 function named(roots, selector, nameOf) {
   const times = new Map(), nodes = roots.flatMap(root => [...root?.matches?.(selector) ? [root] : [], ...root?.querySelectorAll?.(selector) ?? []]);
@@ -59,7 +102,7 @@ function named(roots, selector, nameOf) {
     return [`${name} ${time}`, node];
   });
 }
-const folds = roots => named(roots, "details", node => node.className || node.querySelector("summary")?.textContent);
+const folds = roots => named(roots, "details, [data-fold]", node => node.dataset.fold ?? (node.className || node.querySelector("summary")?.textContent));
 const scrolls = roots => named(roots, ".scroll, .run-scroll", node => node.getAttribute("aria-label")
   ?? node.querySelector("table")?.getAttribute("aria-label") ?? node.querySelector("thead")?.textContent);
 
@@ -172,7 +215,7 @@ let panel = null;
 export function sidePanel(title, body, { onClose, close = "Close" } = {}) {
   panel?.close();
   const over = new AbortController();
-  // The button comes last, so that the first field has the focus.
+  // The button comes last, so that it does not take the first focus.
   const node = panel = element("dialog", { class: "sheet side", "aria-label": title }, element("h2", {}, title), body,
     button("×", () => node.close(), { class: "close", title: close, "aria-label": close }));
   document.body.append(node);
@@ -182,12 +225,14 @@ export function sidePanel(title, body, { onClose, close = "Close" } = {}) {
     event.preventDefault();
     node.close();
   }, { signal: over.signal });
+  // An explained name can stand before the first field, and with the focus its tooltip would open.
+  [...node.querySelectorAll("input")].find(one => !one.disabled)?.setAttribute("autofocus", "");
   node.show();
   return node;
 }
 
-/** The lines to add or replace before a form changes a model. */
-export function changePreview(label, lines) {
+/** The lines to add or replace before a form changes a model. `rows` names the changes that the person did not ask for. */
+export function changePreview(label, lines, rows = []) {
   const content = ({ text, ranges = [] }) => {
     const parts = [];
     let at = 0;
@@ -197,7 +242,7 @@ export function changePreview(label, lines) {
     }
     return [...parts, text.slice(at)];
   };
-  return lines.length ? [element("h3", {}, label),
+  return lines.length ? [element("h3", {}, label), ...rows,
     element("pre", { class: "yaml-changes", tabindex: 0, "aria-label": label }, ...lines.map(one =>
       element("div", { class: one.added ? "new" : "old" }, element("span", { class: "line" }, `${one.added ? "+" : "−"} ${one.number}`), ...content(one))))
   ] : [];
@@ -254,8 +299,12 @@ export function positionMenu(anchor, menu) {
   menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
 }
 
-/** A menu of [label, what it does, its explanation if it needs one]. Returns what closes it. */
+/** A menu of [label, what it does, what gives the button its tooltip if it needs one]. Returns what closes it. */
 export function choose(anchor, label, choices) {
-  const close = openMenu(anchor, label, choices.map(([name, run, about]) => button(name, () => { close(); run(); }, { role: "menuitem", title: about ?? null })));
+  const close = openMenu(anchor, label, choices.map(([name, run, explain]) => {
+    const node = button(name, () => { close(); run(); }, { role: "menuitem" });
+    explain?.(node);
+    return node;
+  }));
   return close;
 }

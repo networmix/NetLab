@@ -69,6 +69,17 @@ def _run_dimension(key: str) -> bool:
     }
 
 
+_SUMMARY_STATES = {
+    "count": "Count",
+    "sum": "Sum",
+    "max": "Maximum",
+    "mean": "Mean",
+    "weighted_mean": "Weighted mean",
+    "mean_per_run": "Mean across runs",
+    "median": "Median",
+}
+
+
 def _summary_label(aggregate: str, kinds: set[str | None]) -> str | None:
     bases: dict[frozenset[str | None], str] = {
         frozenset({"chance"}): "case probabilities",
@@ -108,7 +119,8 @@ class Column:
 
     def view(self, rows: Sequence[Object]) -> Object:
         units = _units_in(rows, self.key)
-        if (self.source_metric or self.key) == "p99":
+        p99 = (self.source_metric or self.key) == "p99"
+        if p99:
             reducer = "maximum across cases"
         elif self.aggregate:
             kinds = {row.get("weight_kind") for row in rows}
@@ -122,6 +134,7 @@ class Column:
             unit=next(iter(units)) if len(units) == 1 else None,
             aggregate=self.aggregate,
             summary_label=reducer,
+            summary_state=_SUMMARY_STATES.get("max" if p99 else self.aggregate or ""),
             **({"mixed_units": True} if len(units) > 1 else {}),
             **(
                 {"groupable": False}
@@ -2266,10 +2279,10 @@ def table_view(
             **(
                 {}
                 if enabled
-                else {
-                    "reason": "readings-unavailable",
-                    "message": f"{label} are unavailable for the selected cases.",
-                }
+                else _reading_reason(
+                    "readings-unavailable",
+                    message=f"{label} are unavailable for the selected cases.",
+                )
             ),
         )
         for key, label in _TABLES.items()
@@ -2319,7 +2332,11 @@ def table_view(
             else {}
         ),
         **(
-            {"message": "No link directions are available for the selected cases."}
+            {
+                "reason": "no-link-directions",
+                "state": "No link directions",
+                "message": "No link directions are available for the selected cases.",
+            }
             if table == "link_loads" and not available
             else {}
         ),

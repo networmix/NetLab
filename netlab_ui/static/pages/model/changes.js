@@ -1,5 +1,6 @@
 // What the open text changes in the model of its saved file, as NetLab compares them.
 import { button, dialog, element, focusOn } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { flow } from "../../editing/yaml.js";
 import { tupleKey } from "../../identity.js";
 import { inputsOf } from "./inputs.js";
@@ -75,7 +76,7 @@ export async function showChanges(app, row, label) {
   if (gone()) return;
   const { total, changes } = await app.request("/preview/changes", { id, revision, text: asked, before: saved, row, ...inputs });
   if (gone()) return;
-  const said = total === null ? words.fresh : total ? "" : words.none;
+  const said = total === null ? tip(element("span", {}, words.fresh), words.freshTip) : total ? "" : words.none;
   const sheet = dialog(words.title, element("div", {},
     said ? element("p", {}, said) : element("ul", { class: "change-list" }, ...changes.map(one => element("li", {}, sentence(one, label)))),
     total > changes.length ? element("p", { class: "note" }, words.more(total - changes.length)) : "",

@@ -1498,6 +1498,24 @@ def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp
     assert (scale["factor"]["exact"], scale["fit"]) == ("5/4", "largest")
     held = scale["bottleneck"]
     assert held["next_scale"]["exact"] == "3/2"
+    assert scale["stop"] is None
+    assert held["facts"] == [
+        dict(
+            label="Bottleneck",
+            value="Not established",
+            message="No boundary between places rules out the next step.",
+        ),
+        dict(label="Nearest boundary", value="A, out", message=None),
+        dict(label="Capacity", value="16 Gb/s", message=None),
+        dict(
+            label="Scale across the boundary",
+            value="up to 2",
+            message="The largest step of the scale at which the traffic that has to "
+            "cross the boundary fits its capacity; other links can allow less.",
+        ),
+        dict(label="Needed at scale 1.25", value="10 Gb/s", message=None),
+        dict(label="Load at scale 1.25", value="10 Gb/s", message=None),
+    ]
     (first, *_) = held["boundary"]["corridors"]
     assert (first["from"], first["to"]) == tuple(first["ends"])
     assert {first["from"], first["to"]} == set(first["wires"][0][1:])
@@ -1514,6 +1532,11 @@ def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp
         "factor": None,
         "fit": "none",
         "text": "No scale fits at this resolution",
+        "stop": {
+            "reason": "no-feasible-scale",
+            "state": "No feasible scale",
+            "message": "No scale fits at this resolution",
+        },
         "bottleneck": None,
     }
     with pytest.raises(ValueError, match="growth has no study 1"):
@@ -2725,6 +2748,57 @@ def test_an_answer_names_the_limits_that_it_breaks(tmp_path):
     (line,) = broken["broken"]
     assert line["name"] is None
     assert line["text"].startswith("violated in 2 of 5 cases: max_loss 0 ")
+    assert _facts(line) == [
+        ("Violated cases", "2 of 5", None),
+        (None, "max_loss 0 Gb/s", None),
+    ]
+
+
+def _facts(line):
+    """The names, values and bounds that a page shows instead of a line."""
+
+    def value(said):
+        return said if not isinstance(said, dict) else said["exact"]
+
+    return [
+        (one["metric"] or one["label"], value(one["value"]), one["bound"])
+        for one in line["facts"]
+    ]
+
+
+def test_every_line_of_an_answer_has_its_values_with_names(small):
+    said = {one["name"]: one for one in small.failures()["questions"]}
+    (study,) = said["static"]["studies"]
+    placed, chance = study["text"]
+    assert _facts(placed) == [
+        ("loss_healthy", "0/1", None),
+        ("Worst case lost", "1/4", "exact"),
+        ("BW@90", "3/4", None),
+        ("BAC", "7/8", None),
+    ]
+    # What nine of ten cases deliver is a lower bound, and it stays one without the line.
+    assert "at least 75.0% of it with chance 90%" in chance["text"]
+    assert _facts(chance) == [
+        ("loss_probability", "1/2", None),
+        ("lost_volume_ratio", "1/8", None),
+        ("Delivered with chance 90%", "3/4", "at_least"),
+    ]
+    lost, longest = said["timed"]["text"]
+    assert _facts(lost) == [
+        ("lost_volume", "58/1", "exact"),
+        ("Stable from", "3/1", None),
+    ]
+    assert _facts(longest) == [
+        ("loss_time", "20/1", "exact"),
+        ("Highest loss", "8/1", "exact"),
+    ]
+    (scale,) = said["growth"]["text"]
+    assert _facts(scale) == [
+        ("Largest scale", "1.25", None),
+        ("Bottleneck", "Not established", None),
+    ]
+    # The tooltip has the whole line, with the nearest boundary.
+    assert "nearest: A, out" in scale["text"]
 
 
 def _outages(failures, outages):

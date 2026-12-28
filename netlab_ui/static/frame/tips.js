@@ -14,11 +14,11 @@ export const onHelp = action => { openTopic = action; };
 
 /**
  * Gives a node an explanation. `lines` are pairs of a name and a value below it, `topic` is the page of Help, and
- * `scroll` allows a long list. A link on a `number` explains itself on the first tap and opens on the second.
+ * `scroll` allows a long list. With `tapFirst`, a button or link explains itself on the first tap and acts on the second.
  */
-export function tip(node, said, { lines = [], topic, scroll = false, number = false } = {}) {
+export function tip(node, said, { lines = [], topic, scroll = false, tapFirst = false } = {}) {
   if (!said && !lines.length) return node;
-  notes.set(node, { said, lines, topic, scroll, number });
+  notes.set(node, { said, lines, topic, scroll, tapFirst });
   node.dataset.tip = "";
   if (!node.matches(own)) node.tabIndex = 0;
   return node;
@@ -185,18 +185,19 @@ export function watchTips() {
     if (gone(pointed?.node) || gone(focused?.node) || gone(resting)) dropDetachedTips();
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
   // Use pointerdown to identify touch even when the browser reports the ensuing click as a MouseEvent.
-  let pressedNumber = null;
+  let pressedTip = null, touched = false;
   document.addEventListener("pointerdown", event => {
-    pressedNumber = null;
+    pressedTip = null;
+    touched = event.pointerType === "touch";
     if (event.pointerType !== "touch") return;
     const node = held(event);
-    if (node?.matches("a[href]") && notes.get(node).number) pressedNumber = node;
-    if (pointed?.tapped && pressedNumber !== pointed.node && !inBox(event.target)) leave();
+    if (node?.matches("a[href], button") && notes.get(node).tapFirst) pressedTip = node;
+    if (pointed?.tapped && pressedTip !== pointed.node && !inBox(event.target)) leave();
   }, true);
-  document.addEventListener("pointercancel", () => { pressedNumber = null; }, true);
+  document.addEventListener("pointercancel", () => { pressedTip = null; }, true);
   document.addEventListener("click", event => {
-    const node = pressedNumber;
-    pressedNumber = null;
+    const node = pressedTip;
+    pressedTip = null;
     if (!node || !event.detail || held(event) !== node || pointed?.node === node && pointed.tapped) return;
     event.preventDefault();
     event.stopPropagation();
@@ -212,7 +213,12 @@ export function watchTips() {
   });
   document.addEventListener("click", event => {
     const node = held(event);
-    if (node && !node.matches(own)) { point(node); return; }
+    if (node && !node.matches(own)) {
+      // A label would give the focus to its field, and that closes the explanation. The mouse has another way to it.
+      if (touched && node.parentElement.closest("label")) event.preventDefault();
+      point(node);
+      return;
+    }
     if (inBox(event.target)) return;
     if (focused) focused.closed = true;
     leave();

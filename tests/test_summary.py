@@ -26,6 +26,7 @@ from netlab._view_summary import (
     _part_text,
     _rounded,
     _shares,
+    bottleneck_facts,
     bottleneck_lines,
     level_text,
 )
@@ -841,4 +842,35 @@ def test_the_capacity_of_a_boundary_is_compared_with_what_must_cross():
     assert bottleneck_lines(view)[1:] == [
         "nearest: A, out: 10 Gb/s of capacity allow 2",
         "at 1.9: 9.9999999 Gb/s must cross",
+    ]
+    facts = [(one["label"], one["value"]) for one in bottleneck_facts(view)]
+    assert facts == [
+        ("Bottleneck", "Not established"),
+        ("Nearest boundary", "A, out"),
+        ("Capacity", "10 Gb/s"),
+        ("Scale across the boundary", "up to 2"),
+        ("Needed at scale 1.9", "9.9999999 Gb/s"),
+    ]
+    held = {
+        **view,
+        "status": "established",
+        "next_scale": dict(exact="21/10", text="2.1"),
+        "boundary": {**boundary, "needed_next": rate("10.0000001")},
+    }
+    facts = [(one["label"], one["value"]) for one in bottleneck_facts(held)]
+    assert facts == [
+        ("Bottleneck", "A, out"),
+        ("Capacity", "10 Gb/s"),
+        ("Needed at scale 2.1", "10.0000001 Gb/s"),
+    ]
+
+
+def test_a_scale_without_a_boundary_says_why():
+    view = dict(boundary=None, status="open", reason="one-place", scale=None)
+    assert bottleneck_facts(view) == [
+        dict(
+            label="Bottleneck",
+            value="Not established",
+            message="The network stands in one place.",
+        )
     ]

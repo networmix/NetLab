@@ -436,7 +436,7 @@ test("Study polls the network line without replacing its details, numbers or pic
       variants: [variant], metrics: [], declared_metrics: [], scopes: [{ question: "fit", study: "wires" }], paired: [], matching_scopes: [],
       network_comparison: { pairs: 2, pending, unavailable, missing: 0 },
       network_differences: [entry, ...unavailable ? [{
-        ...entry, own: ["wide-10"], other: ["wide-10"], network: { unavailable: "Reading stopped" },
+        ...entry, own: ["wide-10"], other: ["wide-10"], network: { reading: { state: "Not compared", message: "Reading stopped" } },
       }] : []],
     },
   });
@@ -476,12 +476,14 @@ test("Study polls the network line without replacing its details, numbers or pic
   await settled();
   const line = host.querySelector(".study-network-differences");
   const [status, details] = line.children, [summary] = details.children;
-  assert.equal(status.textContent, "Networks differ");
+  assert.equal(status.textContent, "capacity of 1 link · 1 of 2 pairs");
   assert.match(status.getAttribute("data-comparison"), /Comparing networks/);
   details.setAttribute("open", "");
   const table = host.querySelector(".overview");
   const pickers = descendants(host).filter(node => node.tag === "select");
-  assert.ok(pickers.length > 1);
+  assert.ok(pickers.length > 0);
+  assert.ok(!host.textContent.includes("Its question"));
+  assert.ok(!host.textContent.includes("Its variant"));
   await Promise.race([polling.promise, showing.then(() => assert.fail("Study stopped before its comparison settled"))]);
   last.resolve(reply(0, 1));
   await showing;
@@ -490,11 +492,11 @@ test("Study polls the network line without replacing its details, numbers or pic
   const remaining = descendants(host).filter(node => node.tag === "select");
   pickers.forEach((picker, index) => assert.equal(remaining[index], picker));
   assert.equal(line.children[0], status);
-  assert.match(status.textContent, /Some networks could not be compared/);
+  assert.match(status.textContent, /Not compared · 1 of 2 pairs/);
   assert.equal(line.children[1], details);
   assert.equal(details.children[0], summary);
   assert.equal(details.attributes.open, "");
-  assert.match(details.textContent, /wide-10.*Reading stopped/);
+  assert.match(details.textContent, /wide-10.*Not compared/);
   assert.deepEqual(interests, [{}, { leave: "visit" }]);
 });
 
@@ -511,7 +513,7 @@ async function studyProgress(run_status, total) {
 
 test("Study names every kind of result in its progress line", async () => {
   assert.equal(await studyProgress({ completed: 3, refused: 2, timeout: 1, failed: 1, not_answered: 2, missing: 1 }, 10),
-    "9 of 10 runs finished · 2 refused · 1 timed out · 1 failed · 2 not answered · 1 without a checked record");
+    "9 of 10 runs finished · 2 refused · 1 timed out · 1 failed · 2 not answered · 1 missing");
 });
 
 test("Study distinguishes a timed out run from a failed run", async () => {

@@ -188,14 +188,14 @@ with the difference of the first study from it in brackets. The larger links hel
 kb/s: **More metrics** says that in 90% of the cases 84.0% of the traffic or more arrives,
 and 79.8% without them. At 150 kb/s nothing was lost before either. In the chart the
 dashed curves are those of the second study. Below the comparison it has a table of its
-own, where **Its question** and **Its variant** choose what to show.
+own. **Its question** and **Its variant** appear when there is a choice.
 
 There is a difference only between answers that mean the same. The questions can have
 different names, but must have the same definition, and the runs need the same seeds,
-units and offered traffic. Otherwise the page gives the reason, with both amounts if the
-traffic differs. Variants match by their value. Both studies must therefore vary the same
-field, and either both have a baseline or neither. If a plan has no metrics, the page
-shows the traffic that each run offers, delivers and loses, without failures and in the
+units and offered traffic. The **Compare with** tooltip gives the reasons for differences
+and exclusions, with both amounts if the traffic differs. Variants match by their value.
+Both studies must therefore vary the same field, and either both have a baseline or neither.
+If a plan has no metrics, the page shows the traffic that each run offers, delivers and loses, without failures and in the
 worst case.
 
 ## Large networks and studies

@@ -1,11 +1,12 @@
 // What the page of a study makes of the answer: rounded numbers, and one line for all runs that are left out alike.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { dataTable } from "../../../netlab_ui/static/data-table.js";
 import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit } from "../../../netlab_ui/static/pages/study/cases.js";
 import { curves, stepAt, tickLabels } from "../../../netlab_ui/static/pages/study/curve.js";
-import { comparison, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
+import { comparison, comparisonExplanation, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf, theirVariant } from "../../../netlab_ui/static/pages/study/page.js";
@@ -90,10 +91,16 @@ test("runs that are left out for one reason take one line", () => {
 });
 
 test("a record that cannot be used has a short reason", () => {
-  const row = (name, rule, revision = null) => ({ row: name, status: "refused", revision, issues: [{ rule, message: `${name} at length` }] });
-  const rows = [row("r1", "record-foreign"), row("r2", "record-damaged"), row("r3", "question", "abc"), { ...row("r5", "record-missing"), status: null }, { ...row("r6", "record-reading"), status: null }, { row: "r4", status: "completed", issues: [] }];
+  const row = (name, state) => {
+    const message = `${name} at length`, reading = state ? { state, message } : null;
+    return { row: name, issues: [{ message, reading }] };
+  };
+  const rows = [
+    row("r1", "Different record"), row("r2", "Unreadable record"), row("r3"),
+    row("r5", "Record missing"), row("r6"), { row: "r4", issues: [] },
+  ];
   assert.deepEqual(leftOut({ variants: [{ rows }], metrics: [] }).find("tr").slice(1).map(one => one.children[1].textContent),
-    ["The record is not the one that the study saved", "The record cannot be read", "r3 at length", "Record not found", "r6 at length"]);
+    ["Different record", "Unreadable record", "r3 at length", "Record missing", "r6 at length"]);
 });
 
 test("a number says over how many of the planned runs it stands", () => {
@@ -116,10 +123,10 @@ test("the kinds of failure have rows for the variants where columns do not fit",
   const share = approx => ({ exact: String(approx), approx, unit: null }), variant = ["a", "b", "c", "d"], variants = variant.map(label => ({ label, variant_key: label, rows: [] }));
   const series = variant.map(one => ({ variant: one, variant_key: one, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], steps: [], measured_weight: share(1), unmeasured_share: share(0), past: { runs: { used: 1, planned: 1 }, share: { ...share(0.25), ...one === "d" ? { bound: "at_least" } : {} }, unmeasured_weight: share(one === "d" ? 0.5 : 0), unmeasured_share: share(one === "d" ? 0.5 : 0), table_query: one } }));
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
-    failure_kinds: [{ variant: "a", variant_key: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }, { variant: "d", variant_key: "d", kinds: ["cut"], label: "cut", weight_kind: "chance", share: { reason: "threshold-undecided" } }] };
+    failure_kinds: [{ variant: "a", variant_key: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }, { variant: "d", variant_key: "d", kinds: ["cut"], label: "cut", weight_kind: "chance", share: { reason: "threshold-undecided", state: "Undecided", message: "The recorded values do not settle the threshold." } }] };
   const drawn = width => distribution(found, variants, { width, move() {}, table: query => `#${query}` });
-  assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.0%0%0%Threshold undecided", "All25.0%25.0%25.0%≥ 25.0%"]);
-  assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.0%", "b0%", "c0%", "dThreshold undecided", "All", "a25.0%", "b25.0%", "c25.0%", "d≥ 25.0%"]);
+  assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.0%0%0%Undecided", "All25.0%25.0%25.0%at least 25.0%"]);
+  assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.0%", "b0%", "c0%", "dUndecided", "All", "a25.0%", "b25.0%", "c25.0%", "dat least 25.0%"]);
   assert.equal(drawn(800).find("a")[0].attributes.href, "#cut a");
 });
 
@@ -161,7 +168,7 @@ test("a kind of failure opens its elements, and says when there are more", () =>
   assert.match(page.find("table")[0].textContent, /3 of 3 runs/);
   assert.doesNotMatch(page.find("table")[0].textContent, /0 of 3 runs/);
   assert.match(page.find("section").at(-1).textContent, /3 of 3 runs/);
-  assert.match(page.textContent, /0 of 3 runs with measured values/);
+  assert.match(page.textContent, /0 of 3 runs/);
   assert.deepEqual([inside(false).length, inside(true).length], [20, 21]);
   assert.deepEqual(inside(false).slice(0, 3).map(one => one.textContent), ["A – 1 x025.0%0%100%", "A – 1 x125.0%0%100%", "A – 225.0%0%100%"]);
   assert.deepEqual(asked({ kind: JSON.stringify(["b", "chance", kinds]) }, { question: "q" }).focus, found.participants.focus);
@@ -316,7 +323,7 @@ test("the optics of each kind of link have their own row and price", () => {
   const inventory = [part("optics", "metro", "wide", 11), part("optics", null, "optic", 6), part("optics", "fabric", "wide", 5), part("platforms", null, "box", 7), part("platforms", null, "small", 1)];
   const capex = { status: "ready", variants: [{ variant: "a", variant_key: "a", runs: { used: 1, planned: 1 }, bounds: [{ row: "r" }] }], runs: [{ row: "r", total: value(30), inventory }] };
   const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a", rows: [{ row: "r", record: "r.run.json", seed: { value: 13 } }] }] }, { choose() {} });
-  assert.match(page.find("td").at(-1).attributes.title, /r\.run\.json/);
+  assert.equal(page.find("td").at(-1).find("span")[0].dataset.tip, "");
   assert.equal(page.find("thead")[0].find("th")[1].textContent, "aSeed 13");
   assert.equal(page.find("thead")[0].find("small")[0].dataset.tip, "");
   const lines = page.find("tr").slice(1).map(row => [row.find("th")[0].textContent, row.find("td")[0].textContent]);
@@ -341,19 +348,37 @@ test("cases without a failure say that nothing failed, not that they keep the li
   const share = approx => ({ exact: String(approx), approx, unit: null }), cell = { variant: "a", variant_key: "a", kinds: [], weight_kind: "chance", label: "No failure", share: share(0.75), table_query: "none" };
   const series = [{ variant: "a", variant_key: "a", seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], steps: [], measured_weight: share(1), unmeasured_share: share(0), past: { runs: { used: 1, planned: 1 }, share: share(0.75), unmeasured_weight: share(0), table_query: "all" } }];
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }], failure_kinds: [cell], participants: { label: "No failure", focus: { variant_key: "a", weight_kind: "chance", kinds: [] }, rows: [] } };
-  const said = distribution(found, [{ label: "a", variant_key: "a", rows: [] }], { width: 800, move() {}, table: query => query }).textContent;
-  assert.ok(said.endsWith("Nothing failed in these cases"), said);
+  const shown = distribution(found, [{ label: "a", variant_key: "a", rows: [] }], { width: 800, move() {}, table: query => query });
+  const state = shown.find("p").at(-1).find("span")[0];
+  assert.equal(state.textContent, "No failure");
+  assert.equal(state.dataset.tip, "");
 });
 
 test("the reasons for no difference live in the comparison tooltip", () => {
-  const other = { metrics: [metric("loss", [])].map(one => ({
+  const other = { reading_comparison: { state: "Readings not compared", message: "Different units" }, metrics: [metric("loss", [])].map(one => ({
     ...one, variants: [{ reason: "Different units" }, { reason: "Unselected", shown: false }],
   })) };
-  const [line] = networkDifferences(other, "First", "Second");
-  assert.equal(line.textContent, "About these readings");
-  assert.match(line.attributes["data-comparison"], /Different units/);
-  assert.doesNotMatch(line.attributes["data-comparison"], /Unselected/);
+  const [status] = networkDifferences(other, "First", "Second");
+  assert.equal(status.textContent, "Readings not compared");
+  const [combined] = networkDifferences({ ...other, network_comparison: { pairs: 2, missing: 2 } }, "First", "Second");
+  assert.equal(combined.textContent, "Not compared · 2 of 2 pairs · Readings not compared");
+  assert.match(status.attributes["data-comparison"], /Different units/);
+  assert.match(comparisonExplanation(other), /Different units/);
+  assert.doesNotMatch(comparisonExplanation(other), /Unselected/);
   assert.deepEqual(networkDifferences(null), []);
+});
+
+test("different row changes name the added links and count a single hidden field", () => {
+  const changed = field => ({ kind: "links", status: "changed", field, count: 1 });
+  const row = (name, fields) => ({ own: [name], other: [name], network: { total: fields.length, fields }, selection: [] });
+  const [status] = networkDifferences({
+    network_comparison: { pairs: 2 },
+    network_differences: [
+      row("east", [changed("rate"), { kind: "links", status: "added", count: 1 }]),
+      row("west", [changed("capacity"), changed("cost")]),
+    ],
+  }, "First", "Second");
+  assert.equal(status.textContent, "rate · 1 link added · capacity · +1 field · 2 of 2 pairs");
 });
 
 test("a named tab stays selected while its records are being read", () => {
@@ -408,19 +433,16 @@ test("a column is as high as the loss of its own traffic and says how it counts 
   const variant = { variant: "100", label: "100" };
   const shown = bars => profile({ sources: [{ variant: "100", runs: { used: 2, planned: 2 }, profile: { unanswered: share(0), total: share(0.5), bars } }] }, variant, 900);
   const mixed = shown([bar(0.542, 800, 4 / 3), bar(0.25, 400, 2 / 3)]);
-  const said = (height, offered, ratio) => [`cable · ${quantityText(share(0.5), "percent")} of cases · Loss ${quantityText(share(height), "percent")}`,
-    `Offered ${offered} Gb/s, ${quantityText(share(ratio), "ratio")} the average, so its loss counts ${quantityText(share(ratio), "ratio")} in Lost traffic`].join("\n");
-  assert.deepEqual(mixed.find("title").map(one => one.textContent), [said(0.542, 800, 4 / 3), said(0.25, 400, 2 / 3)]);
+  const barLabels = mixed.find("g").filter(one => Object.hasOwn(one.dataset, "tip")).map(one => one.attributes["aria-label"]);
+  assert.deepEqual(barLabels, [0.542, 0.25].map(height => `cable · ${quantityText(share(0.5), "percent")} of cases · Loss ${quantityText(share(height), "percent")}`));
   // The scale has round numbers and nothing above the whole traffic.
   assert.deepEqual(mixed.find("text").map(one => one.textContent).slice(0, 4), ["0%", "20%", "40%", "60%"]);
-  const [whole] = shown([bar(1, 600, 1)]).find("title");
-  assert.doesNotMatch(whole.textContent, /Offered/);
   // What the total is of, and the limit of the question, whose draws may not be there.
   const note = facts => profile({ sources: [{ variant: "100", runs: { used: 1, planned: 1 }, profile: { unanswered: share(0), answered: share(1), total: share(1 / 3), limit: null, bars: [bar(1 / 3, 3, 1)], ...facts } }] }, variant, 900);
   const classed = (shown, tag, name) => shown.find(tag).filter(one => one.attributes.class === name);
   const third = quantityText(share(1 / 3), "percent"), half = quantityText(share(0.5), "percent");
-  assert.equal(classed(note({}), "p", "note")[0].textContent, `${third} of all offered traffic across 1 run`);
-  assert.equal(classed(note({ unanswered: share(0.5), answered: share(0.5) }), "p", "note")[0].textContent, `${third} of the traffic of the cases with a result · ${half} of the weight`);
+  assert.equal(classed(note({}), "p", "note")[0].textContent, `${third} lost · 1 run`);
+  assert.equal(classed(note({ unanswered: share(0.5), answered: share(0.5) }), "p", "note")[0].textContent, `${third} lost · Answered ${half}`);
   assert.equal(classed(note({}), "line", "limit").length, 0);
   assert.equal(classed(note({ limit: { value: share(0.3), text: "max_loss_ratio 30%" } }), "line", "limit").length, 1);
 });
@@ -504,7 +526,9 @@ test("side-by-side readings keep each number under its own case and plan", () =>
   assert.equal(second.textContent, "Second planSeed 12Worst");
   const values = result.find("tbody")[0].find("td");
   assert.deepEqual(values.map(one => one.textContent), ["237 kb/s", "144 kb/s"]);
-  assert.equal(result.find("caption")[0].textContent, "100Amounts rounded by 1/4 and 1 kb/s");
+  const caption = result.find("caption")[0];
+  assert.equal(caption.textContent, "100");
+  assert.equal(caption.find("span")[0].dataset.tip, "");
 });
 
 test("a loss in one case of a demand is not called an average", () => {
@@ -517,6 +541,14 @@ test("a loss in one case of a demand is not called an average", () => {
   assert.deepEqual(heads("demand_summary", { tab: "demands" }), ["Lost on averageGb/s"]);
 });
 
+test("the data table uses the state and explanation from a mixed-unit reading", () => {
+  const loss = { reason: "mixed-units", state: "Different units", message: "The readings use different units." };
+  const table = dataTable({ label: "Demands", columns: [{ key: "loss", label: "Loss", kind: "metric" }], rows: [{ loss }] });
+  const [cell] = table.find("tbody")[0].find("td");
+  assert.equal(cell.textContent, loss.state);
+  assert.equal(cell.attributes.title, loss.message);
+});
+
 test("the network comparison names different seeds and joins matching row details", () => {
   const other = { network_comparison: { pairs: 2, pending: 2, unavailable: 0 }, network_differences: [] };
   assert.equal(networkDifferences(other, "First", "Second")[0].textContent, "Comparing networks…");
@@ -524,21 +556,22 @@ test("the network comparison names different seeds and joins matching row detail
   other.network_differences.push({
     own: ["a", "b"], other: ["c", "d"], different_seeds: [[1], [2]],
     network: { total: 1, fields: [{ kind: "links", status: "changed", field: "capacity", count: 1 }] },
-    selection: [{ addresses: ["w1", "w2", "w3"], count: 5, action: "fails", side: "other" }],
+    selection: [{ labels: ["West", "East", "South", "North", "Central"], kind: "links", count: 5, action: "fails", side: "other" }],
   });
   const [line, details] = networkDifferences(other, "First", "Second");
-  assert.equal(line.textContent, "Networks differ");
-  assert.match(line.attributes["data-comparison"], /Draws use seeds 1 and 2/);
+  assert.equal(line.textContent, "capacity of 1 link · 2 of 2 pairs · Selections differ");
+  assert.match(comparisonExplanation(other), /Draws use seeds 1 and 2/);
   assert.match(details.textContent, /capacity of 1 link/);
   assert.equal(details.attributes.open, undefined);
-  assert.match(details.textContent, /w1, w2, w3 and 2 more also fail in Second/);
-  assert.equal(details.find("summary").length, 1);
+  assert.match(details.textContent, /Other run · 5 links fail · West, East, South2 more/);
+  assert.doesNotMatch(details.textContent, /Central/);
+  assert.equal(details.find("summary").length, 2);
 });
 
 test("the comparison line waits for the other run before stating differences", () => {
   const other = { offered_differs: true, network_comparison: { pairs: 2, pending: 1 } };
   const [reading, details] = networkDifferences(other, "First", "Second", true);
-  assert.equal(reading.textContent, "Reading the other run");
+  assert.equal(reading.textContent, "Reading comparison…");
   assert.equal(details, undefined);
   assert.match(networkDifferences(other, "First", "Second")[0].textContent, /Offered traffic differs/);
 });
@@ -548,12 +581,13 @@ test("a missing network is named at its row and is not counted as matching", () 
     network_comparison: { pairs: 2, pending: 0, unavailable: 0, missing: 1 },
     network_differences: [{
       own: ["first-20"], other: ["second-20"], different_seeds: [],
-      network: { missing: { other: "Row exceeded its 0.0005 s limit" } }, selection: [],
+      network: { missing: { other: { state: "Record missing", message: "Row exceeded its 0.0005 s limit" } } }, selection: [],
     }],
   }, "First", "Second");
-  assert.equal(line.textContent, "Some networks could not be read");
-  assert.match(details.textContent, /First · first-20 and Second · second-20/);
-  assert.match(details.textContent, /Second · Row exceeded its 0.0005 s limit/);
+  assert.equal(line.textContent, "Not compared · 1 of 2 pairs");
+  assert.match(details.textContent, /First · first-20 \/ Second · second-20/);
+  const reason = details.find("span").find(node => node.textContent === "Other run · Record missing");
+  assert.equal(reason.dataset.tip, "");
 });
 
 test("a difference of the models names one thing or several in words", () => {
@@ -581,8 +615,8 @@ test("a comparable median says once how the rows rounded their traffic", () => {
   const result = comparison(answer, { wide: true, every: true, choose() {} });
   assert.match(result.textContent, /vs 7/);
   assert.doesNotMatch(result.textContent, /Amounts rounded/);
-  const [line] = networkDifferences(answer.other, "First", "Second");
-  assert.equal(line.attributes["data-comparison"].split("Amounts rounded by 1/4 and 1/2 Gb/s").length, 2);
+  assert.deepEqual(networkDifferences(answer.other, "First", "Second"), []);
+  assert.equal(comparisonExplanation(answer.other).split("Amounts rounded by 1/4 and 1/2 Gb/s").length, 2);
 });
 
 test("timed medians display close values distinctly within and across studies", () => {
@@ -646,7 +680,7 @@ test("a loss without a difference keeps its reference and moves the offers to th
   assert.doesNotMatch(result.textContent, /Offered traffic differs/);
   const [line] = networkDifferences(answer.other, "First", "Second");
   assert.equal(line.textContent, "Offered traffic differs");
-  assert.match(line.attributes["data-comparison"], /10 Gb\/s.*8 Gb\/s/);
+  assert.match(comparisonExplanation(answer.other), /10 Gb\/s.*8 Gb\/s/);
 });
 
 test("a probability from another basis keeps its value, and an absent reading leaves a tooltip", () => {
@@ -681,13 +715,16 @@ test("a study opens with the bandwidth levels of 99% and more, and otherwise wit
 test("missing own and peer convergence times each carry their reading reason", () => {
   const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0, record_revision: "rev" } };
   const needs = "Routing changes are not recorded: set recovery: true under study.time_outputs";
-  const missing = { ...known, value: null, bound: null, known: 0, positive: 0, reasons: { "routes-not-recorded": 1 }, case_ref: undefined, needs };
+  const missing = { ...known, value: null, bound: null, known: 0, positive: 0, reasons: { "routes-not-recorded": 1 }, case_ref: undefined,
+    gaps: [{ kind: "not_recorded", reason: needs, state: "Not recorded", message: needs, count: 1 }],
+    omissions: [{ reason: "routes-not-recorded", state: "Not recorded", message: needs, count: 1 }] };
   const zero = { ...known, value: { exact: "0/1", approx: 0 }, positive: 0 };
   const wholeRun = { ...known, several_events: true };
   const row = { variant_key: "a", metrics: { loss_after: zero, loss_during: known, loss_simulated: zero, loss: wholeRun, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
   const value = { type: "str", value: "a" };
   const variant = { variant_key: "a", variant: value, label: "a", rows: [{ revision: "rev", record: "r.run.json", seed: { type: "int", value: "13" } }] };
-  const peer = { ...missing, reasons: { "no-time-elapsed": 1 } };
+  const peer = { ...missing, reasons: { "no-time-elapsed": 1 }, gaps: [{ kind: "no_delay", state: "No time elapsed", message: "No time elapsed before convergence.", count: 1 }],
+    omissions: [{ reason: "no-time-elapsed", state: "No time elapsed", message: "No time elapsed before convergence.", count: 1 }] };
   const other = { timed_series: [{ own_variants: [value], convergence: peer }] };
   const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, (_, row) => row?.several_events ? "#/run" : "#/case", false, null, other);
   const zeroLink = table.find("a").find(one => one.textContent === "0%");
@@ -698,23 +735,26 @@ test("missing own and peer convergence times each carry their reading reason", (
   assert.match(zeroLink.attributes.title, /Seed 13 · r\.run\.json · Case 0/);
   assert.doesNotMatch(table.textContent, /up to 0%|r\.run\.json|case 0/i);
   const line = table.find("tr").find(one => one.textContent.startsWith("Convergence time"));
-  assert.equal(line.textContent, `Convergence time–${needs}vs –`);
-  assert.equal(line.find("span").find(one => one.textContent === "vs –" && "tip" in one.dataset)?.dataset.tip, "");
+  assert.equal(line.textContent, "Convergence timeNot recorded · 1vs No time elapsed");
+  for (const label of ["Not recorded · 1", "vs No time elapsed"]) {
+    assert.equal(line.find("span").find(one => one.textContent === label && "tip" in one.dataset)?.dataset.tip, "");
+  }
 });
 
 test("known convergence times stand beside each other, even when either is missing", () => {
-  const missing = { value: null, bound: null, known: 0, failure_total: 1, reasons: { "no-time-elapsed": 1 }, gaps: [] };
+  const missing = { value: null, bound: null, known: 0, failure_total: 1, reasons: { "no-time-elapsed": 1 }, gaps: [{ kind: "no_delay", state: "No time elapsed", message: "No time elapsed before convergence.", count: 1 }],
+    omissions: [{ reason: "no-time-elapsed", state: "No time elapsed", message: "No time elapsed before convergence.", count: 1 }] };
   const duration = (approx, unit, bound = "exact") => ({
-    ...missing, value: { exact: String(approx), approx, unit }, bound, known: 1, reasons: {},
+    ...missing, value: { exact: String(approx), approx, unit }, bound, known: 1, reasons: {}, gaps: [], omissions: [],
   });
   const value = { type: "str", value: "a" }, variant = { variant_key: "a", variant: value, label: "a", rows: [] };
   const first = duration(12_000, "ms"), second = duration(7, "s");
   for (const [own, peer, primary, beside] of [
     [first, second, "up to 12 s", "vs up to 7 s"],
-    [first, missing, "up to 12 s", "vs –"],
-    [missing, second, "–No time elapsed", "vs up to 7 s"],
-    [missing, missing, "–No time elapsed", "vs –"],
-    [missing, duration(0, "s"), "–No time elapsed", "vs 0 s"],
+    [first, missing, "up to 12 s", "vs No time elapsed"],
+    [missing, second, "No time elapsed · 1", "vs up to 7 s"],
+    [missing, missing, "No time elapsed · 1", "vs No time elapsed"],
+    [missing, duration(0, "s"), "No time elapsed · 1", "vs 0 s"],
     [first, duration(7, "s", "at_least"), "up to 12 s", "vs at least 7 s"],
   ]) {
     const row = { variant_key: "a", metrics: {
@@ -746,24 +786,24 @@ test("a loss at the end of the simulation has its own line 0.05 percentage point
   const both = ["Lost traffic after convergence", "Lost traffic during convergence"];
   assert.deepEqual(names(share(0.225)), both);
   assert.deepEqual(names(share(0.2254)), both);
-  assert.deepEqual(names(share(0.2255)), [...both, "Lost traffic at the end of the simulation"]);
-  assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
-  assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
+  assert.deepEqual(names(share(0.2255)), [...both, "Lost traffic at simulation end"]);
+  assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at simulation end"]);
+  assert.deepEqual(names(unsettled), [...both, "Final loss, even without convergence"]);
   assert.deepEqual(names(share(0.225), share(0.2254)), both);
-  assert.deepEqual(names(share(0.225), share(0.2255)), [...both, "Lost traffic at the end of the simulation"]);
+  assert.deepEqual(names(share(0.225), share(0.2255)), [...both, "Lost traffic at simulation end"]);
   assert.match(lines(share(0.225), share(0.248)).at(-1).textContent, /simulation.*vs 24\.8%$/);
-  assert.match(lines(share(0.225), unsettled).at(-1).textContent, /converged or not.*vs 24\.8%$/);
+  assert.match(lines(share(0.225), unsettled).at(-1).textContent, /even without convergence.*vs 24\.8%$/);
 });
 
 test("a stopped run keeps its loss after convergence with the mark of the stop", () => {
   const known = { value: { exact: "1/12", approx: 1 / 12, unit: null }, bound: "exact", known: 2, failure_total: 2, positive: 2, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } };
-  const cut = { ...known, value: null, bound: null, known: 0, positive: 0, gaps: [{ kind: "stopped", count: 2 }], complete: false, case_ref: undefined };
-  const row = { variant_key: "a", metrics: { loss_after: known, loss_during: cut, loss_simulated: cut, loss_at_end: cut, loss: cut, convergence: cut }, stopped: [{ count: 2, reason: "budget_exceeded" }], series: { loss_after: [], loss_during: [] }, runs: null };
+  const cut = { ...known, value: null, bound: null, known: 0, positive: 0, gaps: [{ kind: "stopped", state: "Not reached", message: "Not reached before the end of the run.", count: 2 }], complete: false, case_ref: undefined };
+  const row = { variant_key: "a", metrics: { loss_after: known, loss_during: cut, loss_simulated: cut, loss_at_end: cut, loss: cut, convergence: cut }, stopped: [{ count: 2, reason: "budget_exceeded", state: "Not reached", message: "Not reached before the end of the run: budget exceeded." }], series: { loss_after: [], loss_during: [] }, runs: null };
   const variant = { variant_key: "a", label: "a", rows: [] };
   const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
   const line = name => table.find("tr").find(one => one.textContent.startsWith(name)).textContent;
   assert.equal(line("Lost traffic after convergence"), "Lost traffic after convergenceup to 8.3%2 of 2 failures2 stopped");
-  assert.equal(line("Lost traffic during convergence"), "Lost traffic during convergence–2 stopped");
+  assert.equal(line("Lost traffic during convergence"), "Lost traffic during convergence2 Not reached");
 });
 
 test("the losses over time of two studies stand beside each other with one decimal place", () => {

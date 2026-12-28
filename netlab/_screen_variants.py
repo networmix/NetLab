@@ -15,7 +15,16 @@ from ._combined import PartReading, ReadingGap, combine_readings
 from ._comparison import ScalarReading, _effect, compared_metrics
 from ._losses import Participation, WeightedLoss
 from ._run_course import NEEDS_RECOVERY
-from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view, time_part
+from ._screen_data import (
+    Object,
+    Observation,
+    Reading,
+    ScreenRow,
+    _reading_reason,
+    _stop_reason,
+    runs_view,
+    time_part,
+)
 from ._screen_groups import (
     caption,
     cause_address,
@@ -24,7 +33,14 @@ from ._screen_groups import (
     failed_part,
     object_key,
 )
-from ._screen_questions import QuestionScope, scope_facts
+from ._screen_questions import (
+    QuestionScope,
+    counted_states,
+    reading_state,
+    record_issues,
+    scope_facts,
+)
+from .metrics.catalog import _level
 from .metrics.distributions import common_points, curve_edge, middle_value
 from .results import Quantity
 from .run_record import STATUSES
@@ -37,7 +53,6 @@ _Curve = Sequence[Sequence[float]]
 
 _STEPS = 1000
 _SOURCES = 20
-_NO_PAIR = "Another variant has no value at this point"
 _DIFFERENT_LIMITS = "The shares were counted against different limits."
 _DIFFERENT_QUESTIONS = "The questions have different types."
 _DIFFERENT_BASES = "The readings use different probability bases."
@@ -62,21 +77,6 @@ def _absent(
     from ._screen_questions import missing_reading
 
     return ScalarReading(None, reason=missing_reading(study, planned, row, name))
-
-
-def _unread(study: ScreenStudy, planned: str) -> list[Object]:
-    """The reason of a row without a record, as an issue of a record."""
-    known = study.unavailable.get(planned)
-    if known is None:
-        return []
-    return [
-        {
-            "rule": known["reason"],
-            "message": known["message"],
-            "places": [],
-            "args": known["args"],
-        }
-    ]
 
 
 # The curves
@@ -225,6 +225,7 @@ def _sources(
         tuple[tuple[str, ...], Fraction, Fraction, Fraction | None], Fraction
     ] = defaultdict(Fraction)
     path = no_failure = unknown = unanswered = Fraction()
+    known_cases = missing_cases = 0
     path_known = True
     parts: dict[str, dict[str, Object]] = defaultdict(dict)
     worst: dict[str, tuple[Fraction, Observation]] = {}
@@ -237,7 +238,9 @@ def _sources(
             continue
         if reading is None or lost is None or offered is None:
             unanswered += row.weight
+            missing_cases += 1
             continue
+        known_cases += 1
         unit = reading.unit
         loss.add(row.weight, offered, lost)
         used.add(row.ref.record_revision)
@@ -271,7 +274,7 @@ def _sources(
     if not loss.offered:
         return (
             {
-                "reason": "no-offered-traffic",
+                **_reading_reason("no-offered-traffic"),
                 "rows": [],
                 "runs": runs_view(len(used), planned),
             }
@@ -346,6 +349,7 @@ def _sources(
         "lost": Reading(all_lost / total, unit).view(),
         "lost_share": _share(all_lost, Fraction(loss.offered)),
         "unanswered": _share(unanswered, total),
+        "case_coverage": {"used": known_cases, "total": known_cases + missing_cases},
         "no_failure": _share(no_failure, all_lost),
         "unknown": _share(unknown, all_lost),
         "path": _share(path, all_lost) if path_known else None,
@@ -402,6 +406,7 @@ def _time_overview(
                 key,
                 {
                     **stop,
+                    **_stop_reason(stop["reason"]),
                     "count": 0,
                     **_timed_source(row),
                 },
@@ -449,6 +454,10 @@ def _time_overview(
             "recorded": maximum.known,
             "positive": sum(value > 0 for value, _ in recorded),
             "reasons": dict(reasons),
+            "omissions": [
+                {**_reading_reason(reason), "count": count}
+                for reason, count in reasons.items()
+            ],
         }
         if "routes-not-recorded" in reasons:
             metrics[key]["needs"] = NEEDS_RECOVERY
@@ -621,6 +630,22 @@ def _metrics(
             "units": [_unit_text(unit) for unit in metric["units"]],
             "horizons": [_horizon_text(horizon) for horizon in metric["horizons"]],
         }
+        if name == "draw_losses.worst_lost_ratio":
+            view["name"] = "Worst loss share"
+            view["explanation"] = (
+                "The greatest share of its offered traffic that one case or draw loses."
+            )
+        elif name.startswith("draw_losses.satisfied_at_"):
+            cases = {readings[row.row][name].basis for row in plan} - {None} == {
+                "cases"
+            }
+            population = "cases" if cases else "draws"
+            level = _level(name)
+            view["name"] = f"Delivery in {level}% of {population}"
+            view["explanation"] = (
+                f"At least {level}% of {population} deliver this share of their own offered traffic or more. "
+                f"{population.capitalize()} that offer nothing do not count."
+            )
         points = [point for item in view["variants"] for point in item["points"]]
         known = [point for point in points if point["value"] is not None]
         amounts = [_amount(point["value"]) for point in known]
@@ -632,8 +657,9 @@ def _metrics(
         for point in points:
             if point["row"] in limits_by_row:
                 point["limits"] = list(limits_by_row[point["row"]].values())
-            if not point["included"]:
-                point.setdefault("reason", _NO_PAIR)
+            if not point["included"] and not point.get("reason"):
+                reading = _reading_reason("unpaired", scope="comparison")
+                point.update(state=reading["state"], reason=reading["message"])
         by_row = {
             row.row: readings[row.row][view["metric"]].paired(row) for row in plan
         }
@@ -771,7 +797,7 @@ def _beside(
     pairs: Any,
     compare: Any,
     selected: set,
-) -> list:
+) -> tuple[list[Object], list[str]]:
     """Each metric of another run beside this one, with the difference if it has one.
 
     Each median describes its own runs. A difference of medians has no paired interval.
@@ -781,12 +807,13 @@ def _beside(
 
     found = {other["metric"]: other for other in others}
     result = []
+    differences = []
     for metric in metrics:
         name = metric["metric"]
         if (other := found.get(name)) is None:
-            result.append(
-                {"metric": name, "reason": "The other run has no such metric"}
-            )
+            reason = "The other run has no such metric"
+            result.append({"metric": name, "reason": reason})
+            differences.append(reason)
             continue
         cells = {_cell_key(cell["variant"]): cell for cell in other["variants"]}
         shown = []
@@ -795,6 +822,7 @@ def _beside(
             if match is None:
                 reason = other.get("reason", "The other run has no such variant")
                 shown.append({"variant": cell["variant"], "reason": reason})
+                differences.append(reason)
                 continue
             entry = {
                 "variant": cell["variant"],
@@ -804,7 +832,10 @@ def _beside(
                 "text": match["text"],
                 "runs": match["runs"],
             }
-            reasons = _incomparable(metric, cell, other, match)
+            own_gap = _median_gap(cell, "This run")
+            other_gap = _median_gap(match, "The other run")
+            shared_gap = bool(own_gap) and set(own_gap) == set(other_gap)
+            reasons = own_gap or other_gap or _incomparable(metric, other)
             compared, offers, roundings = compare(name, cell, match)
             if offers:
                 entry["offered"] = offers
@@ -841,6 +872,11 @@ def _beside(
             if reasons:
                 entry["reason"] = " / ".join(reasons)
                 entry["reasons"] = reasons
+                if entry["shown"]:
+                    if not shared_gap:
+                        differences.extend(reasons)
+                    elif compared:
+                        differences.append(compared)
             shown.append(entry)
         result.append(
             {
@@ -850,7 +886,7 @@ def _beside(
                 "variants": shown,
             }
         )
-    return result
+    return result, differences
 
 
 def _cell_key(value: Mapping[str, Any]) -> tuple[str, Any]:
@@ -883,18 +919,20 @@ def _network_rows(
                 yield own_points.get(point, first[0][1]), name
 
 
-def _incomparable(
-    metric: Object, cell: Object, other: Object, match: Object
-) -> list[str]:
-    """Why the medians of two runs do not compare, if they do not."""
-    for item, name in ((cell, "This run"), (match, "The other run")):
-        if item["median"] is None or item["median"].get("status"):
-            missing = dict.fromkeys(
-                point["reason"]
-                for point in item["points"]
-                if point["value"] is None and point.get("reason")
-            )
-            return list(missing) or [f"{name} has no finite median"]
+def _median_gap(cell: Object, name: str) -> list[str]:
+    median = cell["median"]
+    if median is not None and not median.get("status"):
+        return []
+    missing = dict.fromkeys(
+        point["reason"]
+        for point in cell["points"]
+        if point["value"] is None and point.get("reason")
+    )
+    return list(missing) or [f"{name} has no finite median"]
+
+
+def _incomparable(metric: Object, other: Object) -> list[str]:
+    """Why two finite medians do not compare, if they do not."""
     if metric["units"] != other["units"]:
         units = " and ".join(
             " or ".join(view["units"]) or "no unit" for view in (metric, other)
@@ -1079,7 +1117,6 @@ def _other_run(
         different_samples,
         failure_difference,
         matching_question,
-        missing_reading,
         pair_readings,
         selections_added,
     )
@@ -1198,6 +1235,13 @@ def _other_run(
             chosen = named[0]
         elif len(typed) == 1:
             chosen = typed[0]
+    if (
+        chosen is None
+        and requested is None
+        and question_name is None
+        and len(choices) == 1
+    ):
+        chosen = choices[0]
     their_type = their_types.get(chosen) if chosen is not None else None
     compatible = bool(own_type) and own_type == their_type
     scope_reason = (
@@ -1334,7 +1378,7 @@ def _other_run(
     descriptions = describe(other, others, chosen, their_variants)
     declared_pair = current["declared"] and declared_here
     timed = current["timed"]
-    paired, reading_notes = (
+    paired, reading_differences, shared_absences = (
         pair_readings(
             own_selected,
             [item for item in descriptions if _cell_key(item["variant"]) in pairs],
@@ -1350,7 +1394,7 @@ def _other_run(
         and scope_reason is None
         and same_axis
         and (not declared_pair or timed)
-        else ([], [])
+        else ([], [], [])
     )
     timed_series = []
     references = defaultdict(list)
@@ -1464,7 +1508,7 @@ def _other_run(
                 or after.model_digest is None
             ):
                 missing = {
-                    side: missing_reading(screen, row_name, row, "network model")
+                    side: reading_state(screen, row_name, row, "network model")
                     for side, screen, row_name, row in (
                         ("own", study, name, before),
                         ("other", other, other_name, after),
@@ -1497,6 +1541,14 @@ def _other_run(
                 network_status["pending"] += 1
             elif "unavailable" in network:
                 network_status["unavailable"] += 1
+                network = {
+                    **network,
+                    "reading": _reading_reason(
+                        "network-unavailable",
+                        scope="comparison",
+                        message=network["unavailable"],
+                    ),
+                }
             first, second = (
                 scope_facts(before, scope),
                 scope_facts(after, chosen),
@@ -1521,7 +1573,12 @@ def _other_run(
                 if first.get("seeds") != second.get("seeds")
                 else [],
                 "selection": selections_added(
-                    first.get("definition"), second.get("definition")
+                    first.get("definition"),
+                    second.get("definition"),
+                    names=(
+                        before.question_inventory.get("_selection_names", {}),
+                        after.question_inventory.get("_selection_names", {}),
+                    ),
                 ),
             }
             if (
@@ -1541,7 +1598,7 @@ def _other_run(
                 )
             ):
                 add_difference(entry, name, other_name)
-    beside = (
+    beside, metric_differences = (
         _beside(
             [metric for metric in metrics if _measured_for(metric, scope)],
             other_metrics,
@@ -1550,13 +1607,53 @@ def _other_run(
             selected,
         )
         if declared_here and scope_reason is None
-        else []
+        else ([], [])
     )
     offered_differs |= any(
         cell.get("shown")
         and (cell.get("offered") or _OFFERED_DIFFERS in cell.get("reasons", ()))
         for metric in beside
         for cell in metric.get("variants", ())
+    )
+    cells = [
+        cell
+        for metric in beside
+        for cell in metric.get("variants", ())
+        if cell.get("shown") is not False
+    ]
+    comparison_reasons = dict.fromkeys([*reading_differences, *metric_differences])
+    if scope_reason:
+        comparison_reasons[scope_reason] = None
+    reading_comparison = (
+        _reading_reason(
+            "missing-pairs"
+            if paired or any(cell.get("comparable") for cell in cells)
+            else "no-usable-pairs",
+            scope="study-readings",
+            message="\n".join(comparison_reasons),
+        )
+        if comparison_reasons
+        else None
+    )
+    chosen_unanswered = chosen is not None and not any(
+        scope_facts(row, chosen).get("status") == "answered"
+        for name in chosen_keys
+        if (row := others.get(name)) is not None
+    )
+    answer_states = (
+        counted_states(
+            reading_state(
+                other,
+                name,
+                row,
+                "reading for this question",
+                scope_facts(row, chosen) if row is not None and chosen else None,
+            )
+            for name in chosen_keys
+            for row in (others.get(name),)
+        )
+        if no_answers or chosen_unanswered
+        else []
     )
     return {
         "snapshot": other.snapshot,
@@ -1570,6 +1667,7 @@ def _other_run(
         "scopes": [candidate.view() for candidate in choices],
         "matching_scopes": [candidate.view() for candidate in matching],
         "no_answers": no_answers,
+        "answer_states": answer_states,
         **(chosen.view() if chosen is not None else {"question": None, "study": None}),
         "scope_reason": scope_reason,
         "offered_differs": offered_differs,
@@ -1578,7 +1676,8 @@ def _other_run(
         "selected_variant": wanted,
         "descriptions": descriptions if not declared_here else [],
         "paired": [] if declared_pair else paired,
-        "reading_notes": reading_notes,
+        "reading_notes": list(dict.fromkeys([*reading_differences, *shared_absences])),
+        "reading_comparison": reading_comparison,
         "timed_series": timed_series,
         "network_differences": list(differences.values()),
         "network_comparison": network_status,
@@ -1641,18 +1740,20 @@ def _study_questions(
         if row is None:
             continue
         for name in row.questions:
-            fact = row.question_facts.get(name, {})
-            asked.setdefault(
-                name,
-                dict(
+            if name not in asked:
+                facts = {"status": "unanswered", **row.question_facts.get(name, {})}
+                explanation = reading_state(
+                    study, row.row, row, "reading for this question", facts
+                )
+                asked[name] = dict(
                     question=name,
                     study=None,
                     panel=None,
                     status="unanswered",
-                    reason=fact.get("reason")
-                    or "This question has no recorded answer.",
-                ),
-            )
+                    state=explanation["state"],
+                    message=explanation["message"],
+                    reason=facts.get("reason") or explanation["message"],
+                )
         for entry in row.observations:
             if entry.basis == "control":
                 continue
@@ -1784,8 +1885,9 @@ def variants_view(
     laws and samples may differ. Units, horizons, limits, bandwidth levels and
     probability bases must be compatible. Loss differences require the same
     offered traffic. Case-wise pairing still requires the same cases.
-    ``run_status`` counts each record status and rows without a checked record
-    across the study snapshot, regardless of the coordinate selection.
+    ``run_status`` counts published outcomes and missing files across the study
+    snapshot, regardless of the coordinate selection. ``records_unavailable``
+    counts rows without a checked record by reason, including missing files.
     ``study_questions`` keeps authored order. ``default_study_question`` identifies
     the first measured loss, or the first answered question about failures or works.
     ``use_study_question`` scopes the overview to the open question and uses that
@@ -1975,6 +2077,10 @@ def variants_view(
                     "variant_key": _key(address),
                     **_time_overview(timed, len(rows), unavailable),
                     "unavailable_runs": len(unavailable),
+                    "run_omissions": [
+                        {**gap.view(), "count": count}
+                        for gap, count in Counter(unavailable).items()
+                    ],
                     "not_run": sum(gap.kind == "not_run" for gap in unavailable),
                 }
             )
@@ -2005,9 +2111,7 @@ def variants_view(
                         "revision": record.revision
                         if record is not None and record.identity is not None
                         else None,
-                        "issues": _unread(study, row.row)
-                        if record is None
-                        else record.issues,
+                        "issues": record_issues(study, row.row, record),
                         "warnings": [] if record is None else list(record.warnings),
                     }
                     for row, record in zip(rows, records, strict=True)
@@ -2133,6 +2237,12 @@ def variants_view(
         "availability": curves,
     }
     run_status = Counter(row.status for row in study.rows if row.identity is not None)
+    records_unavailable = counted_states(
+        reading_state(study, name, row, "record")
+        for name in study.expected
+        for row in (ready.get(name),)
+        if row is None or row.identity is None
+    )
     return {
         "snapshot": study.snapshot,
         "title": screen_title(report, planned.get("question"), study.expected),
@@ -2140,8 +2250,13 @@ def variants_view(
         "progress": study.progress,
         "run_status": {
             **{name: run_status[name] for name in STATUSES},
-            "missing": len(study.expected) - run_status.total(),
+            "missing": sum(
+                state["count"]
+                for state in records_unavailable
+                if state["reason"] == "record-missing"
+            ),
         },
+        "records_unavailable": records_unavailable,
         "axes": [
             {**item, "values": [_coordinate(value) for value in item["values"]]}
             for item in study.axes

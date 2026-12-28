@@ -141,6 +141,9 @@
 .run-event-link { display: flex; gap: var(--space-1); }
 .run-event-link > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .run-event-link:hover, .run-event-time:hover { text-decoration: underline; }
+.run-event-group .run-event-link { white-space: normal; overflow-wrap: anywhere; }
+.run-event-group summary { cursor: pointer; min-block-size: var(--control-least); }
+.run-event-group .run-items { max-block-size: 15rem; overflow: auto; }
 .run-pages { margin-block: var(--space-3); }
 .run-items li + li { margin-block-start: var(--space-1); }
 @container (min-width: 987px) {
@@ -158,6 +161,12 @@
   .failures .run-participant { grid-template-columns: var(--run-axis-name) minmax(0, 1fr) repeat(2, var(--run-reading-width)); }
   .run-extra-reading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .run-map { position: static; height: clamp(240px, 42vh, 380px); }
+}
+@container (max-width: 430px) {
+  .run-history { --run-axis-name: var(--space-12); --run-axis-end: 0px; }
+  .failures .run-participant { grid-template-columns: minmax(0, 1fr) repeat(2, var(--run-reading-width)); }
+  .run-roster.failures .run-lane { grid-column: 1 / -1; grid-row: 2; margin-inline-start: var(--run-axis-name); }
+  .run-roster.failures .run-participant-head .run-lane { display: none; }
 }
 @media (max-width: 839px) {
   .run { padding: var(--space-4); }

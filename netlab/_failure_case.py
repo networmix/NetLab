@@ -50,8 +50,8 @@ from ._place_names import PlaceNames, demand_labels
 from ._question_traffic import stated, traffic_of, traffic_share
 from ._recovery import _Walks
 from ._run_course import ConvergencePeriod, ConvergenceSpan
-from ._scale_stop import scale_stop_text
-from ._screen_data import _gap_reason
+from ._scale_stop import scale_stop, scale_stop_text
+from ._screen_data import _gap_reason, _reading_reason
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import _FAILURE_EVENTS, operation_label, phase_reader, timeline_facts
 from ._time_losses import operation_events
@@ -64,7 +64,7 @@ from ._view_summary import (
     _study_label,
     _time_causes,
     answer_text,
-    bottleneck_lines,
+    bottleneck_facts,
     boundary_name,
     broken_limits,
     scale_quantity,
@@ -392,7 +392,7 @@ class Course:
                     "lasting": last == self.end and after,
                     "unknown": None
                     if last != self.end or after
-                    else _gap_reason("no_time", None)
+                    else _reading_reason("interrupted")
                     if gap is None
                     else _gap_reason(gap.kind, gap.reason),
                     "volume": _number(volume),
@@ -416,6 +416,7 @@ class Course:
                 {
                     "at": instant(read_fraction(one["instant"]["exact"])),
                     "text": one["text"],
+                    **({"display": one["display"]} if "display" in one else {}),
                 }
                 for one in found[:_EVENTS]
             ],
@@ -2157,7 +2158,11 @@ class Failures:
             return None
         if case.scale is None:
             return dict(
-                factor=None, fit=_fit(case), text=scale_stop_text(case), bottleneck=None
+                factor=None,
+                fit=_fit(case),
+                text=scale_stop_text(case),
+                stop=_reading_reason(scale_stop(case)),
+                bottleneck=None,
             )
         held = None if case.state else bottleneck(case, self.topology.wires)
         boundary = None if held is None else held["boundary"]
@@ -2170,12 +2175,13 @@ class Failures:
             "factor": scale_quantity(case.scale, case_scale_digits(case)),
             "fit": _fit(case),
             "text": _scale_text(case),
+            "stop": None,
             "bottleneck": held
             and {
                 **held,
                 "boundary": boundary,
                 "name": None if boundary is None else boundary_name(boundary),
-                "text": bottleneck_lines(held),
+                "facts": bottleneck_facts(held),
             },
         }
 

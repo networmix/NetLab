@@ -8,7 +8,14 @@ from hashlib import sha256
 from itertools import groupby
 
 from ._screen_cost import equipment_rows
-from ._screen_data import Object, Reading, Unit, _reading_reason, runs_view
+from ._screen_data import (
+    Object,
+    Reading,
+    Unit,
+    _reading_reason,
+    _stop_reason,
+    runs_view,
+)
 from ._screen_study import ScreenStudy, _key, only_variant, page_start
 from ._screen_table import (
     _COORDINATE,
@@ -392,13 +399,13 @@ def study_table(
                 ),
                 Column(
                     "loss_simulated",
-                    "Lost at the end of the simulation",
+                    "Lost traffic at simulation end",
                     "metric",
                     display="percent",
                 ),
                 Column(
                     "loss_at_end",
-                    "Lost at the end, converged or not",
+                    "Final loss, even without convergence",
                     "metric",
                     display="percent",
                 ),
@@ -548,6 +555,18 @@ def study_table(
         reason = dict(_reading_reason("placement-required"))
     else:
         reason = dict(_reading_reason("readings-unavailable", scope="table"))
+
+    def wire(row: Object) -> Object:
+        result = {
+            **_wire(row, {"variant": variants}),
+            "variant_key": _key(row["variant"]),
+        }
+        if stop := row.get("time_stop"):
+            result["time_status_detail"] = _stop_reason(stop["reason"])
+        elif row.get("time_status") and (reading := row.get("lost")) and reading.reason:
+            result["time_status_detail"] = _reading_reason(reading.reason)
+        return result
+
     return dict(
         table=table,
         snapshot=study.snapshot,
@@ -559,10 +578,7 @@ def study_table(
         sort=order,
         filters=asked,
         available=available,
-        rows=[
-            {**_wire(row, {"variant": variants}), "variant_key": _key(row["variant"])}
-            for row in page
-        ],
+        rows=[wire(row) for row in page],
         total=len(rows),
         offset=offset,
         previous=f"{tag}:{max(0, offset - limit)}" if offset else None,

@@ -30,15 +30,17 @@ test("only the parts with another markup are replaced, also inside an element th
 
 test("a new table stands where the one before it stood, and what was open is open", () => {
   const make = (label, open) => Object.assign(new Node("div"), { label, open, scrollLeft: 0, getAttribute: () => label, className: label });
-  const host = new Node("section"), show = (...nodes) => { host.querySelectorAll = selector => nodes.filter(one => (selector === "details") === (one.open !== undefined)); };
+  const host = new Node("section"), show = (...nodes) => { host.querySelectorAll = selector => nodes.filter(one => selector.includes("details") === (one.open !== undefined)); };
   const places = placesOf(host), wide = make("Comparison"), other = make("Comparison"), more = make("answers", false);
+  more.dataset.fold = "more";
   show(wide, other, more);
   Object.assign(other, { scrollLeft: 60 });
   more.open = true;
   places.read();
   show();  // The table is away while its numbers are read.
   places.read();
-  const next = [make("Comparison"), make("Comparison"), make("answers", false), make("Another")];
+  const next = [make("Comparison"), make("Comparison"), make("other label", false), make("Another")];
+  next[2].dataset.fold = "more";
   show(...next);
   places.unfold([host]);
   places.scroll();
