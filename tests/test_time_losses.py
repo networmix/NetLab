@@ -275,6 +275,51 @@ def test_one_failure_accounts_for_the_whole_loss(tmp_path, target):
         }
 
 
+def test_site_covers_a_node_only_while_routes_are_rebuilding(tmp_path):
+    doc = _physical_failure_document()
+    doc["domains"]["net"]["spf_delay"] = 18
+    doc["failures"] = {
+        "one": {"physical": "site", "effect": "down"},
+        "inside": {"nodes": "M", "effect": "down"},
+        "settled": {"nodes": "M", "effect": "down"},
+    }
+    doc["questions"]["time"]["outages"] = [
+        {"failures": "one", "start": 10, "end": 50},
+        {"failures": "inside", "start": 12, "end": 16},
+        {"failures": "settled", "start": 42, "end": 48},
+    ]
+    run = _run(tmp_path, doc)
+    rebuilding = next(p for p in run.convergence_periods if p.start.amount == 10)
+    assert 16 <= rebuilding.settled.amount <= 42
+    loss = netlab.losses(run, by="failure", within=(12, 16))
+    assert loss.lost.amount == 64
+    assert _amounts(loss) == {"one": (64, 64)}
+    loss = netlab.losses(run, by="failure", within=(42, 48))
+    assert loss.lost.amount == 96
+    assert _amounts(loss) == {"one": (96, 0), "settled": (96, 0)}
+
+
+def test_fibre_and_its_only_link_hand_over_during_the_same_convergence(tmp_path):
+    doc = _physical_failure_document()
+    doc["domains"]["net"]["spf_delay"] = 35
+    doc["failures"] = {
+        "one": {"physical": "fibre", "effect": "down"},
+        "next": {"links": "a", "effect": "down"},
+    }
+    doc["questions"]["time"]["outages"] = [
+        {"failures": "one", "start": 10, "end": 30},
+        {"failures": "next", "start": 20, "end": 50},
+    ]
+    run = _run(tmp_path, doc)
+    rebuilding = next(p for p in run.convergence_periods if p.start.amount == 10)
+    assert rebuilding.end.amount >= 40
+    assert rebuilding.settled is None or rebuilding.settled.amount >= 40
+    before = netlab.losses(run, by="failure", within=(20, 30))
+    assert _amounts(before) == {"one": (160, 160)}
+    after = netlab.losses(run, by="failure", within=(30, 40))
+    assert _amounts(after) == {"next": (160, 160)}
+
+
 def test_fibre_repair_keeps_its_share_beside_an_unrelated_cut(tmp_path):
     doc = _physical_failure_document()
     doc["failures"]["one"] = {"physical": "fibre", "effect": "down"}
@@ -913,6 +958,80 @@ def test_link_failure_handoff_keeps_its_share_while_an_endpoint_is_down(tmp_path
     assert _amounts(divided) == {"a2": (16, 0), "node": (16, 0)}
 
 
+def test_site_outage_chain_keeps_its_loss_through_an_outage_of_its_only_node(tmp_path):
+    doc = _document()
+    doc["units"]["time"] = "ms"
+    doc["physical"] = {"site": {}}
+    doc["network"] = {
+        "nodes": {
+            node: {
+                "detection_time": 1,
+                "fib_update_time": 100,
+                "local_repair": False,
+                "switchover": False,
+                **({"location": "site"} if node == "X" else {}),
+            }
+            for node in ("A", "X", "Y", "T")
+        },
+        "links": {
+            name: {"ends": tuple(name), "capacity": 40, "metric": metric, "delay": 0}
+            for name, metric in (("AX", 1), ("XT", 1), ("AY", 3), ("YT", 3))
+        },
+    }
+    doc["domains"]["net"].update(
+        controller_period=20,
+        controller_delay=2,
+        meshes={
+            "te": {
+                "demands": "**",
+                "count": 1,
+                "routing": "centralized_te",
+                "admission": "none",
+            }
+        },
+    )
+    doc["demands"]["new"]["rate"] = 10
+    doc["failures"] = {
+        "site": {"physical": "site", "effect": "down"},
+        "node": {"nodes": "X", "effect": "down"},
+    }
+    doc["questions"]["time"].update(
+        horizon=200,
+        controller_phase=20,
+        outages=[
+            {"failures": "site", "start": 0, "end": 60},
+            {"failures": "node", "start": 10, "end": 90},
+        ],
+    )
+    split = deepcopy(doc)
+    split["failures"]["site-again"] = split["failures"]["site"].copy()
+    outages = split["questions"]["time"]["outages"]
+    outages[0]["end"] = 30
+    outages.append({"failures": "site-again", "start": 20, "end": 60})
+    split_path = tmp_path / "split"
+    split_path.mkdir()
+    long = _run(tmp_path, doc)
+    divided = _run(split_path, split)
+
+    assert long.lost.amount == divided.lost.amount == 1010
+    assert _amounts(netlab.losses(long, by="failure")) == {
+        "site": (600, 600),
+        "node": (410, 410),
+    }
+    assert _amounts(netlab.losses(divided, by="failure")) == {
+        "site": (300, 300),
+        "site-again": (300, 300),
+        "node": (410, 410),
+    }
+
+    # Grouping by element counts each segment of the site outage only once.
+    for window in (None, *pairwise((0, 10, 20, 30, 60, 90, 101, 200))):
+        whole, parts = (
+            netlab.losses(run, by="element", within=window) for run in (long, divided)
+        )
+        assert whole == parts
+
+
 @pytest.mark.parametrize("section, target", [("nodes", "X"), ("links", "a")])
 @pytest.mark.parametrize(
     "cover, failure_end", [("work", 20), ("work", 15), ("outage", 20)]
@@ -935,7 +1054,10 @@ def test_failure_enters_when_the_same_element_is_released(
 
     covered = netlab.losses(run, by="failure", within=(10, 15))
     assert covered.lost.amount == 40
-    assert _amounts(covered) == ({"earlier": (40, 40)} if cover == "outage" else {})
+    assert _amounts(covered) == {
+        **({"earlier": (40, 0)} if cover == "outage" else {}),
+        "later": (40, 0),
+    }
     released = netlab.losses(run, by="failure", within=(15, 20))
     if failure_end == 20:
         assert _amounts(released) == {"later": (40, 40)}
