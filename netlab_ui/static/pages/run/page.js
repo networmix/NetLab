@@ -516,7 +516,7 @@ export function mount(host, app) {
         "aria-description": `${text.interval} · ${interval}` },
         element("span", {}, interval), element("span", { "aria-hidden": "true" }, "×")) : "",
       element("div", { class: "figures" },
-        metric("lost_volume", combinedText(data.lost_reading, totalLost)),
+        metric("lost_volume", combinedText(data.lost_reading, totalLost), { description: zoomed ? text.intervalLost : undefined }),
         ...isSchedule ? [finish ? metric("work_finish", finish.late?.approx > 0
           ? text.lateBy(timeText(finish.late))
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))
