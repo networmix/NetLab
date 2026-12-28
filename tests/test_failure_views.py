@@ -1004,6 +1004,41 @@ def test_a_run_that_only_time_answers_has_no_loss_after_convergence(tmp_path):
         assert f"set {output}: true under study.time_outputs" in gap["message"]
 
 
+@pytest.mark.parametrize(
+    ("horizon", "amount", "bound"), [(100, 2, "at_least"), (200, 10, "exact")]
+)
+def test_excused_rate_needs_a_settled_reading_from_each_weighted_run(
+    tmp_path, horizon, amount, bound
+):
+    model = yaml.safe_load((_MODELS / "timed_loads.yaml").read_text())
+    model["demands"]["extra"] = {"source": "C", "destination": "D", "rate": 2}
+    old_rule = model["rules"][0]["set"]
+    model["rules"] = [
+        {"nodes": ["A", "C", "D"], "set": old_rule},
+        {"nodes": "B", "set": {**old_rule, "detection_time": 55}},
+    ]
+    model["failures"] = {
+        "sites": {
+            "modes": [
+                {"weight": 1, "failures": [{"nodes": "C"}]},
+                {"weight": 1, "failures": [{"nodes": "A"}]},
+            ]
+        }
+    }
+    model["questions"] = {
+        "timed": {
+            **model["questions"]["timed"],
+            "demands": "**",
+            "failures": "sites",
+            "horizon": horizon,
+        }
+    }
+    explorer = _publish(tmp_path, model, time_outputs=TimeSelection(delivery=True))
+    (listed,) = explorer.failures()["lists"]
+    summary = listed["summary"]
+    assert (summary["excused"], summary["excused_bound"]) == (amount, bound)
+
+
 @pytest.mark.parametrize("recorded", [{}, _ALL, _LOADS], ids=["usual", "all", "loads"])
 @pytest.mark.parametrize(("size", "then"), [(5, ("EF", 0.8, 0)), (10, ("EF", 0.4, 1))])
 def test_a_moment_begins_when_only_the_links_change(tmp_path, recorded, size, then):

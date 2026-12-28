@@ -1537,22 +1537,21 @@ class Failures:
                     "bound": bound,
                     "at_case": self._case_name(listed, listed.at(runs.index(run)), named),
                 }
-            excused = max(
-                (
-                    one
-                    for one in listed.rows
-                    if one.timed is not None
-                    and one.timed.run.weight > 0
-                    and one.after is not None
-                    and one.after.excused
-                ),
-                key=lambda one: (one.after.excused if one.after else 0, -one.position),
-                default=None,
-            )
-            if excused is not None and excused.after is not None:
-                excused_amount = excused.after.excused
-                if any(run.weight > 0 and not run.complete for run in runs):
-                    excused_bound = "at_least"
+            best = (Fraction(0), 0)
+            partial = False
+            for one in listed.rows:
+                if one.timed is None or one.timed.run.weight <= 0:
+                    continue
+                after = one.after
+                partial |= after is None or not one.timed.run.complete
+                if (
+                    after is not None
+                    and (rank := (after.excused, -one.position)) > best
+                ):
+                    best, excused = rank, one
+            excused_amount = best[0]
+            if excused is not None and partial:
+                excused_bound = "at_least"
         # In the order of the rows, so that the first of equal shares is the page's first.
         filled = named["fullest"] or {}
         fullest = [found for one in listed.rows if (found := filled.get(one.position))]

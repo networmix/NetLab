@@ -41,7 +41,7 @@ export const text = {
     caseColumns: { name: "Failed", kind: "Kind of failure", occurrences: "Draws", path_share: "No path", loss_share: "Lost traffic in one case" },
     demandColumns: { most: "Most lost in one case", loss: "Lost on average" },
     narrowColumns: { offered: "Offered", loss_probability: "Loss prob.", most: "Most lost",
-      loss: "Lost", loss_share: "Lost", time_coverage: "Coverage" },
+      loss: "Lost", loss_share: "Lost", excused: "Most excused", time_coverage: "Coverage" },
     offered: "Offered", offeredAverage: "Offered on average", case: "Case",
     allDemands: "All demands", noRows: "No rows", noRowsTip: "No rows match the selection.", pages: "Pages", previous: "Previous", next: "Next",
     reload: "Reset table", page: (start, end, total) => `${start}–${end} of ${total}`,

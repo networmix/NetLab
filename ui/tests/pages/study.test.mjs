@@ -924,3 +924,25 @@ test("Study Cases formats a shared or per-run period with the Case clock", () =>
   assert.equal(heading(mixed), "Lost over the run");
   assert.deepEqual(mixed.find("small").map(one => one.textContent.trim()), ["2 d", "1 d 1 h"]);
 });
+
+test("Study Cases names a different record in the most excused cell", () => {
+  const label = "Most traffic excused in one case";
+  const loss = { record_revision: "loss", case_index: 1 };
+  const other = { record_revision: "excused", case_index: 3 };
+  const found = {
+    table: "case_summary", has_excused: true, columns: [{ key: "excused", label, kind: "metric" }],
+    case_records: { loss: "study/loss.run.json", excused: "study/other.run.json" },
+    sort: [], total: 2, offset: 0, runs: { used: 2, planned: 2 },
+    rows: [other, loss].map(ref => ({
+      case_ref: loss, excused_case_ref: ref, excused: { approx: 40, exact: "40/1", unit: "Gb/s" },
+    })),
+  };
+  const table = narrow => rowsPanel(found, { tab: "cases" }, { narrow, find() {}, move() {}, open: ref => ref.record_revision })
+    .flatMap(one => one instanceof Node ? one.find("table") : [])[0];
+  assert.equal(table(true).find("th")[0].textContent, "Most excused");
+  assert.equal(table(false).find("th")[0].textContent, label);
+  const [crossRecord, sameRecord] = table(false).find("td");
+  assert.equal(crossRecord.attributes.title, "40 Gb/s · study/other.run.json");
+  assert.equal(sameRecord.attributes.title, "40 Gb/s");
+  assert.equal(crossRecord.find("a")[0].attributes.href, "excused");
+});
