@@ -3,12 +3,12 @@ import { button, element } from "../../frame/controls.js";
 import { recordReason } from "../../frame/record.js";
 import { tip, tipRow } from "../../frame/tips.js";
 import { roundingText } from "../../metrics/rounding.js";
-import { momentText, quantityText, readableReadingFormatter, tooltipQuantityText, tooltipShareText } from "../../quantity.js";
+import { amountFraction, exactInputText, momentText, quantityText, readableReadingFormatter, tooltipQuantityText, tooltipShareText, unitText } from "../../quantity.js";
 import { exactShares, lacking, lackingTip, readingTexts } from "../../metrics/reading.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { noteOf } from "./growth.js";
 import { dots, swatch } from "./marks.js";
-import { described, effectText, medianOf, nameOf, number, over, same, written } from "./names.js";
+import { described, effectText, medianOf, nameOf, number, over, same, variantHeading, written } from "./names.js";
 import { text } from "./text.js";
 
 const first = 220, column = 148;  // The least widths in which the names and the values of a column can be read.
@@ -28,49 +28,124 @@ function openingLevels(metrics) {
 /** The width that a column for each variant takes at least. */
 export const least = variants => first + column * variants.length;
 
+function visibleColumns(scroller) {
+  if (scroller.scrollWidth <= scroller.clientWidth + 1) return null;
+  const [head, ...columns] = scroller.querySelectorAll("thead th");
+  if (columns.length < 2) return null;
+  const area = scroller.getBoundingClientRect();
+  const left = getComputedStyle(head).position === "sticky" ? head.getBoundingClientRect().right : area.left;
+  const boxes = columns.map(column => column.getBoundingClientRect());
+  const firstWhole = boxes.findIndex(box => box.left >= left - 1 && box.right <= area.right + 1);
+  // On a very narrow screen a single column may take more than the whole space.
+  const first = firstWhole < 0 ? boxes.findIndex(box => box.right > left + 1) : firstWhole;
+  if (first < 0) return null;
+  const end = boxes.findIndex((box, i) => i > first && box.right > area.right + 1);
+  const last = end < 0 ? boxes.length - 1 : end - 1;
+  const next = last < boxes.length - 1;
+  return { first, last, total: boxes.length, next, offset: next ? boxes[last + 1].right - area.right : 0 };
+}
+
+function updateColumnPage(scroller) {
+  const page = scroller.previousElementSibling, range = visibleColumns(scroller);
+  page.hidden = !range;
+  if (range) {
+    const { first, last, total, next } = range;
+    const label = text.variantRange(first + 1, last + 1, total, next);
+    if (page.textContent !== label) page.textContent = label;
+  }
+}
+
+/** Update the range after drawing the table and restoring its scroll position. */
+export function updateColumnPages(host) {
+  for (const scroller of host.querySelectorAll(".study-column-room > .study-overview-table")) updateColumnPage(scroller);
+}
+
+export function overviewTable(table, { width, minimum, label, growth = false }) {
+  table.style.minInlineSize = `${minimum}px`;
+  const scroller = element("div", { class: "scroll study-overview-table", role: "region", "aria-label": label,
+    tabindex: minimum > width ? 0 : null, "data-growth-overview": growth ? "" : null }, table);
+  const page = button("", () => {
+    const range = visibleColumns(scroller);
+    if (!range) return;
+    scroller.scrollLeft = range.next ? scroller.scrollLeft + range.offset : 0;
+  }, { class: "quiet study-column-page", hidden: "", "data-action": "study-column-page" });
+  scroller.addEventListener("scroll", () => updateColumnPage(scroller), { passive: true });
+  return element("div", { class: "study-column-room" }, page, scroller);
+}
+
 const placeOf = point => point.coordinates.map(one => `${one.name} ${one.value}`).join(", ");
 
 const factor = value => `×${value !== 0 && Math.abs(value) < 0.01 ? Number(value.toPrecision(3)) : value.toFixed(2)}`;
 const limitsText = limits => (limits ?? []).map(one => one.text).join(" · ");
 
+const signedQuantity = (value, label) => value.approx > 0 ? label.replace(/^(≈ )?/, "$1+") : label;
+
 function changeText(effect, metric, format, unit) {
   const { normalization, estimate } = effect;
   if (!format || normalization !== "difference" || estimate?.approx == null) return effectText(effect, metric.share);
-  return `${estimate.approx > 0 ? "+" : ""}${format({ ...estimate, unit })}`;
+  return signedQuantity(estimate, format([{ value: { ...estimate, unit: estimate.unit ?? unit } }])[0]);
+}
+
+/** A difference and its interval use the unit of the row and keep their original precision. */
+function differenceLines(label, amounts, format) {
+  const readings = amounts.map(value => ({
+    value: value.exact ? value : { ...value, exact: amountFraction(value)?.join("/") },
+  }));
+  const shown = format ? format(readings) : amounts.map(tooltipQuantityText);
+  const value = shown.map((one, i) => signedQuantity(amounts[i], one)).join(" to ");
+  const exact = readings.map(reading => {
+    const quantity = format ? format.convert(reading).value : reading.value;
+    const precise = tooltipQuantityText(quantity);
+    const written = quantity.exact && precise.startsWith("≈ ")
+      ? [exactInputText(quantity).replace(/^-/, "−"), unitText(quantity.unit)].filter(Boolean).join(" ")
+      : precise;
+    return signedQuantity(quantity, written);
+  }).join(" to ");
+  return value === exact ? [[label, value]] : [[label, value], [text.effect.exact, exact]];
 }
 
 const goodOf = ({ direction }, { better }) => direction && better ? (direction > 0) === (better === "higher") : null;
 
 /** The lines of the tooltip of an effect. */
-function effectLines(effect, metric, baseline) {
-  const words = text.effect, { pairs, direction } = effect, good = goodOf(effect, metric);
+function effectLines(effect, metric, baseline, format) {
+  const words = text.effect, { pairs, direction, estimate, interval } = effect, good = goodOf(effect, metric);
+  const difference = effect.normalization === "difference";
+  const name = difference ? words.difference(baseline) : words.ratio(baseline);
+  const level = `${Number((100 * (1 - (effect.significance ?? 0.05))).toPrecision(6))}%`;
+  const intervalLabel = words.interval(level);
+  const excluded = new Map();
+  for (const { reason } of effect.unusable ?? []) excluded.set(reason, (excluded.get(reason) ?? 0) + 1);
   return [
-    [effect.normalization === "difference" ? words.difference(baseline) : words.ratio(baseline), effect.text ?? "–"],
-    [words.interval(`${Number((100 * (1 - (effect.significance ?? 0.05))).toPrecision(6))}%`), effect.interval_text ?? words.none],
+    ...difference && estimate?.unit ? differenceLines(name, [estimate], format) : [[name, effect.text ?? "–"]],
+    ...difference && interval?.[0]?.unit ? differenceLines(intervalLabel, interval, format)
+      : effect.interval_text || effect.post_hoc ? [[intervalLabel, effect.interval_text ?? words.none]] : [],
     ...good != null ? [[words.result, good ? words.better : words.worse]] : direction === 0 ? [[words.result, words.unclear]] : [],
-    [words.pairs, words.of(pairs.usable, pairs.planned)], ...effect.unusable.map(one => ["", one]),
-  ].filter(([name]) => effect.interval_text || effect.post_hoc || !name.endsWith("interval"));
+    [words.pairs, words.of(pairs.usable, pairs.planned)],
+    ...[...excluded].map(([reason, count]) => [words.excluded(count), reason]),
+  ];
 }
 
 function effectOf(effect, metric, baseline, compact, cell, showSupport, format) {
   if (!effect) return "";
-  const words = text.effect, { pairs } = effect, good = goodOf(effect, metric), lines = effectLines(effect, metric, baseline);
+  const words = text.effect, { pairs } = effect, good = goodOf(effect, metric), lines = effectLines(effect, metric, baseline, format);
   const { baseline_ratio: ratio, baseline_ratio_pairs: ratioPairs, baseline_ratio_zeros: ratioZeros } = cell;
   const display = effect.normalization === "difference" ? ratio : effect.estimate;
+  const mean = (compact ? display : effect.estimate)?.approx != null &&
+    (effect.normalization === "ratio" || compact && effect.normalization === "difference");
   const support = compact && ratioPairs ? ratioPairs : pairs;
   if (compact && ratioPairs) lines.unshift([words.ratioPairs, words.of(support.usable, support.planned)]);
   if (display?.exact) lines.unshift([words.ratio(baseline), tooltipQuantityText(display)]);
-  if (display?.approx != null && (effect.normalization === "ratio" || compact && ratioPairs)) {
+  if (mean) {
     const sameSeed = metric.axis !== "seed" && cell.points.some(point => point.coordinates.some(one => one.name === "seed"));
     lines.unshift([words.estimate, words.averageRatio(baseline, sameSeed)]);
   }
   const value = tip(element("span", { class: `effect ${compact || good == null ? "unclear" : good ? "better" : "worse"}` },
     compact ? display?.approx == null ? "–" : factor(display.approx) : changeText(effect, metric, format, cell.median?.unit ?? effect.estimate?.unit),
-    showSupport && compact ? "" : support.usable ? over({ used: support.usable, planned: support.planned }, words.few) : ""), null, { lines });
+    mean || showSupport && compact ? "" : support.usable ? over({ used: support.usable, planned: support.planned }, words.few) : ""), null, { lines });
   const zeros = compact && ratioPairs ? ratioZeros : effect.zero_pairs;
   const supportNote = (label, explanation) => tip(element("small", { class: "compare-support" }, label), explanation);
   const notes = [];
-  if (compact && showSupport) notes.push(supportNote(text.ratioPairs(support.usable, support.planned), text.ratioPairsTip(baseline)));
+  if (mean || compact && showSupport) notes.push(supportNote(text.ratioPairs(support.usable, support.planned, mean), text.ratioPairsTip(baseline)));
   if (zeros?.baseline) notes.push(supportNote(text.zeroBaseline(zeros.baseline, support.planned), text.zeroBaselineTip(metric.metric === "draw_losses.lost_volume_ratio")));
   if (zeros?.both) notes.push(supportNote(text.zeroBoth(zeros.both, support.planned), text.zeroBothTip));
   return notes.length ? element("span", {}, value, ...notes) : value;
@@ -101,7 +176,7 @@ function cellOf(metric, cell, { baseline, other, range, overview, format, median
   const lines = cell.median?.exact ? [[text.median, (metric.share ? tooltipShareText : tooltipQuantityText)(cell.median)]] : [];
   // A difference from the baseline that is too small to be written is only in the tooltip of the value.
   const unwritten = !overview && cell.effect && !cell.comparison_reason && !changeText(cell.effect, metric, format, cell.median?.unit);
-  if (unwritten) lines.push(...effectLines(cell.effect, metric, baseline));
+  if (unwritten) lines.push(...effectLines(cell.effect, metric, baseline, format));
   lines.push(...cell.points.map(point => [placeOf(point), [format && point.value?.exact ? tooltipQuantityText(point.value) : point.text ?? "–", limitsText(point.limits), !point.included && point.reason].filter(Boolean).join(" · ")]));
   const match = other?.variants?.find(one => same(one.variant, cell.variant));
   const missing = other && metric.metric === probability && !shownBeside(metric.metric, match);
@@ -114,8 +189,8 @@ function cellOf(metric, cell, { baseline, other, range, overview, format, median
   const effect = cell.comparison_reason ? tip(element("span", { class: "effect unclear" }, "–"), cell.comparison_reason)
     : unwritten ? "" : effectOf(cell.effect, metric, baseline, overview, cell,
       incompleteMedian || pairs?.usable < pairs?.planned, format);
-  const median = incompleteMedian ? element("span", {}, value,
-    tip(element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned)), text.medianPointsTip)) : value;
+  const median = incompleteMedian ? element("span", {}, value, " ",
+    tip(element("small", { class: "compare-support" }, text.few(cell.runs.used, cell.runs.planned)), text.medianPointsTip)) : value;
   return { value: median, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect,
     beside: besideOf(metric, cell, match, format, medians), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
     dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
@@ -139,8 +214,12 @@ function offeredOf(load) {
 export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false, compactGrowth = false, axisLabel = text.variant }) {
   const { variants } = answer, at = one => variants.findIndex(each => same(each.variant, one)), baseline = variants.find(one => one.baseline)?.label;
   const others = new Map((answer.other?.metrics ?? []).map(one => [one.metric, one]));
-  const nameButton = (one, i) => element("span", { class: "variant" }, swatch(i),
-    button(one.label, () => choose(one), { class: "quiet", title: one.label, "aria-pressed": String(one === chosen), "data-action": `variant-${written(one.variant)}` }), one.baseline ? element("small", {}, text.isBaseline) : "");
+  const nameButton = (one, i) => {
+    const label = variantHeading(answer.axis, one);
+    return element("span", { class: "variant" }, swatch(i),
+      button(label, () => choose(one), { class: "quiet", title: label, "aria-pressed": String(one === chosen), "data-action": `variant-${written(one.variant)}` }),
+      one.baseline ? element("small", {}, text.isBaseline) : "");
+  };
   const mark = (one, more = "") => [more, one === chosen ? "chosen" : ""].filter(Boolean).join(" ") || null;
   const units = metric => metric.units.length ? element("small", {}, ` ${metric.units.join(", ")}`) : "";
   const metrics = equipmentOnly ? [] : answer.metrics.filter(has);
@@ -148,11 +227,10 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     const range = rangeOf(metric), other = others.get(metric.metric) ?? (answer.other && { reason: answer.other.scope_reason });
     const timed = metric.question_type === "loss_over_time" && !metric.share && metric.units.length;
     const reference = (other?.variants ?? []).filter(cell => shownBeside(metric.metric, cell));
-    const quantityFormat = timed ? readableReadingFormatter([...metric.variants, ...reference].map(cell => cell.median)) : null;
     // Quantities of a row share a unit.
     const amounts = timed ? [...metric.variants, ...reference].map(cell => cell.median).filter(one => one?.approx != null) : [];
-    const labels = quantityFormat?.(amounts.map(value => ({ value }))) ?? [], medians = new Map(amounts.map((one, i) => [one, labels[i]]));
-    const format = quantityFormat && (value => quantityFormat([{ value }])[0]);
+    const format = timed ? readableReadingFormatter(amounts) : null;
+    const labels = format?.(amounts.map(value => ({ value }))) ?? [], medians = new Map(amounts.map((one, i) => [one, labels[i]]));
     const name = () => {
       let label = nameOf(metric, answer);
       if (metric.metric === "draw_losses.violation_rate") {
@@ -244,9 +322,12 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   if (overview && !groups.length && !offered) return null;
   const span = variants.length + 1;
   const table = element("table", { class: `compare ${wide ? "columns" : "stacked"}`, "aria-label": text.comparison });
-  if (!equipmentOnly && answer.metrics.length && answer.point_count > 1 && (!overview || every)) table.append(element("caption", { class: overview ? "note study-caption" : "note" }, text.studyMedian(answer.point_label)));
+  const median = metrics.length && (overview || answer.point_count > 1)
+    ? !overview || every && answer.point_count > 1 ? text.studyMedian(answer.point_label) : text.median : "";
+  if (median && (!overview || !wide)) table.append(element("caption", { class: "note" }, median));
   if (wide) {
-    table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, axisLabel), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
+    table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, axisLabel,
+      overview && median ? element("small", {}, median) : ""), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
       ...offered ? [element("tbody", {}, tipRow(element("tr", {}, element("th", { scope: "row" }, offeredName()),
         ...shared ? [element("td", { colspan: variants.length }, offeredOf(sharedLoad))] :
           variants.map(one => element("td", { class: mark(one) }, offeredOf(one.healthy_load))))))] : [],
@@ -367,7 +448,7 @@ function descriptiveValue(reading, key, value, label) {
   return amountTip(value, label);
 }
 
-export function readingTable(variants, explanation, reading = null) {
+export function readingTable(variants, explanation, reading = null, axis = null) {
   const byQuantity = new Map(), shown = new Map();
   for (const reading of variants.flatMap(variant => variant.rows.flatMap(row => row.readings))) {
     shown.set(reading, {});
@@ -384,7 +465,7 @@ export function readingTable(variants, explanation, reading = null) {
     rows: variant.rows.filter(row => row.readings.length || !reading.has(row.row)),
   })).filter(variant => variant.rows.length);
   return variants.map(variant =>
-    element("section", { class: "answer-variant" }, element("h3", {}, tip(element("span", {}, variant.label), explanation)),
+    element("section", { class: "answer-variant" }, element("h3", {}, tip(element("span", {}, variantHeading(axis, variant)), explanation)),
       ...variant.rows.map(row => element("div", {},
         row.seed ? element("h4", {}, seedName(row.seed)) : "",
         ...row.readings.length ? row.readings.map(reading =>
@@ -488,20 +569,13 @@ export function networkDifferences(other, ownName, otherName, reading = false, s
     for (const [side, { state, message }] of Object.entries(entry.network.missing ?? {})) {
       lines.push(tip(element("span", {}, `${side === "own" ? text.thisRun : text.otherRun} · ${state}`), message));
     }
-    for (const [index, item] of entry.selection.entries()) {
-      const names = item.labels ?? item.addresses, first = names.slice(0, 3), rest = names.slice(3);
+    for (const item of entry.selection) {
+      const names = (item.labels ?? item.addresses).slice(0, 3);
       const scope = words.selection(item.count, kind(item.kind), item.action, item.side === "own" ? text.thisRun : text.otherRun);
-      const list = element("div", { class: "study-selection" }, scope, " · ", first.join(", "));
-      if (rest.length) {
-        const key = JSON.stringify([entry.own[0], entry.other[0], index]);
-        const more = element("details", { "data-selection": key }, element("summary", {}, words.moreElements(rest.length)));
-        more.addEventListener("toggle", () => {
-          if (more.open && !more.querySelector("ul"))
-            more.append(element("ul", {}, ...rest.map(name => element("li", {}, name))));
-        });
-        list.append(more);
-      }
-      lines.push(list);
+      const more = item.count > names.length ? words.moreElements(item.count - names.length) : "";
+      const preview = names.join(", ");
+      lines.push(element("div", { class: "study-selection" }, scope, " · ", preview,
+        more ? " · " : "", more ? tip(element("span", {}, more), `${preview} · ${more}`) : ""));
     }
     if (entry.failures?.length) lines.push(tip(element("span", {}, words.failures), entry.failures.join(" / ")));
     if (entry.offered_differs) lines.push(words.offered);
@@ -542,9 +616,6 @@ export function updateNetworkDifferences(root, other, ownName, otherName, readin
   if (!oldDetails && details) root.append(details);
   else if (oldDetails && !details) oldDetails.remove();
   else if (details) {
-    const opened = new Set([...oldDetails.querySelectorAll("details[data-selection][open]")].map(node => node.dataset.selection));
-    for (const selection of details.querySelectorAll("details[data-selection]"))
-      selection.open = opened.has(selection.dataset.selection);
     const [, ...rows] = details.children;
     oldDetails.replaceChildren(oldDetails.children[0], ...rows);
   }

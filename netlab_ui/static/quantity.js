@@ -91,7 +91,7 @@ export function quantityText(quantity, display = "number", showUnit = false) {
 }
 
 // Some readings carry only a JSON number. Keep its decimal value for formatting.
-function amountFraction(quantity) {
+export function amountFraction(quantity) {
   const exact = fraction(quantity);
   if (exact) return exact;
   const found = /^(-?\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(quantity.approx));

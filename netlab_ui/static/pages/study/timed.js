@@ -5,8 +5,9 @@ import { metricName } from "../../metrics/metric.js";
 import { apart, exactEnd, exactShares, greatest, lacking, lackingTip } from "../../metrics/reading.js";
 import { axisPercent, momentText, quantityReadingTexts, readableQuantities, readableReadingFormatter, tooltipQuantityText, tooltipShareText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
+import { overviewTable } from "./compare.js";
 import { swatch } from "./marks.js";
-import { over, same, stateTip } from "./names.js";
+import { over, same, stateTip, variantHeading } from "./names.js";
 import { text } from "./text.js";
 
 const phases = ["loss_after", "loss_during"];
@@ -185,11 +186,10 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
   const words = text.timed, byVariant = new Map(rows.map(row => [row.variant_key, row]));
   const table = element("table", { class: "compare", "aria-label": words.title });
   const minimum = 128 + 112 * variants.length;
-  table.style.minInlineSize = `${minimum}px`;
   const column = variant => variant === chosen ? "number chosen" : "number";
   const headings = variants.map((variant, i) => {
     const runs = byVariant.get(variant.variant_key)?.runs;
-    const pick = button(variant.label, () => choose(variant),
+    const pick = button(variantHeading(axis, variant), () => choose(variant),
       { class: "quiet", "aria-pressed": String(variant === chosen) });
     return element("th", { scope: "col", class: column(variant) },
       element("span", { class: "variant" }, swatch(i), pick), runs ? over(runs) : "");
@@ -222,9 +222,8 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
   table.append(element("tbody", {}, ...body));
   const current = byVariant.get(chosen?.variant_key);
   const chart = current && rankedLoss(current.series, Math.max(280, Math.floor(width)), comparison);
-  return [element("div", { class: "scroll study-overview-table", role: "region", "aria-label": words.title,
-    tabindex: minimum > width ? 0 : null }, table),
+  return [overviewTable(table, { width, minimum, label: words.title }),
     ...stoppedRuns(rows, variants, link),
-    chart ? element("section", {}, element("h2", {}, axis ? `${axis} ${chosen.label}` : chosen.label), chart) : "",
+    chart ? element("section", {}, element("h2", {}, variantHeading(axis, chosen)), chart) : "",
     ...more ? worstCases(rows, variants, link) : []];
 }

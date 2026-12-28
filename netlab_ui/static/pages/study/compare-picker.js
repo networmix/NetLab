@@ -12,7 +12,7 @@ export function savedRunSelect(options, chosen) {
 }
 
 export function comparePicker(options, chosen, change, reason = "", choices = [], { saved = false, explanation = text.versusTip } = {}) {
-  const menu = [["", text.noVersus], ...options];
+  const menu = [["", options.length ? text.chooseRun : text.noVersus], ...options];
   const versus = (saved ? savedRunSelect : select)(menu, chosen ?? "");
   versus.setAttribute("aria-label", text.versus);
   versus.addEventListener("change", () => change(versus.value || null));

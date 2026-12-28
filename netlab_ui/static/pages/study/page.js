@@ -14,7 +14,7 @@ import { counted } from "../../metrics/reading.js";
 import { percent } from "../../quantity.js";
 import { nameSavedFiles, savedFileLabels, watchRunLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
-import { comparison, comparisonExplanation, least, leftOut, pairedReadings, readingTable, shownBeside, updateNetworkDifferences } from "./compare.js";
+import { comparison, comparisonExplanation, least, leftOut, overviewTable, pairedReadings, readingTable, shownBeside, updateColumnPages, updateNetworkDifferences } from "./compare.js";
 import { comparePicker, savedRunSelect } from "./compare-picker.js";
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
@@ -409,6 +409,7 @@ export function mount(host, app) {
         growth.scrollLeft += header.right > right ? header.right - right : Math.min(0, header.left - left);
       }
     }
+    updateColumnPages(host);
     if (typed !== undefined) {
       const field = host.querySelector?.(search);
       if (field) field.value = typed;
@@ -665,11 +666,9 @@ export function mount(host, app) {
       const axisLabel = axes.length > 1 ? axes.find(one => one.key === answer.axis)?.label : undefined;
       const compactGrowth = growing && !every && !other && !unanswered;
       const compared = comparison(answer, { wide: true, chosen, every, overview: true, equipmentOnly: unanswered, compactGrowth, choose: selectDesign, axisLabel });
-      const minimum = 118 + 120 * variants.length;
-      if (compared) compared.style.minInlineSize = `${minimum}px`;
-      const comparisonRoom = compared ? element("div", { class: "scroll study-overview-table",
-        tabindex: minimum > table ? 0 : null, role: "region", "aria-label": text.comparison,
-        "data-growth-overview": compactGrowth ? "" : null }, compared) : "";
+      const comparisonRoom = compared ? overviewTable(compared, {
+        width: table, minimum: 118 + 120 * variants.length, label: text.comparison, growth: compactGrowth,
+      }) : "";
       if (unanswered) return [unansweredNote(), comparisonRoom];
       const own = hasMetrics(answer);
       const timed = currentQuestion?.panel === "time" && (answer.timed_overview ?? []).length;
@@ -679,7 +678,7 @@ export function mount(host, app) {
         metricsButton(),
         ...overTime(every),
       ] : !own ? [
-        ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings, reading),
+        ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings, reading, answer.axis),
       ] : [], comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
       const plot = curve(answer.availability, variants, split ? room - table - 32 : room,
         { chosen, choose: selectDesign, overlaid: other?.availability, other: other?.question ? text.studyQuestion(named(state.versus), other) : named(state.versus) });

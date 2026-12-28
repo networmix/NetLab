@@ -1097,6 +1097,62 @@ def test_study_checks_resolved_failures_and_demand(tmp_path, change, reason):
         )
 
 
+def test_study_comparison_reply_does_not_grow_with_the_link_selection(solved):
+    from netlab_ui._editor_reply import editor_json
+
+    *_, study = solved
+
+    def reply(count):
+        addresses = [f"wire-{index:04d}" for index in range(count)]
+        rows = []
+        for row in study.rows:
+            facts = row.question_facts["placed"]
+            definition = facts["definition"]
+            selected = {
+                **definition["selected"],
+                "failure:extra": {
+                    "kind": "links",
+                    "members": dict.fromkeys(addresses, True),
+                },
+            }
+            rows.append(
+                replace(
+                    row,
+                    question_facts={
+                        **row.question_facts,
+                        "placed": {
+                            **facts,
+                            "definition": {**definition, "selected": selected},
+                        },
+                    },
+                    question_inventory={
+                        **row.question_inventory,
+                        "_selection_names": {
+                            "links": {
+                                address: f"Named {address}" for address in addresses
+                            }
+                        },
+                    },
+                )
+            )
+        other = ScreenStudy.from_rows(rows, report=study.report)
+        return variants_view(study, other=other)
+
+    small, large = reply(10), reply(1200)
+    # Only the decimal count is wider. The spellings and addresses stay paired.
+    assert len(editor_json(large)) == len(editor_json(small)) + 2
+    (difference,) = large["other"]["network_differences"]
+    (selection,) = difference["selection"]
+    assert selection == {
+        "side": "other",
+        "action": "fails",
+        "kind": "links",
+        "count": 1200,
+        "addresses": [f"wire-{index:04d}" for index in range(3)],
+        "labels": [f"Named wire-{index:04d}" for index in range(3)],
+    }
+
+
 @pytest.mark.parametrize(
     "changed", ["duration", "require", "horizon", "health", "restore"]
 )

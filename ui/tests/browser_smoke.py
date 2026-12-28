@@ -6291,6 +6291,22 @@ def check_study_comparison_labels(
         page.set_viewport_size({"width": 390, "height": 844})
         screen(page, f"study?record={before}&question=west&failures=mix&seed=12")
         progress(page, "9 of 9 runs finished")
+        compare = page.get_by_role("combobox", name="Compare with", exact=True)
+        expect(compare.locator("option:checked")).to_have_text("Choose a run")
+        pager = page.get_by_role("button", name="Variants 1–2 of 3 ›", exact=True)
+        third = page.locator(".study-overview-table thead").get_by_role(
+            "button", name="design Oak", exact=True
+        )
+        expect(pager).to_be_visible()
+        expect(third).not_to_be_in_viewport()
+        address = page.url
+        pager.press("Enter")
+        expect(third).to_be_in_viewport(ratio=0.99)
+        expect(page).to_have_url(address)
+        back = page.get_by_role("button", name="‹ Variants 2–3 of 3", exact=True)
+        back.press("Enter")
+        expect(pager).to_be_visible()
+        expect(third).not_to_be_in_viewport()
         records, maps = "**/api/v1/screens/record", []
 
         def hold_map(route: Route) -> None:
@@ -6466,12 +6482,25 @@ def check_study_comparison_explanations(
               });
               const test = { ...cell(variant, share('1/2', 0.5), 1),
                 effect: { normalization: 'ratio', estimate: { approx: 2 }, pairs: { usable: 1, planned: 3 },
-                  unusable: [], zero_pairs: { baseline: 1 } },
+                  unusable: [
+                    { baseline: "Base 1", variant: "Test 1", reason: "Missing reading" },
+                    { baseline: "Base 2", variant: "Test 2", reason: "Missing reading" },
+                  ], zero_pairs: { baseline: 1 } },
+              };
+              const volume = (approx, exact = String(approx)) => ({ approx, exact, unit: ['Mb/s', 's'] });
+              const loss = { ...cell(variant, volume(10005), 3), baseline_ratio: { approx: 0.9995 },
+                baseline_ratio_pairs: { usable: 3, planned: 3 },
+                effect: { normalization: 'difference', estimate: volume(-5),
+                  interval: [{ approx: -6.123456789, unit: ['Mb/s', 's'] }, volume(1)],
+                  text: '-5', interval_text: '-6.12 to 1', pairs: { usable: 3, planned: 3 }, unusable: [] },
               };
               host.append(
                 comparison({ variants: [{ variant: baseline, label: 'Base', baseline: true }, { variant, label: 'Test' }],
                   metrics: [{ metric: 'draw_losses.lost_volume_ratio', share: true, units: [],
-                    variants: [cell(baseline, share('1/4', 0.25), 3), test] }] },
+                    variants: [cell(baseline, share('1/4', 0.25), 3), test] },
+                    { metric: 'time_metrics.lost_volume', label: 'Lost volume',
+                      question_type: 'loss_over_time', share: false, units: ['Mb'],
+                      variants: [cell(baseline, volume(10010), 3), loss] }] },
                   { wide: true, overview: true, every: true, choose() {} }),
                 ...readingTable([{ label: 'Coverage', rows: [
                   { row: 'row-1', readings: [own] },
@@ -6493,7 +6522,7 @@ def check_study_comparison_explanations(
                     } } },
                       ['Unmatched links', 'Different failure weights'], [{
                         side: 'other', kind: 'links', action: 'fails', count: 5,
-                        labels: ['Atlanta ↔ Boston', 'Atlanta ↔ Miami', 'Miami ↔ Tampa', 'Denver ↔ Omaha', 'Topeka ↔ Omaha'],
+                        labels: ['Atlanta ↔ Boston', 'Atlanta ↔ Miami', 'Miami ↔ Tampa'],
                       }]),
                     entry('row-2', { reading: { state: 'Not compared', message: 'Reading stopped' } }),
                   ],
@@ -6503,6 +6532,19 @@ def check_study_comparison_explanations(
             }"""
         )
         host = page.locator("#study-explanation-check")
+        volume = host.locator('[data-metric="time_metrics.lost_volume"]')
+        for value in ("10.01 Gb", "10.005 Gb"):
+            expect(volume.get_by_text(value, exact=True)).to_be_visible()
+        check_study_tip(
+            page,
+            volume.get_by_text("×1.00", exact=True),
+            "Difference from Base",
+            "−0.005 Gb",
+            "95% interval",
+            "−0.00612 Gb to +0.001 Gb",
+            "Exact",
+            "−0.006123456789 Gb to +0.001 Gb",
+        )
         expect(host.locator(".answer-variant")).to_contain_text("at least 237 kb/s")
         expect(host.locator(".answer-variant")).to_contain_text("up to 6 kb/s")
         expect(host.get_by_role("status")).to_contain_text(
@@ -6518,17 +6560,18 @@ def check_study_comparison_explanations(
                 ["every scale is feasible with no traffic to offer"],
             ),
             (
-                "Median · 1 of 3 runs",
+                "1 of 3 runs",
                 ["The median uses measured points shared by all variants."],
             ),
             (
-                "Ratio · 1 of 3 pairs",
+                "Mean ratio · 1 of 3 pairs",
                 ["The ratio pairs each run with Base at the same coordinates."],
             ),
             (
                 "Zero baseline · 1 of 3 pairs",
                 ["The baseline loses nothing in these pairs"],
             ),
+            ("×2.00", ["Missing reading", "2 pairs excluded"]),
             ("No traffic", ["No traffic was offered."]),
             ("Question refused", ["row-2", "Write a positive resolution."]),
             (
@@ -6553,11 +6596,14 @@ def check_study_comparison_explanations(
         selection = host.locator(".study-selection")
         expect(selection).to_contain_text("Other run · 5 links fail")
         expect(selection).to_contain_text("Atlanta ↔ Boston")
-        expect(selection.get_by_text("Topeka ↔ Omaha")).to_have_count(0)
-        more = selection.get_by_text("2 more", exact=True)
-        more.evaluate("node => node.scrollIntoView({block: 'center'})")
-        more.tap()
-        expect(selection.get_by_text("Topeka ↔ Omaha")).to_be_visible()
+        check_study_tip(
+            page,
+            selection.get_by_text("2 more", exact=True),
+            "Atlanta ↔ Boston",
+            "Atlanta ↔ Miami",
+            "Miami ↔ Tampa",
+            "2 more",
+        )
         host.evaluate("node => node.remove()")
         page.unroute(variants_url, explain_comparison)
         params = {"record": str(before.relative_to(project)), "versus": "gone.run.json"}
@@ -6743,6 +6789,8 @@ def check_study_metric_limits(
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, f"study?record={plan.name}&question=west&failures=mix&seed=12")
             progress(page, "9 of 9 runs finished")
+            compare = page.get_by_role("combobox", name="Compare with", exact=True)
+            expect(compare.locator("option:checked")).to_have_text("No other run")
             row = page.locator('[data-metric="draw_losses.violation_rate"]')
             for index, (limit, value) in enumerate(
                 ((95, "21.1%"), (95, "21.1%"), (15, "100%"))
@@ -7080,7 +7128,8 @@ def check_study_seed_picker(
         button(page.locator("header"), "Help").click()
         expect(
             page.get_by_text(
-                "mean of the ratios of paired runs with the same seed", exact=False
+                "mean of the ratios to the baseline for paired runs with the same seed",
+                exact=False,
             )
         ).to_be_visible()
     print(
@@ -7882,8 +7931,8 @@ def check_study_files(
             )
             expect(said).to_be_hidden()
             fits(page)
-            page.locator(".study-overview-table thead").get_by_text(
-                "large", exact=True
+            page.locator(".study-overview-table thead").get_by_role(
+                "button", name="size large", exact=True
             ).click()
             expect(status).to_contain_text("large.yaml · ✓ No errors")
             expect(file).to_have_text(re.compile("^sizes"))
