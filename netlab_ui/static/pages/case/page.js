@@ -67,7 +67,7 @@ const back = state => state.above ? readAddress(state.above) : null;
 /** The record that stands beside this one in the list of failures. */
 const compared = ["versus", "versus_revision"];
 /** What belongs to one failure, or to one event of a run. */
-const ofFailure = ".case-top > :not(.up, .run-status-notice), .course, .side-body";
+const ofFailure = ".case-top > :not(.case-way, .run-status-notice), .case-way > .walk, .course, .side-body";
 /** What the part below the tabs is of, besides the failure and the time. */
 const ofPanel = ["tab", ...object, "demand", "demand_part", "whole_demand", "find", "all", "late", "loads", "link_offset"];
 const leaving = 150;  // As long as the numbers before stay in style/frame.css, so that a fast answer does not blink.
@@ -238,10 +238,10 @@ export function mount(host, app) {
     const one = kindOf(failure), whole = course?.whole_run;
     const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(text.event)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, crowded() ? text.period : text.event), [whole.next && toEvent(whole.next), "›", text.next(text.event)])
       : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
-    return [wayUp(), mark,
-      element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, inRun(event())) : "", place_in),
+    return [whole ? strip(whole, course) : "", element("div", { class: "case-way" }, wayUp(), place_in), mark,
+      element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, inRun(event())) : ""),
       app.state.case_walk ? ofStudy(known.walk) : "",
-      ...course?.part ? [...course.events.length > 1 ? [eventList(course, names)] : [], ...whole ? [strip(whole, course)] : []] : [],
+      course?.part && course.events.length > 1 ? eventList(course, names) : "",
       limits?.verdict ? element("p", { class: `verdict ${limits.verdict}` }, verdictOf(limits)) : ""];
   }
   /** The variant of the study that has this case, and the seed of its draws. */
@@ -725,6 +725,6 @@ export function mount(host, app) {
     }
   }
   /** The failure or the event before this one (-1) or after it (1), for the arrow keys. */
-  const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href && !link.closest("[data-old]") ? readAddress(new URL(link.href).hash) : null; };
+  const next = by => { const link = scene?.top.querySelectorAll(".case-way .go")[by < 0 ? 0 : 1]; return link?.href && !link.closest("[data-old]") ? readAddress(new URL(link.href).hash) : null; };
   return { numbers: [[ofFailure, ["question", "study", "case", "run", "failure_group"]], [".side-body", ofPanel]], show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
 }

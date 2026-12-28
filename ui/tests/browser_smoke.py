@@ -4746,7 +4746,7 @@ def check_old_numbers(
         page.locator(".tables-content thead button").first.click()
 
     def next_failure(page: Page) -> None:
-        page.locator(".head .go[href]").last.click()
+        page.locator(".case-way .go[href]").last.click()
 
     held: list[Route] | None = None
 
@@ -6833,6 +6833,10 @@ questions:
                 case.locator(".timeline"),
                 case.locator(".map-room .canvas"),
             )
+            # The whole run stands above the way back, with the way to the next event at its right.
+            whole, back = box(case.locator(".strip")), box(case.locator("a.up"))
+            assert whole[3] <= back[1] and back[3] <= box(title)[1]
+            assert abs(box(events)[2] - whole[2]) < 2 and box(events)[1] < back[3]
             left, upper, right, lower = box(chart)
             x, y, _, bottom = box(picture)
             if width > 1050:
