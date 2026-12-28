@@ -288,6 +288,11 @@ def test_replay_loss_is_measured_but_its_split_is_inapplicable(replayed):
 
 
 _NO_LOADS = "Link loads are not available for a given forwarding table."
+_NO_LOADS_REASON = {
+    "reason": "given-forwarding-table",
+    "state": "Not applicable",
+    "message": _NO_LOADS,
+}
 
 
 def test_replay_names_the_given_table_in_case(replayed):
@@ -296,9 +301,7 @@ def test_replay_names_the_given_table_in_case(replayed):
     screen = case_screen_view(study, ref=row["case_ref"], load=lambda _: replayed)
     assert screen["loads"] == {
         "source": "unavailable",
-        "reason": "given-forwarding-table",
-        "state": "Not applicable",
-        "message": _NO_LOADS,
+        **_NO_LOADS_REASON,
     }
 
 
@@ -310,7 +313,7 @@ def test_a_replay_says_that_its_loads_cannot_be_computed_before_it_is_asked(repl
     for loads in (False, True):
         view = explorer.failure_moment("plan", case=0, at="after", loads=loads)
         assert (view["loads"], view["can_compute_loads"]) == (None, False)
-        assert view["no_loads_reason"] == _NO_LOADS
+        assert view["no_loads_reason"] == _NO_LOADS_REASON
 
 
 @pytest.mark.parametrize("group_by", [[], ["kind"]])

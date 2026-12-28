@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from ._combined import PartReading, ReadingGap
     from ._recovery import Recovery
     from ._run_course import ConvergencePeriod, TrafficPeriod
+    from ._screen_data import ScreenReason
     from ._time_work import (
         CampaignCourse,
         FieldValues,
@@ -2778,8 +2779,9 @@ class Run(Mapping[str, Outcome]):
         )
         return answer, study, case.index
 
-    def _why_no_loads(self, case: Case) -> str | None:
+    def _why_no_loads(self, case: Case) -> ScreenReason | None:
         """Why ``loads_of`` refuses this case, as far as that is known before solving it."""
+        from ._screen_data import _reading_reason
         from ._screen_loads import kept_loads
 
         saved = self._saved_answer(case)
@@ -2787,10 +2789,16 @@ class Run(Mapping[str, Outcome]):
             try:
                 self.loads_of(case)
             except ValueError as error:
-                return str(error)
+                return _reading_reason("loads-calculation-failed", message=str(error))
             return None
-        kept = kept_loads(self, *saved, selected=case)
-        return None if kept is None else kept.get("message")
+        why = kept_loads(self, *saved, selected=case)
+        if why is None or why["source"] != "unavailable":
+            return None
+        return {
+            "reason": why["reason"],
+            "state": why["state"],
+            "message": why["message"],
+        }
 
     @property
     def warnings(self) -> tuple[_Data, ...]:

@@ -2675,7 +2675,8 @@ class RunExplorer:
         has what is ``down``, the ``loads`` of each wire in both directions, what
         each node receives, the demands that lose traffic and the ``places`` where
         it is lost. ``loads`` solves a static case again if they are not recorded and
-        ``can_compute_loads`` is true. Otherwise ``no_loads_reason`` says why not.
+        ``can_compute_loads`` is true. Otherwise ``no_loads_reason`` says why not
+        as a ``ScreenReason``.
         A run that kept no loads has ``placement_loads`` after convergence: the
         ``question`` with the same failure and, with ``loads``, what it places.
         ``fullest`` is the link direction with the greatest share of its capacity in

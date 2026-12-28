@@ -359,13 +359,22 @@ def finish_line(finish: RunFinish) -> str:
     return f"finish_by {_duration(finish.finish_by)}: {finish_text(finish)}"
 
 
+_FINISHED = {
+    "in_time": "Met",
+    "late": "Late",
+    "unfinished": "Not finished",
+    "closed": "Closed",
+    "stopped": "Not reached",
+}
+
+
 def finish_view(study: TimeStudy) -> dict | None:
     """In what share of its runs a study met ``finish_by``, or None without one.
 
     ``most_late`` needs the end of the work in every run, since one without an end
     can be later than all the others.
     """
-    from ._view_summary import _percents
+    from ._view_summary import _fact, _percents
 
     runs = [run for run in study.runs if run.weight]
     found = [finish for run in runs if (finish := run.finish) is not None]
@@ -382,20 +391,26 @@ def finish_view(study: TimeStudy) -> dict | None:
     )
     if any(f.late is None for f in found):
         latest = None
+    label, bound = f"finish_by {_duration(found[0].finish_by)}", "exact"
     if len(found) == 1:
         text = finish_text(found[0])
+        value: dict | str = _FINISHED[found[0].status]
     else:
+        label += " met"
+        value = _exact(bounds[0])
         low, high = _percents(bounds)
         if bounds[0] == bounds[1]:
             text = f"met in {low} of runs"
         elif counts["stopped"] == len(found):
-            text = "not known"
+            text, value = "not known", "Not reached"
         elif not bounds[0]:
             text = f"met in at most {high} of runs"
+            value, bound = _exact(bounds[1]), "at_most"
         elif bounds[1] == 1:
-            text = f"met in at least {low} of runs"
+            text, bound = f"met in at least {low} of runs", "at_least"
         else:
             text = f"met in {low} to {high} of runs"
+            value = f"{low} to {high}"
         if counts["late"]:
             text += (
                 f", late in {counts['late']} of {len(found)}"
@@ -416,6 +431,7 @@ def finish_view(study: TimeStudy) -> dict | None:
         "runs": counts,
         "most_late": json_value(latest),
         "text": f"finish_by {_duration(found[0].finish_by)}: {text}",
+        "fact": _fact(label, value, bound=bound),
     }
 
 

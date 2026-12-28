@@ -25,7 +25,8 @@ export const flowOf = ({ from, to, label }) => ({ from: [from], to: [to], label 
 const flowTip = (one, names, more) => tipOf(flowName(one), flowName(one, names), more);
 const pairKey = ({ from, to }) => tupleKey([from, to]);
 const demandLabel = ([name, part], sameName) => sameName || part !== 0 ? text.expansion(name, part) : name;
-const note = said => element("p", { class: "note" }, said);
+/** A short state or a count, with the reason of the state in its tooltip. */
+export const note = (said, why = null) => element("p", { class: "note" }, why ? tip(element("span", {}, said), why) : said);
 const heads = (...names) => element("thead", {}, element("tr", {}, ...names.map(one => typeof one === "string" ? element("th", {}, one) : one)));
 const number = (tag, ...inside) => element(tag, { class: "number" }, ...inside);
 const table = (label, head, rows) => element("table", { class: "facts", "aria-label": label }, head, element("tbody", {}, ...rows));
@@ -53,7 +54,7 @@ export const verdictOf = ({ verdict, rows }) => verdict === "violated" ? `${text
 export function limitsPanel({ limits, link, chosen, findLate, names = addresses }) {
   if (!limits) return [];
   const { rows } = limits, words = text.limits, said = one => {
-    if (one.reason) return one.reason;
+    if (one.reason) return tip(element("span", {}, text.notCalculated), one.reason);
     const value = one.value && tip(element("span", { class: "limit-value" }, one.value.text), exactText(one.value));
     return one.offered ? [words.within(amount(one.within.approx), amount(one.offered.approx, one.offered.unit)), ...value ? [", ", value] : []] : value ?? "";
   };
@@ -70,7 +71,7 @@ export function limitsPanel({ limits, link, chosen, findLate, names = addresses 
 export function lossPanel({ moment, network, units, course, link, chosen, find, without, names = addresses }) {
   const { places, demands, reasons } = moment, said = (one, by) => one.node ? by.node(one.node) : text.flow(by.node(one.from), by.node(one.to));
   const name = one => said(one, names), title = one => tipOf(said(one, addresses), name(one));
-  if (!demands) return [note(text.loss.notRecorded)];
+  if (!demands) return [note(text.notRecorded)];
   // The map can show the path of a demand that nobody has chosen.
   const own = chosen || demands.whole ? chosenDemand(moment, units, names) : [];
   if (!demands.total) return [...own, note(text.loss.none)];
@@ -85,7 +86,7 @@ export function lossPanel({ moment, network, units, course, link, chosen, find, 
   return [
     ...own, element("h3", {}, text.loss.places),
     ...reasons ? [element("p", {}, Object.entries(reasons).map(([why, rate]) => `${causeName(why)} ${amount(rate, units.rate)}`).join(", "))] : [],
-    places === null ? note(text.loss.unknown) : table(text.loss.places, heads(text.loss.place, text.loss.cause, number("th", `${text.loss.lost}, ${units.rate ?? ""}`)), places.map(one =>
+    places === null ? note(text.notRecorded) : table(text.loss.places, heads(text.loss.place, text.loss.cause, number("th", `${text.loss.lost}, ${units.rate ?? ""}`)), places.map(one =>
       opens(false, element("td", {}, placeLink(one)),
         element("td", {}, swatch(causeLook(one.cause)), causeName(one.cause)), number("td", amount(one.lost))))),
     element("h3", {}, text.loss.demands, units.rate ? `, ${units.rate}` : ""), find(demands.found, demands.total),
@@ -100,7 +101,7 @@ const sentence = said => said[0].toUpperCase() + said.slice(1);
 /** What keeps the traffic from growing further, in the words of NetLab, and the links between places that it names. */
 export function limitPanel({ scale, moment, units, link, chosen = () => false, names = addresses }) {
   const { bottleneck } = scale, boundary = bottleneck?.boundary;
-  if (!bottleneck) return [...chosenDemand(moment, units, names), note(sentence(scale.text))];
+  if (!bottleneck) return [...chosenDemand(moment, units, names), scale.stop ? note(scale.stop.state, scale.stop.message) : note(sentence(scale.text))];
   const row = one => {
     const at = said => { const ref = one.refs?.find(({ id }) => id === said); return ref ? (ref.kind === "physical" ? names.place : names.node)(said) : said; };
     const on = one.wires.some(chosen), name = text.flow(at(one.from), at(one.to)), title = tipOf(text.flow(one.from, one.to), name);
@@ -110,20 +111,21 @@ export function limitPanel({ scale, moment, units, link, chosen = () => false, n
     return choices.length === 1 ? opens(on, ...cells) : element("tr", { class: on ? "chosen" : null }, ...cells);
   };
   return [
-    ...chosenDemand(moment, units, names), ...bottleneck.text.map(line => element("p", {}, sentence(line))),
-    ...boundary ? [element("h3", {}, metricName("boundary")), table(text.scale.links, heads(text.scale.between, number("th", `${text.links.load}, ${boundary.capacity.unit}`), number("th", text.links.capacity)), boundary.corridors.map(row)),
+    ...chosenDemand(moment, units, names), element("dl", { class: "object" }, ...bottleneck.facts.flatMap(({ label, value, message }) => [element("dt", {}, label), element("dd", {}, tip(element("span", {}, value), message))])),
+    ...boundary ? [element("h3", {}, metricName("boundary")), table(text.scale.links, heads(text.scale.between(boundary.corridor_count), number("th", `${text.links.load}, ${boundary.capacity.unit}`), number("th", text.links.capacity)), boundary.corridors.map(row)),
       boundary.corridor_count > boundary.corridors.length ? note(text.scale.more(boundary.corridor_count - boundary.corridors.length)) : ""] : [],
   ];
 }
 
 const shades = 5;
-/** Why a demand has no recovery time though its route was lost: the loss stays, or this part ended before anybody knows. */
-const stillLost = ({ lasting, unknown }) => lasting ? text.demands.lasting : unknown?.reason === "no_time" ? text.demands.nextEvent : unknown?.state ?? null;
+/** Why a demand has no recovery time though its route was lost: the loss stays, or this part ended before anybody knows. `lostTip` explains it. */
+const stillLost = ({ lasting, unknown }) => lasting ? text.demands.lasting : unknown?.state ?? null;
+const lostTip = ({ lasting, unknown }) => lasting ? null : unknown?.message;
 const shortTime = value => value >= 10 ? String(Math.round(value)) : String(Number(value.toPrecision(2)));
 /** When each demand had its route again: a cell for each pair of nodes, or a row for each demand when some have several nodes. */
 export function demandsPanel({ course, units, link, chosen, find, words, names = addresses }) {
-  if (!course) return [note(text.demands.noTimes)];
-  if (!course.flows) return [note(text.demands.notRecorded)];
+  if (!course) return [note(text.notSimulated)];
+  if (!course.flows) return [element("h3", {}, metricName("recovery")), note(text.notRecorded)];
   const { rows, total, losing } = course.flows, late = Math.max(0, ...rows.map(one => one.recovery_time ?? 0));
   const said = one => stillLost(one) ?? (one.recovery_time === null ? one.volume > 0 ? text.demands.full : text.demands.none : time(one.recovery_time, units.time));
   const look = one => stillLost(one) ? "lasting" : one.recovery_time === null ? one.volume > 0 ? "full" : "" : `late-${Math.max(1, Math.ceil(one.recovery_time / late * shades))}`;
@@ -131,7 +133,7 @@ export function demandsPanel({ course, units, link, chosen, find, words, names =
   const single = rows.every(one => one.from.length === 1 && one.to.length === 1), pairs = Map.groupBy(rows, pairKey);
   const sorted = key => [...new Set(rows.map(one => one[key][0]))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   const head = element("h3", {}, metricName("recovery"), units.time ? `, ${units.time}` : "");
-  const legend = element("p", { class: "key" }, element("span", {}, swatch("cell"), text.demands.none), late ? element("span", {}, swatch(`late-${shades}`), greatest(time(late, units.time), late)) : "", ...[...new Set(rows.map(stillLost).filter(Boolean))].map(words => element("span", {}, swatch("lasting"), words)), rows.some(one => look(one) === "full") ? element("span", {}, swatch("full"), text.demands.full) : "",
+  const legend = element("p", { class: "key" }, element("span", {}, swatch("cell"), text.demands.none), late ? element("span", {}, swatch(`late-${shades}`), greatest(time(late, units.time), late)) : "", ...[...new Map(rows.filter(stillLost).map(one => [stillLost(one), lostTip(one)]))].map(([words, why]) => tip(element("span", {}, swatch("lasting"), words), why)), rows.some(one => look(one) === "full") ? element("span", {}, swatch("full"), text.demands.full) : "",
     // Of a great many demands only those that lose traffic are listed.
     total > rows.length ? `${text.demands.other(total - losing)}${losing > rows.length ? `, ${text.loss.more(losing - rows.length)}` : ""}` : "");
   if (!words.length && single && pairs.size === rows.length && total === rows.length && sorted("to").length <= 40 && rows.length > 3) {
@@ -153,13 +155,13 @@ function way(nodes, outcome, names) {
 }
 
 export function pathPanel({ course, moment, units, link, now, clock, update, names = addresses }) {
-  if (!course?.routes) return [note(text.path.none)];
-  if (!moment.path) return [note(text.path.choose)];
+  if (!course?.routes) return [note(text.notRecorded)];
+  if (!moment.path) return [note(text.path.none)];
   const { path, paths } = moment;
   const flow = course.flows?.rows.find(one => sameDemand(one.leaf, path.leaf));
   return [
     element("h3", { title: flowTip(flowOf(path), names, path.leaf[0]) }, flowName(flowOf(path), names)),
-    flow?.recovered ? element("p", {}, metricName("recovery"), ` ${time(flow.recovery_time, units.time)}`) : flow && stillLost(flow) ? element("p", {}, stillLost(flow)) : "",
+    flow?.recovered ? element("p", {}, metricName("recovery"), ` ${time(flow.recovery_time, units.time)}`) : flow && stillLost(flow) ? element("p", {}, tip(element("span", {}, stillLost(flow)), lostTip(flow))) : "",
     table(text.path.ways, heads(text.path.ways, number("th", text.path.share)), path.ways.map(one => element("tr", {}, element("td", {}, way(one.nodes, one.outcome, names)), number("td", percent(one.share))))),
     path.ways_total > path.ways.length ? note(text.path.more(path.ways_total - path.ways.length)) : "",
     update?.steps.length ? table(text.path.step, heads(text.path.step, text.path.node, number("th", units.time ?? "")), update.steps.map(step => element("tr", {}, element("td", { title: text.stepHelp[step.kind]?.join(" ") }, swatch(lookOf[step.kind]), text.steps[step.kind] ?? step.kind, text.parameters[step.kind] ? element("code", {}, text.parameters[step.kind]) : ""),
@@ -178,7 +180,7 @@ export function nodesPanel({ clock, when, fib: tables = false, moment, units, li
     // Every node is here for its forwarding table, also when no traffic ends at it.
     const received = new Map((moment.nodes ?? []).map(one => [one.node, one])), rank = one => received.get(one)?.loss_rank ?? received.size;
     const { names, total } = listedNodes(), nodes = [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "en", { numeric: true })), counted = received.size > 0;
-    return [...collection ? placeHead({ link, ...collection, names: called }) : [], counted ? element("h3", {}, text.nodes.title) : moment.nodes === null ? note(text.nodes.notRecorded) : note(text.nodes.several), find(nodes.length, total),
+    return [...collection ? placeHead({ link, ...collection, names: called }) : [], element("h3", {}, text.nodes.title), counted ? "" : moment.nodes === null ? note(text.notRecorded) : note(text.nodes.several, text.nodes.severalTip), find(nodes.length, total),
       table(text.tabs.nodes, heads(text.nodes.node, ...counted ? [number("th", `${text.nodes.received}, ${units.rate ?? ""}`), number("th", text.nodes.offered), number("th", text.loss.lost)] : []), nodes.slice(0, most).map(name => {
         const one = received.get(name);
         return opens(name === node, element("td", {}, element("a", { href: link({ tab: routes ? "fib" : "nodes", node: name }) }, called.show(name))),
@@ -195,7 +197,7 @@ export function nodesPanel({ clock, when, fib: tables = false, moment, units, li
   }
   const back = element("a", { class: "up", href: link({ node: null }) }, `‹ ${text.nodes.all}`);
   const own = loadsOf(moment).filter(one => one.from === node || one.to === node), links = own.length ? [element("h3", {}, text.nodes.of(called.node(node))), loadsTable(text.nodes.of(called.node(node)), own, units, link, called)] : [];
-  if (!fib) return [back, element("h3", {}, called.show(node)), note(text.nodes.unknown), ...links];
+  if (!fib) return [back, element("h3", {}, called.show(node)), element("h3", {}, text.fib.title), note(text.notRecorded), ...links];
   const hop = one => element("a", { href: link({ node: one.to }) }, called.show(one.to));
   const plain = hops => hopsOf(hops, called);
   const ways = row => row.tunnels.length ? row.tunnels.map(one => element("div", {}, `${text.fib.tunnel} `, element("small", {}, list(one.links)))) : row.hops.length ? join(row.hops.map(hop)) : row.local ? [text.fib.local] : [element("strong", {}, text.fib.noRoute)];
@@ -220,6 +222,9 @@ export function nodesPanel({ clock, when, fib: tables = false, moment, units, li
     })),
     fib.total > fib.rows.length ? note(text.fib.first(fib.rows.length)) : "", ...updated(updates, link, clock, false, called), ...links];
 }
+
+/** Why the record has no loads, as NetLab says it, or only that it has none. */
+const unavailable = why => why ? note(why.state, why.message) : note(text.notRecorded);
 
 /** The next hops of a route in one line. */
 const hopsOf = ({ local, hops, tunnels }, names) => list([...hops.map(one => names.node(one.to)), ...tunnels.map(one => `${text.fib.tunnel} ${list(one.links)}`)]) || (local ? text.fib.local : text.fib.noRoute);
@@ -258,7 +263,7 @@ export function linksPanel({ moment, network, units, link, chosen, wire, wireGro
   const loads = label => [loadsTable(label, rows.slice(0, most), units, link, names, chosen, all), rows.length > most ? note(text.links.more(rows.length - most)) : ""];
   return [
     ...wire ? linkCard({ network, down, link, wire, names }) : [],
-    ...detailError ? [note(detailError)] : [],
+    ...detailError ? [note(...detailError)] : [],
     ...wireGroup ? [element("h3", {}, text.objects.links(wireGroup.length)), partial ? note(mapText.someFailed(failedInGroup, wireGroup.length)) : "",
       element("ul", {}, ...wireGroup.map(wire =>
       element("li", {}, element("a", { href: link({ tab: "links", ...wireAddress(wire) }) }, wire[0]), " · ", element("span", { title: title(wire) }, between(wire)))))] : [],
@@ -268,8 +273,8 @@ export function linksPanel({ moment, network, units, link, chosen, wire, wireGro
       return opens(chosen(wire), element("td", {}, element("a", { href: link({ tab: "links", ...wireAddress(chosen(wire) ? null : wire) }), title: title(wire) }, between(wire))), element("td", {}, name));
     })), failed.length > most ? note(text.links.others(failed.length - most)) : "", element("h3", {}, text.links.load)] : [],
     ...!moment ? [] : moment.loads ? loads(text.tabs.links)
-      : [note(text.links.unknown), ...moment.can_compute_loads ? [button(text.links.compute, compute)] : moment.no_loads_reason ? [note(moment.no_loads_reason)] : [],
-        ...placed ? [element("h3", {}, text.links.settled), note(text.links.source(placed.question)), ...placed.loads ? loads(text.links.settled) : [placed.no_loads_reason ? note(placed.no_loads_reason) : button(text.links.show, compute)]] : []],
+      : [...moment.can_compute_loads ? [button(text.links.compute, compute)] : [...failed.length ? [] : [element("h3", {}, text.links.load)], unavailable(moment.no_loads_reason)],
+        ...placed ? [element("h3", {}, text.links.settled), note(text.links.source(placed.question), text.links.sourceTip), ...placed.loads ? loads(text.links.settled) : [placed.no_loads_reason ? unavailable(placed.no_loads_reason) : button(text.links.show, compute)]] : []],
     ...inventory ? [
       element("h3", {}, text.links.inventory(inventory.matched)),
       table(text.links.inventory(inventory.matched), heads(text.links.link, text.links.from, text.links.to,

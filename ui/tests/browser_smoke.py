@@ -4208,7 +4208,7 @@ def run_model(page: Page, name: str) -> None:
 
 
 def answers(page: Page) -> Locator:
-    """Open all answers in words, which are closed below the results."""
+    """Open the values of all answers, which are closed below the results."""
     page.get_by_text("All answers", exact=True).click(timeout=JOB_WAIT)
     return table(page, "Questions")
 
@@ -4426,7 +4426,8 @@ def check_results_words(
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             timed = answers(page).get_by_role("row").filter(has_text="nights")
-            expect(timed.get_by_text(re.compile("^Lost 14400 Gb"))).to_be_visible()
+            lost = timed.get_by_text(re.compile("^Lost volume 14\\.4 Tb"))
+            expect(lost).to_be_visible()
             for name in ("cuts", "dark"):
                 (line,) = [
                     item for item in questions["nights"]["text"] if item["name"] == name
@@ -4434,11 +4435,23 @@ def check_results_words(
                 assert line["text"].startswith("finish_by ")
                 deadline = f"{name}: {line['text']}"
                 assert deadline in cli["nights"]
-                expect(timed.get_by_text(deadline, exact=True)).to_be_visible()
+                (met,) = line["facts"]
+                if not isinstance(value := met["value"], str):
+                    value = f"{100 * value['approx']:.1f}%"
+                shown = timed.get_by_text(f"{name}: {met['label']} {value}", exact=True)
+                expect(shown).to_be_visible()
+                # The words of the terminal are the tooltip.
+                if width == 390:
+                    shown.tap()
+                else:
+                    shown.hover()
+                expect(page.locator("#tip")).to_have_text(deadline)
             expect(
                 page.get_by_role("heading", name="Under cuts", exact=True)
             ).to_be_visible()
-            expect(page.get_by_text(re.compile("^Healthy 18 Gb/s"))).to_have_count(2)
+            expect(page.get_by_text(re.compile("^Lost traffic without"))).to_have_count(
+                2
+            )
             fits(page)
     print("PASS Results capitals and exact deadline names at both widths", flush=True)
 
@@ -4575,7 +4588,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             page.mouse.move(0, 400)
         top = page.get_by_text("Broken limits", exact=True)
         expect(top).to_be_in_viewport()
-        expect(page.get_by_text(re.compile("^by-link: violated in"))).to_be_visible()
+        expect(page.get_by_text(re.compile("^by-link: Violated cases"))).to_be_visible()
         expect(page.get_by_text(re.compile("^late: "))).to_be_visible()
         expect(table(page, "Questions")).to_have_count(0)
         rows = table(page, "Any one link (3)").locator("tbody tr")
@@ -4587,7 +4600,9 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         button(tabs(page), kinds[1]).click()
         expect(table(page, "Any one node (3)").locator("tbody tr")).to_have_count(3)
         button(tabs(page), kinds[2]).click()
-        expect(page.get_by_text(re.compile("^Healthy 20 Gb/s")).first).to_be_visible()
+        expect(
+            page.get_by_text(re.compile("^Flow without failures 20 Gb/s")).first
+        ).to_be_visible()
         back_to_first(page)
         expect(rows).to_have_count(3)
         expect(rows.first).to_be_visible()
@@ -4694,7 +4709,9 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(runs).to_have_value(first)
             assert opened_record(page) == first
             words = answers(page)
-            expect(words.get_by_text(re.compile("^Violated in"))).to_be_visible()
+            expect(
+                words.get_by_text(re.compile("^Limits Violated in 2 of 4 cases"))
+            ).to_be_visible()
             fits(page)
     case_tip(first)
     print("PASS Results open with failures, and after a restart the newest", flush=True)
@@ -5014,9 +5031,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         assert "by-link-over-time" in (timed / "arpanet.yaml").read_text(
             encoding="utf-8"
         )
-        saved = page.locator(".notice").filter(
-            has_text="arpanet.yaml is saved with the question"
-        )
+        saved = page.locator(".notice").filter(has_text="arpanet.yaml saved")
         undo = button(saved, "Undo")
         expect(undo).to_be_visible()
         assert undo.evaluate(

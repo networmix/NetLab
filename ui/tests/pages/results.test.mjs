@@ -26,6 +26,7 @@ import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
 import { lossLegend } from "../../../netlab_ui/static/pages/run/chart.js";
 import { caseName, caseWord, failureName, mount, planned } from "../../../netlab_ui/static/pages/results/page.js";
 import { Node } from "./document.mjs";
+import { tipsIn } from "./tips.mjs";
 
 test("the time of a mark or of an address need not be one that the part of a run has", () => {
   const instants = ["1", "4/3", "2"].map(exact => ({ exact, at: exactNumber(exact) })), to = (exact, by) => beside(instants, exact, by)?.exact;
@@ -162,12 +163,13 @@ const shown = nodes => nodes.map(one => one.textContent ?? String(one)).join("|"
 test("a part of a case that the run did not record says so and claims no loss", () => {
   const moment = { demands: null, nodes: null, places: null, loads: null, down: { wires: [], nodes: [], physical: [] },
     node_list: { names: ["A", "B"], total: 2 } }, course = { flows: null, routes: true };
-  assert.equal(shown(lossPanel({ ...parts, moment, course })), "Lost traffic is not recorded");
-  assert.match(shown(lossPanel({ ...parts, moment: { ...moment, demands: { rows: [], found: 0, total: 0 } }, course })), /^Nothing is lost$/);
-  assert.equal(shown(demandsPanel({ ...parts, moment, course })), "Recovery times are not recorded");
+  assert.equal(shown(lossPanel({ ...parts, moment, course })), "Not recorded");
+  assert.match(shown(lossPanel({ ...parts, moment: { ...moment, demands: { rows: [], found: 0, total: 0 } }, course })), /^No loss$/);
+  assert.equal(shown(demandsPanel({ ...parts, moment, course })), "Recovery time|Not recorded");
+  assert.equal(shown(demandsPanel({ ...parts, moment, course: null })), "Not simulated");
   // Every node still leads to its forwarding table.
   const nodes = shown(nodesPanel({ ...parts, moment, course }));
-  assert.match(nodes, /Received traffic is not recorded/);
+  assert.match(nodes, /^\|?Traffic to each node\|Not recorded\|/);
   assert.match(nodes, /NodeAB/);
 });
 
@@ -221,28 +223,32 @@ test("the links of a case start with all that failed", () => {
 });
 
 test("loads are computed on demand only where they can be, and otherwise the case says why not", () => {
-  const down = { wires: [] }, why = "This case has no placement.", asks = moment => {
+  const down = { wires: [] }, why = { reason: "case-has-no-placement", state: "Not calculated", message: "This case has no placement." }, asks = moment => {
     const drawn = linksPanel({ ...parts, moment: { down, loads: null, ...moment }, chosen: () => false });
-    return [drawn.filter(one => one.tag === "button").map(one => shown([one])), shown(drawn).includes(why)];
+    return [drawn.filter(one => one.tag === "button").map(one => shown([one])), /Not calculated/.test(shown(drawn)), /This case has no/.test(shown(drawn))];
   };
-  assert.deepEqual(asks({ can_compute_loads: true, no_loads_reason: null }), [["Compute loads"], false]);
-  assert.deepEqual(asks({ can_compute_loads: false, no_loads_reason: why }), [[], true]);
-  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: null } }), [["Show loads"], false]);
-  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: why } }), [[], true]);
+  assert.deepEqual(asks({ can_compute_loads: true, no_loads_reason: null }), [["Compute loads"], false, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, no_loads_reason: why }), [[], true, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: null } }), [["Show loads"], false, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: why } }), [[], true, false]);
 });
 
 test("the page of the largest scale starts with the links that limit it, and says when none is found", () => {
   const corridor = (from, to, wires, load) => ({ ends: [to, from], from, to, wires, load: { approx: load }, capacity: { approx: 60 } });
   const boundary = { capacity: { approx: 100, unit: "Gb/s" }, corridor_count: 3, corridors: [corridor("Chicago", "Denver", [["c1", "chi", "den"], ["c2", "chi", "den"]], 58.75), corridor("Atlanta", "Denver", [["a1", "atl", "den"]], 0)] };
-  const scale = { text: "scale 1.27", bottleneck: { text: ["bottleneck: Denver, in, 3 corridors", "100 Gb/s of capacity, 100.001 needed at 1.28"], boundary } };
+  const scale = { text: "scale 1.27", bottleneck: { facts: [{ label: "Bottleneck", value: "Denver, in", message: null }, { label: "Capacity", value: "100 Gb/s", message: null }, { label: "Needed at scale 1.28", value: "100.001 Gb/s", message: null }], boundary } };
   const said = shown(limitPanel({ ...parts, moment: { demands: null }, scale }));
-  assert.match(said, /^Bottleneck: Denver, in, 3 corridors\|100 Gb\/s of capacity, 100\.001 needed at 1\.28\|/);
+  assert.match(said, /^BottleneckDenver, inCapacity100 Gb\/sNeeded at scale 1\.28100\.001 Gb\/s\|/);
   assert.match(said, /Chicago → Denverc1c258\.7560/);
+  // Two of the three pairs are listed, and the header counts all.
+  assert.match(said, /Between places \(3\)/);
   assert.match(said, /\+ 1 more pair of places$/);
   assert.deepEqual(limiting({ scale }).map(([id]) => id), ["c1", "c2", "a1"]);
   // The search can stop at its own limit, and then nothing is known to hold the traffic.
   const open = { text: "scale at least 4 (max_scale)", bottleneck: null };
   assert.equal(shown(limitPanel({ ...parts, moment: { demands: null }, scale: open })), "Scale at least 4 (max_scale)");
+  const none = { text: "No scale fits at this resolution", stop: { reason: "no-feasible-scale", state: "No feasible scale", message: "No scale fits at this resolution." }, bottleneck: null };
+  assert.equal(shown(limitPanel({ ...parts, moment: { demands: null }, scale: none })), "No feasible scale");
   assert.deepEqual(limiting({ scale: open }), []);
   assert.deepEqual([{ scale }, { scale: null }].map(one => partsOf(one)[0].id), ["limit", "nodes"]);
   // The parts are those that the answer can have, and the path of the demand that waited longest opens first.
@@ -447,7 +453,9 @@ test("Simulate leaves another draft alone, and says why NetLab refuses a questio
   assert.deepEqual(refused.asked, [["/preview/over-time", { id: "7", revision: "r", text: file, name: "a", ...failure.ask, record: refused.visit.record }]]);
   const gone = desk({}, () => assert.fail("nothing is asked"));
   await simulate(gone.app, { ...failure, source: { id: null, row: "a" } }, "A – B", gone.visit);
-  assert.deepEqual(gone.said, ["The model of this record is not in the project"]);
+  assert.deepEqual(gone.said, ["Model not found: open the project of this run to continue."]);
+  await simulate(gone.app, { ...failure, source: { id: null, row: "a", name: "backbone.yaml" } }, "A – B", gone.visit);
+  assert.equal(gone.said.at(-1), "Model not found: connect backbone.yaml to this project to continue.");
 });
 
 const later = () => { const one = {}; one.promise = new Promise((resolve, reject) => Object.assign(one, { resolve, reject })); return one; };
@@ -591,7 +599,8 @@ test("a demand is told from the others between its ends wherever it is named", (
 const all = (node, wanted) => [...wanted(node) ? [node] : [], ...(node.children ?? []).flatMap(one => all(one, wanted))];
 const tagged = (node, tag) => all(node, one => one.tag === tag);
 const classed = (node, name) => all(node, one => one.attributes?.class?.split(" ").includes(name));
-const line = (text, name = null, capitalize = true) => ({ text, name, capitalize });
+const fact = (label, value, more) => ({ label, metric: null, value, bound: null, ...more });
+const line = (text, name = null, capitalize = true, facts = []) => ({ text, name, capitalize, facts });
 const question = (name, more) => ({ name, type: "placement", status: "answered", messages: [], text: [], studies: [], scales: [], broken: [], ...more });
 /** A reading of several failures as the server says it, and that of a single row. */
 const states = { stopped: "Not reached", not_reached: "Not reached", not_recorded: "Not recorded", not_run: "Not simulated", calculation_failed: "Not calculated", no_traffic: "No traffic", no_change: "No route changed", no_time: "No interval", interrupted: "Interrupted" };
@@ -633,25 +642,29 @@ test("two losses of one failure have one decimal place each", async () => {
   assert.deepEqual(shown, [["22.5%", "22.5%"], ["40.0%", "22.5%"], ["0.05%", "0%"]]);
 });
 
-test("Results capitalizes its words and keeps the spelling of names and keywords", async () => {
-  const deadline = "finish_by 1 d 1 h: missed, the work was not over when the run ended";
+test("an answer stands as names and values, and the line of NetLab is its tooltip", async () => {
+  const deadline = "finish_by 1 d 1 h: missed, the work was not over when the run ended", late = [fact("finish_by 1 d 1 h", "Not finished")], unit = "Gb/s";
+  const lost = [fact(null, { approx: 3563.390625, exact: "228057/64", unit: [unit, "s"] }, { metric: "lost_volume", bound: "at_least" }), fact("Stopped at", { approx: 12, exact: "12", unit: "s" })];
+  const shares = [fact(null, { approx: 0.0662, exact: "331/5000", unit: null }, { metric: "lost_volume_ratio" }), fact("Highest loss", { approx: 6, exact: "6", unit }, { bound: "exact" }), fact("BW@90", { approx: 0.7981, exact: "7981/10000", unit: null })];
   const { host } = await results({
     questions: [question("nights", {
-      text: [line("no loss"), line(deadline, "cuts", false), line(deadline, "dark", false), line(deadline, null, false)],
-      studies: [{ label: line("under cuts"), text: [line("healthy 18 Gb/s")] }],
+      text: [line("lost at least 3563.390625 Gb, the run stopped at 12 s", null, true, lost), line(deadline, "cuts", false, late), line(deadline, null, false, late)],
+      studies: [{ label: line("under cuts"), text: [line("6.6% of the offered volume", null, true, shares)] }],
     })],
     lists: [list("nights", null, 0)], list: { ...list("nights", null, 0), rows: [] },
   });
   const [table] = classed(host, "questions"), answer = table.children[1].children[0].children[1];
-  assert.deepEqual(answer.children.slice(0, 6).map(one => one.textContent),
-    ["No loss", `cuts: ${deadline}`, `dark: ${deadline}`, deadline, "Under cuts", "Healthy 18 Gb/s"]);
-  assert.equal(answer.children[4].tag, "h3");
+  const shown = ["Lost volume at least 3,563 Gb · Stopped at 12 s", "cuts: finish_by 1 d 1 h Not finished", "finish_by 1 d 1 h Not finished", "Lost traffic 6.6% · Highest loss 6 Gb/s · BW@90 79.8%"];
+  assert.deepEqual(answer.children.slice(0, 5).map(one => one.textContent), [...shown.slice(0, 3), "Under cuts", shown[3]]);
+  assert.equal(answer.children[3].tag, "h3");
+  // A name keeps its spelling, and other words begin with a capital.
+  assert.deepEqual(tipsIn(answer).slice(0, 4), [[shown[0], "Lost at least 3563.390625 Gb, the run stopped at 12 s"], [shown[1], `cuts: ${deadline}`], [shown[2], deadline], [shown[3], "6.6% of the offered volume"]]);
 });
 
 test("Results begin with the kinds of failure, and all that is said in words is closed below", async () => {
   const links = list("lost-traffic", "link", 22), nodes = list("lost-traffic-2", "node", 18, { apart: [{ label: "Scale", value: "2" }] });
   const { host, moves } = await results({
-    questions: [question("growth", { type: "max_scale", text: [line("scale 1.25")] }), question("lost-traffic"), question("lost-traffic-2")],
+    questions: [question("growth", { type: "max_scale", text: [line("scale 1.25", null, true, [fact("Largest scale", "1.25")])] }), question("lost-traffic"), question("lost-traffic-2")],
     lists: [links, nodes], list: { ...links, rows: [lost("a-b", 0.25), lost("b-c", 0)], found: 2, rest: null }, warnings: ["The unit looks like a slip"],
   });
   const [tabs] = classed(host, "segmented");
@@ -727,7 +740,8 @@ test("Case opens a failed calculation without figures and keeps the next address
   assert.equal(readAddress(next.attributes.href).state.case, "2");
   app.state = { ...app.state, tab: "loss" };
   await page.show(app.state, visit);
-  assert.match(host.textContent, /Loss details are unavailable because the calculation gave no result/);
+  assert.match(host.textContent, /Not calculated$/);
+  assert.deepEqual(tipsIn(host).at(-1), ["Not calculated", failure]);
 });
 
 test("a simulated case from the list of a study begins with its lost volume", async () => {
@@ -852,12 +866,13 @@ test("one list of failures has no tabs", async () => {
 test("a refused question and a broken limit stand above the results", async () => {
   const { host } = await results({
     questions: [question("fast", { status: "refused", messages: ["must state resolution"] }), question("late", { status: "not_answered" }),
-      question("kept"), question("tight", { broken: [line("violated in 2 of 5 cases: max_loss 0 Gb/s", null, false), line("violated: max_loss 1", "cuts", false)] })],
+      question("kept"), question("tight", { broken: [line("violated in 2 of 5 cases: max_loss 0 Gb/s", null, false, [fact("Violated cases", "2 of 5"), fact(null, "max_loss 0 Gb/s")]), line("violated: max_loss 1", "cuts", false, [fact(null, "max_loss 1")])] })],
     lists: [list("kept", "link", 2)], list: { ...list("kept", "link", 2), rows: [], found: 0, rest: null },
   });
   const [refused, broken, head] = host.children.filter(one => one !== "");
   assert.deepEqual(refused.children.map(one => one.textContent), ["NetLab could not answer", "fast: must state resolution", "late: Not answered"]);
-  assert.deepEqual(broken.children.map(one => one.textContent), ["Broken limits", "tight: violated in 2 of 5 cases: max_loss 0 Gb/s", "tight: cuts: violated: max_loss 1"]);
+  assert.deepEqual(broken.children.map(one => one.textContent), ["Broken limits", "tight: Violated cases 2 of 5 · max_loss 0 Gb/s", "tight: cuts: max_loss 1"]);
+  assert.deepEqual(tipsIn(broken).map(([, said]) => said), ["violated in 2 of 5 cases: max_loss 0 Gb/s", "cuts: violated: max_loss 1"]);
   assert.equal(head.attributes.class, "head");
 });
 
@@ -976,7 +991,7 @@ test("the only run of a question opens at once, unless a limit is broken or the 
   assert.deepEqual([opened, host.children.length], [[["run", { record: "a.run.json", question: "nights", study: null, run: 4 }, { replace: true }]], 1]);
   assert.deepEqual(asked.map(([path, { view, open_run }]) => [path, view, open_run]), [["/screens/record", "failures", true]]);
   const one = list("nights", null, 1, { several_events: true }), row = { case: 4, draw: null, readings: { peak: exact(0.3) } };
-  const answer = { questions: [question("nights", { type: "loss_over_time", broken: [line("finish_by 1 h: missed", null, false)] })], lists: [one], list: { ...one, rows: [row], found: 1, rest: null } };
+  const answer = { questions: [question("nights", { type: "loss_over_time", broken: [line("finish_by 1 h: missed", null, false, [fact("finish_by 1 h", "Late")])] })], lists: [one], list: { ...one, rows: [row], found: 1, rest: null } };
   for (const [state, wanted] of [[{}, true], [{ list: "1" }, undefined], [{ find: "4" }, undefined], [{ answer: "nights" }, undefined]]) {
     const { opened, host, asked } = await results(answer, { state });
     assert.deepEqual([opened, asked[0][1].open_run, tagged(classed(host, "losses")[0], "a")[0].textContent], [[], wanted, "Run 4"]);

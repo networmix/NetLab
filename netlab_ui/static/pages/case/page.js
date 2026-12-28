@@ -26,11 +26,11 @@ import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
-import { apart, exactEnd, needed, numberOf, readingText } from "../../metrics/reading.js";
+import { apart, exactEnd, lackingTip, numberOf, readingText } from "../../metrics/reading.js";
 import { amount, exactNumber, ticks, time, volumeExactly } from "../../metrics/values.js";
 import { momentText, percent, quantityText, readableReadingFormatter, runClock } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
-import { demandsPanel, flowName, flowOf, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
+import { demandsPanel, flowName, flowOf, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, note, pathPanel, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
 import { addresses, namesOf, tipOf } from "./names.js";
 import { isCable, nodesAt, readNodeGroup, readWireGroup, sharedName, wireAddress } from "./objects.js";
@@ -333,7 +333,7 @@ export function mount(host, app) {
   const drawnDemands = ({ total, rows }) => element("section", {}, element("h3", {}, text.factors.title(total)),
     element("table", { class: "facts", "aria-label": text.factors.title(total) }, element("thead", {}, element("tr", {}, element("th", {}, text.factors.demand), element("th", { class: "number" }, text.factors.factor))),
       element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", {}, one.address), element("td", { class: "number" }, quantityText(one.factor, "ratio")))))),
-    total > rows.length ? element("p", { class: "note" }, text.factors.first(rows.length)) : "");
+    total > rows.length ? note(text.factors.first(rows.length, total), text.factors.firstTip) : "");
   /** The list that this failure belongs to, or the Run that opened this event. */
   function results() {
     const { state } = app, { failure } = known, { record } = state;
@@ -343,26 +343,28 @@ export function mount(host, app) {
     return { page: "results", state: { record, question: failure.list.question, study: failure.list.study || null, ...pick(state, compared) } };
   }
 
-  /** The value of a figure. Words that stand where there is no number are small. */
-  const figure = (reading, shown) => numberOf(reading) === null ? element("small", {}, shown) : shown;
+  /** The value of a figure. A state that stands where there is no number is small. */
+  const small = (reading, shown) => numberOf(reading) === null ? element("small", {}, shown) : shown;
+  /** The same with what the reading lacks in a tooltip. */
+  const figure = (reading, shown) => tip(element("span", {}, small(reading, shown)), ...lackingTip(reading));
   function figures(now) {
     const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, readings } = row, last = simulated ?? after;
     if (row.failure && !course) return element("p", { class: "note", role: "status" }, row.failure);
     const placed = highest(now), least = calmName(whole ? healthy?.held : reference?.kind);
     const calm = base > 0 ? [reference.reading] : [], share = reading => figure(reading, readingText(reading));
-    const placedLoss = row.failure ? element("small", { class: "placement-reason" }, row.failure) : share(readings.after);
+    const placedLoss = row.failure ? tip(element("small", { class: "placement-reason" }, text.notCalculated), row.failure) : share(readings.after);
     if (whole && !row.failure) return element("div", { class: "figures" }, metric(least, placedLoss), placed);
     // While traffic is still lost at the end, the volume grows with the time of the simulation, which stands below it. An event of
     // a run begins with it, and so does a simulated case of a study, which had this volume in its list.
     const amiss = numberOf(course?.volume), first = course?.whole_run || ofStudyOverTime(), lost = (ofStudyOverTime() ? amiss !== null : amiss > 0 && !(last?.lost > 0)) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
       readingText(course.volume, { format: volumes(), unit: [units.rate, units.time] })), { below: course.whole_run ? null : text.volumeIn(lasts(course.duration)) }) : "";
-    const settled = metric("loss_after", row.failure ? placedLoss : tip(element("span", {}, placedLoss),
-      row.traffic_changes === false ? null : placedTraffic(row.traffic_changes), { lines: exactEnd(readings.after, readings.simulated) }));
+    const [lacks, { lines = [], scroll }] = lackingTip(readings.after), settled = metric("loss_after", row.failure ? placedLoss : tip(element("span", {}, small(readings.after, readingText(readings.after))),
+      [lacks, row.traffic_changes === false ? null : placedTraffic(row.traffic_changes)].filter(Boolean).join(" "), { lines: [...lines, ...exactEnd(readings.after, readings.simulated)], scroll }));
     const during = stands() && !course ? "" : metric("loss_before", known.failure.ask && (!row.failure || !course) ? known.follow = followButton() : share(readings.during));
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...first ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", share(readings.simulated)) : "",
-      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: needed(readings.convergence) ?? lastChange(course.last_change) }) : "", ...ofStudyOverTime() ? [] : calm.map(one => metric(least, share(one))),
+      course ? metric("convergence", figure(readings.convergence, readingText(readings.convergence, { write: one => time(one, units.time), unit: units.time })), { below: lastChange(course.last_change) }) : "", ...ofStudyOverTime() ? [] : calm.map(one => metric(least, share(one))),
       first ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", placed, app.state.case_walk && !ofStudyOverTime() ? frequency(known.walk?.often) : "");
   }
   /** Whether this is a simulated case out of the list of a study, not an event of a run. */
@@ -398,7 +400,7 @@ export function mount(host, app) {
       ...row.stretch ? [[metricName("case_stretch", { share }), text.times(row.stretch)]] : [],
       ...row.during?.interval ? [[metricName("loss_before"), span(row.during.interval)]] : [],
       ...row.after?.interval ? [[metricName("loss_after"), span(row.after.interval)]] : [],
-      ...row.simulated && !differs(row) ? [[metricName("loss_simulated"), readingText(row.readings.simulated)]] : [],
+      ...row.simulated && !differs(row) ? [[metricName("loss_simulated"), figure(row.readings.simulated, readingText(row.readings.simulated))]] : [],
       ...course ? [[text.simulatedTime, course.complete ? lasts(simulated(course)) : text.ofTime(lasts(simulated(course)), lasts(course.horizon))]] : [],
       ...course?.static?.after ? [[text.when.after, element("a", { href: app.href("case", { record: app.state.record, ...place(course.static), ...pick(app.state, compared) }) }, text.twin(course.static.question, percent(course.static.after.share)))]] : [],
       ...factors?.total === 1 ? [[text.factors.demand, text.factors.of(factors.rows[0].address, quantityText(factors.rows[0].factor, "ratio"))]] : row.draw?.traffic ? [[text.factors.demand, text.factors.traffic(quantityText(row.draw.traffic, "ratio"))]] : [],
@@ -427,16 +429,18 @@ export function mount(host, app) {
   function follow() {
     const { key } = known, still = () => key === failureKey(app.state);
     if (!still()) return null;
-    const { row, asked_set: one } = known.failure, called = withNames(row, known.names ?? addresses), title = one ? text.simulate.one(failureName({ ...called, cause_sets: [one] }), row.cause_sets.length) : failureName(called);
-    return simulate(app, { ...known.failure, still, started }, `${text.simulate.run}: ${title}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
+    const { row, asked_set: one } = known.failure, called = withNames(row, known.names ?? addresses), title = failureName(one ? { ...called, cause_sets: [one] } : called);
+    return simulate(app, { ...known.failure, still, started, equal: one ? row.cause_sets.length : 0 }, `${text.simulate.run}: ${title}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
   }
   /** What a loss of this case is compared with: its name in a column and beside the dashed line. */
   const withoutName = kind => known.failure.row.draw && !(kind in text.without) ? text.loss.mean : text.without[kind] ?? text.loss.healthy;
   const withoutSteps = ({ reference, time: { start, end } }) => reference?.course.length ? reference.course : reference?.loss ? [{ start, end, share: reference.loss.share }] : [];
-  /** Why the dashed line ends before this part of the run does. */
+  /** Up to where the dashed line is known, if it ends before this part of the run does, and why. */
   function withoutUntil({ reference }) {
-    const { kind, at } = reference?.until ?? {}, name = withoutName(reference?.kind);
-    return kind ? text.withoutUntil[kind === "changed" && at <= origin() ? "at_once" : kind](name, at == null ? "" : known.axis.text(at)) : null;
+    const { kind: until, at } = reference?.until ?? {}, name = withoutName(reference?.kind), words = text.withoutUntil;
+    if (!until) return null;
+    const kind = until === "changed" && at <= origin() ? "at_once" : until;
+    return { why: words.why[kind], said: kind === "not_recorded" ? words.notRecorded(name) : kind === "changed" || kind === "not_reached" ? words.until(name, known.axis.text(at)) : words.unknown(name) };
   }
   /** The highest link utilization in the network that is shown. Until the server has answered a time, nobody knows it. */
   function highest(now) {
@@ -495,18 +499,18 @@ export function mount(host, app) {
     const details = known.details, wire = address && details?.wires.find(one => chosen(one.identity));
     const panels = {
       limit: () => limitPanel({ ...all, scale: failure.scale, chosen }),
-      loss: () => moment?.failure ? [element("p", { class: "note", role: "status" }, text.loss.failed)] : [
+      loss: () => moment?.failure ? [note(text.notCalculated, moment.failure)] : [
         ...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }),
         ...moment ? lossPanel({ ...all, chosen: demandChoice(state), without: withoutName(moment.reference) }) : [],
         workReadings(failure.time?.works ?? [], failure.time?.work_unknown),
       ],
       demands: () => demandsPanel({ ...all, chosen: moment?.path?.leaf }), path: () => moment ? pathPanel({ ...all, update: known.update }) : [],
       nodes: () => [
-        ...!state.node && state.place && !collection ? [element("p", { class: "note", role: "status" }, text.placeNeedsMap(state.place))] : [],
+        ...!state.node && state.place && !collection ? [note(text.nodes.all, text.allNodes(state.place))] : [],
         ...nodesPanel({ ...all, collection }),
       ],
       fib: () => nodesPanel({ ...all, collection, fib: true, when: !moment ? null : moment.phase === "before" ? inWords(now) : known.axis.text(onAxis(now)) }),
-      links: () => linksPanel({ ...all, network: details, chosen, wire, wireGroup: readWireGroup(state.wire_group), cable: state.cable, inventory: known.inventory, detailError: address || state.cable ? known.detailError ?? known.detailTooLarge : null, either: failure.row.cause_sets && failureName(withNames(failure.row, known.names ?? addresses)), compute: () => app.move({ loads: 1, layer: "utilization" }) }),
+      links: () => linksPanel({ ...all, network: details, chosen, wire, wireGroup: readWireGroup(state.wire_group), cable: state.cable, inventory: known.inventory, detailError: address || state.cable ? known.detailTooLarge ?? known.detailError : null, either: failure.row.cause_sets && failureName(withNames(failure.row, known.names ?? addresses)), compute: () => app.move({ loads: 1, layer: "utilization" }) }),
     };
     return panels[tab]();
   }
@@ -789,8 +793,8 @@ export function mount(host, app) {
           known.details = await visit(ask("network"));
         } catch (error) {
           if (error.name === "AbortError" || error.code === "record_changed") throw error;
-          if (error.code === "too_large") known.detailTooLarge = error.message;
-          else known.detailError = error.message;
+          if (error.code === "too_large") known.detailTooLarge = [text.mapTooLarge, error.message];
+          else known.detailError = [error.message];
         }
       }
       keepFocus(host, () => drawPanel(state, now));
