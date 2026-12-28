@@ -1246,6 +1246,20 @@ def test_a_curve_names_every_variant_that_it_stands_beside(solved, tmp_path):
     assert line["own_variants"] == both
 
 
+@pytest.mark.parametrize("names", [(50, 100), (0.5, 1.5), (False, True), ("50", 100)])
+def test_a_reference_curve_names_variants_with_their_types(solved, names):
+    study = _recalled(
+        solved,
+        [{"size": name, "seed": seed} for name in names for seed in (1, 2)],
+        "size",
+    )
+    view = variants_view(study, other=study)
+    lines = view["other"]["availability"]
+    assert [line["own_variants"] for line in lines] == [
+        [one["variant"]] for one in view["variants"]
+    ]
+
+
 def _sent(value):
     """What a browser sends back: it reads 20.0 as 20."""
     whole = json.dumps(value)
