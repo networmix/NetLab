@@ -2294,7 +2294,7 @@ class Workspace:
                 revisions = {
                     ref["record_revision"]
                     for row in reply["rows"]
-                    for field in ("case_ref", "most_case_ref")
+                    for field in ("case_ref", "most_case_ref", "excused_case_ref")
                     if (ref := row.get(field)) is not None
                 }
                 reply["case_records"] = {

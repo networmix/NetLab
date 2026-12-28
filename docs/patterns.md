@@ -42,7 +42,7 @@ netlab run sites.yaml --output-dir build/patterns
 
 ```text
 sites
-  no-site   violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
+  no-site   violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 0 (lost 100%), case 1 · most excused 80 Gb/s, case 1 · BW@90 0.000 · BAC 0.000
             traffic lost with chance 100%, 100% of the offered volume · cases with positive demand deliver at least 0% of it with chance 90%
             max_loss 0 Gb/s broken with chance 100%
   one-site  violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 100 (lost 9%), case 1 · BW@90 0.909 · BAC 0.909

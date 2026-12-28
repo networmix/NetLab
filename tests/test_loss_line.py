@@ -310,11 +310,40 @@ def test_the_line_of_several_runs_states_its_role_and_causes():
             },
             "no loss · most excused 1000 Mb (case 1 under a, node A down)",
         ),
+        (
+            {
+                "failures/a": {"nodes": "A"},
+                "failures/b": {"nodes": "D"},
+                f"{ASKED}/failures": ["a", "b"],
+            },
+            "no loss · most excused 1000 Mb (all traffic, case 1 under a, node A down)",
+        ),
     ],
 )
 def test_no_loss_says_whether_traffic_was_offered(changes, expected):
     result = answered("timed_loads", changes, time_outputs=TimeSelection(delivery=True))
     assert answer_text(result, "timed") == [expected]
+
+
+def test_an_incomplete_run_can_excuse_all_traffic_without_repeating_the_reading(
+    monkeypatch,
+):
+    solve = frontend.run
+    monkeypatch.setattr(
+        frontend, "run", lambda *a, **options: solve(*a, event_budget=9, **options)
+    )
+    result = answered(
+        "timed_loads",
+        {"failures/a": {"nodes": "A"}, f"{ASKED}/failures": ["a", "cut"]},
+        time_outputs=TimeSelection(delivery=True),
+    )
+    text = answer_text(result, "timed")[0]
+    assert text.startswith("no answer: no loss by 50 of 100 ms, then budget_exceeded")
+    assert (
+        "most excused at least 500 Mb (all traffic, case 1 under a, node A down)"
+        in text
+    )
+    assert text.count("excused") == 1
 
 
 def test_time_excused_volume_comes_from_a_different_run_than_the_largest_loss():

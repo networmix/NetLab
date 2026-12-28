@@ -1551,6 +1551,8 @@ class Failures:
             )
             if excused is not None and excused.after is not None:
                 excused_amount = excused.after.excused
+                if any(run.weight > 0 and not run.complete for run in runs):
+                    excused_bound = "at_least"
         # In the order of the rows, so that the first of equal shares is the page's first.
         filled = named["fullest"] or {}
         fullest = [found for one in listed.rows if (found := filled.get(one.position))]

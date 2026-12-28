@@ -546,9 +546,9 @@ netlab screens table $out/*.run.json --request $out/request.json
 ```
 
 ```text
-variant,seed,kind,case,affected,weight,delivery,p99,p99 complete,p99 reason,loss (Gb/s),scale,lost (Gb/s),path (Gb/s)
-placement_diamond,,No failure,0,[],0,1,,false,The record does not contain healthy reference path costs.,0,,0,0
-placement_diamond,,cut-bd,1,"[""bd""]",1,0.5,,false,The record does not contain healthy reference path costs.,5,,5,5
+variant,seed,kind,case,affected,weight,delivery,p99,p99 complete,p99 reason,loss (Gb/s),scale,lost (Gb/s),path (Gb/s),excused (Gb/s)
+placement_diamond,,No failure,0,[],0,1,,false,The record does not contain healthy reference path costs.,0,,0,0,0
+placement_diamond,,cut-bd,1,"[""bd""]",1,0.5,,false,The record does not contain healthy reference path costs.,5,,5,5,0
 ```
 
 The `p99 complete` column is `false` when path stretch p99 is missing or incomplete.

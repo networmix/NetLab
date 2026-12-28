@@ -158,9 +158,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Excused traffic** appears in `run` and `inspect` even when every
   case delivers its offer. They name the positive-weight case with the greatest
   excused rate, or the run with the greatest recorded excused volume over time.
-  Study and Python give the same reading. Cases and their CSV exports show the
-  amounts of the cases they name. Excused traffic is still taken out of the offer
-  before loss is calculated.
+  Study and Python give the same reading. When Study Cases joins several cases
+  into one row, it names the case with the most excused traffic in that row.
+  The table and its CSV give that case's amount. Excused traffic is taken out of
+  the offer before loss is calculated.
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
 - **`BW@90` and `BAC`** are described as shares of the failures that a question asks

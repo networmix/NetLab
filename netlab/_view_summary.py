@@ -2315,9 +2315,18 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
         if count == 1:
             line = _loss_line(run, state, volume)
         else:
-            if line == _ALL_EXCUSED:
-                line = _NO_LOSS
-            line += f" · most excused {_excused_amount(value, bound)} ({named(other)})"
+            all_excused = line.startswith(_ALL_EXCUSED)
+            all_in_witness = all_excused and (line == _ALL_EXCUSED or other is run)
+            if all_excused:
+                line = _NO_LOSS + line[len(_ALL_EXCUSED) :]
+            all_traffic = "all traffic, " if all_in_witness else ""
+            line += (
+                f" · most excused {_excused_amount(value, bound)} "
+                f"({all_traffic}{named(other)})"
+            )
+            if all_excused and not all_in_witness:
+                whose = "first incomplete run" if stopped else "reported run"
+                line += f" · all traffic excused in the {whose}"
         excused = {
             "ref": _time_ref(outcome, other, *places[id(other)]),
             "value": value,
