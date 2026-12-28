@@ -137,11 +137,11 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
       element("span", { class: "run-axis-title" }, text.withUnit(text.time, axis.unit)), timeAxis));
 }
 
-export function lossLegend(chart, showVolume, downtime = false) {
+export function lossLegend(chart, showVolume, scope, downtime = false) {
   const causes = chart.causes.filter(({ volume }) => volume.approx > 0);
   if (!causes.length && !downtime) return "";
   return element("p", { class: "key run-loss-key" },
     ...causes.map(({ cause, volume }) => element("span", { title: tooltipQuantityText(volume) },
-      element("i", { "data-cause": cause, "aria-hidden": "true" }), `${causeName(cause)} ${showVolume(volume)}`)),
+      element("i", { "data-cause": cause, "aria-hidden": "true" }), `${scope} · ${showVolume(volume)} · ${causeName(cause)}`)),
     downtime ? element("span", {}, element("i", { "data-kind": "downtime", "aria-hidden": "true" }), text.down) : "");
 }

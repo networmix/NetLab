@@ -24,13 +24,20 @@ import yaml
 import netlab
 from netlab import ModelJob, read_run, run_jobs
 from netlab._screen_study import ScreenStudy
-from netlab._screen_time import phase_reader, timeline_facts
+from netlab._screen_time import phase_reader, timeline_facts, wait_fields
 from netlab._view_summary import _question
 from netlab.views import RunExplorer, case_screen_view, timeline_view
 
 pytest.importorskip("netlab_sim")
 
 ROLLOUT = Path(__file__).parent / "data/models/rollout.yaml"
+
+
+def test_parallel_wait_labels_the_limit():
+    assert wait_fields({"kind": "parallel", "plan": "os", "limit": 3}) == [
+        "max_parallel of os",
+        "limit 3",
+    ]
 
 
 def _run(model, name):
@@ -183,7 +190,7 @@ def test_work_sent_back_before_its_shutdown_counts_as_not_started():
         "Maintenance returns to the queue for os on S[1]: gate operating/n-1"
     )
     assert returned["display"]["name"] == "Maintenance returns to the queue"
-    assert returned["display"]["fields"] == ["os on S[1]"]
+    assert returned["display"]["subject"] == "os on S[1]"
     assert returned["display"]["forecast"]["gate"] == "operating/n-1"
     assert _spans(third.phases) == [(300, 600), (600, 1380), (1380, 1500)]
     (plan,) = run.plans

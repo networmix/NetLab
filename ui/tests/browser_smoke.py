@@ -675,7 +675,7 @@ def check_tables_address(
         ) as page:
             page.set_viewport_size({"width": width, "height": 900})
             runs = page.get_by_role("table", name="Runs", exact=True)
-            expect(page.get_by_text("20 of 20 source rows match")).to_be_visible(
+            expect(page.get_by_text("Source rows · 20 of 20")).to_be_visible(
                 timeout=JOB_WAIT
             )
             expect(runs.locator("tbody tr")).to_have_count(20)
@@ -4112,7 +4112,7 @@ def run_map_without_loss(page: Page, record: str) -> None:
     expect(page.locator(".run-map .wire").first).to_be_attached()
     breakdown = page.get_by_role("region", name="Lost volume by")
     spare = breakdown.get_by_role("link", name="spare", exact=True)
-    expect(spare.locator(".run-participant-lost")).to_have_text("0")
+    expect(spare.locator(".run-participant-lost")).to_have_text("0 Gb")
     page.wait_for_load_state("networkidle")
     assert asked and not any(asked), asked
 
@@ -7541,9 +7541,11 @@ def check_run_event_words(
 
     def open_event(events: Locator, pattern: str) -> Locator:
         event = events.locator(".run-event-link").filter(has_text=pattern).first
+        expect(event).to_be_attached()
         fold = event.locator("xpath=ancestor::details[@data-fold][1]")
         if fold.count() and not fold.evaluate("node => node.open"):
             fold.locator(":scope > summary").click()
+        expect(event).to_be_visible()
         return event
 
     for width in WIDTHS:
@@ -7625,21 +7627,60 @@ def check_run_event_words(
                 ("Maintenance waits", "os", "S[2]"),
                 ("Drain waits", "silent", "S[3]"),
             )
+            screen(page, f"run?{rollout}&at=1800&by=operation")
+            expect(page.locator(".run-moment-reading")).to_contain_text(
+                "Interval · 2,880 Gb"
+            )
+            expect(page.locator(".run-loss-key")).to_contain_text(
+                "Whole run · 3,600 Gb · Dropped"
+            )
+            picker = page.get_by_role("combobox", name="Compare with", exact=True)
+            expect(picker.locator("option").first).to_have_text("Choose a run")
+            breakdown = page.locator(".run-breakdown")
+            expect(
+                breakdown.locator(".run-roster.works .run-participant-head")
+            ).to_contain_text("Maintenance")
+            expect(
+                breakdown.locator(".run-roster.works .run-participant")
+            ).to_contain_text(["Lost during", "0 Gb"])
+            breakdown.get_by_text("Lost during", exact=True).hover()
+            expect(popup).to_contain_text(
+                "The same loss can appear under both a failure and maintenance."
+            )
+
             screen(page, f"run?{rollout}&tab=work")
+            detail = page.locator(".run-details > details")
+            if not detail.evaluate("node => node.open"):
+                detail.locator(":scope > summary").click()
             wait = (
                 page.locator(".run-work [data-tip]:visible")
-                .filter(has_text=f"{limit} · 1 of 1")
+                .filter(has_text=f"{limit} · 1 of 1 used")
                 .first
             )
             wait.hover()
             expect(popup).to_contain_text(f"{limit}, 1 of 1 used")
             screen(page, f"run?{rollout}&tab=events")
             events = open_events(page)
+            for label in (
+                "os on S[1] · Maintenance started",
+                "silent on S[3] · Drain ended",
+            ):
+                expect(open_event(events, label)).to_have_text(label)
             for kind, name, target in examples:
-                event = open_event(events, f"{kind} · {name} · {target} · {limit}")
+                event = open_event(events, f"{name} on {target} · {kind} · {limit}")
                 expect(event.locator(".event-fields > span")).to_have_text(
-                    [name, target, limit, "1 of 1"]
+                    [f"{name} on {target}", limit, "1 of 1 used"]
                 )
+                if width == 390:
+                    cell_width, row_height = event.evaluate(
+                        """node => [
+                            node.closest('td').clientWidth,
+                            node.getBoundingClientRect().height
+                        ]"""
+                    )
+                    assert cell_width >= 120 and row_height <= 160, (
+                        f"{kind} at {width}px: {cell_width=}, {row_height=}"
+                    )
                 event.hover()
                 expect(popup).to_contain_text(
                     f"{kind} for {name} on {target}: {limit}, 1 of 1 used"
@@ -7650,10 +7691,10 @@ def check_run_event_words(
             facts = history(page)
             for kind, name, target in examples:
                 event = facts.filter(
-                    has_text=f"{kind} · {name} · {target} · {limit}"
+                    has_text=f"{name} on {target} · {kind} · {limit}"
                 ).first
                 expect(event.locator(":scope > span")).to_have_text(
-                    [name, target, limit, "1 of 1"]
+                    [f"{name} on {target}", limit, "1 of 1 used"]
                 )
                 event.click()
                 expect(popup).to_contain_text(
@@ -7831,7 +7872,9 @@ def check_project_notices(
             page.set_viewport_size({"width": width, "height": 844})
             banner = page.locator("div.notice")
             results = banner.get_by_role("button", name="Open the results")
-            expect(banner).to_contain_text("Run finished", timeout=JOB_WAIT)
+            expect(banner).to_contain_text(
+                re.compile(r"\S.* · Finished"), timeout=JOB_WAIT
+            )
             expect(results).to_be_visible()
 
             events = "**/api/v1/jobs/*/events"
@@ -7852,8 +7895,9 @@ def check_project_notices(
             holding = False
             while held:
                 held.pop(0).continue_()
-            expect(banner).to_contain_text("Run finished", timeout=JOB_WAIT)
+            expect(banner).to_contain_text("Timed outage · Finished", timeout=JOB_WAIT)
             results.click()
+            expect(banner).to_be_hidden()
             expect(page).to_have_url(re.compile(rf"record={re.escape(record)}(?:&|$)"))
             # The example has one question with one run over time, which opens at once.
             expect(page).to_have_url(re.compile(r"#/run\?.*question=timed"))
@@ -8115,7 +8159,7 @@ def project_frame(page: Page) -> None:
 import { createFiles } from './frame/files.js';
 import { openFrame } from './frame/frame.js';
 
-const job = (name, status, revision = 0) => ({ id: name, status, revision, rows: [{
+const job = (name, status, revision = 0) => ({ id: name, model: `${name}.yaml`, status, revision, rows: [{
   name: 'one', state: status === 'completed' ? 'published' : 'running',
   ...status === 'completed' ? { record: { path: `${name}.run.json`, content_sha256: name } } : {},
 }] });
@@ -8172,7 +8216,8 @@ const transport = {
       waiting.get(id)(project.job);
     }
     if (path === '/jobs' || path.endsWith('/cancel')) return project.job;
-    return structuredClone({ ...project, record_revision: project.name });
+    const record = body?.id?.endsWith('-record') ? body.id.slice(0, -7) : project.name;
+    return structuredClone({ ...project, record_revision: record });
   },
   async *stream(path, { signal }) {
     const id = path.split('/')[2];
@@ -8864,10 +8909,13 @@ def check_frame_switch(
         expect(notice).to_contain_text("The run is still going in this project.")
         page.wait_for_function("() => frameTest.following('foreign')")
         page.evaluate("frameTest.complete('foreign')")
-        expect(notice).to_contain_text("Run finished")
+        expect(notice).to_contain_text("foreign · Finished")
         expect(editor).to_be_visible()
-        notice.get_by_role("button", name="Open the results").click()
+        screen(page, "results?record=old.run.json")
+        expect(notice).to_contain_text("foreign · Finished")
+        screen(page, "results?record=foreign.run.json")
         expect(page).to_have_url(re.compile(r"record=foreign\.run\.json"))
+        expect(notice).to_be_hidden()
         assert "former" not in page.url, "The adopted run inherited the old destination"
         page.get_by_role("link", name="Model", exact=True).click()
         expect(editor).to_have_value("old: one")
@@ -8903,9 +8951,10 @@ def check_frame_switch(
         page.wait_for_function("() => frameTest.opened.includes('second')")
         expect(editor).to_have_value("second: one")
         page.evaluate("frameTest.releaseSource()")
-        expect(notice).to_contain_text("Run finished")
+        expect(notice).to_contain_text("second · Finished")
         notice.get_by_role("button", name="Open the results").click()
         expect(page).to_have_url(re.compile(r"record=second\.run\.json"))
+        expect(notice).to_be_hidden()
         assert "former" not in page.url, "The old run's destination changed the URL"
 
         page.get_by_role("link", name="Model", exact=True).click()
@@ -8926,7 +8975,7 @@ def check_frame_switch(
         expect(stop).to_be_visible()
         page.wait_for_function("() => frameTest.following('external')")
         page.evaluate("frameTest.complete('external')")
-        expect(notice).to_contain_text("Run finished")
+        expect(notice).to_contain_text("external · Finished")
         page.get_by_role("button", name="Save", exact=True).click()
         save = page.get_by_role("dialog", name="Save the model")
         save.get_by_role("textbox", name="File name").fill("retained")

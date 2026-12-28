@@ -152,6 +152,8 @@ test("a completed job reports the statuses of its published records", () => {
   }
   const job = state(1, "completed", { ...done(1), status: "completed" }, { ...done(2), status: "refused" });
   assert.equal(jobMessage(job, outcome(job)), "1 finished · 1 refused");
+  const completed = { ...state(1, "completed", { ...done(1), status: "completed" }), model: "trunks.yaml" };
+  assert.equal(jobMessage(completed, outcome(completed)), "trunks · Finished");
 });
 
 test("a stopped run names its state before the count of available runs", () => {

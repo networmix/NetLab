@@ -10,7 +10,7 @@ export const text = {
   filterChoices: "Choose a value", choice: (value, rows) => `${value} (${rows})`,
   emptyColumns: "No values", measureFilter: ">= 10",
   remove: label => `Remove filter ${label}`, clear: "Clear filters", reload: "Reload table",
-  missing: count => `Missing results (${count})`, matched: (matched, available) => `${matched} of ${available} source rows match`,
+  missing: count => `Missing results (${count})`, matched: (matched, available) => `Source rows · ${matched} of ${available}`,
   missingCases: (row, cases) => `${row} (${cases} ${cases === "1" ? "case" : "cases"})`,
   missingMore: count => `and ${count} more`,
   pages: "Table pages", previous: "Previous", next: "Next", empty: "No matching rows",

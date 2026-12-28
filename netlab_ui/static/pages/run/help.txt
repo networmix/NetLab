@@ -6,8 +6,8 @@ A run follows failures, repairs and planned work as they come one after another.
 - An event opens the network at that moment. Its time limits the page to the interval that begins with it. When you come back from an event, the interval is still selected and the moment is marked.
 - The graph has one value for each column of the screen, the highest loss within it. The volumes include every change of the loss. Point at one for its exact value.
 ## Lost volume by
-- Lost volume by divides the loss by failed element, work, AS, node or demand. If several failures or works take part in a loss, each has the whole of it. Sole cause is the part in which nothing else took part. After convergence, work in force also takes part in the loss of a failure.
-- Works has a line for each work, drain, undrain and action of a health policy that lost traffic. The work on one element can therefore have several lines, for example one for its drain.
+- Lost volume by divides the loss by failed element, maintenance, AS, node or demand. Lost during includes the same loss under each participant. Sole cause is the part in which nothing else took part. After convergence, maintenance in force also takes part in the loss of a failure.
+- Maintenance has a line for each work, drain, undrain and action of a health policy that lost traffic. The work on one element can therefore have several lines, for example one for its drain.
 - By node, the same loss counts at the source and at the destination.
 - Choose a line, or a mark on the map, to limit the page to its loss. Lost volume by then divides this loss, so the others that took part in it stay in the list. All traffic goes back.
 - Download CSV saves every line of the list for the interval on the page.

@@ -37,7 +37,7 @@ export function jobMessage(job, found) {
   if (found.missing) return text.run.without(found.missing);
   const statuses = job.rows.filter(row => row.record).map(row => row.status);
   if (statuses.length === 1 && text.record.status[statuses[0]]) return `${text.record.status[statuses[0]]}.`;
-  if (!statuses.some(status => text.record.status[status])) return text.run.done;
+  if (!statuses.some(status => text.record.status[status])) return text.run.done(job.model);
   return Object.entries(text.run.status).flatMap(([status, label]) => {
     const count = statuses.filter(value => value === status).length;
     return count ? [`${count} ${label}`] : [];

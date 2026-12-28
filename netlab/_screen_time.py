@@ -70,6 +70,13 @@ _HEALTH_EVENTS = {
     "health_phase": "Drain phase",
     "health_end": "Drain ends",
 }
+_WORK_LABELS = {
+    **_TASK_EVENTS,
+    **_HEALTH_EVENTS,
+    "task_start": "Maintenance started",
+    "task_end": "Maintenance ended",
+    "health_end": "Drain ended",
+}
 _FAILURE_EVENTS = {
     "outage_notice": "Outage announced",
     "outage_start": "Outage starts",
@@ -179,14 +186,16 @@ def _reason_text(reason: Mapping[str, Any], run: TimeRun) -> str:
     if reason["kind"] == "gate":
         first, *more = dict.fromkeys(_forecasts(reason, run)) or [reason_text(reason)]
         return f"{first} and {len(more)} more" if more else first
-    reading = reading_text(reason)
-    form = {"limits": "{} used", "parallel": "limit {}"}.get(reason["kind"], "{}")
-    return reason_text(reason) + (f", {form.format(reading)}" if reading else "")
+    return ", ".join(wait_fields(reason))
 
 
 def wait_fields(reason: Mapping[str, Any]) -> list[str]:
     """The limit or blocker of a wait, and any reading of it."""
-    return [field for field in (reason_text(reason), reading_text(reason)) if field]
+    reading = reading_text(reason)
+    if not reading:
+        return [reason_text(reason)]
+    form = {"limits": "{} used", "parallel": "limit {}"}.get(reason["kind"], "{}")
+    return [reason_text(reason), form.format(reading)]
 
 
 def _work_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str:
@@ -209,30 +218,30 @@ def _work_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str:
 def event_display(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> Object:
     """Short event names and their fields for Run and Case."""
     kind = event["kind"]
-    if kind in {"task_wait", "task_return", "health_wait"} and (
-        reason := event.get("reason")
-    ):
-        task = kind != "health_wait"
+    if kind in _WORK_LABELS:
+        task = kind in _TASK_EVENTS
         member = event["element"]["task" if task else "group"]
-        name, _, target = member
-        gate = gate_wait(reason, run)
+        name, fields, forecast = _WORK_LABELS[kind], [], {}
+        if reason := event.get("reason"):
+            if gate := gate_wait(reason, run):
+                forecast = gate[1]
+            else:
+                fields = wait_fields(reason)
+        elif "set" in event:
+            fields = [_set_text(event["set"])]
+        elif "phase" in event:
+            phase = action(
+                "maintenance" if task else "health", member[0], event["phase"]
+            )
+            fields = [phase.replace(": ", " ", 1)]
+        elif kind == "health_broken" and "breaches" in event:
+            fields = [_breaches_text(event["breaches"])]
         return {
             "display": {
-                "name": (_TASK_EVENTS if task else _HEALTH_EVENTS)[kind],
-                "fields": [member_text(member)]
-                if gate
-                else [name, target_text(target), *wait_fields(reason)],
-                **(gate[1] if gate else {}),
-            }
-        }
-    if kind in {"task_phase", "health_phase"}:
-        task = kind == "task_phase"
-        member = event["element"]["task" if task else "group"]
-        phase = action("maintenance" if task else "health", member[0], event["phase"])
-        return {
-            "display": {
-                "name": (_TASK_EVENTS if task else _HEALTH_EVENTS)[kind],
-                "fields": [member_text(member), phase.replace(": ", " ", 1)],
+                "subject": member_text(member),
+                "name": name,
+                "fields": fields,
+                **forecast,
             }
         }
     if kind == "tunnels_installed":

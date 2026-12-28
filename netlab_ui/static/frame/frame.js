@@ -77,7 +77,7 @@ export async function openFrame(root, { transport, files, pages }) {
   };
   const skip = button(text.skip, () => drawn()?.focus(), { class: "skip", hidden: "" });
   document.addEventListener("keydown", event => { if (event.key === "Tab") skip.hidden = !drawn(); }, true);
-  let switching = false, refusal = null;
+  let switching = false, refusal = null, finishedJob = null;
 
   const app = {
     request, download, stream: transport.stream, files, draft,
@@ -130,7 +130,7 @@ export async function openFrame(root, { transport, files, pages }) {
       if (refusal === job.id) clearNotice();
       // What is ready of a stopped run is its study, whatever one row was asked for.
       const cancelled = job.status === "cancelled", target = cancelled ? null : next, found = outcome(job, target), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
-      if ((cancelled || job.status === "failed") && tellsHowMuch(job, stage) || job.status === "completed" && opened) return;
+      if (tellsHowMuch(job, stage) || job.status === "completed" && opened) return;
       // A run that was stopped before its first record has only its count to show.
       if (cancelled && !found && here === location.hash && !draft.changed && stage.shown?.page === "model") {
         go("results", { file: draft.file, stopped: job.id });
@@ -141,7 +141,11 @@ export async function openFrame(root, { transport, files, pages }) {
         return;
       }
       const message = jobMessage(job, found);
-      say(message, ...found && (cancelled || !opened) ? [button(text.run.open, () => { clearNotice(); results(job, target); })] : []);
+      say(message, ...found && (cancelled || !opened) ? [button(text.run.open, () => {
+        if (job.status !== "completed") clearNotice();
+        results(job, target);
+      })] : []);
+      if (job.status === "completed" && found) finishedJob = job;
     },
     onLost: again => say(text.run.lost, button(text.start.again, () => { clearNotice(); again(); })),
   });
@@ -175,7 +179,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** Tells something and returns a way to close that notice. Buttons can stand beside it. */
   function say(message, ...buttons) {
-    refusal = null;
+    refusal = finishedJob = null;
     const close = button("×", clearNotice, { class: "close", "aria-label": text.close });
     const words = element("span", {}, message);
     notice.replaceChildren(words, ...buttons, close);
@@ -183,7 +187,7 @@ export async function openFrame(root, { transport, files, pages }) {
     return () => { if (words.parentNode === notice) clearNotice(); };
   }
 
-  function clearNotice() { refusal = null; notice.hidden = true; notice.replaceChildren(); }
+  function clearNotice() { refusal = finishedJob = null; notice.hidden = true; notice.replaceChildren(); }
 
   /** The style of a page counts only while the page is shown, because pages use the same names for different things. */
   function counts(style, on) { if (style?.sheet) style.sheet.disabled = !on; }
@@ -309,6 +313,11 @@ export async function openFrame(root, { transport, files, pages }) {
           if (visit.record || !state.record && !state.file) visit.opened();
           const refused = await visit(showing);
           if (refused && shown && !back) throw new Error(refused);
+          if (finishedJob && target.record && (finishedJob.rows.some(({ record }) =>
+            record?.path === state.record && record.content_sha256 === target.record.revision)
+            || target.record.kind === "plan" && tellsHowMuch(finishedJob, { page: "study", state }))) {
+            clearNotice();
+          }
           if (numbers.length) settle(made.node);
           if (showsVersions.has(next.id)) await visit(inputVersions.read(visit));
           else if (visit.record) inputVersions.offer(visit);

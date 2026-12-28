@@ -21,7 +21,8 @@ export const text = {
     start: n => n > 1 ? `Run ${n.toLocaleString("en-US")}` : "Run", checking: "Checking the model", good: "✓ No errors", checkFailed: "Model check failed", chooseRun: "Choose a run of the study.",
     progress: "Progress", preparing: "Preparing", running: "Running", ready: (done, total) => `${done} of ${total} ${total === 1 ? "run" : "runs"} finished`, seconds: n => `${n} s`, stop: "Stop", stopping: "Stopping", stopped: "Stopped", failed: "Failed",
     stopFile: name => `Stop ${name}`, forFile: name => `${name} · `,
-    done: "Run finished", reread: name => `${name} changed, so press Run again to use the current file.`,
+    done: name => name ? `${name.replace(/\.(?:ya?ml|json)$/i, "")} · Finished` : "Run finished",
+    reread: name => `${name} changed, so press Run again to use the current file.`,
     status: { completed: "finished", refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" }, open: "Open the results", none: "No results", without: name => `${name} · No result`, lost: "NetLab does not answer.",
   },
   record: {
