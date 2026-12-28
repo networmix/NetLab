@@ -397,10 +397,11 @@ export function createWork(host, app) {
       return null;
     },
     select(object) { const moved = app.move({ select: writeObject(object) }, { replace: true }); if (object) enterCard(side, moved); },
-    /** Keeps the drawing after the previous step with the deleted step's panel closed. */
+    /** Shows the step that took the deleted one's place, or the last step if there is no successor. */
     afterDeletion(at) {
-      if (at === 0) cut.hidden = true;
-      app.move({ select: at > 0 ? `after:recipe/${at - 1}` : null }, { replace: true });
+      const recipe = source.draft.value(["recipe"]), count = Array.isArray(recipe) ? recipe.length : 0;
+      if (!count) cut.hidden = true;
+      app.move({ select: count ? `after:recipe/${Math.min(at, count - 1)}` : null }, { replace: true });
     },
     /**
      * Goes on with the open panel, whose object has another name or place in the file. What a person has typed there
@@ -962,7 +963,7 @@ export function createWork(host, app) {
       finder.refresh();
       previous.hidden = !old;
       syncClock(waiting);
-      if (waiting) return [group(checkClock)];
+      if (waiting && !desk.checked) return [group(checkClock)];
       const { totals } = reading ?? {}, counts = totals?.nodes ? [["nodes", text.status.nodes(totals.nodes)], ["links", text.status.links(totals.links)]] : [];
       const edits = valid && desk.checked ? changes : [];
       const scalar = ([name]) => ["nodes", "links", "traffic"].includes(name);
@@ -983,13 +984,15 @@ export function createWork(host, app) {
       ] : warnings;
       const lines = valid ? warningLines(notes, desk.view.source) : [];
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
-      return [element("div", { class: "model-edit-summary" },
+      const summary = element("div", { class: "model-edit-summary" },
         ...shown.map(([name, value, short]) => button(shown.length === 3 && short
           ? element("span", { class: "edit-total-pair" }, ...short.map(part => element("span", {}, part)))
           : element("span", {}, value), openTotals,
         { class: "quiet edit-total", title: value, "aria-label": value, "aria-haspopup": "dialog", "data-action": `edit-total:${name}` })),
         more ? button(text.status.moreTotals(more), openTotals,
-          { class: "quiet more-edit-totals", "aria-haspopup": "dialog", "data-action": "more-edit-totals" }) : ""),
+          { class: "quiet more-edit-totals", "aria-haspopup": "dialog", "data-action": "more-edit-totals" }) : "");
+      if (waiting) return [summary, group(checkClock, ...variants())];
+      return [summary,
       group(
         ...said.filter(([, value]) => value).map(([name, value]) => element("span", { class: ["nodes", "links"].includes(name) ? "model-status-count" : name === "error" && !needsMap ? "problem" : null }, value)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",

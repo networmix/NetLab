@@ -1907,7 +1907,7 @@ study:
             sent = edit(page, "Delete", "ports")
             assert "equipment:" not in sent
             expect(card).to_be_hidden()
-            expect(chip).to_contain_text("After: Ports and line cards")
+            expect(chip).to_contain_text("After: Other parts of the model")
             expect(notice).to_contain_text("Platforms and optics deleted.")
             button(notice, "Undo deletion").click()
             expect(notice).to_be_hidden()
@@ -1957,7 +1957,7 @@ study:
             with page.expect_response(checked_last_variant) as checked:
                 page.get_by_role("menuitem", name="Delete", exact=True).click()
             assert checked.value.ok
-            expect(chip).to_contain_text("After: Ports and line cards")
+            expect(chip).to_contain_text("After: Other parts of the model")
             with page.expect_response("**/api/v1/save") as saved:
                 button(page, "Save").click()
             assert saved.value.ok
