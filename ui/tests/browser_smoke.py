@@ -3907,6 +3907,8 @@ def state_words() -> list[str]:
 
 def states_on(page: Page, words: list[str]) -> list[dict]:
     """Every state word on the page, and whether it or its heading explains it to a person with a keyboard."""
+    # A tooltip opens for the focus of a keyboard, and not for that of a mouse.
+    page.keyboard.press("Tab")
     return page.evaluate(STATES_ON_PAGE, [NOT_LABELS, words])
 
 
@@ -4824,7 +4826,7 @@ def check_short_labels(
             # A question that NetLab refuses says what to write. The other limits are answers.
             strips = page.locator(".page.results .problems")
             expect(strips.first).to_contain_text("must state resolution, the step of")
-            expect(strips.last).to_contain_text("by-link: violated in")
+            expect(strips.last).to_contain_text(re.compile("by-link: .*2 of 4"))
             page.locator("details.answers > summary").click()
             look(page, "All answers", "details.answers[open] table.questions")
             screen(page, f"{study}&versus=spare/study.plan.json")
@@ -4855,18 +4857,28 @@ def check_short_labels(
             planted = [line["text"] for line in long_labels(page, names)]
             assert "This note explains a value." in planted, planted
             assert "This tooltip explains a value." not in planted
+            # So does the rule for the states: without a reason, with its own, and under a heading.
             page.evaluate(
-                """word => {
-              const said = document.createElement("p");
-              said.textContent = `${word} 3%`;
-              document.body.append(said);
-            }""",
+                """async word => {
+                  const { tip } = await import("/static/frame/tips.js");
+                  const make = (name, ...inner) => {
+                    const one = document.createElement(name);
+                    one.append(...inner);
+                    return one;
+                  };
+                  const head = tip(make("th", "Loss"), "What is lost.");
+                  const table = make("table");
+                  table.createTHead().append(make("tr", head));
+                  table.createTBody().append(make("tr", make("td", word)));
+                  const own = tip(make("p", `${word} 3%`), "Why it is so.");
+                  const planted = make("div", make("p", word), own, table);
+                  planted.className = "planted";
+                  document.body.append(planted);
+                }""",
                 words[0],
             )
-            assert any(
-                one["word"] == words[0] and not one["by"]
-                for one in states_on(page, words)
-            )
+            found = [one["by"] for one in states_on(page, words)][-3:]
+            assert found == ["", "itself", "heading"], found
     faults = [
         f"{len(found)} {what}:\n"
         + "\n".join(
