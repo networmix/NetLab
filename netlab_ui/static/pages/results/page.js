@@ -11,7 +11,7 @@ import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { opensRow, tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
-import { greatest, greatestText, leftOut, lacking, needed, numberOf, readingText, readingTexts, sharesOf } from "../../metrics/reading.js";
+import { greatest, greatestText, leftOut, lacking, needed, numberOf, readingText, readingTexts, sharesOf, unlike } from "../../metrics/reading.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { ticks, time } from "../../metrics/values.js";
 import { isStudy } from "../study/running.js";
@@ -271,9 +271,6 @@ export function mount(host, app) {
     return [button(text.overTime, start, { disabled: simulated(view) === list.question ? "" : null }), text.count(count)];
   }
 
-  /** The loss at the end of a run stands apart only where it reads as another than the loss of the placement. */
-  const differs = (end, after) => numberOf(end) !== null && numberOf(after) !== null && percent(numberOf(end)) !== percent(numberOf(after));
-
   /** What the second record has for the list that is shown. */
   const besideOf = (list, other) => other?.reply?.lists.find(one => isShown(one, list)) ?? null;
   /** Why the answers of a list have no comparison: which run has no answer, or how the two differ. */
@@ -346,7 +343,7 @@ export function mount(host, app) {
     };
     const [run, count] = list.ask ? simulateAll(view, list) : [];
     const before = () => run && !part ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : loss("loss_before", during, "during", !part);
-    const timed = [before(), simulated.differs && differs(simulated, summary.after) ? loss("loss_simulated", simulated, "after", !part) : "",
+    const timed = [before(), simulated.differs && unlike(simulated, summary.after) ? loss("loss_simulated", simulated, "after", !part) : "",
       ...convergence ? [metric("convergence", settled(convergence, units.time, beside.convergence), { below: [...unknown(simulatedOnly(convergence), "during", text.restIn), needed(convergence)].filter(Boolean).join(" · ") || null })] : []];
     return element("div", { class: "figures" },
       loss("loss_after", after, "after", failed),
@@ -393,7 +390,7 @@ export function mount(host, app) {
     return element("td", { class: `number ${strong ? "strong" : ""}${numberOf(reading) === null ? " why" : ""}`, title: numberOf(reading) === null ? null : span(row[name], unit) }, name === "after" ? ofPlacement(row, value) : value,
       part ? element("small", {}, text.part(sets.timed, sets.total)) : "",
       calm && numberOf(reading) !== null ? element("small", {}, calm) : "",
-      end && differs(row.readings.simulated, reading) ? element("small", { title: span(end, unit) }, text.atEnd(labels.get(row.readings.simulated))) : "");
+      end && unlike(row.readings.simulated, reading) ? element("small", { title: span(end, unit) }, text.atEnd(labels.get(row.readings.simulated))) : "");
   };
 
   function table(list, view, other) {
@@ -402,7 +399,7 @@ export function mount(host, app) {
     const said = second && new Map(second.rows.map(row => [row.case, full ? row.their_fullest : row.their_after]));
     const beside = new Map(rows.map(row => [row, said?.get(row.case) ?? measured(matched?.get(row.case)?.after)])), calm = new Map(rows.map(row => [row, apiece ? measured(row.base) : null]));
     const labels = new Map(rows.flatMap(row => [...sharesOf((full ? [row.readings.utilization, beside.get(row)]
-      : [row.readings.after, timed && row.readings.during, row.simulated && differs(row.readings.simulated, row.readings.after) && row.readings.simulated, calm.get(row), beside.get(row)]).filter(Boolean))]));
+      : [row.readings.after, timed && row.readings.during, row.simulated && unlike(row.readings.simulated, row.readings.after) && row.readings.simulated, calm.get(row), beside.get(row)]).filter(Boolean))]));
     /** What the second record says itself of a failure, with the reason why the two have no difference. */
     function theirs(row) {
       if (!second) return [];

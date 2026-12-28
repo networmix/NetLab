@@ -648,6 +648,7 @@ test("a loss at the end of the simulation has its own name beside another one af
   };
   const both = ["Lost traffic after convergence", "Lost traffic during convergence"];
   assert.deepEqual(names(share(0.225)), both);
+  assert.deepEqual(names(share(0.2251)), [...both, "Lost traffic at the end of the simulation"]);
   assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
   assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
 });

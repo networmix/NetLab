@@ -22,6 +22,11 @@ const counted = { not_recorded: n => `${n} not recorded`, not_run: n => `${n} no
 
 /** The reading as a number, or null where there is none. */
 export const numberOf = reading => reading?.value?.approx ?? null;
+/** Whether both readings have a value and these are different, however alike they would read. */
+export function unlike(one, other) {
+  const [a, b] = [one, other].map(numberOf);
+  return a !== null && b !== null && (one.value.exact && other.value.exact ? one.value.exact !== other.value.exact : a !== b);
+}
 const gapsOf = reading => reading.gaps ?? (reading.gap ? [reading.gap] : []);
 
 /** What a run has to record so that the reading is known, as NetLab says it, or null. */

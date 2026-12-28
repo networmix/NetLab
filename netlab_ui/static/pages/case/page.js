@@ -25,7 +25,7 @@ import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
-import { needed, numberOf, readingText, sharesOf } from "../../metrics/reading.js";
+import { needed, numberOf, readingText, sharesOf, unlike } from "../../metrics/reading.js";
 import { amount, exactNumber, ticks, time, volumeExactly } from "../../metrics/values.js";
 import { momentText, percent, quantityText, readableReadingFormatter, runClock } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
@@ -376,7 +376,7 @@ export function mount(host, app) {
     element("div", { class: "metric-name" }, tip(element("span", { class: "metric-label" }, text.often.title), text.often.tip)),
     element("output", { class: "metric-value" }, often.total ? text.often.of(often.times, often.total) : percent(often.share))) : "";
   /** Whether the simulation ended with another loss than the placement has. */
-  const differs = ({ simulated, after }) => Boolean(simulated) && percent(simulated.share) !== (after && percent(after.share));
+  const differs = ({ simulated, after, readings }) => Boolean(simulated) && (!after || unlike(readings.simulated, readings.after));
 
   /** What else is known of this case. It opens on demand and stays open. */
   function more() {

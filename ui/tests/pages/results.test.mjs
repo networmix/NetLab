@@ -707,10 +707,10 @@ test("Case opens a failed calculation without figures and keeps the next address
 });
 
 test("the losses of a case that stand beside each other read alike only if they are equal", async () => {
-  const shown = async (after, during, without) => {
+  const shown = async (after, during, without, end = null) => {
     const host = new Node("section"), app = { state: { record: "a.run.json", question: "lost", case: "1" }, href: writeAddress, say() {} }, visit = async work => work;
     const loss = share => ({ share, lost: share, offered: 1, excused: 0, interval: null }), one = lost("a-b", after);
-    const row = { ...one, after: loss(after), during: loss(during), readings: { ...one.readings, after: exact(after), during: exact(during) }, traffic_changes: false };
+    const row = { ...one, after: loss(after), during: loss(during), readings: { ...one.readings, after: exact(after), during: exact(during), ...end === null ? {} : { simulated: exact(end) } }, simulated: end === null ? null : loss(end), traffic_changes: false };
     Object.assign(visit, { record: { kind: "run", id: "a", revision: "one" }, request: async (_path, body) => {
       if (body.view === "record_status") return { notice: null };
       if (body.view === "failure") return { ...list("lost", "link", 1), row, rank: 0, list: { question: "lost", study: 0 }, time: null, reference: { kind: "healthy", loss: loss(without), reading: exact(without), course: [], until: null } };
@@ -722,6 +722,9 @@ test("the losses of a case that stand beside each other read alike only if they 
   };
   assert.deepEqual(await shown(0.2254, 0.5, 0.2251), [["loss_after", "22.54%"], ["loss_before", "50.0%"], ["loss_healthy", "22.51%"]]);
   assert.deepEqual(await shown(0.2254, 0.5, 0.2254), [["loss_after", "22.5%"], ["loss_before", "50.0%"], ["loss_healthy", "22.5%"]]);
+  // The loss at the end of the run is shown where it is another, however close it is.
+  assert.deepEqual(await shown(0.2249, 0.5, 0, 2248 / 9999), [["loss_after", "22.49%"], ["loss_before", "50.0%"], ["loss_simulated", "22.48%"]]);
+  assert.deepEqual(await shown(0.2249, 0.5, 0, 0.2249), [["loss_after", "22.5%"], ["loss_before", "50.0%"]]);
 });
 
 test("times and rates stand in a readable unit, and a failure says how much of it was simulated", async () => {
@@ -736,13 +739,13 @@ test("times and rates stand in a readable unit, and a failure says how much of i
   assert.deepEqual(cells, ["at least 50.0%1 of 2 simulated", "50.0%"]);
 });
 
-test("the loss at the end of a run stands apart only where it reads as another", async () => {
+test("the loss at the end of a run stands apart only where it is another", async () => {
   const names = async end => {
     const links = list("lost", "link", 1, { summary: { ...list("lost", "link", 1).summary, simulated: read(end, 1, { losing: 1, higher: 1, differs: Number(end !== 0.25) }) } });
     const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, rows: [{ ...lost("a-b", 0.25), simulated: { share: end, interval: null }, readings: { ...lost("a-b", 0.25).readings, simulated: exact(end) } }], found: 1, rest: null } });
     return [classed(host, "metric").some(one => one.attributes["data-metric"] === "loss_simulated"), classed(host, "losses")[0].children[1].children[0].children[1].textContent];
   };
-  assert.deepEqual([await names(0.25), await names(0.25001), await names(0.5)], [[false, "25.0%"], [false, "25.0%"], [true, "25.0%50.0% at the end"]]);
+  assert.deepEqual([await names(0.25), await names(0.25001), await names(0.5)], [[false, "25.0%"], [true, "25.0%25.001% at the end"], [true, "25.0%50.0% at the end"]]);
 });
 
 test("the loss with outages only is one figure if all rows have it, and else stands in each row", async () => {
