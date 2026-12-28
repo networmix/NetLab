@@ -214,7 +214,7 @@ export function createCard(desk) {
       const change = (name, value, field) => forms.changeNumber(link.a, path, name, value, text.copy.changeField(text.link[name]), field);
       const single = (name, value) => { const values = new Set(mine.map(one => shown(one[name]))); return values.size === 1 ? value : null; };
       const count = (limited ? text.status.shown.links : text.status.links)(mine.length);
-      return element("fieldset", { "data-record": path?.slice(2).join("/") }, element("legend", {}, mine.length > 1 || limited ? `${link.id}, ${count}` : text.link.between(link.a, link.b)),
+      return element("fieldset", { class: "one-link", "data-record": path?.slice(2).join("/") }, element("legend", {}, mine.length > 1 || limited ? `${link.id}, ${count}` : text.link.between(link.a, link.b)),
         all.length > mine.length && !copy ? element("p", { class: "note" }, limited ? text.status.shown.links(all.length) : changeLabel({ links: all })) : "",
         element("div", { class: "pair" },
           variedField(text.link.capacity, path, "capacity", numberField(text.link.capacity, single("capacity", link.capacity), value => value > 0, (value, field) => change("capacity", value, field), { unit: view.units.rate, locked: !canState(path, "capacity", copy, link.capacity) }), view.units.rate),

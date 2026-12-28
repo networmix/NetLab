@@ -1818,14 +1818,29 @@ network:
     west: {blueprint: Site}
 """
 
+CABLE_MODEL = """\
+units: {rate: Gb/s, time: ms, length: km}
+physical:
+  Boston: {attrs.lat: 42.36, attrs.lon: -71.06}
+  NewYork: {attrs.lat: 40.71, attrs.lon: -74.01}
+  Chicago: {attrs.lat: 41.88, attrs.lon: -87.63}
+  east: {ends: [Boston, NewYork], length: 306, attrs.kind: fibre}
+  west: {ends: [NewYork, Chicago], length: 1145, attrs.kind: fibre}
+  whole: {segments: [east, west]}
+network:
+  nodes: {b: {location: Boston}, c: {location: Chicago}}
+  links: {b-c: {ends: [b, c], capacity: 100, via: whole}}
+"""
+
 
 def check_model_link_card(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
-    """A change in copies says how many links it reaches."""
+    """A change in copies says how many links it reaches. A phone shows the card of a link without scrolling."""
     project = root / "model-link-card"
     project.mkdir()
     (project / "copies.yaml").write_text(COPIES_MODEL, encoding="utf-8")
+    (project / "cable.yaml").write_text(CABLE_MODEL, encoding="utf-8")
 
     def open_link(page: Page) -> None:
         wire = page.locator("svg.drawing .wire")
@@ -1873,7 +1888,32 @@ def check_model_link_card(
             expect(form.locator("h2, h3")).to_have_text("Change delay")
             button(form, "Cancel").click()
 
-    print("PASS a change in copies says what it reaches at both widths", flush=True)
+            address = page.url.split("#")[0]
+            page = page.context.new_page()
+            page.set_viewport_size({"width": width, "height": 844})
+            page.goto(f"{address}#/model?file=cable.yaml")
+            side = page.locator(".side")
+            open_link(page)
+            route = side.get_by_label("Route")
+            expect(route.locator("option:checked")).to_contain_text("NewYork")
+            for height in (844, 667) if width == 390 else (844,):
+                page.set_viewport_size({"width": width, "height": height})
+                fits(page)
+                frame = side.bounding_box()
+                assert frame
+                # A low phone shows the delay beside the capacity, and the route after scrolling.
+                second = route if height == 844 else side.get_by_label("Delay")
+                for field in (side.get_by_label("Capacity", exact=True), second):
+                    box = field.bounding_box()
+                    assert box and frame["y"] <= box["y"], (height, frame, box)
+                    end = box["y"] + box["height"]
+                    assert end <= frame["y"] + frame["height"], (height, frame, box)
+                canvas = page.locator(".network .canvas").bounding_box()
+                assert canvas and canvas["height"] >= 60, (height, canvas)
+    print(
+        "PASS the card of a link says what a change reaches and fits a phone",
+        flush=True,
+    )
 
 
 def check_model_early_choice(
