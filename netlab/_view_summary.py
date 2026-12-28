@@ -553,11 +553,13 @@ def _draw_losses(
 
 def _share_facts(view: Mapping, significance: float | None) -> dict:
     """What stands behind a share of draws. An exact chance has nothing of this."""
+    from netlab_model import read_fraction
+
     if view["basis"] == "cases":
         return {}
     interval = None
     if view["interval"] is not None and significance is not None:
-        level = 1 - Fraction(str(significance))
+        level = 1 - read_fraction(str(significance))
         interval = {
             **{
                 side: {"exact": None, "approx": view["interval"][side], "unit": None}
