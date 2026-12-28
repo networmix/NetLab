@@ -104,7 +104,7 @@ export const text = {
   offeredTip: "The traffic offered without failures: losses compare only between variants that carry the same.",
   groups: { bandwidth: "Bandwidth under failures", loss: "Loss", growth: "Growth", latency: "Latency", price: "Cost and power", time: "Over time", other: "Other" },
   effect: { ratio: name => `Ratio to ${name}`, difference: name => `Difference from ${name}`, interval: level => `${level} interval`, none: "none, the effect was chosen after the run", pairs: "Pairs", of: (used, all) => `${used} of ${all}`, few: (used, all) => `${used} of ${all} pairs`,
-    estimate: "Estimate", ratioPairs: "Pairs in the mean", exact: "Exact",
+    estimate: "Estimate", ratioPairs: "Ratio pairs", meanPairs: "Pairs in the mean", exact: "Exact",
     excluded: count => `${count} ${count === 1 ? "pair" : "pairs"} excluded`,
     averageRatio: (baseline, seeded) => `Mean of the ratios to ${baseline} across paired runs${seeded ? " with the same seed" : ""}.`,
     better: "Better", worse: "Worse", unclear: "The interval has room for no difference", result: "Result" },

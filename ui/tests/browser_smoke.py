@@ -5785,12 +5785,17 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             ).to_be_visible()
             for name in ("Cases", "Demands"):
                 link(page.locator(".study-navigation"), name).click()
+                variant = page.get_by_role("combobox", name="Variant", exact=True)
                 expect(
-                    page.get_by_role(
-                        "combobox", name="Variant", exact=True
-                    ).get_by_role("option", name="design large", exact=True)
+                    variant.get_by_role("option", name="design large", exact=True)
                 ).to_have_count(1)
+                initial = variant.input_value()
+                variant.select_option("all")
                 scroller = page.get_by_role("region", name=name, exact=True)
+                expect(
+                    scroller.get_by_role("cell", name="design large", exact=True).first
+                ).to_be_visible()
+                variant.select_option(initial)
                 cells = scroller.locator("tbody tr").first.locator("td")
                 expect(cells.last).to_be_visible()
                 bars = scroller.locator(".screen-bar-scale")
@@ -7154,7 +7159,7 @@ def check_study_comparison_explanations(
               };
               const volume = (approx, exact = String(approx)) => ({ approx, exact, unit: ['Mb/s', 's'] });
               const loss = { ...cell(variant, volume(10005), 3), baseline_ratio: { approx: 0.9995 },
-                baseline_ratio_pairs: { usable: 3, planned: 3 },
+                baseline_ratio_pairs: { usable: 1, planned: 1 },
                 effect: { normalization: 'difference', estimate: volume(-5),
                   interval: [{ approx: -6.123456789, unit: ['Mb/s', 's'] }, volume(1)],
                   text: '-5', interval_text: '-6.12 to 1', pairs: { usable: 3, planned: 3 }, unusable: [] },
@@ -7200,16 +7205,22 @@ def check_study_comparison_explanations(
         volume = host.locator('[data-metric="time_metrics.lost_volume"]')
         for value in ("10.01 Gb", "10.005 Gb"):
             expect(volume.get_by_text(value, exact=True)).to_be_visible()
-        check_study_tip(
-            page,
-            volume.get_by_text("×1.00", exact=True),
+        factor = volume.get_by_text("×1.00", exact=True)
+        factor.evaluate("node => node.scrollIntoView({block: 'center'})")
+        factor.tap()
+        tooltip = page.get_by_role("tooltip")
+        expect(tooltip).to_contain_text(re.compile(r"Ratio pairs\s*1 of 1"))
+        expect(tooltip).not_to_contain_text("Pairs in the mean")
+        for explanation in (
             "Difference from design Base",
             "−0.005 Gb",
             "95% interval",
             "−0.00612 Gb to +0.001 Gb",
             "Exact",
             "−0.006123456789 Gb to +0.001 Gb",
-        )
+        ):
+            expect(tooltip).to_contain_text(explanation)
+        page.keyboard.press("Escape")
         expect(host.locator(".answer-variant")).to_contain_text("at least 237 kb/s")
         expect(host.locator(".answer-variant")).to_contain_text("up to 6 kb/s")
         expect(host.get_by_role("status")).to_contain_text(

@@ -251,6 +251,7 @@
   .study-runs .picker { display: grid; grid-template-columns: 6rem minmax(0, 1fr); }
   .study .study-runs select, .study .study-runs:has(.picker + .picker) select { inline-size: 100%; max-inline-size: none; }
   .study .study-rows :is(th, td) { white-space: normal; }
+  .study .study-rows .row-variant { overflow-wrap: anywhere; }
   .study .study-rows :is(th, td), .study .equipment-totals :is(th, td) { padding-inline: var(--space-1); }
   .study-navigation > .study-design { margin-inline-start: 0; }
 }

@@ -133,7 +133,7 @@ function effectOf(effect, metric, baseline, compact, cell, showSupport, format) 
   const support = compact && ratioPairs ? ratioPairs : pairs;
   const mean = support.usable > 1 && (compact ? display : effect.estimate)?.approx != null &&
     (effect.normalization === "ratio" || compact && effect.normalization === "difference");
-  if (compact && ratioPairs) lines.unshift([words.ratioPairs, words.of(support.usable, support.planned)]);
+  if (compact && ratioPairs) lines.unshift([mean ? words.meanPairs : words.ratioPairs, words.of(support.usable, support.planned)]);
   if (display?.exact) lines.unshift([words.ratio(baseline), tooltipQuantityText(display)]);
   if (mean) {
     const sameSeed = metric.axis !== "seed" && cell.points.some(point => point.coordinates.some(one => one.name === "seed"));
