@@ -1653,7 +1653,8 @@ study declared it before the run. Each number that the runs of a variant give to
 has `runs` with the number of runs `used` for it and of those `planned`, so a study that
 is still computed can say what its numbers stand on. `availability` is the share of the
 healthy delivery that is left in at least a given share of the cases, as steps `[cases,
-low, median, high]` over the rows of a variant. A long curve is thinned to about `steps`
+low, median, high]` over the rows of a variant. The last step ends at the highest level
+of the report below 1, or at 0.999 if that is higher. A long curve is thinned to about `steps`
 steps. Its values are then within `error` of the exact ones, a greater jump keeps its
 place, and the values at the levels of the report are exact. `sources` divides the lost
 traffic among the failed elements as
@@ -1740,7 +1741,8 @@ each slice. Pass `other_scope` with
 `question` and `study` to choose it explicitly. `scopes` lists the choices and
 `matching_scopes` lists those with a matching definition. `availability` and
 `timed_series` give independent reference curves that can share the scale of the
-first study. `separate_availability` gives the curves without a counterpart.
+first study. `own_variants` of such a curve names the variants of the first study that it
+stands beside. `separate_availability` gives the curves without a counterpart.
 The `paired` descriptive readings still require the same case identities and
 compatible coverage.
 

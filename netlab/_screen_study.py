@@ -940,14 +940,20 @@ def _series(
     unit = next(iter(units), None)
     weights = points[unit]
     measured = sum(weights.values(), Fraction())
+    descending = metric in _HIGHER_IS_BETTER
     result = []
+    remaining = Fraction(measured)
     for value, weight in sorted(weights.items()) if not timed_loss else ():
         result.append(
             dict(
                 value=_quantity(value, unit),
                 weight=_quantity(weight),
+                curve_share=_share(
+                    remaining if descending else measured - remaining + weight, measured
+                ),
             )
         )
+        remaining -= weight
     if timed_loss and units:
         result = _loss_bounds(weights, minima[unit], total, unit, limits)
     judgments: dict[bool | None, Fraction] = defaultdict(Fraction)
@@ -972,7 +978,7 @@ def _series(
         unmeasured_weight=_quantity(total - measured),
         unmeasured_share=_share(total - measured, total),
         points=result,
-        steps=[] if timed_loss else _steps(weights, metric in _HIGHER_IS_BETTER),
+        steps=[] if timed_loss else _steps(weights, descending),
         **(
             {"runs": runs_view(len(measured_runs), planned)}
             if planned is not None
