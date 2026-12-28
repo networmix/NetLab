@@ -1639,6 +1639,37 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
     assert variant["metrics"]["loss"]["case_ref"] == failed.ref.view()
     assert variant["worst"]["case_ref"] == failed.ref.view()
     assert variant["worst"]["readings"]["time_with_loss"]["exact"] == "50/1"
+    unavailable = {
+        "missing": {
+            "reason": "record-missing",
+            "message": "Record not found at missing.json.",
+            "args": {},
+        },
+        "reading": {
+            "reason": "record-reading",
+            "message": "The published record is still being read.",
+            "args": {},
+        },
+    }
+    planned = ScreenStudy.from_rows(
+        study.rows,
+        expected=(run.row, *unavailable),
+        report={
+            "axis": "design",
+            "coordinates": {
+                name: {"design": "Plan", "seed": seed}
+                for seed, name in enumerate((run.row, *unavailable), 1)
+            },
+        },
+        unavailable=unavailable,
+    )
+    (partial,) = variants_view(
+        planned, question="timed", failures=failed.study, use_study_question=True
+    )["timed_overview"]
+    gaps = partial["metrics"]["loss"]["gaps"]
+    assert {(gap["state"], gap["message"], gap["count"]) for gap in gaps} == {
+        ("Not recorded", item["message"], 1) for item in unavailable.values()
+    }
     table = table_view(study, selection={"question": "timed"}, table="runs")
     tabs = {item["key"]: item for item in table["tables"]}
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]

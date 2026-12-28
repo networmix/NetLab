@@ -428,7 +428,7 @@ def _time_overview(
         if len(units) > 1:
             reasons["mixed-units"] = sum(part.value is not None for part in parts)
             parts = [
-                PartReading(None, ReadingGap("not_recorded", "mixed units"))
+                PartReading(None, ReadingGap("not_recorded", "mixed-units"))
                 if part.value is not None
                 else part
                 for part in parts
@@ -1957,14 +1957,16 @@ def variants_view(
             for row, record in zip(rows, records, strict=True):
                 if record is not None and record.unread is None:
                     continue
-                reason = (study.unavailable.get(row.row) or {}).get("reason")
+                unavailable_record = study.unavailable.get(row.row) or {}
+                reason = unavailable_record.get("reason")
                 gap = (
                     ReadingGap("not_run")
                     if reason == "record-not-published"
                     or study.running
                     and reason is None
                     else ReadingGap(
-                        "not_recorded", reason or (record and record.unread)
+                        "not_recorded",
+                        unavailable_record.get("message") or (record and record.unread),
                     )
                 )
                 unavailable.append(gap)
