@@ -48,7 +48,6 @@ from ._project_files import (
 )
 from ._reader_budget import (
     STUDY_BASELINE_MEMORY_ALLOWANCE,
-    default_row_memory,
     study_memory_budget,
     study_reader_limit,
     study_row_memory,
@@ -602,12 +601,8 @@ class Workspace:
             raise WorkspaceError(
                 "Choose a positive whole number of MiB for each run row."
             )
-        self.row_memory_bytes = (
-            default_row_memory(rows_at_once)
-            if row_memory_mib is None
-            else row_memory_mib * MIB
-        )
-        self._batch_memory = 0
+        self._row_memory = None if row_memory_mib is None else row_memory_mib * MIB
+        self.row_memory_bytes = self._row_memory or PROCESS_MEMORY
         self._changed = RLock()
         self._progress = Condition()
         self._reader = Lock()
@@ -958,22 +953,27 @@ class Workspace:
                 ],
             }
 
-    def _large_run_readers_memory(self) -> int:
+    def _run_readers_headroom(self) -> int:
+        # The free memory counter already excludes memory used by these workers.
         return sum(
-            session.memory
+            max(0, session.memory - session.reader.memory_in_use())
             for session in self._run_sessions.values()
             if session.memory > PROCESS_MEMORY
         )
+
+    def _screen_readers_headroom(
+        self, busy: tuple[int, ...], warm: tuple[int, ...]
+    ) -> int:
+        awaiting = max(0, self._screen_rows_active - len(busy))
+        return max(0, self._screen_rows_memory - sum(busy) - sum(warm[:awaiting]))
 
     def _run_reader_memory(self, file_size: int) -> int:
         requested = study_row_memory(file_size, limit=SCREEN_MEMORY)
         if requested <= PROCESS_MEMORY or (available := study_memory_budget()) is None:
             return PROCESS_MEMORY
-        available -= (
-            self._batch_memory
-            + self._screen_rows_active * PROCESS_MEMORY
-            + sum(session.memory for session in self._run_sessions.values())
-        )
+        busy, warm = self._screen_row_readers.memory_in_use()
+        available -= self._run_readers_headroom()
+        available -= self._screen_readers_headroom(busy, warm)
         return max(PROCESS_MEMORY, min(available, requested))
 
     def _close_run_reader(
@@ -1790,49 +1790,25 @@ class Workspace:
         ):
             return
         busy, warm = self._screen_row_readers.memory_in_use()
-        busy_memory = sum(busy)
         budget = study_memory_budget()
-        baseline_budget = budget
-        reserved = self._batch_memory + self._large_run_readers_memory()
-        if reserved:
-            if budget is None:
-                return
-            budget -= reserved
-            baseline_budget = budget
-        elif budget is None:
+        if budget is None:
             limit = min(limit, _SCREEN_READERS)
         else:
-            baseline_budget = budget + STUDY_BASELINE_MEMORY_ALLOWANCE
+            budget -= self._run_readers_headroom()
         while self._screen_row_queue and self._screen_rows_active < limit:
             key = next(iter(self._screen_row_queue))
             reading = self._screen_reads[key]
             entry = next(iter(reading.pending))
-            memory = (
-                PROCESS_MEMORY
-                if reserved
-                else study_row_memory(entry.artifact.stamp[2])
-            )
-            available = (
-                baseline_budget
-                if self._screen_rows_active < _SCREEN_READERS
-                else budget
-            )
-            if available is not None:
-                # The OS has already charged these readers. Credit only workers
-                # covered by the active estimates or reused for the next row.
+            memory = study_row_memory(entry.artifact.stamp[2], limit=SCREEN_MEMORY)
+            if budget is not None and self._screen_rows_active:
+                available = budget - self._screen_readers_headroom(busy, warm)
+                if self._screen_rows_active < _SCREEN_READERS:
+                    available += STUDY_BASELINE_MEMORY_ALLOWANCE
                 awaiting = max(0, self._screen_rows_active - len(busy))
-                committed = busy_memory + sum(warm[:awaiting])
-                available += min(committed, self._screen_rows_memory)
                 if awaiting < len(warm):
                     available += min(warm[awaiting], memory)
-            # One reader can make progress under pressure. No other reader is
-            # admitted until there is room for it and the rows already in flight.
-            if (
-                (self._screen_rows_active or reserved)
-                and available is not None
-                and self._screen_rows_memory + memory > available
-            ):
-                break
+                if memory > available:
+                    break
             del self._screen_row_queue[key]
             del reading.pending[entry]
             if reading.pending:
@@ -1888,8 +1864,9 @@ class Workspace:
         receipt: str | None,
         report: dict,
     ) -> dict:
-        from ._inspection import PROCESS_MEMORY
-
+        memory = max(
+            PROCESS_MEMORY, study_row_memory(artifact.stamp[2], limit=SCREEN_MEMORY)
+        )
         return inspect(
             "screen_summary",
             artifact,
@@ -1899,7 +1876,7 @@ class Workspace:
             Path(self._screen_models.name),
             closing=self._closing,
             seconds=60,
-            memory=PROCESS_MEMORY,
+            memory=memory,
             readers=self._screen_row_readers,
         )
 
@@ -4535,8 +4512,8 @@ class Workspace:
                 build_timeout,
                 study=study,
                 model="/".join(entry.relative),
+                census=declared["census"],
             )
-            self._close_run_reader()
         return result
 
     def _start_model(self, body: object) -> dict:
@@ -4589,8 +4566,8 @@ class Workspace:
                 None,
                 build_timeout,
                 model="/".join(entry.relative),
+                census=checked["census"],
             )
-            self._close_run_reader()
         return result
 
     def start(self, body: object) -> dict:
@@ -4608,25 +4585,30 @@ class Workspace:
         *,
         model: str | None = None,
         source: str | None = None,
+        census: bool = False,
     ) -> dict:
         from netlab.views import screen_report
 
         if not jobs:
             raise WorkspaceError("Choose at least one source to run.")
-        reserved = self.row_memory_bytes * min(self._rows_at_once, len(jobs))
+        count = min(self._rows_at_once, len(jobs))
         available = study_memory_budget()
-        if available is not None and (
-            reserved
-            + self._screen_rows_active * PROCESS_MEMORY
-            + self._large_run_readers_memory()
-            > available
-        ):
-            raise WorkspaceError(
-                f"The run needs a {memory_label(reserved)} memory budget, so free memory "
-                "or lower --rows-at-once or --row-memory-mib.",
-                code="too_large",
-                status=413,
-            )
+        if self._row_memory is None:
+            # Leave half of the available memory for readers and other work.
+            share = ((available or 0) // (2 * count * MIB)) * MIB
+            row_memory = max(CENSUS_MEMORY if census else PROCESS_MEMORY, share)
+        else:
+            row_memory = self._row_memory
+            if available is not None and row_memory * count > available:
+                total = (
+                    f" ({memory_label(row_memory * count)} total)" if count > 1 else ""
+                )
+                raise WorkspaceError(
+                    f"The run needs {memory_label(row_memory)} per row{total}. "
+                    "Free memory or lower --row-memory-mib.",
+                    code="too_large",
+                    status=413,
+                )
         folder_name = f"results-{token_hex(8)}"
         location = self._project.path / folder_name
         pending = tuple(
@@ -4685,16 +4667,15 @@ class Workspace:
                 build_timeout,
                 folder,
                 study,
-                self.row_memory_bytes,
+                row_memory,
             ),
             daemon=True,
         )
-        self._batch_memory = reserved
+        self.row_memory_bytes = row_memory
         try:
             thread.start()
         except RuntimeError as error:
             folder.close()
-            self._batch_memory = 0
             with self._progress:
                 view.status = "failed"
                 view.reason = f"The local batch could not start: {error}"
@@ -4759,7 +4740,6 @@ class Workspace:
         finally:
             folder.close()
             with self._changed, self._progress:
-                self._batch_memory = 0
                 job.status, job.reason = status, reason
                 job.ended = monotonic()
                 job.revision += 1

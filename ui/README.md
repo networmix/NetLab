@@ -272,23 +272,25 @@ The screens show rounded numbers. JSON and Python have the exact fractions.
 | Building a row from a recipe | 60 seconds by default, or 600 seconds when building a map from Census data. Builds in a run use its memory budget. A Census draft build gets 12 GiB |
 | Text in the editor | 2 MiB. A larger file can still be checked and run as it is |
 | Opening a record in Results or Case | 60 seconds and 3 GiB. Large records can use up to 12 GiB when memory is available |
-| Reading a study or its tables | 300 seconds and 12 GiB |
+| Reading a study or its tables | 300 seconds and 12 GiB. Reading an individual record for these views uses the same estimate by file size as Results and Case |
 
 Set higher time limits when you start the workspace. The largest settings are
 `--solve-seconds 3600` and `--build-seconds 600`. The latter also applies to drafts.
 Use `--rows-at-once` to run up to six rows together.
 
-At startup, NetLab sets aside 2 GiB for foreground work and divides half of the
-remaining available memory among the rows that can run together. If the system
-does not report available memory, the default shares 3 GiB among those rows.
+When you press Run, NetLab sets aside 2 GiB for foreground work and divides half
+of the remaining available memory among the rows that can run together. The
+default is at least 3 GiB per row, or 12 GiB for a row that builds a map from
+Census data. These minima also apply when the system has no memory reading.
 Set a budget per row in MiB with `netlab ui --row-memory-mib 8192` or
-`open_workspace(..., row_memory_mib=8192)` in Python.
+`open_workspace(..., row_memory_mib=8192)` in Python. If the requested total
+exceeds available memory, NetLab refuses the explicit budget before starting.
 
-A run reserves one row budget for each row it can run at the same time. Its
-coordinator and workers share that total, and each process is capped at one row
-budget. NetLab checks available memory again at launch and also accounts for
-active Study readers. Additional Study readers wait if they cannot fit alongside
-the run. An open large record also reserves its reader budget.
+Each process in a run is capped at one row budget. The coordinator and workers
+share the sum of the budgets for the rows that can run at the same time. Run
+starts alongside any readers. At least one Study or Tables reader keeps working,
+and additional readers wait until memory is available. The sealed result is
+staged beside the output and removed after publication or a stop.
 
 If the browser loses its connection while it saves or runs, reload the page and look at
 the files before you repeat the action.

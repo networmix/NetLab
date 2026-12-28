@@ -218,10 +218,11 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   and 30 seconds in a run.
   `--solve-seconds` raises the first up to 3600 and `--build-seconds` the second up to 600.
   Rows run one at a time, or up to six together with `--rows-at-once`. Their memory
-  budget now follows available memory and is divided among concurrent rows. Use
-  `--row-memory-mib` (or Python’s `row_memory_mib`) to set the budget per row. The UI
-  accounts for readers before starting a run. Results and Case can use more memory
-  to open a large record when the machine has room.
+  budget follows available memory when you press Run, with at least 3 GiB per row
+  and at least 12 GiB for rows that build maps from Census data. Use
+  `--row-memory-mib` (or Python’s `row_memory_mib`) to set the budget per row.
+  Study and Tables keep reading during the run. Like Results and Case, they can
+  use up to 12 GiB to read a large record.
 - **Run options** selects the questions of a single model. The file of a study says itself
   which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.

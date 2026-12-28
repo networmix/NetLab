@@ -29,28 +29,16 @@ from ._worker_limits import (
 from .errors import WorkspaceError
 
 if TYPE_CHECKING:
-    from netlab import ModelJob, Run
+    from netlab import ModelJob
 
 
-def _memory_refusal(scope: str, memory: int) -> str:
+def _memory_refusal(scope: str, memory: int, row_memory: int) -> str:
+    share = f"{memory_label(row_memory)} per row"
+    limit = share if memory == row_memory else f"{memory_label(memory)} total ({share})"
     return (
-        f"{scope} exceeded its {memory_label(memory)} memory budget, "
+        f"{scope} exceeded its memory budget of {limit}, "
         "which you can raise with --row-memory-mib."
     )
-
-
-def _memory_issue(run: Run) -> dict:
-    # Linux may refuse an allocation through RLIMIT_AS before the RSS sampler
-    # sees it. Send only the diagnostic, never the record or its answers.
-    memory_errors = {"MemoryError", "_ArrayMemoryError"}
-    return {
-        "memory_exceeded": any(issue["rule"] in memory_errors for issue in run.issues)
-        or any(
-            issue["rule"] in memory_errors
-            for outcome in run.values()
-            for issue in outcome.issues
-        )
-    }
 
 
 def _execute(
@@ -118,8 +106,6 @@ def _execute(
                     ),
                 )
             )
-            if update.projection and update.projection["memory_exceeded"]:
-                raise MemoryError
 
         batch = netlab.run_jobs(
             jobs,
@@ -129,7 +115,6 @@ def _execute(
             inputs=inputs,
             report=report,
             on_event=event,
-            project_run=_memory_issue,
             cancel=cancel,
             output_parent=output_parent,
             overwrite=False,
@@ -143,7 +128,7 @@ def _execute(
     except (ValueError, OSError) as error:
         send.send(("failed", str(error)))
     except MemoryError:
-        send.send(("failed", _memory_refusal("A run process", row_memory)))
+        send.send(("failed", _memory_refusal("A run process", row_memory, row_memory)))
     except Exception:
         send.send(("failed", "The local batch could not be completed."))
     finally:
@@ -167,6 +152,16 @@ def run_batch(
     rows_at_once: int = 1,
     row_memory: int = PROCESS_MEMORY,
 ) -> Iterator[Iterator[tuple[str, Any]]]:
+    from netlab.artifacts import _AtomicTarget
+
+    try:
+        target = _AtomicTarget.capture(
+            plan_path, output_parent=output_parent, overwrite=False
+        )
+    except ValueError as error:
+        raise WorkspaceError(
+            "The publication folder changed before dispatch."
+        ) from error
     context = get_context("spawn")
     receive, send = context.Pipe(duplex=False)
     # Closing a pipe never waits for the child. Setting a multiprocessing.Event
@@ -186,7 +181,7 @@ def run_batch(
                     if error.scope == "The local operation"
                     else "A run process"
                 )
-                yield "failed", _memory_refusal(scope, error.budget)
+                yield "failed", _memory_refusal(scope, error.budget, row_memory)
                 return
             except WorkspaceError:
                 stop_worker(process)
@@ -211,7 +206,7 @@ def run_batch(
         send,
         stopped,
         stop,
-        tempfile.TemporaryDirectory(prefix="netlab-run-") as staging,
+        target.spool() as (staging, _),
     ):
         process = context.Process(
             target=_execute,
@@ -226,7 +221,7 @@ def run_batch(
                 output_parent,
                 study,
                 row_memory,
-                staging,
+                str(staging),
                 rows_at_once,
             ),
         )

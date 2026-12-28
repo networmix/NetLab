@@ -73,9 +73,13 @@ def launch(
                 rows_at_once=rows_at_once,
                 row_memory_mib=row_memory_mib,
             )
+            memory = (
+                "adaptive memory per row"
+                if row_memory_mib is None
+                else f"{memory_label(workspace.row_memory_bytes)} per row"
+            )
             print(
-                f"netlab ui: {rows_at_once} row(s) at once, "
-                f"{memory_label(workspace.row_memory_bytes)} per row.",
+                f"netlab ui: {rows_at_once} row(s) at once, {memory}.",
                 file=sys.stderr,
                 flush=True,
             )

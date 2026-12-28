@@ -20,16 +20,18 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from shutil import copyfileobj
 from sys import float_info
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from threading import Event
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast
+from uuid import uuid4
 
 from numpy import floating, generic, ndarray
 
 from .artifacts import (
     _alias_keys,
     _AtomicTarget,
+    _inode,
     _require_output_parents,
     _validate_output_parent,
     _validate_overwrite,
@@ -233,8 +235,22 @@ def _error(
             "issues": [{"rule": "missing_input", "names": list(error.names)}],
         }
     return {
-        **_record(job, "failed", duration=duration),
-        "issues": [{"rule": type(error).__name__, "message": str(error)}],
+        **_record(
+            job,
+            "refused" if isinstance(error, MemoryError) else "failed",
+            duration=duration,
+        ),
+        "issues": [
+            {
+                "rule": type(error).__name__,
+                "message": str(error)
+                or (
+                    "The row ran out of memory."
+                    if isinstance(error, MemoryError)
+                    else ""
+                ),
+            }
+        ],
     }
 
 
@@ -653,10 +669,20 @@ def _run_job(
             time_outputs=job.time_outputs,
             publish=True,
         )
-        if run.status != "completed":
+        memory_issues = [
+            issue
+            for outcome in (run, *run.values())
+            for issue in outcome.issues
+            if issue["rule"] in {"MemoryError", "_ArrayMemoryError"}
+        ]
+        if memory_issues or run.status != "completed":
             return {
-                **_record(job, run.status, duration=perf_counter() - start),
-                "issues": _located_issues(run.issues, names),
+                **_record(
+                    job,
+                    "refused" if memory_issues else run.status,
+                    duration=perf_counter() - start,
+                ),
+                "issues": _located_issues(memory_issues or run.issues, names),
                 "provenance": provenance,
             }
         _price_model(job, model, provenance)
@@ -1424,18 +1450,28 @@ def _record_bytes(record: _JobRecord) -> bytes:
 
 
 def _stage_record(
-    result: _SealedJob, staging: Path
+    result: _SealedJob, staging: tuple[Path, _OutputParent]
 ) -> _SealedJob | _InvalidPublication:
+    from .inputs import _parent
+
     record = result.record
     if record["content_sha256"] != _content_digest(record):
         return _InvalidPublication(
             f"Worker result for row {record['row']!r} does not match its content_sha256"
         )
     data = _record_bytes(record)
+    folder, identity = staging
+    path = folder / f"{uuid4().hex}.run.json"
     try:
-        with NamedTemporaryFile(dir=staging, suffix=".run.json", delete=False) as file:
-            file.write(data)
-    except OSError as error:
+        with _parent(path, output=True) as (directory, _, tail):
+            if len(tail) != 1 or _inode(directory) != identity:
+                raise OSError(f"Record staging directory changed: {folder}")
+            flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+            with os.fdopen(
+                os.open(path.name, flags, 0o600, dir_fd=directory), "wb"
+            ) as file:
+                file.write(data)
+    except (OSError, ValueError) as error:
         return _InvalidPublication(str(error))
     retained = (
         "row",
@@ -1449,7 +1485,7 @@ def _stage_record(
     return _SealedJob(
         {key: record[key] for key in retained if key in record},
         result.projection,
-        _RecordFile(Path(file.name), _digest(data).removeprefix("sha256:"), len(data)),
+        _RecordFile(path, _digest(data).removeprefix("sha256:"), len(data)),
     )
 
 
@@ -1706,7 +1742,10 @@ class _BatchCancelled(Exception):
 
 
 def _timed(
-    function: Callable, arguments: tuple, clock: Path | None, staging: Path
+    function: Callable,
+    arguments: tuple,
+    clock: Path | None,
+    staging: tuple[Path, _OutputParent],
 ) -> tuple[float, Any]:
     if clock is None:
         start = perf_counter()
@@ -1843,6 +1882,7 @@ def _execute_jobs(
     poll_cancel: bool,
     project_run: Callable[[Run], dict] | None,
     previous: Mapping[str, Path],
+    targets: Mapping[str, _AtomicTarget],
 ) -> None:
     from pebble import ProcessExpired
 
@@ -1865,7 +1905,13 @@ def _execute_jobs(
     width = max(lanes.values(), default=0)
     pending: dict[Future, _PendingStage] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
-    with TemporaryDirectory(prefix="netlab-stage-") as staging, ExitStack() as workers:
+    with (
+        TemporaryDirectory(prefix="netlab-stage-") as staging,
+        ExitStack() as spools,
+        ExitStack() as workers,
+    ):
+        clock_root = Path(staging).resolve()
+        staging_dirs: dict[Path, tuple[Path, _OutputParent]] = {}
         solve_slots = count - width
         queues = [
             workers.enter_context(
@@ -1880,6 +1926,22 @@ def _execute_jobs(
         # It may hold a custom step that must not be replayed after a solve dies.
         protected = len(lanes) if width == 1 else 0
 
+        def record_staging(job: ModelJob) -> tuple[Path, _OutputParent]:
+            target = targets.get(job.row)
+            parent = (
+                job.output.absolute().parent if target else job.output.parent.resolve()
+            )
+            if parent not in staging_dirs:
+                if clock_root.parent.parent == parent and target is not None:
+                    # The UI supervisor owns this entire tree, including on forced stop.
+                    status = clock_root.stat()
+                    staging_dirs[parent] = clock_root, (status.st_dev, status.st_ino)
+                else:
+                    if target is None:
+                        target = _AtomicTarget.capture(parent / f".spool-{uuid4().hex}")
+                    staging_dirs[parent] = spools.enter_context(target.spool())
+            return staging_dirs[parent]
+
         def start_stage(
             function: Callable,
             arguments: tuple,
@@ -1887,7 +1949,14 @@ def _execute_jobs(
             stage: _PendingStage,
         ) -> None:
             check_cancelled()
-            future = queues[stage.lane].submit(function, *arguments, timeout=limit)
+            future = queues[stage.lane].submit(
+                _timed,
+                function,
+                arguments,
+                stage.clock,
+                record_staging(stage.job),
+                timeout=limit,
+            )
             pending[future] = stage
             active[stage.lane] += 1
             future.add_done_callback(
@@ -1948,7 +2017,7 @@ def _execute_jobs(
                 lane=lanes.get(job.row, 0) if building else 0,
                 expected=expected,
             )
-            task = (_timed, (function, arguments, clock, Path(staging)), limit, stage)
+            task = (function, arguments, limit, stage)
             if protected and stage.lane:
                 protected -= 1
             if stage.lane or (active[0] < solve_slots and not queued):
@@ -2032,7 +2101,14 @@ def _execute_jobs(
                     plan[job.row] = replace(job, build_steps=(), build_input_files=())
                 return _error(stage.job, error)
             if stage.sealing:
-                sealed = future.result()
+                try:
+                    sealed = future.result()
+                except MemoryError as error:
+                    reason = _error(stage.job, error)
+                    _with_prepared_model(reason, stage.expected)
+                    if stage.info is not None:
+                        reason["build"] = {**stage.info, "status": "completed"}
+                    return reason
                 if isinstance(sealed, _InvalidPublication):
                     raise PublicationError(sealed.message)
                 return sealed
@@ -2307,6 +2383,7 @@ def _run_jobs(
                 project_run=project_run,
                 poll_cancel=cancel is not None,
                 previous=previous,
+                targets=targets,
             )
     except _BatchCancelled:
         save_plan()

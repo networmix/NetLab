@@ -768,16 +768,19 @@ def test_batch_keeps_receiving_after_the_old_deadline(monkeypatch, tmp_path):
     receive.recv.side_effect = events
     monkeypatch.setattr(controller, "get_context", lambda start: context)
     monkeypatch.setattr(controller, "monotonic", Mock(side_effect=[0, 0, 181, 200]))
-    with controller.run_batch(
-        (Mock(), Mock()),
-        {},
-        None,
-        30,
-        tmp_path / "plan.json",
-        (1, 2),
-        Event(),
-        rows_at_once=6,
-    ) as updates:
+    with (
+        closing(ProjectFiles(tmp_path)) as project,
+        controller.run_batch(
+            (Mock(), Mock()),
+            {},
+            None,
+            30,
+            tmp_path / "plan.json",
+            project.identity,
+            Event(),
+            rows_at_once=6,
+        ) as updates,
+    ):
         assert list(updates) == events
     assert context.Process.call_args.kwargs["args"][-1] == 6
 
@@ -840,6 +843,7 @@ def test_batch_stop_reaches_a_live_controller_and_skips_an_exited_one(
             assert process.exitcode == 0
     expected = "completed" if moment in ("exited", "exiting") else "cancelled"
     assert outcome[-1] == (expected, None)
+    assert not list(tmp_path.glob(".netlab-spool-*"))
 
 
 @pytest.mark.parametrize(
@@ -1946,7 +1950,6 @@ def test_bad_model_settings_do_not_stop_the_next_launch(tmp_path, invalid):
     ],
 )
 def test_invalid_request_does_not_dispatch_a_model(tmp_path, monkeypatch, invalid):
-    monkeypatch.setattr(_reader_budget, "study_memory_budget", lambda: 16 * 1024**3)
     (tmp_path / "model.yaml").write_text("network: {}\n", encoding="utf-8")
     workspace = open_workspace(tmp_path)
     try:
@@ -1956,7 +1959,7 @@ def test_invalid_request_does_not_dispatch_a_model(tmp_path, monkeypatch, invali
             "build_seconds": 60,
             "longest_build_seconds": 600,
             "rows_at_once": 1,
-            "row_memory_bytes": 8 * 1024**3,
+            "row_memory_bytes": 3 * 1024**3,
             "folder_depth": _project_files.MAX_DEPTH,
             "editor_bytes": _project_files.MAX_SOURCE,
         }
@@ -1973,29 +1976,108 @@ def test_invalid_request_does_not_dispatch_a_model(tmp_path, monkeypatch, invali
         workspace.close()
 
 
-def test_workspace_row_memory(tmp_path, monkeypatch):
-    monkeypatch.setattr(_reader_budget, "study_memory_budget", lambda: 16 * 1024**3)
-    with closing(open_workspace(tmp_path, rows_at_once=4)) as workspace:
-        assert workspace.project_view()["limits"]["row_memory_bytes"] == 2 * 1024**3
+def test_workspace_explicit_row_memory(tmp_path):
     with closing(open_workspace(tmp_path, row_memory_mib=1536)) as workspace:
         assert workspace.project_view()["limits"]["row_memory_bytes"] == 1536 * 1024**2
     with pytest.raises(WorkspaceError, match="positive whole number of MiB"):
         open_workspace(tmp_path, row_memory_mib=0)
 
 
-def test_large_record_reader_shares_memory_with_runs_and_study_readers(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("initial", "available", "parallel", "count", "census", "explicit", "expected"),
+    [
+        (2, 8, 1, 2, False, None, 3),
+        (2, 2, 1, 2, False, None, 3),
+        (3, 3, 6, 6, False, None, 3),
+        (20, 10, 1, 2, False, None, 4),
+        (8, 4.5, 1, 2, False, None, 3),
+        (12, 12, 4, 1, False, None, 5),
+        (20, 20, 4, 1, False, None, 9),
+        (20, 20, 4, 2, False, None, 4.5),
+        (12, 12, 2, 2, True, None, 12),
+        (20, 20, 1, 1, True, None, 12),
+        (8, 8, 2, 2, False, 4, None),
+        (8, 8, 2, 2, False, 3, 3),
+    ],
+)
+def test_run_uses_current_memory_and_actual_row_count(
+    tmp_path,
+    monkeypatch,
+    initial,
+    available,
+    parallel,
+    count,
+    census,
+    explicit,
+    expected,
 ):
     gib = 1024**3
-    monkeypatch.setattr(service, "study_memory_budget", lambda: 18 * gib)
+    memory = initial
+    monkeypatch.setattr(_reader_budget.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        _reader_budget, "_mac_memory_available", lambda: int(memory * gib)
+    )
+    launched = []
+
+    @contextmanager
+    def run_batch(*args, row_memory, **kwargs):
+        launched.append(row_memory)
+        yield iter([("completed", None)])
+
+    monkeypatch.setattr(service, "run_batch", run_batch)
+    jobs = tuple(
+        netlab.ModelJob(str(index), {}, tmp_path / "output.json")
+        for index in range(count)
+    )
+    with closing(
+        open_workspace(
+            tmp_path,
+            rows_at_once=parallel,
+            row_memory_mib=None if explicit is None else explicit * 1024,
+        )
+    ) as workspace:
+        memory = available
+        workspace._screen_rows_active = 3
+        workspace._screen_rows_memory = 3 * gib
+        if expected is None:
+            with pytest.raises(
+                WorkspaceError, match=r"4 GiB per row \(8 GiB total\)"
+            ) as error:
+                workspace._launch(jobs, {}, None, 60, census=census)
+            assert error.value.status == 413
+            assert not launched
+        else:
+            finished = _finished(
+                workspace, workspace._launch(jobs, {}, None, 60, census=census)
+            )
+            assert finished["status"] == "completed", finished["reason"]
+            assert launched == [expected * gib]
+            assert (
+                workspace.project_view()["limits"]["row_memory_bytes"] == expected * gib
+            )
+
+
+def test_large_record_reader_counts_only_unused_reader_memory(tmp_path, monkeypatch):
+    gib = 1024**3
+    memory = 18 * gib
+    monkeypatch.setattr(service, "study_memory_budget", lambda: memory)
     with closing(open_workspace(tmp_path)) as workspace:
         size = 512 * 1024**2
         assert workspace._run_reader_memory(size) == 10 * gib
-        workspace._batch_memory = 7 * gib
+        reader = MagicMock()
+        reader.memory_in_use.return_value = 0
+        key = (workspace._project, Mock())
+        workspace._run_sessions[key] = service._RunSession(reader, {}, "", 9 * gib)
         workspace._screen_rows_active = 2
-        assert workspace._run_reader_memory(size) == 5 * gib
+        workspace._screen_rows_memory = 3 * gib
+        assert workspace._run_reader_memory(size) == 6 * gib
+        reader.memory_in_use.return_value = 4 * gib
+        monkeypatch.setattr(
+            workspace._screen_row_readers, "memory_in_use", lambda: ((2 * gib,), ())
+        )
+        memory -= 6 * gib
+        assert workspace._run_reader_memory(size) == 6 * gib
         assert workspace._run_reader_memory(8 * 1024**2) == 3 * gib
-        workspace._batch_memory = 0
 
 
 def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypatch):
