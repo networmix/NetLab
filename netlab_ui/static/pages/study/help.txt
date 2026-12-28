@@ -8,6 +8,7 @@ Overview has a row for each metric and a column for each variant of the study.
 - Runs that are left out of the comparison are named with the reason. A number that does not stand on all runs or pairs says on how many it stands.
 - While a study is being computed, the page shows the runs that are ready and adds the others as they finish.
 ## The charts of Overview
+- If the variants come from several model files, the header names the study by its folder. Run is then for the file of the variant that you select in the head of the table, and the line at the bottom names that file.
 - Available bandwidth shows how much of the traffic delivered without failures is left in at least a given share of the cases. The band is the range over the runs of the variant that you select in the head of the table.
 - Loss by kind and case has the cases of this variant by the kind of failure, the greatest loss of each kind first. A bar is as wide as the share of its cases and as high as their loss, so that its area is their part of all lost traffic.
 - The map marks the failed elements by their share of this loss.

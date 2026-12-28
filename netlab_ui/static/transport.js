@@ -38,7 +38,7 @@ export function createTransport(token) {
     let payload;
     try { payload = JSON.parse(body); } catch { /* The raw body stays on the error. */ }
     return Object.assign(
-      new Error(payload?.error?.message ?? `Request failed (${response.status}).`),
+      new Error(payload?.error?.message ?? `NetLab could not do this (${response.status}).`),
       { code: payload?.error?.code, issues: payload?.error?.issues ?? [], status: response.status, body },
     );
   }

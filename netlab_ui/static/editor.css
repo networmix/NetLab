@@ -176,10 +176,6 @@
   background: var(--danger-light);
 }
 
-.model-editor-issues strong {
-  color: var(--danger);
-}
-
 .model-editor-issues ul {
   margin: 2px 0 0;
   padding-inline-start: 1.1em;

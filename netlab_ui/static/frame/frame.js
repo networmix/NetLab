@@ -148,7 +148,7 @@ export async function openFrame(root, { transport, files, pages }) {
     if (jobs.preparing) return;
     here = location.hash;
     next = then;
-    const id = (body.model ?? body.study)?.id, recordSource = stage.shown?.record?.source;
+    const id = (body.model ?? body.study)?.id, recordSource = sourceOf(stage.shown?.record);
     const source = id === draft.id ? draft.file : recordSource?.id === id ? recordSource?.name : files.project.inventory.find(one => one.id === id)?.name;
     ahead = null;
     await jobs.start(body, then?.row, source);
@@ -199,10 +199,19 @@ export async function openFrame(root, { transport, files, pages }) {
     return page;
   }
 
-  /** Results return to their address only for the model they are about. */
+  /** The file that a record came from. In a study of several files it is the one of the runs that the page has chosen. */
+  function sourceOf(record) {
+    if (!record?.study) return record?.source;
+    const chosen = record === stage.shown?.record && stage.usable && current?.chosenRows?.() || [];
+    const found = record.study.sources.filter(one => one.rows.some(row => chosen.includes(row)));
+    return found.length === 1 ? found[0] : undefined;
+  }
+
+  /** Results return to their address only for the models they are about. A study of several files is about each of them. */
   function remember({ page, state, record, address }) {
-    const { section } = known.get(page), source = record?.source;
-    last[section] = { address, model: record ? source?.id && source.name || files.project.record_model || null : state.file ?? null };
+    const { section } = known.get(page), sources = record?.study?.sources ?? [record?.source];
+    const named = sources.filter(one => one?.id).map(one => one.name);
+    last[section] = { address, models: !record ? [state.file ?? null] : named.length ? named : [files.project.record_model ?? null] };
   }
 
   /** What the page shows has changed: another file is being read, has been read, or could not be. */
@@ -323,7 +332,7 @@ export async function openFrame(root, { transport, files, pages }) {
     settleFocus();
     if (stage.shown === target) {
       if (draftRun(target)) model.watchRun(stage.place);
-      else recordRun.check(target.record, stage.place);
+      else recordRun.check(sourceOf(target.record), stage.place);
     }
     refresh();
   }
@@ -358,7 +367,7 @@ export async function openFrame(root, { transport, files, pages }) {
     const stop = app.running ? stopButton() : null;
     if (!stop && run) buttons.push(action(usable ? run : { ...run, disabled: true }));
     const file = fileButton(state, stage.shown?.record);
-    const openedFile = stage.shown?.record?.source?.name ?? state.file;
+    const openedFile = sourceOf(stage.shown?.record)?.name ?? state.file;
     header.classList.toggle("running", Boolean(stop));
     header.classList.toggle("model-header", modelHeader);
     header.classList.toggle("has-edits", modelHeader && draft.changed);
@@ -383,7 +392,7 @@ export async function openFrame(root, { transport, files, pages }) {
     dropDetachedTips();
     if (jobs.running && ticker === null) ticker = setInterval(showSeconds, 250);
     if (!jobs.running && ticker !== null) { clearInterval(ticker); ticker = null; }
-    document.title = [stage.shown?.record?.source?.name ?? state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
+    document.title = [stage.shown?.record?.source?.name ?? stage.shown?.record?.study?.name ?? state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
   }
 
   function showSeconds() {
@@ -410,17 +419,22 @@ export async function openFrame(root, { transport, files, pages }) {
   /** A record of the model in the editor can run that same checked draft. */
   /** Run of the open model, on its results and where it has none. */
   function draftRun({ page, state, record }) {
-    const mine = record ? record.source?.id && record.source.id === draft.id
+    const source = sourceOf(record);
+    const mine = record ? source?.id && source.id === draft.id
       : known.get(page).section === "results" && state.file && state.file === draft.file;
     return mine ? model?.runAction?.() : null;
   }
 
   function resultAction() {
-    const { record } = stage.shown ?? {};
-    const action = stage.shown && draftRun(stage.shown);
-    if (action) return { ...action, status: [action.waits ?? (action.disabled && !app.running ? action.about : text.run.good),
-      draft.changed ? text.unsaved : text.saved] };
-    return recordRun.action(record, stage.place, draft.changed && draft.file === record?.source?.name, app.running);
+    const { record } = stage.shown ?? {}, source = sourceOf(record);
+    const own = stage.shown && draftRun(stage.shown);
+    const action = own ? { ...own, status: [own.waits ?? (own.disabled && !app.running ? own.about : text.run.good), draft.changed ? text.unsaved : text.saved] }
+      : recordRun.action(record, source, stage.place, draft.changed && Boolean(source) && draft.file === source.name, app.running);
+    if (!record?.study) return action;
+    // The page has not yet said which run is chosen.
+    if (!source) return loading ? { ...action, status: [] } : action;
+    // The header names the study, so the file that would be run is named with Run.
+    return { ...action, target: source.name.split("/").at(-1), status: action.status.map((one, at) => at ? one : `${text.run.forFile(source.name)}${one}`) };
   }
 
   /** Runs an action of the page if it is possible at this moment. One that is off tells why, if it can. */
@@ -433,17 +447,18 @@ export async function openFrame(root, { transport, files, pages }) {
     }); else if (now?.waits) say(now.waits);
   }
 
-  function action({ id, label, icon, disabled, primary, about }) {
+  function action({ id, label, icon, disabled, primary, about, target }) {
     const node = button(icon ?? label, () => press(id), {
       class: primary ? "primary" : icon ? "icon" : null, "data-action": id, disabled: disabled ? "" : null,
       ...icon ? { "aria-label": label, title: label } : {},
     });
+    if (target) node.append(element("span", { class: "run-target" }, " ", target));
     return tip(node, about);
   }
 
   function fileButton(state, record) {
-    const source = record?.source?.name;
-    const name = record ? source?.split("/").at(-1) ?? text.file.unknownModel : state.record ?? state.file ?? draft.file ?? text.file.none;
+    const source = record?.source?.name ?? record?.study?.sources.map(one => one.name).join("\n");
+    const name = record ? record.study?.name ?? source?.split("/").at(-1) ?? text.file.unknownModel : state.record ?? state.file ?? draft.file ?? text.file.none;
     const title = record ? [source, state.record].filter(Boolean).join("\n") : name;
     const node = button(name, () => fileMenu(), { class: "file", "data-action": "file", "aria-haspopup": "menu", title });
     node.append(element("span", { class: "caret", "aria-hidden": "true" }, "▾"));
@@ -455,9 +470,9 @@ export async function openFrame(root, { transport, files, pages }) {
     // A model that is still being read counts already, so that Results never lead to those of the one before.
     const opens = stage.opening && known.get(stage.page).section === "model", model = opens ? stage.state.file ?? null : draft.file;
     // On a page of Results the tab keeps to what is shown, whatever model the editor has.
-    const back = name => last[name] && (name === section && !opens || name === "model" || last[name].model === model);
+    const back = name => last[name] && (name === section && !opens || name === "model" || last[name].models.includes(model));
     return element("nav", { class: "tabs" }, ...names.flatMap(name => {
-      const source = stage.shown?.record?.source;
+      const source = sourceOf(stage.shown?.record);
       const file = name === "model" ? source?.id && source.name || files.project.record_model : model;
       const href = name === "model" && source?.id && draft.file !== file ? writeAddress("model", { file })
         : back(name) ? last[name].address : writeAddress(pages.find(one => one.section === name).id, file ? { file } : {});
@@ -690,7 +705,7 @@ export async function openFrame(root, { transport, files, pages }) {
   window.addEventListener("focus", async () => {
     if (!switching) await files.checkProject({ request }).catch(() => {});
     const { visit, shown, usable } = stage;
-    if (usable && !switching) recordRun.check(shown?.record, stage.place, true);
+    if (usable && !switching) recordRun.check(sourceOf(shown?.record), stage.place, true);
     if (loading || !usable || !showsVersions.has(shown?.page)) return;
     try { await inputVersions.read(visit); } catch (error) {
       if (visit === stage.visit && isRecordChange(error)) follow({ again: true });

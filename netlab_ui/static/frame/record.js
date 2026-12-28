@@ -245,8 +245,7 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
       const ways = [...changes.some(item => item.file === file) ? restoring() : [], list];
       if (changes.length > 1) { show({ said: words.inputsChanged(changes.length), about }, ways); return; }
       const [{ file: of, change }] = changes, other = of !== file;
-      if (other && change.name === file.source?.name && change.current !== null) show({ said: words.modelChangedBeside, about }, ways);
-      else show({ name: last(change.name), said: change.current === null ? words.isUnavailable : words.hasChanged(other), about }, ways);
+      show({ name: last(change.name), said: change.current === null ? words.isUnavailable : words.hasChanged(other), about }, ways);
     } catch (error) {
       if (reading !== mine) return;
       // The next check says all of it again.

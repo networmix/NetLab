@@ -688,6 +688,8 @@ export function mount(host, app) {
     numbers: [[":scope > :not(.study-navigation, .choices, .study-detail-links, .study-list), .study-list tbody",
       ["axis", "axis_values", "question", "failures", "seed", "baseline", "answer_question", "unanswered"]]],
     show, drawing: () => mapped?.drawing?.node,
+    /** The rows of the plan behind the chosen variant. */
+    chosenRows: () => drawn ? designOf(drawn.answer.variants, drawn.state.variant, readKey, same)?.rows.map(one => one.row) ?? [] : [],
     /** Escape lets go of what is chosen on the map first. */
     up(state) {
       const map = mapped?.drawing;

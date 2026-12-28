@@ -58,7 +58,7 @@ export function createFiles(project) {
           signal.throwIfAborted();
           record = { ...found, revision: answer.record_revision,
             ...Number.isFinite(answer.record_changed) ? { changed: answer.record_changed } : {},
-            ...answer.record_source ? { source: answer.record_source } : {} };
+            ...answer.record_source ? { source: answer.record_source } : {}, ...answer.record_study ? { study: answer.record_study } : {} };
         }
         return record;
       } catch (error) {

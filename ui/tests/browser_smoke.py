@@ -1724,7 +1724,7 @@ def check_show_whole_network(
             )
             expect(page).to_have_url(re.compile(r"select=record:recipe/0$"))
             open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             replace_source(editor, ACTIONS_STEPS)
             if width == 390:
                 link(page.locator("header"), "Model").click()
@@ -3161,7 +3161,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(column).to_have_text(shown)
             publish("more", "more.run.json", 5, 1600)
             page.reload()
-            button(page, "Show current records").click()
+            button(page, "Show new results").click()
             expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
             expect(column).not_to_have_text(shown)
             # The same when it is published after the answer and before the question about its inputs.
@@ -3171,7 +3171,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             )
             # The numbers of before go at once, however long the new ones take.
             held = hold_comparisons(page)
-            button(page, "Show current records").click()
+            button(page, "Show new results").click()
             expect(page.get_by_text("Comparing…", exact=True)).to_be_visible()
             expect(column).to_have_count(0)
             expect(lost.get_by_text(re.compile("^more: "))).to_have_count(0)
@@ -4464,6 +4464,103 @@ def check_project_notices(
         print(f"PASS example run notices and results at {width} px", flush=True)
 
 
+def check_study_files(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """A study of two files has its own name, and Run is for the file of the chosen run."""
+    project = root / "sizes"
+    project.mkdir()
+    report = {
+        "metrics": ["delivered"],
+        "placement": "by-link",
+        "axis": "size",
+        "baseline": "small",
+    }
+    jobs = []
+    for name, capacity in (("small", 10), ("large", 20)):
+        model = project / f"{name}.yaml"
+        text = RESULTS_MODEL.replace("capacity: 10", f"capacity: {capacity}")
+        model.write_text(text, encoding="utf-8")
+        jobs.append(
+            ModelJob(
+                name,
+                model,
+                project / f"{name}.run.json",
+                workers=1,
+                coordinates={"size": name},
+                **readings(report),
+            )
+        )
+    write_plan(project / "sizes.plan.json", run_jobs(jobs, report=report).study)
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"study-files-{width}",
+            project,
+            touch=width == WIDTHS[1],
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            screen(page, "study?record=sizes.plan.json")
+            file = page.locator("header [data-action=file]")
+            status = page.locator("footer.status")
+            said = page.get_by_role("region", name="Recorded input versions")
+            expect(status).to_contain_text("small.yaml · ✓ No errors", timeout=JOB_WAIT)
+            expect(file).to_have_text(re.compile("^sizes"))
+            expect(file).to_have_attribute(
+                "title", "small.yaml\nlarge.yaml\nsizes.plan.json"
+            )
+            expect(said).to_be_hidden()
+            fits(page)
+            page.locator(".study-overview-table thead").get_by_text(
+                "large", exact=True
+            ).click()
+            expect(status).to_contain_text("large.yaml · ✓ No errors")
+            expect(file).to_have_text(re.compile("^sizes"))
+            run = page.locator("header [data-action=run]")
+            # The other file has changed. What Run is for stays in sight, on a phone on the button.
+            model = project / "small.yaml"
+            kept = model.read_bytes()
+            model.write_bytes(kept + b"# later\n")
+            page.reload()
+            expect(said).to_contain_text("small.yaml has changed since this run")
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
+            phone = width != WIDTHS[0]
+            named = run.get_by_text("large.yaml") if phone else status
+            expect(named).to_be_visible()
+            expect(named).to_contain_text("large.yaml")
+            fits(page)
+            model.write_bytes(kept)
+            page.reload()
+            expect(status).to_contain_text("large.yaml · ✓ No errors")
+            expect(run).to_have_text(re.compile(r"^Run"))
+            expect(run.locator(".run-target")).to_be_hidden()
+            # Results lead back to the study and the chosen variant, and its file is open in the editor by then.
+            sections = page.locator("header nav.tabs")
+            link(sections, "Model").click()
+            expect(file).to_have_text(re.compile(r"^large\.yaml"))
+            expect(status).to_contain_text("No errors", timeout=JOB_WAIT)
+            link(sections, "Results").click()
+            expect(page).to_have_url(
+                re.compile(r"study\?record=sizes\.plan\.json.*variant=[^&]*large")
+            )
+            expect(status).to_contain_text("large.yaml · ✓ No errors")
+            # Nobody has chosen a run in Tables, and that is told without a pointer over the button.
+            study = page.evaluate("location.hash")
+            screen(page, "tables?record=sizes.plan.json&table=runs")
+            expect(status).to_have_text("Choose a run of the study.")
+            expect(run).to_be_disabled()
+            page.evaluate("address => { location.hash = address; }", study)
+            expect(status).to_contain_text("large.yaml · ✓ No errors")
+            with page.expect_response("**/api/v1/jobs") as started:
+                run.click()
+            assert started.value.ok
+            expect(file).to_have_text(re.compile(r"^large\.yaml"), timeout=JOB_WAIT)
+    print(
+        "PASS a study of several files is named, and its chosen file runs", flush=True
+    )
+
+
 def check_record_header(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -4534,7 +4631,7 @@ def check_record_header(
             expect(run).to_be_enabled(timeout=JOB_WAIT)
             model_file(page, model.name)
             open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             before = model.read_text(encoding="utf-8")
             changed = f"# Checked draft at {width} px\n{before}"
             replace_source(editor, changed)
@@ -5630,7 +5727,7 @@ def check_workbench(
         expect(options.get_by_text(f"Enter a time up to {limit} s.")).to_be_visible()
         button(options, "Cancel").click()
         open_yaml(page)
-        editor = page.get_by_role("textbox", name="Source text")
+        editor = page.get_by_role("textbox", name="Model", exact=True)
         expect(editor).to_contain_text("capacity: 10")
         draft = MODEL + "# local draft\n"
         replace_source(editor, draft)
@@ -6105,7 +6202,7 @@ def check_keyboard(
             else:
                 expect(redo.locator("svg")).to_be_visible()
             open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             expect(editor).to_contain_text("demand")
             press(button(page, "Undo"))
             expect(page.locator("header [data-action=save]")).to_be_disabled()
@@ -6178,7 +6275,7 @@ def check_draft_recovery(
             previous = wire.get_attribute("aria-label")
             assert previous
             open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             if width == 390:
                 expect(page.locator(".model .middle")).to_be_hidden()
                 source_bounds = page.locator(".model .text").bounding_box()
@@ -6251,7 +6348,7 @@ def check_capacity_directions(
             status = page.locator("footer.status")
             expect(status).to_contain_text("✓ No errors")
             open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             rows = status.locator("span").filter(has_text=re.compile(r"^Capacity "))
             for capacity, expected in (
                 ("{A: 120, B: 30}", ["Capacity A → B 100 → 120 Gb/s"]),
@@ -6315,7 +6412,7 @@ def check_model_edit_summary(
             page.set_viewport_size({"width": width, "height": 844})
             status = page.locator("footer.status")
             expect(status).to_contain_text("✓ No errors")
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             editor_frame = page.locator(".model .text")
             drawing = page.get_by_role("group", name="Network", exact=True)
             drawing_frame = page.locator(".model .drawing-host")
@@ -7143,6 +7240,7 @@ SECTIONS = {
     "launch": check_launch,
     "project-notices": check_project_notices,
     "record-header": check_record_header,
+    "study-files": check_study_files,
     "frame-switch": check_frame_switch,
     "busy-server": check_busy_server,
     "old-numbers": check_old_numbers,
