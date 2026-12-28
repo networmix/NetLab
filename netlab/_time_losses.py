@@ -210,7 +210,7 @@ class _Failures(_Participants):
     ) -> None:
         super().__init__()
         self._operations = operations
-        spans = failure_spans(run._row)
+        spans = failure_spans(run._row, run._owner_model)
         unmasked = unmasked_starts(
             run._row, run._owner_model, spans, operations.down, covered
         )
@@ -275,6 +275,24 @@ class _Failures(_Participants):
                     cause["effect"],
                 ) in earlier:
                     self.joined.add(key)
+        # An active successor now carries the participation of the ended cause.
+        ended = {
+            key
+            for key, sign in self.changes.get(instant, ())
+            if sign < 0 and key in self.joined and key not in self.active
+        }
+        if ended:
+            remaining = {
+                _identity((cause["element"], cause["effect"]))
+                for key in self.active
+                if (cause := self.values[key]) is not None
+            }
+            self.joined.difference_update(
+                key
+                for key in ended
+                if (cause := self.values[key]) is not None
+                and _identity((cause["element"], cause["effect"])) in remaining
+            )
 
     def down_elements(self) -> tuple[object, ...]:
         """Physical outages, even during a period attributed to other events."""
