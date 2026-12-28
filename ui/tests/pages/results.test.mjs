@@ -198,12 +198,13 @@ test("the map shows the ends of a demand whose path is not recorded", () => {
     chosen: { leaf: ["bulk", 0], from: ["nyc"], to: ["den"] },
     rows: [{ leaf: ["bulk:0", 0], from: ["bwi"], to: ["den"] }],
   };
-  assert.deepEqual(drawn({ down, demands }, ["bulk", 0], true), { down, path: { steps: [], ends: ["nyc", "den"] } });
-  assert.deepEqual(drawn({ down, demands }, ["bulk:0", 0], true), { down, path: { steps: [], ends: ["bwi", "den"] } });
-  assert.deepEqual(drawn({ down, demands }, ["bulk", 1], true), { down });
+  assert.deepEqual(drawn({ down, demands }, ["bulk", 0]), { down, path: { steps: [], ends: ["nyc", "den"] } });
+  assert.deepEqual(drawn({ down, demands }, ["bulk:0", 0]), { down, path: { steps: [], ends: ["bwi", "den"] } });
+  assert.deepEqual(drawn({ down, demands }, ["bulk", 1]), { down });
   const path = { from: "nyc", to: "den", steps: [["nyc", "chi", 1]] };
-  assert.deepEqual(drawn({ down, demands, path }, ["bulk", 0], true).path, { steps: path.steps, ends: ["nyc", "den"] });
-  assert.deepEqual(drawn({ down, demands, path }, undefined, false), { down });
+  assert.deepEqual(drawn({ down, demands, path }, ["bulk", 0]).path, { steps: path.steps, ends: ["nyc", "den"] });
+  // Without a choice it is the path of the demand that waited longest.
+  assert.deepEqual(drawn({ down, demands, path }, undefined).path, { steps: path.steps, ends: ["nyc", "den"] });
 });
 
 test("the links of a case start with all that failed", () => {

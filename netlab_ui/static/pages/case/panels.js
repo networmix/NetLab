@@ -71,7 +71,8 @@ export function lossPanel({ moment, network, units, course, link, chosen, find, 
   const { places, demands, reasons } = moment, said = (one, by) => one.node ? by.node(one.node) : text.flow(by.node(one.from), by.node(one.to));
   const name = one => said(one, names), title = one => tipOf(said(one, addresses), name(one));
   if (!demands) return [note(text.loss.notRecorded)];
-  const own = chosenDemand(moment, units, names);
+  // The map can show the path of a demand that nobody has chosen.
+  const own = chosen || demands.whole ? chosenDemand(moment, units, names) : [];
   if (!demands.total) return [...own, note(text.loss.none)];
   // An answer can be without the reasons, and a record without the network that has no failures.
   const { rows } = demands, pairs = Map.groupBy(rows, pairKey), known = rows.some(one => Object.keys(one.loss).length), whole = rows.some(one => one.healthy !== null), tab = course?.routes ? "path" : "loss";

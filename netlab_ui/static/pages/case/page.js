@@ -43,8 +43,6 @@ const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })
 const object = ["node", "node_group", "wire", "wire_group", "place", "cable"];
 const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_demand", "failure_group", "layer", "hide", "stacked", "loads", "late", "find", "all", "above", "case_walk", "link_offset"];
 
-/** The parts that are about one demand, which the map draws and the time chart marks. */
-const picks = tab => tab === "path" || tab === "demands";
 /** The metric of what is lost without this failure, by what else there is then. */
 const references = { before: "loss_before_event", outages: "loss_outages", works: "loss_works", outages_works: "loss_outages_works" };
 const questionOf = ({ question, study }) => tupleKey([question ?? null, String(study ?? 0)]);
@@ -102,12 +100,12 @@ export function beside(instants, exact, by) {
   return instants[place >= 0 ? place + by : by < 0 ? next - 1 : next];
 }
 
-/** What the map draws: numbers that the answer does not have are left out. `path` says whether the path is drawn. */
-export function drawn(moment, demand, path) {
+/** What the map draws: numbers that the answer does not have are left out. */
+export function drawn(moment, demand) {
   // Without paths the ends of a demand are still known.
   const picked = moment.demands?.chosen;
   const flow = !moment.path && demand && (sameDemand(picked?.leaf, demand) ? picked : moment.demands?.rows.find(one => sameDemand(one.leaf, demand)));
-  const way = flow ? { steps: [], ends: [...flow.from, ...flow.to] } : path && moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to] } : null;
+  const way = flow ? { steps: [], ends: [...flow.from, ...flow.to] } : moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to] } : null;
   return { down: moment.down, ...moment.nodes ? { nodes: moment.nodes } : {}, ...moment.loads ? { loads: moment.loads } : {}, ...way ? { path: way } : {} };
 }
 
@@ -420,7 +418,7 @@ export function mount(host, app) {
         ...nodesPanel({ ...all, collection }),
       ],
       fib: () => nodesPanel({ ...all, collection, fib: true }),
-      links: () => linksPanel({ ...all, network: details, chosen, wire, wireGroup: readWireGroup(state.wire_group), cable: state.cable, inventory: known.inventory, detailError: address || state.cable ? known.detailError ?? known.detailTooLarge : null, either: failure.row.cause_sets && failureName(withNames(failure.row, known.names ?? addresses)), compute: () => app.move({ loads: 1 }) }),
+      links: () => linksPanel({ ...all, network: details, chosen, wire, wireGroup: readWireGroup(state.wire_group), cable: state.cable, inventory: known.inventory, detailError: address || state.cable ? known.detailError ?? known.detailTooLarge : null, either: failure.row.cause_sets && failureName(withNames(failure.row, known.names ?? addresses)), compute: () => app.move({ loads: 1, layer: "utilization" }) }),
     };
     return panels[tab]();
   }
@@ -531,13 +529,15 @@ export function mount(host, app) {
       return;
     }
     if (map.node.parentNode !== scene.mapRoom) scene.mapRoom.replaceChildren(map.node, finder.node);
-    const { failure, moment } = known, tab = chosenTab(partsOf(failure), state);
+    const { failure, moment } = known;
     map.mark([...failure.group?.wires ?? [], ...limiting(failure)].map(wireKey));
-    const demand = demandChoice(state);
-    map.show(drawn(moment, demand, picks(tab) || Boolean(demand)));
-    looks = { layer: state.layer ?? null, hide: state.hide ?? null, stacked: state.stacked ?? null };
+    const shows = drawn(moment, demandChoice(state));
+    map.show(shows);
+    // The path and the loads color the map by themselves. The colors of the network come only when they are chosen.
+    const plain = !state.layer && !shows.path && !shows.loads;
+    looks = { plain, layer: state.layer ?? null, hide: state.hide ?? null, stacked: state.stacked ?? null };
     map.overlays({ hidden: state.hide?.split(",") ?? [], stacked: state.stacked === "1" });
-    map.layer(state.layer === "none" ? null : state.layer);
+    map.layer(plain || state.layer === "none" ? null : state.layer);
     map.select(chosenObject(state));
   }
   const mapNotice = message => element("p", { class: "note", role: "status" }, message, " ",
@@ -647,7 +647,7 @@ export function mount(host, app) {
       keepFocus(host, () => { build(); drawChoice(momentOf(state)); });
     }
     const now = momentOf(state), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
-    const leaf = demand ?? (!state.whole_demand && routed && picks(tab) ? known.failure.time.last_updates[0]?.leaf : undefined);
+    const leaf = demand ?? (!state.whole_demand && routed ? known.failure.time.last_updates[0]?.leaf : undefined);
     try { known.moment = await visit(ask("failure_moment", {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && (tab === "fib" || tab === "nodes" && !routed) ? { node: state.node } : {},
       ...state.whole_demand ? { demand: state.whole_demand } : {}, ...tab === "nodes" && (routed || !state.node) || tab === "fib" && !state.node ? { list_nodes: true } : {},
@@ -673,7 +673,7 @@ export function mount(host, app) {
         finder = createFinder({ network: known.network, names: known.names, choose: change => move(change.node ? { ...change, tab: nodeTab() } : change), demands: (query, limit) => shown.request("/screens/record", { id: known.id, revision: known.revision, view: "failure_demands", ...asks(app.state), query, limit }) });
         map = createMap(element("div", {}), { network, legendBelow: true,
           drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
-          const next = { layer: color === null ? "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
+          const next = { layer: color === null ? looks.plain ? null : "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
           if (Object.entries(next).some(([key, value]) => value !== looks[key])) app.move(next, { replace: true });
         } });
       } catch (error) {
