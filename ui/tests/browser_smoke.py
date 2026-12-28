@@ -2920,6 +2920,17 @@ def before_inputs_of_the_second(page: Page, work: Callable[[], None]) -> None:
         route.continue_()
 
 
+def hold_comparisons(page: Page) -> list[Route]:
+    """Keeps the answers of comparisons back until the route is taken away and they go on."""
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)
+
+    page.route("**/api/v1/screens/compare", hold)
+    return held
+
+
 def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     """The first screen of the results, and the results of a folder after a restart."""
     project = root / "results"
@@ -3158,7 +3169,15 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             before_inputs_of_the_second(
                 page, lambda: publish("more", "more.run.json", 6, 1700)
             )
+            # The numbers of before go at once, however long the new ones take.
+            held = hold_comparisons(page)
             button(page, "Show current records").click()
+            expect(page.get_by_text("Comparing…", exact=True)).to_be_visible()
+            expect(column).to_have_count(0)
+            expect(lost.get_by_text(re.compile("^more: "))).to_have_count(0)
+            page.unroute("**/api/v1/screens/compare")
+            for route in held:
+                route.continue_()
             expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
             expect(column).not_to_have_text(shown)
             chooser.select_option("")
