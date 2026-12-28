@@ -10,7 +10,7 @@ import { runLabels } from "../../../netlab_ui/static/pages/results/labels.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { metricText } from "../../../netlab_ui/static/metrics/text.js";
-import { exactEnd, exactShares, greatest, readingText } from "../../../netlab_ui/static/metrics/reading.js";
+import { exactEnd, exactShares, greatest, lackingTip, readingText } from "../../../netlab_ui/static/metrics/reading.js";
 import { exactNumber, ticks, time, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { percent, readableQuantities } from "../../../netlab_ui/static/quantity.js";
 import { beside, drawn, limiting, mount as casePage, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
@@ -594,8 +594,10 @@ const classed = (node, name) => all(node, one => one.attributes?.class?.split(" 
 const line = (text, name = null, capitalize = true) => ({ text, name, capitalize });
 const question = (name, more) => ({ name, type: "placement", status: "answered", messages: [], text: [], studies: [], scales: [], broken: [], ...more });
 /** A reading of several failures as the server says it, and that of a single row. */
-const read = (approx, known, more) => ({ value: approx === null ? null : { approx }, bound: approx === null ? null : "exact", known, total: known, gaps: [], losing: 0, higher: 0, lower: 0, base: { approx: 0 }, ...more });
-const cut = (approx, kind = "stopped") => ({ value: approx === null ? null : { approx }, bound: approx === null ? null : "at_least", gap: { kind, count: 1, end: { approx: 150, unit: "ms" }, horizon: { approx: 300, unit: "ms" } } });
+const states = { stopped: "Not reached", not_reached: "Not reached", not_recorded: "Not recorded", not_run: "Not simulated", calculation_failed: "Not calculated", no_traffic: "No traffic", no_change: "No route changed", no_time: "No interval", interrupted: "Interrupted" };
+const told = gap => ({ state: states[gap.kind], message: `Why ${gap.kind}.`, ...gap });
+const read = (approx, known, more) => { const one = { value: approx === null ? null : { approx }, bound: approx === null ? null : "exact", known, total: known, gaps: [], losing: 0, higher: 0, lower: 0, base: { approx: 0 }, ...more }; return { ...one, gaps: one.gaps.map(told) }; };
+const cut = (approx, kind = "stopped") => ({ value: approx === null ? null : { approx }, bound: approx === null ? null : "at_least", gap: { ...told({ kind }), count: 1, end: { approx: 150, unit: "ms" }, horizon: { approx: 300, unit: "ms" } } });
 const exact = approx => ({ value: { approx }, bound: "exact", gap: null });
 const list = (name, kind, failures, more) => ({ question: name, study: 0, name: "one", type: "placement", kind, failures, runs: { timed: 0, total: failures }, time_questions: [], several_events: false, units: { rate: "Gb/s", time: null },
   healthy: null, apart: [], ask: null, summary: { after: read(0.25, failures, { losing: 1, higher: 1 }), during: read(null, 0), simulated: read(null, 0), convergence: null, excused: 0, fullest: null, stretch: null, loss_recorded: null }, ...more });
@@ -688,7 +690,7 @@ test("Results shows failed calculations beside a measured zero", async () => {
   assert.equal(cells[2].textContent, "No result");
   assert.equal(cells[2].children[0].dataset.tip, "");
   const summary = classed(resultsHost, "metric").find(one => one.attributes["data-metric"] === "loss_after").textContent;
-  assert.match(summary, /2 calculations gave no result/);
+  assert.match(summary, /2 not calculated/);
   assert.doesNotMatch(summary, /not simulated/i);
   const failedCase = tagged(resultsHost, "a").find(one => one.textContent === "A–B");
   assert.equal(readAddress(failedCase.attributes.href).state.case, "1");
@@ -890,18 +892,45 @@ test("a loss of which a part is unknown is a lower bound, and no loss in a part 
   };
   const part = value => read(value, 1, { bound: value === null ? null : "at_least", total: 5, gaps, losing: 2 });
   assert.deepEqual(await figures({ after: part(null), during: part(0.5), convergence: { ...part(50), same: false } }), {
-    loss_after: ["–", "no loss in 1 of 5, 4 not reached"], loss_before: ["at least 50.0%", "2 of 5 failures · 4 runs ended earlier"], convergence: ["at least 50 ms", "4 runs ended earlier"],
+    loss_after: ["–", "no loss in 1 of 5, 4 not reached"], loss_before: ["at least 50.0%", "2 of 5 failures · 4 not reached"], convergence: ["at least 50 ms", "4 not reached"],
   });
   const reason = "Routing changes are not recorded: set recovery: true under study.time_outputs";
-  const unrecorded = { ...part(50), gaps: [{ kind: "not_recorded", reason, count: 4 }], same: false };
+  const unrecorded = { ...part(50), gaps: [told({ kind: "not_recorded", reason, count: 4 })], same: false };
   assert.deepEqual((await figures({ convergence: unrecorded })).convergence, ["at least 50 ms", `4 not recorded · ${reason}`]);
   assert.deepEqual((await figures({ after: part(0.455) })).loss_after, ["at least 45.5%", "2 of 5 failures · 4 not reached"]);
   // Where nothing is known, the word for the reason stands in place of the number, another one for each reason.
   const none = kind => read(null, 0, { total: kind.startsWith("no_") ? 0 : 5, gaps: [{ kind, count: 5 }] });
   const words = await Promise.all(["stopped", "not_recorded", "no_traffic", "no_change"].map(async kind => (await figures({ during: none(kind) })).loss_before));
-  assert.deepEqual(words, [["Not reached before the end of the run"], ["Not recorded"], ["No traffic offered"], ["No route changed"]]);
+  assert.deepEqual(words, [["Not reached"], ["Not recorded"], ["No traffic"], ["No route changed"]]);
+  assert.deepEqual(["stopped", "not_recorded", "no_traffic", "no_change"].map(kind => lackingTip(none(kind))), ["stopped", "not_recorded", "no_traffic", "no_change"].map(kind => [`Why ${kind}.`, {}]));
+  assert.deepEqual(lackingTip({ ...none("not_recorded"), gaps: [{ ...told({ kind: "not_recorded" }), message: `${reason}.`, count: 5 }] }), [`${reason}.`, {}]);
   const both = read(null, 0, { gaps: [{ kind: "no_traffic", count: 4 }, { kind: "no_change", count: 1 }] });
-  assert.deepEqual((await figures({ during: both })).loss_before, ["–", "4 without traffic · 1 without a route change"]);
+  assert.deepEqual((await figures({ during: both })).loss_before, ["–", "4 no traffic · 1 no route changed"]);
+});
+
+test("the tooltip of a reading names every cause that it lacks something for, with its number and its own reason", () => {
+  const recovery = "Routing changes are not recorded: set recovery: true under study.time_outputs.", gap = (kind, count, message) => ({ kind, count, ...message ? { message } : {} }), several = lines => [null, { lines, scroll: true }];
+  const lacks = (approx, known, total, ...gaps) => lackingTip(read(approx, known, { total, gaps }));
+  // One cause for all of it stands behind the state alone, with the reason that NetLab gave.
+  assert.deepEqual(lacks(null, 0, 1, gap("calculation_failed", 1, "The iteration budget was exceeded.")), ["The iteration budget was exceeded.", {}]);
+  assert.deepEqual(lacks(null, 0, 1, gap("stopped", 1, "Not reached before the end of the run: budget exceeded.")), ["Not reached before the end of the run: budget exceeded.", {}]);
+  // Two causes of one kind stay two.
+  assert.deepEqual(lacks(null, 0, 3, gap("calculation_failed", 2, "The iteration budget was exceeded."), gap("calculation_failed", 1, "The solver refused this case.")),
+    several([["2 not calculated", "The iteration budget was exceeded."], ["1 not calculated", "The solver refused this case."]]));
+  // The way to record a reading stands beside its own cause and hides no other.
+  assert.deepEqual(lacks(null, 0, 4, gap("not_recorded", 1, recovery), gap("not_recorded", 1, "Mixed units."), gap("calculation_failed", 1, "The solver refused this case."), gap("not_run", 1)),
+    several([["1 not recorded", recovery], ["1 not recorded", "Mixed units."], ["1 not calculated", "The solver refused this case."], ["1 not simulated", "Why not_run."]]));
+  assert.deepEqual(lacks(null, 0, 0, gap("interrupted", 2), gap("no_time", 1), gap("no_change", 1)),
+    several([["2 interrupted", "Why interrupted."], ["1 no interval", "Why no_time."], ["1 no route changed", "Why no_change."]]));
+  // Beside a measured value, and where a part is known, one cause has its number too.
+  assert.deepEqual(lacks(0.25, 2, 6, gap("not_recorded", 4, recovery)), [null, { lines: [["4 not recorded", recovery]], scroll: false }]);
+  assert.deepEqual(lacks(null, 1, 5, gap("not_reached", 4)), [null, { lines: [["4 not reached", "Why not_reached."]], scroll: false }]);
+  assert.deepEqual(lacks(0.25, 0, 1, gap("stopped", 1)), ["Why stopped.", {}]);
+  assert.deepEqual(lacks(0.25, 1, 1, gap("no_change", 4))[1].lines, [["4 no route changed", "Why no_change."]]);
+  // Runs that stopped at different times lack for one cause.
+  const at = end => ({ ...gap("stopped", 1), end });
+  assert.deepEqual(lacks(0.25, 0, 2, at(3), at(4))[1].lines, [["2 not reached", "Why stopped."]]);
+  assert.deepEqual([read(0.25, 3), null].map(lackingTip), [[null, { lines: [], scroll: false }], [null, { lines: [], scroll: false }]]);
 });
 
 test("the failures that are not shown say what is known of them", async () => {
@@ -919,7 +948,7 @@ test("the lost volume of a run that ended early is a bound, and the list says th
   const { host } = await results({ questions: [question("late", { type: "loss_over_time" })], lists: [one], list: { ...one, rows: [], found: 3 }, course: { question: "late", study: 0, count: 3, schedule: false },
     course_runs: { rows: [row(3, 1.5, exact(1.5)), row(5, 0.375, cut(0.375)), row(2, 0, cut(null))], remaining: 0, lost: read(1.5, 1, { bound: "at_least", total: 3, gaps: [{ kind: "stopped", count: 2 }] }), curves: {} } });
   assert.deepEqual(classed(host, "losses")[0].children[1].children.map(node => node.children[1].textContent), ["1.5 Gb", "at least 0.375 Gbended at 150 ms of 300 ms", "–ended at 150 ms of 300 ms"]);
-  assert.match(classed(host, "note")[0].textContent, /^2 runs ended earlier: .*order/);
+  assert.match(classed(host, "note")[0].textContent, /^2 not reached: .*order/);
 });
 
 test("All answers say a time as words", async () => {
@@ -1114,7 +1143,7 @@ test("a second run that ended early says so at its number, and the line above sa
   const { host } = await results(two(), { files, state: { versus: "b.run.json", versus_revision: "two" }, compared });
   assert.deepEqual(classed(host, "vs").map(one => one.textContent), ["other run: – · no loss in 1 of 5, 4 not reached"]);
   assert.equal(classed(classed(host, "versus")[0], "note")[0].textContent, "No comparison: incomplete time window in other run");
-  assert.deepEqual(classed(classed(host, "losses")[0], "other").slice(1).map(one => one.textContent), ["Not reached before the end of the run", "–"]);
+  assert.deepEqual(classed(classed(host, "losses")[0], "other").slice(1).map(one => one.textContent), ["Not reached", "–"]);
 });
 
 test("the fullest links of a second run stand in the column, or why there are none", async () => {
@@ -1127,7 +1156,7 @@ test("the fullest links of a second run stand in the column, or why there are no
     return [classed(host, "vs").map(one => one.textContent), classed(classed(host, "losses")[0], "other").slice(1).map(one => one.textContent)];
   };
   assert.deepEqual(await shown(read(0.973, 2), exact(0.973), exact(0.25)), [["other run: up to 97.3%"], ["97.3%", "25.0%"]]);
-  const gap = { kind: "not_recorded", count: 1 }, none = { value: null, bound: null, gap };
+  const gap = told({ kind: "not_recorded", count: 1 }), none = { value: null, bound: null, gap };
   assert.deepEqual(await shown(read(null, 0, { total: 2, gaps: [{ ...gap, count: 2 }] }), none, none), [["other run: Not recorded"], ["Not recorded", "Not recorded"]]);
   assert.deepEqual(await shown(read(0.25, 1, { bound: "at_least", total: 2, gaps: [gap] }), exact(0.25), none), [["other run: at least 25.0% · 1 not recorded"], ["25.0%", "Not recorded"]]);
 });

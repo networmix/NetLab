@@ -6,7 +6,7 @@ import { absent, nameText, quantityText, unitText } from "./quantity.js";
 const orders = { asc: "ascending", desc: "descending" };
 
 function cellText(value, column) {
-  if (value?.reason === "not-recorded") return value.message;
+  if (value?.reason === "not-recorded") return value.state;
   if (value?.reason === "mixed-units") return "Mixed units";
   return column.kind === "metric" ? quantityText(value, column.display) : nameText(value);
 }

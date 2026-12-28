@@ -1633,6 +1633,14 @@ request = check_screen_request("study", {"selection": {"question": "placed"}})
 answer = study_view(study, **request)
 ```
 
+A reading with no value has a short display `state` and a `message` explaining
+it. `netlab.views.ScreenReason` describes those fields and the `reason` code.
+A reading that uses only part of the selection can have `recording.omissions`,
+with a `count`, `state` and `message` for each `reason` that a reading is missing.
+Show the state beside the value or in its place and use the message as its explanation.
+The view of a `ReadingGap` gives the same `state` and `message`. Its `kind` is the
+stable code and its `reason` is the detail from the record, when present.
+
 `bottleneck` in the answer joins the rows that the same boundary holds at their [maximum
 scale](cli.md#what-holds-the-maximum-scale). Each of its `boundaries` has the rows with
 their own scale, limit and corridors.

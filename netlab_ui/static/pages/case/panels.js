@@ -6,7 +6,7 @@ import { opensRow, tip } from "../../frame/tips.js";
 import { wireKey } from "../../map/network.js";
 import { text as mapText } from "../../map/text.js";
 import { metricName } from "../../metrics/metric.js";
-import { gapText, greatest } from "../../metrics/reading.js";
+import { greatest } from "../../metrics/reading.js";
 import { percent, quantityText } from "../../quantity.js";
 import { amount, time } from "../../metrics/values.js";
 import { demandAddress, sameDemand } from "./demand.js";
@@ -118,7 +118,7 @@ export function limitPanel({ scale, moment, units, link, chosen = () => false, n
 
 const shades = 5;
 /** Why a demand has no recovery time though its route was lost: the loss stays, or this part ended before anybody knows. */
-const stillLost = ({ lasting, unknown }) => lasting ? text.demands.lasting : unknown === "no_time" ? text.demands.nextEvent : gapText(unknown) ?? null;
+const stillLost = ({ lasting, unknown }) => lasting ? text.demands.lasting : unknown?.reason === "no_time" ? text.demands.nextEvent : unknown?.state ?? null;
 const shortTime = value => value >= 10 ? String(Math.round(value)) : String(Number(value.toPrecision(2)));
 /** When each demand had its route again: a cell for each pair of nodes, or a row for each demand when some have several nodes. */
 export function demandsPanel({ course, units, link, chosen, find, words, names = addresses }) {
