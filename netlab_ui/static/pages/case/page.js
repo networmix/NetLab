@@ -215,16 +215,24 @@ export function mount(host, app) {
   /** Whether nothing fails and nothing converges in this draw of the demand. */
   const stands = () => { const { row, time: course } = known.failure; return Boolean(row.draw) && !row.causes.length && !row.standing && !course?.has_convergence; };
 
+  /** The run of a measured failure, even when Case was opened by its placement address. */
+  function recordedRun(state, course) {
+    return runOf({ ...state, question: course.question, study: course.study || null, run: course.run });
+  }
+
   /** The time that is shown. Nobody knows the phase of a time that the server is still asked for, unless it is a word. */
   function phases(now) {
-    const { time: course, is_healthy: healthy } = known.failure;
-    if (healthy || known.failure.row.failure) return "";
+    const { time: course, is_healthy: healthy, row } = known.failure;
+    const run = row.failure && course && !several() ? recordedRun(app.state, course) : null;
+    const open = run ? element("a", { href: app.href(run.page, run.state) }, text.openRun) : "";
+    if (healthy || row.failure && !course) return open;
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
     const phase = now === known.seen ? known.moment.phase : isWord(now) ? now : null, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.after_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
-      course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", alongRun() && !isWord(now) ? { title: momentText(instant(now)) } : {}, known.axis.text(onAxis(now))), walk(1, "›", text.later)) : "");
+      course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", alongRun() && !isWord(now) ? { title: momentText(instant(now)) } : {}, known.axis.text(onAxis(now))), walk(1, "›", text.later)) : "",
+      open);
   }
 
   /** What the run tells of the time in the address, when it has not kept its parts. */
@@ -316,7 +324,7 @@ export function mount(host, app) {
     const { state } = app, { failure } = known, { record } = state;
     if (failureKey(state) !== known.key) return up(without(state, "above", ...object));
     if (failure.scale) return { page: "results", state: { record, ...pick(state, compared) } };
-    if (several() || state.run_above) return runOf({ ...state, run: state.run ?? failure.run });
+    if (several() || state.run_above) return failure.row.failure && failure.time ? recordedRun(state, failure.time) : runOf({ ...state, run: state.run ?? failure.run });
     return { page: "results", state: { record, question: failure.list.question, study: failure.list.study || null, ...pick(state, compared) } };
   }
 
@@ -324,13 +332,15 @@ export function mount(host, app) {
   const figure = (reading, write, options) => numberOf(reading) === null ? element("small", {}, readingText(reading, write, options)) : readingText(reading, write, options);
   function figures(now) {
     const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, readings } = row, last = simulated ?? after;
-    if (row.failure) return element("p", { class: "note", role: "status" }, row.failure);
+    if (row.failure && !course) return element("p", { class: "note", role: "status" }, row.failure);
     const placed = highest(now), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
-    if (whole) return element("div", { class: "figures" }, metric(least, figure(readings.after, percent)), placed);
+    const placedLoss = row.failure ? element("small", {}, row.failure) : figure(readings.after, percent);
+    if (whole && !row.failure) return element("div", { class: "figures" }, metric(least, placedLoss), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
       readingText(course.volume, one => volume(one, units.rate, units.time), { display: "number", unit: [units.rate, units.time] }))) : "";
-    const settled = metric("loss_after", row.traffic_changes === false ? figure(readings.after, percent) : tip(element("span", {}, figure(readings.after, percent)), placedTraffic(row.traffic_changes))), during = stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : figure(readings.during, percent));
+    const settled = metric("loss_after", row.failure || row.traffic_changes === false ? placedLoss : tip(element("span", {}, placedLoss), placedTraffic(row.traffic_changes)));
+    const during = stands() && !course ? "" : metric("loss_before", known.failure.ask && (!row.failure || !course) ? known.follow = followButton() : figure(readings.during, percent));
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", figure(readings.simulated, percent)) : "",
@@ -354,7 +364,7 @@ export function mount(host, app) {
   /** What else is known of this case. It opens on demand and stays open. */
   function more() {
     const { row, time: course, units, weight, same_loss: same, demand_factors: factors, kind, stretch_share: share } = known.failure, one = caseWord(kind);
-    if (row.failure) return "";
+    if (row.failure && !course) return "";
     const to = found => app.href("case", { record: app.state.record, ...place(found), ...pick(app.state, kept) });
     const span = ({ start, end }) => text.span(known.axis.text(start), known.axis.text(end));
     const facts = [
@@ -452,7 +462,7 @@ export function mount(host, app) {
     const details = known.details, wire = address && details?.wires.find(one => chosen(one.identity));
     const panels = {
       limit: () => limitPanel({ ...all, scale: failure.scale, chosen }),
-      loss: () => moment.failure ? [] : [
+      loss: () => moment.failure ? [element("p", { class: "note", role: "status" }, text.loss.failed)] : [
         ...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }),
         ...lossPanel({ ...all, chosen: demandChoice(state), without: withoutName(moment.reference) }),
         workReadings(failure.time?.works ?? [], failure.time?.work_unknown),

@@ -17,7 +17,7 @@ export const text = {
   warnings: n => many(n, "warning"),
   tabs: { run: (name, n) => `${name} (${many(n, "run")})`, link: n => `One link fails (${n})`, node: n => `One node fails (${n})`, place: n => `One place fails (${n})`, cable: n => `One cable fails (${n})`, other: n => `Failures (${n})`,
     demand: n => `Draws of the demand (${n})`, demand_and_failure: n => `Draws of the demand and failures (${n})`, none: "No failures", max_scale: "Largest scale", max_flow: "Maximum flow" },
-  unanswered: "NetLab could not answer", broken: "Broken limits", answers: "All answers", map: "Show on the map", overTime: "Simulate", simulate: n => `Simulate ${many(n, "failure")}`, count: n => many(n, "failure"), atEnd: share => `${share} at the end`, part: (n, all) => `${n} of ${all} simulated`,
+  unanswered: "NetLab could not answer", placementFailed: "No stable forwarding", broken: "Broken limits", answers: "All answers", map: "Show on the map", overTime: "Simulate", simulate: n => `Simulate ${many(n, "failure")}`, count: n => many(n, "failure"), atEnd: share => `${share} at the end`, part: (n, all) => `${n} of ${all} simulated`,
   kinds: { run: n => `Runs (${n})`, link: n => `Any one link (${n})`, node: n => `Any one node (${n})`, place: n => `Any one place (${n})`, cable: n => `Any one cable (${n})`, other: n => `Failures (${n})`,
     demand: n => `Draws of the demand (${n})`, demand_and_failure: n => `Draws of the demand and failures (${n})` },
   failed: { run: "Run", link: "Failed link", node: "Failed node", place: "Failed place", cable: "Failed cable", other: "Failure", demand: "Draw", demand_and_failure: "Draw and failure" },

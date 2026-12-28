@@ -437,7 +437,7 @@ class Failure:
             if self.static is not None:
                 return self.static.reading
             if (refusal := self.refusal) is not None:
-                return PartReading(None, ReadingGap("not_run", refusal))
+                return PartReading(None, ReadingGap("calculation_failed", refusal))
             if self.timed is None:
                 return PartReading(None, ReadingGap("not_recorded"))
             return self.timed.loss_after
@@ -477,7 +477,7 @@ def utilization(case: Case) -> PartReading | None:
     It is None if the case leaves no link any capacity.
     """
     if case.failure is not None:
-        return PartReading(None, ReadingGap("not_run", case.failure.message))
+        return PartReading(None, ReadingGap("calculation_failed", case.failure.message))
     if not case.has_fullest:
         return PartReading(None, ReadingGap("not_recorded"))
     return None if case.fullest is None else PartReading(case.fullest.share)

@@ -129,7 +129,7 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
 def test_a_measured_run_does_not_replace_a_failed_placement(tmp_path):
     solved = _publish(tmp_path, yaml.safe_load(_MODEL), **_ALL)
     result = solved.failures(question="static")
-    case = result["list"]["rows"][-1]["case"]
+    case = result["list"]["rows"][0]["case"]
     path = tmp_path / "failures.run.json"
     record = json.loads(path.read_text())
     question = next(one for one in record["questions"] if one["name"] == "static")
@@ -146,15 +146,30 @@ def test_a_measured_run_does_not_replace_a_failed_placement(tmp_path):
     explorer = RunExplorer(run)
     static = explorer.failures(question="static")
     assert static["lists"][0]["time_questions"] == ["timed"]
-    assert static["lists"][0]["summary"]["after"]["known"] == 3
+    after = static["lists"][0]["summary"]["after"]
+    assert after["known"] == 3
+    assert [(gap["kind"], gap["count"]) for gap in after["gaps"]] == [
+        ("calculation_failed", 1)
+    ]
     item = next(row for row in static["list"]["rows"] if row["case"] == case)
-    assert (
-        item["after"] is None and item["readings"]["after"]["gap"]["reason"] == reason
+    gap = item["readings"]["after"]["gap"]
+    assert item["after"] is None and (gap["kind"], gap["reason"]) == (
+        "calculation_failed",
+        reason,
     )
-    assert item["simulated"]["share"] == 0
-    shown = explorer.failure("static", case=case)
-    assert shown["time"] is None
-    assert explorer.failure_moment("static", case=case, at="after")["failure"] == reason
+    assert item["simulated"]["share"] == 0.25
+    shown = explorer.failure("static", case=case, at="2")
+    assert shown["row"]["after"] is None
+    assert shown["row"]["readings"]["after"]["gap"] == gap
+    assert shown["row"]["readings"]["during"]["value"] == 1
+    assert shown["row"]["readings"]["convergence"]["value"] == 3
+    assert shown["time"]["course"][0]["share"] == 1
+    moment = explorer.failure_moment("static", case=case, at="2")
+    assert (moment["at"], moment["phase"], moment["demands"]["rows"][0]["lost"]) == (
+        "2",
+        "during",
+        8,
+    )
 
     (timed,) = (
         index
@@ -163,7 +178,8 @@ def test_a_measured_run_does_not_replace_a_failed_placement(tmp_path):
     )
     page = explorer.failure("timed", run=timed)
     assert page["time"] is not None
-    assert page["row"]["failure"] is None and page["row"]["after"]["share"] == 0
+    assert (shown["time"]["question"], shown["time"]["run"]) == ("timed", timed)
+    assert page["row"]["failure"] is None and page["row"]["after"]["share"] == 0.25
 
 
 def test_a_list_can_be_searched_and_cut(small):

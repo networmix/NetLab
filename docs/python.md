@@ -328,8 +328,9 @@ print(lost.reason)
 # 1 stopped at 50 of 200 ms (budget_exceeded); 1 no traffic offered
 ```
 
-- `stopped`, `not_reached`, `not_recorded` and `not_run` stand for a value that nobody
-  knows. A largest value, a sum or a count is then `at_least` its `value`. If all that is
+- `stopped`, `not_reached`, `not_recorded`, `not_run` and `calculation_failed` stand
+  for an unknown value. `calculation_failed` means the calculation ran and returned no result.
+  A largest value, a sum or a count is then `at_least` its `value`. If all that is
   known is 0, this says nothing about the others, and `value` and `bound` are None. `count`
   has the number of readings above 0.
 - A stopped run can also have a value: `PartReading(run.lost, run.gap)` is the loss until it

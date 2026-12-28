@@ -1121,7 +1121,7 @@ class Failures:
 
         Without its route changes, a run is one whole until a time is named.
         """
-        if failure is None or failure.refusal is not None or failure.timed is None:
+        if failure is None or failure.timed is None:
             return None
         followed = failure.timed
         if failure.case is not None and followed.start == followed.end:
@@ -1900,8 +1900,9 @@ class Failures:
             if part.is_part:
                 known = part.unproven is None
                 after, during = (part.after, part.during) if known else (None, None)
+                settled_reading = "simulated" if one.refusal is not None else "after"
                 view["row"] |= {
-                    "after": None if after is None else after.view(),
+                    settled_reading: None if after is None else after.view(),
                     "during": None if during is None else during.view(),
                     "settled": None
                     if part.settled is None
@@ -1912,7 +1913,7 @@ class Failures:
                     ],
                     "readings": {
                         **view["row"]["readings"],
-                        "after": reading_view(part.loss_after),
+                        settled_reading: reading_view(part.loss_after),
                         "during": reading_view(part.loss_during),
                     },
                 }
@@ -2806,6 +2807,7 @@ class Failures:
                 shown is course
                 and settled is not None
                 and phase == "after"
+                and one.refusal is None
                 and self._offers_as_placed(one, when)
             ):
                 # The same network by another answer, which the view names.

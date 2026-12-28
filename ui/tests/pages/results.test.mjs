@@ -639,14 +639,21 @@ test("Results begin with the kinds of failure, and all that is said in words is 
 
 test("Results shows a recorded failure beside a measured zero", async () => {
   const failure = "Capacity sharing did not settle on A–B";
-  const range = list("fit", "link", 2);
-  const row = { ...lost("A–B", 0), failure, after: null, readings: { after: cut(null, "not_recorded") } };
+  const initial = list("fit", "link", 2);
+  const after = read(.25, 2, { bound: "at_least", known: 1, total: 2, gaps: [{ kind: "calculation_failed", count: 1 }] });
+  const range = { ...initial, summary: { ...initial.summary, after } };
+  const row = { ...lost("A–B", 0), failure, after: null, readings: { after: cut(null, "calculation_failed") } };
   const { host: resultsHost } = await results({
     questions: [question("fit")], lists: [range],
     list: { ...range, rows: [row, { ...lost("B–C", 0), case: 2 }], found: 2, rest: null },
   });
   const cells = classed(resultsHost, "losses")[0].children[1].children.map(one => one.children[1]);
-  assert.deepEqual(cells.map(one => one.textContent), [failure, "0"]);
+  assert.equal(cells[0].textContent, "No stable forwarding");
+  assert.equal(cells[0].children[0].dataset.tip, "");
+  assert.match(cells[1].textContent, /^0%?$/);
+  const summary = classed(resultsHost, "metric").find(one => one.attributes["data-metric"] === "loss_after").textContent;
+  assert.match(summary, /1 calculation gave no result/);
+  assert.doesNotMatch(summary, /not simulated/i);
   const failedCase = tagged(resultsHost, "a").find(one => one.textContent === "A–B");
   assert.equal(readAddress(failedCase.attributes.href).state.case, "1");
 });
@@ -654,7 +661,7 @@ test("Results shows a recorded failure beside a measured zero", async () => {
 test("Case opens a failed calculation without figures and keeps the next address", async () => {
   const failure = "Capacity sharing did not settle on A–B";
   const range = list("fit", "link", 2);
-  const row = { ...lost("A–B", 0), failure, after: null, readings: { after: cut(null, "not_run") } };
+  const row = { ...lost("A–B", 0), failure, after: null, readings: { after: cut(null, "calculation_failed") } };
   const host = new Node("section"), requests = [];
   const app = { state: { record: "a.run.json", question: "fit", case: "1" }, href: writeAddress };
   const visit = async work => work;
@@ -671,13 +678,17 @@ test("Case opens a failed calculation without figures and keeps the next address
     };
     throw new Error("No drawing in this test");
   };
-  await casePage(host, app).show(app.state, visit);
+  const page = casePage(host, app);
+  await page.show(app.state, visit);
   assert.equal(requests.find(one => one.view === "failure_moment").at, "after");
   assert.ok(host.textContent.includes(failure));
   assert.ok(tagged(host, "a").some(one => one.textContent === "A"));
   assert.equal(classed(host, "figures").length, 0);
   const next = tagged(host, "a").find(one => one.attributes["aria-label"] === "Next failure");
   assert.equal(readAddress(next.attributes.href).state.case, "2");
+  app.state = { ...app.state, tab: "loss" };
+  await page.show(app.state, visit);
+  assert.match(host.textContent, /Loss details are unavailable because the calculation gave no result/);
 });
 
 test("times and rates stand in a readable unit, and a failure says how much of it was simulated", async () => {
