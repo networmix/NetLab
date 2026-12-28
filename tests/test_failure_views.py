@@ -848,6 +848,75 @@ def test_a_run_that_only_time_answers_has_no_loss_after_convergence(tmp_path):
     assert found["utilization"]["gap"]["kind"] == "not_recorded"
 
 
+@pytest.mark.parametrize("recorded", [{}, _ALL], ids=["usual", "everything"])
+@pytest.mark.parametrize(("size", "then"), [(5, ("EF", 0.8, 0)), (10, ("EF", 0.4, 1))])
+def test_a_moment_begins_when_only_the_links_change(tmp_path, recorded, size, then):
+    """Demands take turns, so the traffic of the whole network stays the same."""
+    turns = {"CD": [1, 0], "EF": [0, 1]}
+    model = {
+        "units": {"resolution": 1, "time": "ms"},
+        "network": {
+            "nodes": dict.fromkeys(
+                "ABCDEF",
+                {"detection_time": 0, "fib_update_time": 0.05, "local_repair": False},
+            ),
+            "links": {
+                name: {"ends": list(ends), "capacity": size, "metric": 1}
+                for name, ends, size in (
+                    ("CD", "CD", 10),
+                    ("EF", "EF", size),
+                    ("Z", "AB", 10),
+                )
+            },
+        },
+        "domains": {
+            "all": {
+                "nodes": "**",
+                "spf_delay": 0,
+                "forwarding": {"routing": "shortest_paths", "admission": "none"},
+            }
+        },
+        "demands": {"steady": {"source": "A", "destination": "B", "rate": 4}}
+        | {
+            name: {
+                "source": name[0],
+                "destination": name[1],
+                "rate": 4,
+                "scale": {"values": values, "every": 50},
+            }
+            for name, values in turns.items()
+        },
+        "questions": {
+            "timed": {"type": "loss_over_time", "demands": "**", "horizon": 100}
+        },
+    }
+    explorer = _publish(tmp_path, model, **recorded)
+    times = [at["exact"] for at in explorer.failure("timed", run=0)["time"]["instants"]]
+    assert times == ["0", "50"]
+    first = "CD", 0.4, 1
+    for at, expected in (("49", first), ("50", then), ("51", then), ("after", then)):
+        moment = explorer.failure_moment("timed", run=0, at=at)
+        found = moment["fullest"]
+        assert (found["link"], found["share"], found["ties"]) == expected
+        if recorded:
+            used = {row["wire"][0]: row["directions"][0][0] for row in moment["loads"]}
+            quiet = "EF" if expected is first else "CD"
+            assert used == {"CD": 4, "EF": 4, "Z": 4} | {quiet: 0}
+
+
+def test_the_fullest_of_several_links_between_two_nodes_has_its_name(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["network"]["links"]["ab2"] = model["network"]["links"]["ab"]
+    explorer = _publish(tmp_path, model)
+    names = set()
+    for one in explorer.failures()["list"]["rows"]:
+        found = explorer.failure("timed", run=one["case"])["row"]["fullest"]
+        several = {found["from"], found["to"]} == {"A", "B"}
+        assert found["label"] == (found["link"] if several else None)
+        names.add(found["label"])
+    assert len(names) > 1
+
+
 def test_an_ordinary_run_over_time_names_the_fullest_link(tmp_path):
     model = yaml.safe_load(_MODEL)
     explorer = _publish(tmp_path, model)

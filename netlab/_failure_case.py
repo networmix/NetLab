@@ -213,6 +213,34 @@ def _parts(followed: Followed) -> list[_Part]:
     ]
 
 
+def _changed(run: TimeRun) -> set[Fraction]:
+    """Every instant at which a recorded rate changes.
+
+    Demands or links can change while the traffic of the whole network stays the same.
+    """
+    from netlab_model import read_fraction
+
+    found = {
+        bound.amount
+        for row in (*(run.delivery or ()), *(run.fullest or ()))
+        for bound in row.interval
+    }
+    loads = run.loads
+    if loads.status != "observed":
+        return found
+    # Many directions share their few instants, so each is read once.
+    written = {
+        bound
+        for place in loads._source.positions.values()
+        for start, end, *_ in loads._series(place)
+        for bound in (start, end)
+    }
+    found |= {read_fraction(bound) for bound in written}
+    for row in loads.loss or ():
+        found |= {bound.amount for interval, _ in row.intervals for bound in interval}
+    return found
+
+
 class Course:
     """A followed run, or its part around one event, kept while a person looks at it."""
 
@@ -235,7 +263,7 @@ class Course:
         self.start, self.end = followed.start, followed.end
         self.changes = () if self.recovery is None else self.recovery.changes
         first, last = (bound.amount for bound in self.timed.covered)
-        found = {row.start.amount for row in self.timed.traffic or ()}
+        found = _changed(self.timed)
         found |= {step.start for step in followed.steps}
         found |= {change.instant.amount for change in self.changes}
         # An event can change nothing, as the end of an outage of what failed for good.

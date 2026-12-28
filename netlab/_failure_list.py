@@ -263,11 +263,8 @@ class Followed:
 
     @property
     def fullest(self) -> Fullest | None:
-        """The fullest link direction once routes have stopped changing, as of a case."""
-        settled = self.settled
-        if settled is None or not self.has_after:
-            return None
-        return self.fullest_at(settled)[0]
+        """The fullest link direction at the end, after routes have stopped changing."""
+        return self._last_fullest[0] if self.has_after else None
 
     @property
     def utilization(self) -> PartReading | None:
@@ -277,7 +274,16 @@ class Followed:
         """
         if self.settled is None or not self.has_after:
             return PartReading(None, self.unsettled or ReadingGap("no_time"))
-        return self.fullest_at(self.settled)[1]
+        return self._last_fullest[1]
+
+    @property
+    def _last_fullest(self) -> tuple[Fullest | None, PartReading | None]:
+        """What holds up to the end, as the loss after convergence does."""
+        rows = self.run.fullest or ()
+        starts = [row.interval[0].amount for row in rows]
+        return self.fullest_at(
+            max((at for at in starts if at < self.end), default=self.start)
+        )
 
     @property
     def volume(self) -> PartReading:
@@ -866,8 +872,14 @@ def fullest_view(found: Fullest | None, topology: Topology) -> dict | None:
     """The link direction with the greatest share of its remaining capacity in use."""
     if found is None:
         return None
+    direction, names = direction_view(found.direction, topology), topology._link_labels
+    ends = direction["from"], direction["to"]
     return {
-        **direction_view(found.direction, topology),
+        **direction,
+        # Two nodes do not name one of several links between them.
+        "label": names.label(direction["link"], ends)
+        if names.parallel(*ends)
+        else None,
         "load": float(found.load.amount),
         "capacity": float(found.capacity.amount),
         "share": float(found.share),

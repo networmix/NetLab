@@ -398,7 +398,7 @@ export function mount(host, app) {
   }
   function fullestName(found, when) {
     if (!found?.share) return when;
-    const { from, to, ties } = found, { node } = known.names ?? addresses, tied = flow => ties ? text.tied(flow, ties) : flow, said = tied(text.flow(node(from), node(to))), below = when ? text.at(said, when) : said, title = tipOf(tied(text.flow(from, to)), said);
+    const { from, to, ties, label } = found, { node } = known.names ?? addresses, named = flow => label ? `${flow} · ${label}` : flow, tied = flow => ties ? text.tied(named(flow), ties) : named(flow), said = tied(text.flow(node(from), node(to))), below = when ? text.at(said, when) : said, title = tipOf(tied(text.flow(from, to)), said);
     return title ? element("span", { title }, below) : below;
   }
 

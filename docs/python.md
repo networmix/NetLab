@@ -1044,7 +1044,10 @@ places where traffic is lost need `loads`. The path of a demand is known only ov
 If a run kept no `loads`, a moment after its convergence has `placement_loads`: the
 `question` with the same failure and, if asked with `loads=True`, the `loads` of its
 placement. `fullest` names the link direction with the highest utilization at that moment,
-and `utilization` has its share or says why there is none. Neither needs `loads`.
+and `utilization` has its share or says why there is none. Neither needs `loads`. If
+several links join its two nodes, its `label` tells them apart. `time` of `failure()` has
+in `instants` every time at which a recorded rate changes, also if the traffic of the
+whole network stays the same.
 
 `failure_demands()` finds demands of a failure by words, also those that lose nothing.
 Give the `leaf` of a row to `failure_moment()`, and `demands` has this demand as
