@@ -21,13 +21,15 @@ export function focusOn(old, host = document) {
 const inSight = node => { const { top, bottom } = node.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight; };
 
 /**
- * Changes a part of the page without taking the focus away from the control that a person just used. With the keyboard
- * the control also stays in sight when more is drawn above it.
+ * Changes a part of the page without taking the focus away from the control that a person just used, and without moving
+ * the page: a page that scrolls loses its place when its content is replaced. With the keyboard the control also stays in
+ * sight when more is drawn above it.
  */
 export function keepFocus(host, change) {
-  const old = host.contains(document.activeElement) ? document.activeElement : null;
+  const old = host.contains(document.activeElement) ? document.activeElement : null, place = host.scrollTop;
   const shown = old?.matches(":focus-visible") && inSight(old);
   change();
+  if (place > 0 && host.scrollTop !== place) host.scrollTop = place;
   if (!old || document.activeElement === old) return;
   // A control that the change has moved lost the focus on the way.
   if (old.isConnected) { if (document.activeElement === document.body) old.focus({ preventScroll: true }); return; }
