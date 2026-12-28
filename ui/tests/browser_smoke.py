@@ -974,6 +974,61 @@ def check_model_issue_sources(
             )
 
 
+def check_model_issue_click(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    source = root / "model.yaml"
+    source.write_text(
+        IMMEDIATE_MODEL.replace("capacity: $cap", "capacity: 400")
+        .replace(
+            "nodes: {A: {}, B: {}}",
+            "nodes: {A: {attrs.lat: 48.86, attrs.lon: 2.35}, B: {attrs.lat: 40.42, attrs.lon: -3.70}}",
+        )
+        .replace("rate: 10", "rate: $cap")
+        .replace("placement: delivery", "placement: missing"),
+        encoding="utf-8",
+    )
+    with workspace(
+        browser,
+        entrypoint,
+        root / "issue-click",
+        source,
+        address="/#/model?file=model.yaml&left=none",
+        allow_refusal=lambda path, status, body: path == "/api/v1/preview/row"
+        and status == 400
+        and "Unknown placement question 'missing'" in body,
+    ) as page:
+        page.set_viewport_size({"width": 1280, "height": 844})
+        strip = page.locator(".model .issues")
+        jump = button(strip, re.compile(r"^Line \d+$"))
+        expect(jump).to_be_visible()
+        page.locator(".model .drawing-host .wire").click()
+        capacity = page.locator(".model .side").get_by_role("textbox", name="Capacity")
+        capacity.fill("800")
+        box = jump.bounding_box()
+        assert box
+        jump.evaluate("""node => {
+            document.addEventListener('pointerup', () => {
+                window.issueSurvived = node.isConnected;
+            }, { once: true });
+        }""")
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        with page.expect_response(
+            lambda reply: reply.url.endswith("/preview/drawing")
+            and "capacity: 800" in reply.request.post_data_json["text"]
+        ):
+            page.mouse.down()
+        expect(page.locator("footer.status")).not_to_contain_text("Checking")
+        page.mouse.up()
+        assert "capacity: 800" in model_text(page)
+        assert page.evaluate("window.issueSurvived"), (
+            "The strip replaced the pressed button"
+        )
+        expect(page.get_by_role("textbox", name="Model", exact=True)).to_be_focused()
+        expect(page.locator(".cm-activeLine")).to_contain_text("placement: missing")
+    print("PASS one click commits the link capacity and jumps to the error", flush=True)
+
+
 def check_model_short_cable(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -1158,11 +1213,8 @@ def check_model_immediate_edit(
             assert model_text(page) == original
 
             def delete_kind(name: str, card: Locator = card) -> None:
-                kind = card.locator("fieldset").filter(
-                    has=page.locator("legend").filter(
-                        has_text=re.compile(rf": {name}$")
-                    )
-                )
+                kind = card.get_by_role("group", name=re.compile(rf": {name}$"))
+                kind.get_by_role("button", name=re.compile(rf": {name}$")).click()
                 button(kind, "Delete this kind").click()
 
             def duplicate(card: Locator = card) -> None:
@@ -1178,7 +1230,7 @@ def check_model_immediate_edit(
                 edited = model_text(page)
                 assert "failures: [{nodes: B}]" not in edited
                 assert "failures: [{nodes: A}]" in edited
-                expect(card.locator("fieldset")).to_have_count(1)
+                expect(card.locator(".mode")).to_have_count(1)
             elif action == "undo-typing":
                 button(card, "Actions").click()
                 page.get_by_role(
@@ -1634,6 +1686,36 @@ study:
             )
 
 
+# Three places with two nodes each, one that keeps its AS, and a mix of two kinds of failure.
+PRESS_MODEL = """\
+physical:
+  Central: {attrs: {kind: metro, lat: 39, lon: -95}}
+  East: {attrs: {kind: metro, lat: 40, lon: -75}}
+  West: {attrs: {kind: metro, lat: 38, lon: -120}}
+  North: {attrs: {kind: metro, lat: 47, lon: -97}}
+network:
+  nodes:
+    a: {location: Central, asn: 64510}
+    b: {location: Central, asn: 64511}
+    c: {location: East}
+    d: {location: East}
+    e: {location: West}
+    g: {location: West}
+    n: {location: North, asn: 64999}
+  links:
+    ac: {ends: [a, c], capacity: 10}
+    ae: {ends: [a, e], capacity: 10}
+    bd: {ends: [b, d], capacity: 10}
+    bg: {ends: [b, g], capacity: 10}
+    an: {ends: [a, n], capacity: 10}
+failures:
+  mix:
+    modes:
+      - {weight: 2, failures: [{links: "**", any: 1}]}
+      - {weight: 3, failures: [{nodes: "**", any: 1}]}
+"""
+
+
 def check_model_frame(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -1664,10 +1746,17 @@ def check_model_frame(
             button(legend, "+ New AS").click()
             form = page.locator(".canvas form.popup")
             form.get_by_label("AS number").fill("65020")
-            form.get_by_label("Assign to").select_option(label="A")
             button(form, "Add").click()
             expect(form).to_be_hidden()
-            expect(button(legend, "AS 65020")).to_be_visible()
+            expect(button(legend, "AS 65020")).to_contain_text("0")
+            expect(button(legend, "Done")).to_be_focused()
+            page.locator(".drawing [data-key]").filter(
+                has=page.locator("title", has_text=re.compile("^A$"))
+            ).click()
+            expect(button(legend, "AS 65020")).to_contain_text("1")
+            button(legend, "Done").click()
+            expect(button(legend, "Done")).to_have_count(0)
+            expect(button(legend, "Assign nodes")).to_have_count(0)
             expect(button(legend, "AS 65010")).to_be_visible()
             expect(button(legend, "AS 65000")).to_have_count(0)
             open_yaml(page)
@@ -1683,6 +1772,129 @@ def check_model_frame(
         "PASS creating an AS from the legend and showing Metrics with Compare",
         flush=True,
     )
+
+
+def check_model_presses(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Each press on the map is one Undo, and a table of failures keeps a refused value."""
+    project = root / "model-presses"
+    project.mkdir()
+    (project / "press.yaml").write_text(PRESS_MODEL, encoding="utf-8")
+    for width in (1280, 390):
+        with workspace(
+            browser, entrypoint, root / f"model-presses-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, "press.yaml")
+            expect(page.locator("footer")).to_contain_text("No errors")
+            picked_nodes(page)
+            refused_shares(page, width)
+    print("PASS one Undo for each press, and refused shares stay in sight", flush=True)
+
+
+def picked_nodes(page: Page) -> None:
+    legend = page.locator(".network .legend")
+
+    def pick(place: str) -> None:
+        page.locator(".drawing .mark").filter(
+            has=page.locator("title", has_text=re.compile(rf"^{place}\b"))
+        ).click()
+
+    def in_as(count: int) -> None:
+        expect(button(legend, "AS 64510")).to_have_text(f"AS 64510{count}")
+
+    button(legend, "AS 64510").click()
+    button(legend, "Assign nodes").click()
+    held: list[Route] = []
+    holding = True
+
+    def keep(route: Route) -> None:
+        if holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/v1/preview/drawing", keep)
+    pick("Central")
+    for _ in range(WAIT // 50):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    assert held, "The page did not ask for a check"
+    # Two more presses while NetLab checks the first one.
+    pick("East")
+    pick("West")
+    holding = False
+    while held:
+        held.pop(0).continue_()
+    in_as(6)
+    button(legend, "Done").click()
+    page.on("dialog", lambda dialog: dialog.accept())
+    # The two nodes of a place are one step.
+    for left in (4, 2, 1):
+        button(page, "Undo").click()
+        in_as(left)
+    undo = page.get_by_role("button", name="Undo", exact=True, disabled=False)
+    expect(undo).to_have_count(0)
+
+
+def refused_shares(page: Page, width: int) -> None:
+    if width == 390:
+        model_outline(page).click()
+    page.locator('.outline .part[data-address="failures/mix"]').click()
+    side = page.locator(".model .side")
+    rows, add = side.locator(".mode-name"), button(side, "+ Add a kind of failure")
+    link_share = side.get_by_label("Share: 1 × links", exact=True)
+    many = side.get_by_label("How many at once", exact=True)
+
+    def opened(*rows_open: str) -> None:
+        for row, state in enumerate(rows_open):
+            expect(rows.nth(row)).to_have_attribute("aria-expanded", state)
+        expect(rows).to_have_count(len(rows_open))
+
+    rows.first.click()
+    opened("true", "false")
+    for field, before in ((link_share, "2"), (many, "1")):
+        expect(field).to_have_value(before)
+        for leave in (rows.nth(1), rows.first, add):
+            field.fill("-1")
+            field.press("Tab")
+            leave.click()
+            expect(field).to_be_focused()
+            expect(field).to_have_value("-1")
+            opened("true", "false")
+        # The controls of each variant would take the place of a refused field.
+        field.fill("-1")
+        field.press("Tab")
+        button(side, "Vary between runs").press("Enter")
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        expect(field).to_be_focused()
+        expect(field).to_have_value("-1")
+        opened("true", "false")
+        field.fill(before)
+        field.press("Tab")
+    button(side, "Vary between runs").press("Enter")
+    expect(page.get_by_role("dialog")).to_be_visible()
+    button(page.get_by_role("dialog"), "Cancel").click()
+    # The share of a closed row is in sight as well.
+    other = side.get_by_label("Share: 1 × nodes", exact=True)
+    other.fill("-1")
+    other.press("Tab")
+    for leave in (rows.first, add, button(side, "Delete this kind")):
+        leave.press("Enter")
+        expect(other).to_be_focused()
+        expect(other).to_have_value("-1")
+        opened("true", "false")
+    other.fill("3")
+    other.press("Tab")
+    # What is refused in a row goes away with the row.
+    many.fill("-1")
+    many.press("Tab")
+    button(side, "Delete this kind").press("Enter")
+    opened("false")
+    add.press("Enter")
+    opened("false", "true")
 
 
 def model_words(page: Page, width: int) -> None:
@@ -6502,7 +6714,10 @@ def check_draft_recovery(
                 "aria-label", previous
             )
             status = page.locator("footer.status")
-            expect(status).to_contain_text(re.compile(r"✓ No errors\s*Saved"))
+            expect(status).to_contain_text(
+                re.compile(r"✓ No errors\s*Saved"), use_inner_text=True
+            )
+            expect(button(status, "More model status")).to_have_count(0)
             edited = (
                 MODEL.replace("A: {}, B: {}", "A: {}, B: {}, C: {}")
                 .replace("capacity: 10, metric: 1}", "capacity: 12, metric: 1}")
@@ -7410,6 +7625,7 @@ SECTIONS = {
     "model-outline-draft": check_model_outline_draft,
     "model-words": check_model_words,
     "model-issue-sources": check_model_issue_sources,
+    "model-issue-click": check_model_issue_click,
     "model-short-cable": check_model_short_cable,
     "model-optic-price": check_model_optic_price,
     "model-immediate-kinds": lambda *args: check_model_immediate_edit(*args, "kinds"),
@@ -7428,6 +7644,7 @@ SECTIONS = {
     "recipe-card": check_recipe_card,
     "deletion-notice": check_deletion_notice,
     "model-frame": check_model_frame,
+    "model-presses": check_model_presses,
     "census-choice": check_census_choice,
     "study-growth": check_study_growth,
     "results": check_results,

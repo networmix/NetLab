@@ -67,7 +67,7 @@ export const text = {
     renamed: (from, to) => `${from} becomes ${to}.`, stars: lines => `A name with * may select other nodes: check line ${lines}.`,
     needPlace: "Choose a city or an empty place.", occupied: name => `${name} already has nodes.`, obstacle: "This place cannot be copied here, but a blueprint in the text can.",
   },
-  as: { title: "AS", name: asn => `AS ${asn}`, none: "No AS", several: "Several", add: "New AS", number: "AS number", need: "Enter a whole number from 1 to 4294967295.", target: "Assign to", choose: "Choose a node or place." },
+  as: { title: "AS", name: asn => `AS ${asn}`, none: "No AS", several: "Several", add: "New AS", number: "AS number", need: "Enter a whole number from 1 to 4294967295.", assign: "Assign nodes", done: "Done", hint: asn => `Click a node or place to put it in AS ${asn}.` },
   outline: {
     censusUnavailable: "To build a map from Census data, run pip install 'netlab[geography]' in NetLab's Python environment, then choose Census again.",
     title: "Outline", recipe: "Generation", compare: "Compare", metrics: "Metrics", network: "Network", domains: "Routing", demands: "Traffic", failures: "Failures", questions: "Questions", components: "Equipment", units: "Units", vars: "Variables", blueprints: "Blueprints",
@@ -92,7 +92,7 @@ export const text = {
     tips: { libraries: "Files with blueprints and equipment that this model uses.", results: "Files with forwarding tables that this model uses." },
     with: names => `With ${names}`, gone: name => `${name} is not in the folder of this model.`,
   },
-  settings: { idle: "Steps not used", every: "All", none: "None", values: "Values", runs: "Runs", baseline: "Compare with", empty: "This model has no settings yet.", attribute: name => `${name} (attribute)` },
+  settings: { standard: "default", idle: "Steps not used", every: "All", none: "None", values: "Values", runs: "Runs", baseline: "Compare with", empty: "This model has no settings yet.", attribute: name => `${name} (attribute)` },
   times: {
     title: "Times for the simulation", open: "Times…", examples: "Values without a note are examples.", stated: expression => expression ? `From the model: ${expression}` : "From the model", entered: "Entered here", has: value => value === true ? "on" : value === false ? "off" : value, changed: had => `Entered here, ${had} in the model`,
     replaces: (expression, runs) => `Entered here in place of ${expression}${runs > 1 ? ` for all ${runs} runs of the study` : ""}`, fixed: file => file ? `From ${file}, to change there` : "From the model, to change in YAML",
@@ -109,8 +109,9 @@ export const text = {
   optics: {
     prices: "Price and power", hint: "Change copies the optics to Equipment, where you can edit their price and power.",
     change: "Change", changePart: name => `Change ${name}`,
-    checked: (done, total) => `Optics available for ${done} of ${count(total, "variant")}`,
-    inVariant: names => `In this variant: ${names}`, otherVariants: "Other variants",
+    from: variant => `The links inside the PoPs of ${variant} have these optics.`, noneIn: variant => `${variant} has no optics inside a PoP.`,
+    checked: (done, total) => `Variants checked: ${done} of ${total}.`,
+    inVariant: (variant, names) => `In ${variant}: ${names}`, otherVariants: "Other variants",
   },
   record: {
     deleted: name => `${name} deleted.`, undoDeletion: "Undo deletion", alsoChanged: "Also changed: ",

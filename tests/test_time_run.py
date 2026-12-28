@@ -432,7 +432,11 @@ def test_static_only_record_cannot_claim_time_outputs(two_nodes, tmp_path, setti
 @pytest.mark.parametrize(
     ("choices", "recorded", "timed_status"),
     [
-        (None, TimeSelection(delivery=True, recovery=True), "answered"),
+        (
+            None,
+            TimeSelection(delivery=True, recovery=True, fullest=True),
+            "answered",
+        ),
         (TimeSelection(), TimeSelection(), "answered"),
         (
             TimeSelection(delivery=True, tables_at=(4,)),
@@ -458,6 +462,7 @@ def test_completed_record_preserves_selected_time_choices(
         (observed,) = study.runs
         assert (observed.delivery is not None) == recorded.delivery
         assert (observed.recovery is not None) == recorded.recovery
+        assert (observed.fullest is not None) == recorded.fullest
         assert observed.tables_at is None
         assert result.provenance["time_captures"] == ()
     else:

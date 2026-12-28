@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { indexModel, level } from "../../../netlab_ui/static/editing/levels.js";
-import { coloring, colorsOf, loadStep, systems } from "../../../netlab_ui/static/map/layers.js";
+import { coloring, colorsOf, emptySystem, keepLooks, loadStep, systems } from "../../../netlab_ui/static/map/layers.js";
 import { aside, length, pointAt, trimmed } from "../../../netlab_ui/static/map/lines.js";
 import { drawnOf, objectOf } from "../../../netlab_ui/static/map/objects.js";
 import { networkOf, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
@@ -96,6 +96,19 @@ test("colors are offered for what the model has, and the state comes first", () 
   assert.equal(coloring(single, null), null);
   const many = { ...rest, nodes: Array.from({ length: 21 }, (_, i) => ({ id: `n${i}`, asn: [...Array(6)].map((_, k) => k * (k + 1) / 2).findLastIndex(from => i >= from) })) };
   assert.deepEqual(systems(many).map(one => one.look), ["as-rest", "as-5", "as-4", "as-3", "as-2", "as-1"]);
+});
+
+test("an AS keeps its color while a person moves nodes between systems", () => {
+  const of = (...sizes) => ({ ...network, nodes: sizes.flatMap(([asn, n]) => Array.from({ length: n }, (_, i) => ({ id: `${asn}-${i}`, asn }))) }), looks = one => systems(one).map(({ asn, look }) => [asn, look]);
+  const before = of([1, 3], [2, 2], [3, 2]), after = of([1, 2], [2, 2], [3, 3]);
+  keepLooks(before);
+  assert.deepEqual(looks(before), [[1, "as-1"], [2, "as-2"], [3, "as-3"]]);
+  keepLooks(after, before);
+  assert.deepEqual(looks(after), looks(before));
+  assert.deepEqual(emptySystem(after, 9), { id: 9, label: "AS 9", look: "as-4", count: 0, shape: "dot" }, "a new AS shows the color that it will have");
+  const more = of([1, 2], [3, 3], [9, 1]);
+  keepLooks(more, after);
+  assert.deepEqual(looks(more), [[1, "as-1"], [3, "as-3"], [9, "as-2"]], "the color of an AS without nodes is free again");
 });
 
 test("a line is moved aside, cut at its ends and measured over its parts", () => {

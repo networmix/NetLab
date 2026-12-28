@@ -108,14 +108,16 @@ const special = {
   cards: (value, set, names) => table(value, set, names, (one, change) => line(one, change, { read: said => Number.isInteger(amount(said)) ? amount(said) : undefined, bad: words.needWhole, inputmode: "numeric" })),
 };
 /** The equipment of every role or pair of roles, with a choice for all visible rows when there are many. */
-function equipment(value, set, { rows, choices, installed, current, incomplete }, spec) {
-  if (!rows.length && value === undefined) return element("small", {}, incomplete ? "" : words.noneHere);
+function equipment(value, set, { rows, choices, installed, current, variant, waits }, spec) {
+  if (!rows.length && value === undefined) return element("small", {}, waits || variant ? "" : words.noneHere);
   const options = choices.map(each => [each, each]);
   const parts = table(value, set, rows, (one, change, pair) => choice(one, change, options,
     installed && one === undefined ? words.designed(installed[pair] ?? []) : words.unset), pair => {
-    if (!current || !Object.hasOwn(installed, pair)) return "";
+    // What the row says is that of all variants. The one on the page is named where it differs from them.
+    if (!current || !Object.keys(current).length || !Object.hasOwn(installed, pair)) return "";
     const names = Object.hasOwn(current, pair) ? current[pair] : [];
-    return element("small", { class: "variant-optic" }, names.length ? text.optics.inVariant(names.join(", ")) : text.optics.otherVariants);
+    if (names.length === installed[pair].length) return "";
+    return element("small", { class: "variant-optic" }, names.length ? text.optics.inVariant(variant, names.join(", ")) : text.optics.otherVariants);
   });
   const between = spec.types[0] === "pairs";
   const every = between ? [...new Set([...rows, ...Object.keys(value ?? {})])] : rows;
@@ -137,6 +139,9 @@ for (const name of ["roles", "pairs", "inside"]) special[name] = equipment;
 
 /** The word for a choice that the file names. */
 export const readable = one => words.choices[one] ?? String(one)[0].toUpperCase() + String(one).slice(1).replaceAll("_", " ");
+/** What NetLab-Model takes for a field that is not in the file, where it says so in words, or null where it can refuse the model without the field. */
+export const without = spec => !spec.without || /refused|required/.test(spec.without) ? null
+  : spec.without.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, name => { const choice = words.choices[name]; return choice ? choice[0].toLowerCase() + choice.slice(1) : name; });
 const plain = value => value === undefined || typeof value !== "object" || Array.isArray(value) && value.every(one => typeof one !== "object");
 const standard = spec => spec.standard == null ? words.unset : words.standard(typeof spec.standard === "boolean" ? spec.standard ? words.yes : words.no : readable(spec.standard));
 
