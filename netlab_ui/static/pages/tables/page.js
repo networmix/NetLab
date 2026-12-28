@@ -55,7 +55,7 @@ export function tableAddress(record, query) {
 export const csvName = (name, { used, planned }) => used < planned ? name.replace(/(\.csv)?$/, `-${used}-of-${planned}-runs.csv`) : name;
 
 export function mount(host, app) {
-  let current;
+  let current, closeSortReset;
   const active = scope => current === scope && !scope.visit.signal.aborted;
   const change = values => app.move({ cursor: null, snapshot: null, ...values });
   const header = state => element("div", { class: "tables-heading" },
@@ -122,13 +122,21 @@ export function mount(host, app) {
     if (error.code !== "invalid" || !body.sort.length) throw error;
     await visit.request(endpoint, { ...body, sort: [], cursor: undefined });
     app.move({ sort: null, cursor: null, snapshot: null }, { replace: true });
-    app.say(tip(element("span", {}, text.sortReset), text.sortResetHelp));
+    closeSortReset?.();
+    const place = app.place, close = app.say(tip(element("span", {}, text.sortReset), text.sortResetHelp));
+    function dismiss() {
+      place.removeEventListener("abort", dismiss);
+      close();
+      closeSortReset = null;
+    }
+    place.addEventListener("abort", closeSortReset = dismiss, { once: true });
   }
 
   async function read(scope) {
     const { visit } = scope;
     let answer;
     try { answer = await visit.request(endpoint, scope.body); } catch (error) { await visit(unsorted(scope, error)); return; }
+    if (scope.body.sort.length) closeSortReset?.();
     if (scope.body.job && !answer.progress.running && await visit(followPlan(scope.state, visit))) return;
     const reading = answer.progress.running && !scope.state.snapshot, some = answer.progress.ready > 0;
     // Which table opens by itself, and with it the columns, depends on the records. Link loads come with their rows.

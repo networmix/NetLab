@@ -39,7 +39,7 @@ export async function openFrame(root, { transport, files, pages }) {
   host.append(recordProblem);
   const replacement = element("div", { class: "record-replaced record-notice", hidden: "" });
   const inputVersions = createInputVersions(visit => { if (visit === stage.visit) follow({ again: true }); }, {
-    open: one => app.open(one.kind === "plan" ? "study" : "results", { record: one.name }),
+    open: one => app.open(one.kind === "plan" ? "study" : "results", { record: one.name, revision: one.revision }),
     again() {
       const now = resultAction();
       if (now?.disabled && (now.waits ?? now.about)) say(now.waits ?? now.about); else press("run");

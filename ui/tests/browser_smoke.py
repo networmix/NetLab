@@ -709,6 +709,7 @@ def check_tables_opening(
     late.write_text(TWO_EVENTS_MODEL, encoding="utf-8")
     run_jobs([ModelJob("late", late, project / "late.run.json", workers=1)])
     order = quote('[{"key":"case","order":"asc"}]')
+    wrong_direction = quote('[{"key":"row","order":"down"}]')
     for width in (1280, 390):
         asked: list[Route] = []
         read: list[bool] = []
@@ -724,7 +725,13 @@ def check_tables_opening(
             root / f"tables-late-{width}",
             project,
             address="/#/tables?record=late.run.json",
-            allow_refusal=lambda path, status, body: "visible table column" in body,
+            allow_refusal=lambda path, status, body: (
+                path == "/api/v1/screens/table"
+                and (
+                    "visible table column" in body
+                    or "sort[0].order: expected one of asc, desc" in body
+                )
+            ),
             prepare=lambda page, answer=answer: page.route(
                 "**/api/v1/screens/table", answer
             ),
@@ -750,9 +757,27 @@ def check_tables_opening(
             expect(reset).to_be_visible()
             reset.click()
             expect(page.get_by_role("tooltip")).to_have_text(
-                "The sort column in this address is unavailable, "
-                "so choose a column in this table to sort by."
+                "Choose a column and sort direction in this table."
             )
+            header = runs.get_by_role("columnheader").filter(
+                has_text=re.compile(r"^Run")
+            )
+            button(header, re.compile(r"^Run")).click()
+            expect(header).to_have_attribute("aria-sort", "ascending")
+            expect(reset).to_be_hidden()
+            button(header, re.compile(r"^Run")).click()
+            expect(header).to_have_attribute("aria-sort", "descending")
+            expect(reset).to_be_hidden()
+
+            screen(page, f"tables?record=late.run.json&sort={wrong_direction}")
+            expect(page).not_to_have_url(re.compile("sort="))
+            reset.click()
+            expect(page.get_by_role("tooltip")).to_have_text(
+                "Choose a column and sort direction in this table."
+            )
+            link(page.locator(".page.tables:visible"), "‹ Results").click()
+            expect(page).to_have_url(re.compile(r"#/results(?:\?|$)"))
+            expect(reset).to_be_hidden()
             for view, state, guidance in (
                 (
                     "tables",
@@ -4412,6 +4437,52 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(column).not_to_have_text(shown)
             chooser.select_option("")
             expect(column).to_have_count(0)
+            publish("more", "more.run.json", 7, 1800)
+            model, moved = beside / "more.yaml", beside / "moved.yaml"
+            model.rename(moved)
+            try:
+                screen(page, "results?record=new.run.json&versus=more.run.json")
+                versions = page.get_by_role("region", name="Recorded input versions")
+                unavailable = versions.get_by_text("Unavailable", exact=True)
+                unavailable.click()
+                expect(page.get_by_role("tooltip")).to_contain_text(
+                    "open its results on their own to use the saved model"
+                )
+                page.keyboard.press("Escape")
+                if width == 390:
+                    button(versions, "What to do").click()
+                    actions = page.get_by_role("menuitem")
+                else:
+                    actions = versions.get_by_role("button")
+                expect(actions).to_have_text(
+                    ["Open compared results", "Input versions"]
+                )
+                actions.filter(has_text=re.compile(r"^Open compared results$")).click()
+                expect(page).to_have_url(
+                    re.compile(r"#/results\?record=more\.run\.json")
+                )
+                expect(page).not_to_have_url(re.compile(r"[?&]versus="))
+                if width == 390:
+                    button(versions, "What to do").click()
+                    restore = page.get_by_role(
+                        "menuitem", name="Use the model of this run"
+                    )
+                else:
+                    restore = button(versions, "Use the model of this run")
+                restore.click()
+                editor = page.get_by_role("textbox", name="Model", exact=True)
+                expect(editor).to_contain_text(
+                    "wide: {source: A, destination: B, rate: 7}"
+                )
+                assert "wide: {source: A, destination: B, rate: 8}" not in model_text(
+                    page
+                )
+                print(
+                    f"PASS the compared record restores wide.rate = 7 at {width} px",
+                    flush=True,
+                )
+            finally:
+                moved.rename(model)
     print("PASS Results stand beside those of another run", flush=True)
 
     changed = root / "results-changed"
@@ -6644,11 +6715,13 @@ def check_record_header(
             model.rename(moved)
             try:
                 screen(page, f"run?record={record.name}&question=duct-timeline&run=0")
+                versions = page.get_by_role("region", name="Recorded input versions")
+                expect(versions).to_be_visible()
                 unavailable = page.locator("footer.status").get_by_text(
                     "Unavailable", exact=True
                 )
                 expect(unavailable).to_have_count(1)
-                unavailable.click()
+                versions.get_by_text("Unavailable", exact=True).click()
                 expect(page.get_by_role("tooltip")).to_contain_text(
                     "The source or its inputs are unavailable, "
                     "so choose “Use the model of this run” to open the saved model."

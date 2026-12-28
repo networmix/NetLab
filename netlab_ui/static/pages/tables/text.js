@@ -1,7 +1,7 @@
 export const text = {
   title: "Tables", back: "Results", none: "No table chosen", noneHelp: "Open a run record or study plan to see its tables.",
   loading: "Reading results…", sortReset: "Sort reset",
-  sortResetHelp: "The sort column in this address is unavailable, so choose a column in this table to sort by.",
+  sortResetHelp: "Choose a column and sort direction in this table.",
   preparingLoads: "Preparing link loads…",
   showDirections: "Show directions",
   question: "Question", columns: "Pivot by", noPivot: "None", value: "Value", all: "All", csv: "CSV",

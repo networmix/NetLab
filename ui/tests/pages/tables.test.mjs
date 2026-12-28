@@ -24,7 +24,8 @@ function tables(request) {
   const page = mount(host, {
     href: writeAddress,
     move: (state, options) => moves.push([state, options]),
-    refresh() {}, say: words => moves.push(words),
+    place: new AbortController().signal,
+    refresh() {}, say(words) { moves.push(words); return () => {}; },
   });
   async function show(state, record) {
     const visit = createVisit(request);

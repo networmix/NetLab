@@ -29,6 +29,8 @@ export const text = {
     restore: "Use the model of this run", versions: "Input versions", versionsUnavailable: "Input versions unavailable", ways: "What to do",
     inputChanged: "Changed", changedSince: other => `This input has changed since ${other ? "the other" : "this"} run.`, isUnavailable: "Unavailable",
     unavailableHelp: "The source or its inputs are unavailable, so choose “Use the model of this run” to open the saved model.",
+    comparedUnavailable: "An input of the compared run is unavailable, so open its results on their own to use the saved model.",
+    openCompared: "Open compared results",
     sourceUnavailable: "The source or its inputs are unavailable.",
     restoreFromFiles: "The source or its inputs are unavailable, so choose “Use the model of this run” in Files to open the saved model.",
     inputsChanged: (n, more = "") => `${n} ${more}${n === 1 ? "input" : "inputs"} affected`, affectedHelp: "These inputs changed or are unavailable.",

@@ -250,7 +250,15 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
         if (reading === mine && shown === key && same) ways([[words.sameModel, () => open(same)]]);
         return;
       }
-      // The model of this run is the one on disk if only the run beside it has changed inputs.
+      const missingBeside = changes.find(item => item.file !== file && item.change.current === null
+        && (changes.length === 1 || ofModel(item.file, item.change)));
+      if (missingBeside) {
+        const { file: compared, change } = missingBeside, others = changes.length - 1;
+        show({ name: last(change.name), said: words.isUnavailable, reason: words.comparedUnavailable, about,
+          more: others ? words.inputsChanged(others, "other ") : "" },
+          [[words.openCompared, () => open(compared)], list]);
+        return;
+      }
       const ways = [...changes.some(item => item.file === file) ? restoring() : [], list];
       if (changes.length > 1) { show({ said: words.inputsChanged(changes.length), about, reason: words.affectedHelp }, ways); return; }
       const [{ file: of, change }] = changes, other = of !== file;
