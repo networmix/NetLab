@@ -154,7 +154,7 @@ export function createWork(host, app) {
   const listHost = element("nav", { class: "outline", "aria-label": text.outline.title }), textHost = element("section", { class: "text", "aria-label": text.bar.source, hidden: "" });
   const tools = element("div", { class: "left-tools" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
   const cut = element("div", { class: "map-step", "data-map-overlay": "", hidden: "" }), stepName = element("span");
-  const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side", hidden: "" });
+  const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side model-card", hidden: "" });
   const previous = tip(element("span", { class: "previous-drawing", hidden: "" }, text.status.previous), text.status.previousTip);
   const checkClock = element("span", { role: "timer" });
   const hint = element("p", { class: "drawing-hint" }, text.start.drawTip);
