@@ -10,8 +10,8 @@ staged releases change the network, and what differs between two saved runs.
 
 Update with `python -m pip install -U 'netlab[sim]'`. Some models need edits, and records,
 plans and saved models of 0.11.0 do not open. Without `--output-dir` each run is saved to a
-new directory. The same file can give other numbers, above all with `centralized_te` meshes
-and with `random_failures` over time.
+new directory. The same file can give other numbers, above all with `centralized_te` meshes,
+with `random_failures` over time and with a recipe that uses `sizing`.
 
 ### Changed
 
@@ -49,13 +49,31 @@ and with `random_failures` over time.
   which tunnels begin. 0.11.0 answered without it, and 0.12.0 refuses with `write switchover
   for this tunnel head`. Write `switchover: false` if the head does not move traffic to
   another tunnel by itself.
-- **Traffic recipes**: **BREAKING** In the `traffic` step, change `model: hose`
+- **Recipes**: **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
-  settings give the same matrices as before.
+  settings give the same matrices as before. The step `equipment` refuses a role in
+  `platforms` or a pair of roles in `optics` that the model does not have, and `ports` a
+  platform in `ports_per_card` that no device has. 0.11.0 ignored them, so a misspelt role
+  in `platforms` could leave its devices without a platform and its cost. Correct or remove
+  the name, or write `unused_names: allow` if one table serves several designs, each of which
+  still has to declare every component that the table names. The [changes of
+  NetLab-TopoGen](https://github.com/networmix/NetLab-TopoGen/blob/v0.11.0/CHANGELOG.md)
+  have the rest, among them what to do with a map from Census data that you have saved.
 
 #### Answers that can differ from 0.11.0
 
+- **Capacities from `sizing`**: **BREAKING** the same recipe can give the links of a site other
+  capacities, and so another cost and other losses. The step now sizes for the whole shortest
+  paths, also within a city. Before, PoPs with equally long routes to the other city shared
+  the traffic, however far each was from the data centre. For example, a data centre has
+  access links of metric 1 and 5 to two PoPs with equal routes onward. The first PoP now gets
+  the capacity for all of the traffic, where each had half. If the routing divides the traffic
+  in another way, as with `centralized_te`, `check`, `preview` and `run` now refuse the
+  recipe until the step states `split_over_pops`: `even` for equal shares of the PoPs of a
+  city that have a shortest route to the other city, or `ecmp` for the shortest paths. See
+  [Traffic of a city with several
+  PoPs](https://github.com/networmix/NetLab-TopoGen/blob/v0.11.0/docs/recipes.md#traffic-of-a-city-with-several-pops).
 - **`centralized_te` meshes**: **BREAKING** The same file can give other loads, losses and
   verdicts, also without a failure. A controller now lays the LSPs of all pairs of a head
   and a tail in one priority in rounds, one LSP at a time, on what the LSPs before it leave
@@ -75,11 +93,20 @@ and with `random_failures` over time.
   at the rates that a placement question gives. In 0.11.0 the two could differ, mostly
   by a unit of `resolution` for a demand and by more in two cases: demands of a mesh with
   the same ends all began with its first LSP, and the controller did not see traffic
-  beside the meshes and placed LSPs on links that older traffic had filled. Records and
-  answers name the LSPs of a tunnel in `lsps`, in place of `weight`.
+  beside the meshes and placed LSPs on links that older traffic had filled. Outside a
+  temporary loop, a router with several equal paths now divides the traffic of a pair
+  together, whether it came in a tunnel or beside one. Before, it divided each part alone,
+  and the name of a link could decide where an odd unit went, so loss could be too high or
+  too low. Records and answers name the LSPs of a tunnel in `lsps`, in place of `weight`.
 - **Tunnels in a temporary loop**: **BREAKING** Loss and downtime of time questions with a
   mesh could be too low, down to zero, or too high in 0.11.0 if traffic turned back while
   routers installed new tables. Run such questions again.
+- **Pairs of a demand in time questions**: **BREAKING** on a full link, each pair of a demand
+  with `mode: pairwise` now competes for capacity as a demand of its own, as it already did in
+  a placement question. In 0.11.0 the pairs competed together, so the loss of each demand and
+  the total loss can change. For example, with a `resolution` of 1 Gb/s, a demand of 16 Gb/s
+  and four pairs of 1 Gb/s each meet on a link of 10 Gb/s. The pairs lost 2 Gb/s and now lose
+  4. Run time questions with such demands again.
 - **Links that lose traffic for each other**: if demands cross full links in opposite
   orders, a time question now settles at the rates of a placement question or is refused
   as well. In 0.11.0 the two could differ. A refusal names the priority, the links and,
@@ -231,6 +258,12 @@ and with `random_failures` over time.
   `TimeRequest`, `TimedTask`, `case_capacities` and the limits of a `Request` have other
   fields or arguments. A program that uses them directly finds each under **Changed** in the
   [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **Rule of a refusal**: **BREAKING** if this version does not compute a question whose answer
+  the language defines, the rule in `Outcome.issues` and in `--json` is `not-implemented`.
+  Before, it was `release-1`.
+- **Rows of delivery over time**: `TimeRun.delivery` has one row for consecutive intervals with
+  the same rates and the same losses by cause. Before, a change of routes that left them alone
+  also began a row.
 - **Tables of `netlab screens`**: **BREAKING** a CSV has a column such as `p99 reason` after a
   metric that is missing in some rows, so read columns by name and not by position. The JSON
   of a table and of an export has `runs` with the number of records `used` and `planned`.
@@ -281,9 +314,7 @@ and with `random_failures` over time.
 - **Recipe step `augment`**: raises the capacity of chosen links. The run keeps their
   capacity before and after.
 - **Assumption of `sizing`**: the run record keeps `assumptions` of the step, which says
-  how the traffic of a city was divided over its PoPs. If a later step of the recipe
-  adds a controller and the division is not stated, `check`, `preview` and `run` refuse
-  the row and name the values to choose from.
+  how the traffic of a city was divided over its PoPs, also if the recipe does not state it.
 - **Names that match nothing**: with `unused_names: allow`, the steps `equipment` and `ports`
   leave out names that a row does not have. The run record lists them in `unused_names`
   of the step, and `netlab check` warns about a name that was left out in every row. See
@@ -313,9 +344,6 @@ and with `random_failures` over time.
   questions the same inputs.
 
 #### Runs over time
-
-- **Partial link failures**: the count sits at the middle of its line if it fits
-  around the node marks and names. The line's tooltip and card give the count.
 
 - **Failure of a static answer over time**: **Simulate** follows one failure of a
   placement, or all of them, through detection, new routes and their installation. In Python
@@ -432,6 +460,9 @@ and with `random_failures` over time.
 - **Tables** pages through large studies, sets any axis of the study as columns and says
   how each total was calculated and which readings or records are missing. **Link loads** has
   the traffic and the open capacity of each direction in each case.
+- **Partial link failures**: a line that stands for several links says on the map how many of
+  them have failed, such as `1 of 2 failed`, if there is room between the nodes and their
+  names. The tooltip and the card of the line always say it.
 - **Large networks**: Case and Run show their numbers before the drawing. A network that is
   too large to draw has a table in its place, and **Draw anyway** draws it.
 - **Keyboard**: Model, Results, Case, Run and Study can be used without a mouse. **Skip to the map**
@@ -482,7 +513,9 @@ and with `random_failures` over time.
 - **Variants side by side**: `netlab.views.variants_view` gives the medians and effects of
   `compare`, the curve of the available bandwidth and the loss by failed elements for each
   variant of a study, for all seeds or one. It can [set a second study beside the
-  first](docs/python.md#set-a-second-study-beside-the-first).
+  first](docs/python.md#set-a-second-study-beside-the-first). On the command line it is
+  [`netlab screens variants`](docs/cli.md#export-the-study-tables-and-cases). Give the records
+  of the second study with `--other-runs` and its plan, if you have it, with `--other-plan`.
 - **Studies with missing records**: `read_study` checks a saved study and keeps missing,
   foreign and damaged rows with their reasons, and `compare` uses the pairs that there are.
   `study_changes` compares the saved rows and settings of a study with its current file.
@@ -540,8 +573,10 @@ and with `random_failures` over time.
 - **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
   Python and the screens with an error. Text now rounds them, and `--json` has the whole
   fraction.
-- **Many drawn failures**: 20,000 draws of `steady_state` failures over 4,811 cable
-  segments are prepared in 2 s, before 69 s, and stay the same.
+- **Many drawn failures**: large samples of failures with `probability` or `weight_by` are
+  prepared faster. The draws stay the same, with a rare exception for `weight_by`: a draw can
+  change if floating-point numbers cannot tell which of two elements comes first, or if a
+  weight is below 1e-307.
 - **Healthy network in a study**: if a failure set could cut something that no link
   uses, such as an empty duct, `alpha_star`, `delivered`, `bac` and `cost_power`
   were `not established`, and a comparison had no healthy load.

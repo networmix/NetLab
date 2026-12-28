@@ -148,7 +148,7 @@ Use **Variant** to choose which network the editor draws. The list and the run c
 are available while the selected variant is still being built.
 
 At 150 kb/s the network delivers everything after any of the failures. At 306 kb/s the
-average available bandwidth is 94%, and in 90% of the cases about 80% of the traffic or
+average available bandwidth is 93%, and in 90% of the cases about 80% of the traffic or
 more arrives. These are medians of the five seeds.
 
 **Overview** has a column for each variant, with the ratio to the baseline beside each
@@ -239,7 +239,7 @@ The address in the browser names what is on the screen: the record, the case or 
 over time, the moment, and in **Study** also the second study and the choices above the
 tabs. It works as long as the session does. Its `revision` identifies the record, and
 `versus_revision` that of the second study: if the file has been replaced, the page says
-so and offers **Show current records**. If several runs over time followed the same
+so and offers **Show new results**. If several runs over time followed the same
 failure, an address with `run` opens exactly that run.
 
 To share a result, send the record, and for a study the plan together with all of its
