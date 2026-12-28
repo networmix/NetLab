@@ -21,10 +21,10 @@ from netlab import (
     readings,
     run_jobs,
 )
-from netlab._comparison import _effect, curve_facts
+from netlab._comparison import ScalarReading, _effect, curve_facts
 from netlab._screen_data import CaseRef, Observation, Reading
 from netlab._screen_study import ScreenStudy, _steps, study_view
-from netlab._screen_variants import _band, _ending, _thin, _time_overview
+from netlab._screen_variants import _band, _beside, _ending, _thin, _time_overview
 from netlab.metrics.bandwidth import _availability
 from netlab.metrics.distributions import curve_edge
 from netlab.views import (
@@ -240,6 +240,91 @@ def _metric(view, name):
 
 def _exact(value):
     return Fraction(value["exact"])
+
+
+@pytest.mark.parametrize("reference", ["cross", "copy", "one"])
+def test_missing_medians_compare_all_points(solved, reference):
+    *_, study = solved
+    metric = "cost_power.cost_per_reliable_delivery"
+    report = {
+        **study.report,
+        "metrics": ["bac", "cost_power"],
+        "reliable_bw_level": 0.99,
+    }
+    reason = "no reliable delivery at level 0.99"
+
+    def readings(measured, rows):
+        return ScreenStudy.from_rows(
+            [
+                replace(
+                    row,
+                    scalars={
+                        **row.scalars,
+                        metric: ScalarReading(
+                            F(5) if row.row in measured else None,
+                            reason=None if row.row in measured else reason,
+                        ),
+                    },
+                )
+                for row in rows
+            ],
+            report=report,
+        )
+
+    measured = set() if reference == "one" else {"thin-10", "wide-8"}
+    own = readings(measured, study.rows)
+    if reference == "copy":
+        other = readings(measured, study.rows)
+    else:
+        rows = study.rows
+        if reference == "one":
+            rows = tuple(row for row in rows if row.coordinates["load"] == 10)
+        other = readings(set(), rows)
+    view = variants_view(own, other=other)["other"]
+    assert all(
+        cell["median"] is None and cell["reasons"] == [reason]
+        for cell in _metric(view, metric)["variants"]
+    )
+    if reference == "copy":
+        assert view["reading_comparison"] is None
+    else:
+        comparison = view["reading_comparison"]
+        assert comparison is not None
+        assert comparison["state"] == "Readings partly compared"
+        assert reason in comparison["message"]
+
+
+@pytest.mark.parametrize("kind", ["zero", "unbounded"])
+def test_equal_medians_do_not_add_a_comparison_warning(kind):
+    variant = _coordinate("one")
+    key = ("str", "one")
+    is_zero = kind == "zero"
+    median = {"exact": "0/1", "approx": 0} if is_zero else {"status": "unbounded"}
+    metric = {
+        "metric": "cost_power.cost_per_reliable_delivery" if is_zero else "alpha_star",
+        "label": "Metric",
+        "units": [],
+        "horizons": [],
+        "variants": [
+            {
+                "variant": variant,
+                "text": "0" if is_zero else "unbounded",
+                "median": median,
+                "runs": {"used": 1, "planned": 1},
+                "points": [
+                    {"value": median if is_zero else None, "reason": None},
+                ],
+            },
+        ],
+    }
+    result, reasons = _beside(
+        [metric], [metric], {key: key}, lambda *_: (None, [], []), {key}
+    )
+    assert reasons == []
+    (cell,) = result[0]["variants"]
+    if is_zero:
+        assert cell["beside"] and cell["comparable"]
+    assert "difference" not in cell
 
 
 @pytest.mark.parametrize("baseline", ["thin", "wide"])

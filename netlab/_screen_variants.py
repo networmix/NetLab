@@ -834,8 +834,15 @@ def _beside(
             }
             own_gap = _median_gap(cell, "This run")
             other_gap = _median_gap(match, "The other run")
-            shared_gap = bool(own_gap) and set(own_gap) == set(other_gap)
-            reasons = own_gap or other_gap or _incomparable(metric, other)
+            incompatible = _incomparable(metric, other)
+            shared_gap = (
+                bool(own_gap and other_gap)
+                and not incompatible
+                and (cell["median"] or {}).get("status")
+                == (match["median"] or {}).get("status")
+                and _point_counts(cell) == _point_counts(match)
+            )
+            reasons = own_gap or other_gap or incompatible
             compared, offers, roundings = compare(name, cell, match)
             if offers:
                 entry["offered"] = offers
@@ -847,18 +854,15 @@ def _beside(
             entry["comparable"] = not reasons
             if not reasons:
                 normalization = metric_facts(name).normalization
+                before, after = _amount(match["median"]), _amount(cell["median"])
                 effect, unusable = paired_effect(
-                    _amount(cell["median"]),
-                    _amount(match["median"]),
+                    after,
+                    before,
                     normalization,
                     design_label="this run",
                     baseline_label="the other run",
                 )
-                if effect is None:
-                    entry["comparable"] = False
-                    reasons = [item.message for item in unusable]
-                else:
-                    before, after = _amount(match["median"]), _amount(cell["median"])
+                if effect is not None:
                     change = (
                         after - before
                         if normalization == "difference"
@@ -869,6 +873,9 @@ def _beside(
                         "estimate": {"approx": float(change)},
                         **_effect_text(name, normalization, change),
                     }
+                elif before != after:
+                    entry["comparable"] = False
+                    reasons = [item.message for item in unusable]
             if reasons:
                 entry["reason"] = " / ".join(reasons)
                 entry["reasons"] = reasons
@@ -931,8 +938,16 @@ def _median_gap(cell: Object, name: str) -> list[str]:
     return list(missing) or [f"{name} has no finite median"]
 
 
+def _point_counts(cell: Object) -> Counter[Fraction | float | str | None]:
+    """Count even points excluded from the median by another variant."""
+    return Counter(
+        _amount(value) if (value := point["value"]) is not None else point.get("reason")
+        for point in cell["points"]
+    )
+
+
 def _incomparable(metric: Object, other: Object) -> list[str]:
-    """Why two finite medians do not compare, if they do not."""
+    """Why the measurements of two metrics cannot be compared."""
     if metric["units"] != other["units"]:
         units = " and ".join(
             " or ".join(view["units"]) or "no unit" for view in (metric, other)
