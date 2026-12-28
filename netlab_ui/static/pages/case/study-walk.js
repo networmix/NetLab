@@ -45,9 +45,10 @@ export async function studyWalk(state, visit, { href, find }) {
   }
   const [previous, next] = await Promise.all([beside(-1, page.previous), beside(1, page.next)]);
   const { variant_label: label, seed, name, runs, failure_label, failure_kinds, occurrences, total_occurrences: total, chance } = page.rows[index];
-  const kinds = failure_label ? [failure_label] : failure_kinds ?? [];
+  // The label is one text for every kind, so their number has a field of its own.
+  const kinds = failure_label ? [failure_label] : failure_kinds ?? [], kindCount = failure_kinds?.length ?? 0;
   // The number covers the runs that the list has read: those of one seed, or of every seed once none is missing.
   const seeds = seed != null && runs > 1 && !from.seed && page.runs.used === page.runs.planned;
-  const often = occurrences?.approx && total?.approx ? { times: occurrences.approx, total: total.approx, runs, seeds, kinds } : chance?.approx ? { share: chance.approx, runs, seeds, kinds } : null;
+  const often = occurrences?.approx && total?.approx ? { times: occurrences.approx, total: total.approx, runs, seeds, kinds, kindCount } : chance?.approx ? { share: chance.approx, runs, seeds, kinds, kindCount } : null;
   return { rank, failures: page.total, previous, next, variant: variantHeading(page.axis, { label }), seed, name, often };
 }
