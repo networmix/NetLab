@@ -6464,7 +6464,11 @@ def check_model_edit_summary(
                 heights(main, status, editor_frame),
             )
             expect(button(status, re.compile(r"^Capacity edge"))).to_have_count(3)
-            more = button(status, "and 27 more")
+            focus_after_totals = more = button(status, "and 27 more")
+            if width == 390:
+                focus_after_totals = button(status, "More model status")
+                focus_after_totals.press("Enter")
+                more = page.get_by_role("menuitem", name="and 27 more", exact=True)
             expect(more).to_be_visible()
             expect(status.get_by_text("Not saved", exact=True)).to_be_visible()
             press(more)
@@ -6480,7 +6484,7 @@ def check_model_edit_summary(
             assert scroll.evaluate("node => node.scrollTop > 0")
             page.keyboard.press("Escape")
             expect(panel).to_be_hidden()
-            expect(more).to_be_focused()
+            expect(focus_after_totals).to_be_focused()
             if width == 390:
                 link(page.locator("header"), "Model").click()
             else:
@@ -6502,6 +6506,21 @@ def check_model_edit_summary(
             expect(status.locator(".model-edit-summary > button")).to_have_count(0)
             assert heights(main, status, editor_frame) == initial_editor
             fits(page)
+            if width == 390:
+                more_status = button(status, "More model status")
+                more_status.press("Enter")
+                menu = page.get_by_role("menu", name="More model status")
+                expect(menu).to_be_in_viewport(ratio=1)
+                expect(
+                    menu.get_by_role(
+                        "menuitem", name="Total traffic 10 → 123,456,789,012 Gb/s"
+                    )
+                ).to_be_visible()
+                page.keyboard.press("Escape")
+                expect(more_status).to_be_focused()
+                page.set_viewport_size({"width": 1280, "height": 844})
+                expect(more_status).to_be_hidden()
+                expect(button(status, "Changes")).to_be_visible()
             print(
                 f"PASS 30 edit totals scroll independently of Model at {width} px",
                 flush=True,

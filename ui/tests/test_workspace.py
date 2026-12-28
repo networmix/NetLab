@@ -2387,7 +2387,7 @@ def write_study_without_steps(path):
     study = yaml.safe_load(STUDY)
     (addition,) = study.pop("recipe")
     study.update(addition["add"])
-    path.write_text(yaml.safe_dump(study))
+    path.write_text(yaml.safe_dump(study, sort_keys=False))
 
 
 @pytest.mark.parametrize(
@@ -2432,7 +2432,8 @@ def test_draft_variants_are_available_before_a_row_builds(tmp_path):
 
 
 def test_study_file_previews_saves_and_runs_every_row(tmp_path):
-    (tmp_path / "inline.yaml").write_text(STUDY)
+    path = tmp_path / "inline.yaml"
+    write_study_without_steps(path)
     workspace = open_workspace(tmp_path)
     try:
         (file,) = workspace.project_view()["files"]
@@ -2457,12 +2458,9 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
         with pytest.raises(WorkspaceError, match="no such row"):
             workspace.preview_drawing({**draft, "row": 4})
 
-        saved = workspace.save({**draft, "text": STUDY + "# Reviewed\n"})
-        assert saved["study"]
-        broken = STUDY.replace("metrics: [delivered]", "metrics: [speed]")
-        refused = workspace.save(
-            {**selected, "revision": saved["revision"], "text": broken}
-        )
+        reviewed = source["text"] + "# Reviewed\n"
+        broken = reviewed.replace("- delivered\n", "- speed\n")
+        refused = workspace.save({**draft, "text": broken})
         assert refused["text"] == broken
         assert (tmp_path / "inline.yaml").read_text() == broken
         assert refused["validation"]["code"] == "invalid"
@@ -2475,8 +2473,9 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
             workspace.start({"study": selected})
         assert error.value.code == "conflict"
         saved = workspace.save(
-            {**selected, "revision": refused["revision"], "text": saved["text"]}
+            {**selected, "revision": refused["revision"], "text": reviewed}
         )
+        assert saved["study"]
         assert "validation" not in saved
         current = {**selected, "revision": saved["revision"]}
         finished = _finished(workspace, workspace.start({"study": current}))
@@ -2594,10 +2593,22 @@ def test_published_studies_do_not_exhaust_the_file_registry(tmp_path, monkeypatc
     try:
         (source,) = workspace.project_view()["files"]
         selected = workspace.input_revision({"id": source["id"]})
+        drawing = workspace.preview_drawing({**selected, "text": STUDY, "row": 3})
+        assert drawing["row"] == 3
+        assert [node["address"] for node in drawing["nodes"]] == ["A", "B"]
         previous = []
         for expected_plans in range(1, 4):
             job = _finished(workspace, workspace.start({"study": selected}))
             assert job["status"] == "completed", job
+            if expected_plans == 1:
+                record = netlab.read_run(
+                    Path(job["location"]) / "4.run.json"
+                ).provenance
+                (evidence,) = record["input_files"]
+                assert (evidence["kind"], evidence["sha256"]) == (
+                    "study",
+                    f"sha256:{digest(STUDY.encode())}",
+                )
             files = workspace.result_files({})["files"]
             assert len(files) == expected_plans
             assert all(file["kind"] == "plan" for file in files)
@@ -2852,11 +2863,15 @@ def test_new_study_with_errors_can_be_repaired_after_saving(tmp_path):
     workspace = open_workspace(tmp_path)
     try:
         prefix = workspace.project_view()["new_model_prefix"]
-        draft = STUDY.replace("$rate", "$speed")
+        draft = STUDY.replace("metrics: [delivered]", "metrics: [speed]")
         saved = workspace.save(
             {"name": "new.yaml", "new_model_prefix": prefix, "text": draft}
         )
-        assert saved["validation"]["issues"]
+        assert any(
+            place["key_path"] == ["study", "metrics"]
+            for issue in saved["validation"]["issues"]
+            for place in issue["places"]
+        )
         assert (tmp_path / "new.yaml").read_text() == draft
         assert workspace.save(
             {"id": saved["id"], "revision": saved["revision"], "text": STUDY}
