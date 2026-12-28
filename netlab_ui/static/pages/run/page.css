@@ -153,8 +153,8 @@
   .run-layout { grid-template-areas: "time" "map" "details"; grid-template-columns: minmax(0, 1fr); }
   .run-schedule-layout { grid-template-areas: "time" "map" "moment" "loss" "details"; }
   .run-schedule-layout:not(:has(.run-schedule-loss)) { grid-template-areas: "time" "map" "moment" "details"; }
-  .run-failure-axis { --run-axis-name: 6rem; --run-reading-width: 5.25rem; --run-axis-end: var(--run-reading-width); }
-  .failures .run-participant { grid-template-columns: var(--run-axis-name) minmax(0, 1fr) var(--run-reading-width); }
+  .run-failure-axis { --run-axis-name: 6rem; --run-reading-width: 5.25rem; --run-axis-end: calc(2 * var(--run-reading-width)); }
+  .failures .run-participant { grid-template-columns: var(--run-axis-name) minmax(0, 1fr) repeat(2, var(--run-reading-width)); }
   .run-extra-reading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .run-map { position: static; height: clamp(240px, 42vh, 380px); }
 }

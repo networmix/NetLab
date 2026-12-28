@@ -178,18 +178,17 @@ function lossBreakdown(app, state, data, showVolume) {
         ...failures ? [bars(row.bands, "failed"),
           reading(text.breakdown.element, null, row.failures, "run-extra-reading"),
           reading(text.downTime, row.down_time, duration(row.down_time, durations[index]), "run-extra-reading")] : [],
-        failures || works ? reading(text.alone, row.alone, row.alone == null ? text.notRecorded : showVolume(row.alone),
-          failures ? "run-extra-reading" : "") : "",
+        failures || works ? reading(text.alone, row.alone, row.alone == null ? text.notRecorded : showVolume(row.alone)) : "",
         reading(text.lost, row.lost, row.lost == null ? text.notRecorded : showVolume(row.lost), "run-participant-lost")));
   });
   const list = rows => element("ul", { class: `run-participants ${layout}` }, ...rows);
   return element("section", { class: "run-breakdown", "aria-label": text.groupLoss },
     figures.length ? element("div", { class: `run-roster ${layout}` },
-      element("div", { class: "run-participant run-participant-head", "aria-hidden": "true" }, element("span", {}, groupName),
+      element("div", { class: "run-participant run-participant-head", "aria-hidden": failures ? null : "true" }, element("span", {}, groupName),
         ...failures ? [element("span", { class: "run-lane" }), ...[text.breakdown.element, text.downTime]
           .map(label => element("span", { class: "run-extra-reading" }, label))] : [],
-        failures || works ? element("span", { class: failures ? "run-extra-reading" : "" }, text.alone) : "",
-        element("span", {}, text.lost)),
+        failures || works ? element("span", {}, text.alone) : "",
+        failures ? tip(element("span", {}, text.lost), text.involvedLoss) : element("span", {}, text.lost)),
       list(figures.slice(0, 6)),
       figures.length > 6 ? disclosure(text.more(figures.length - 6), list(figures.slice(6)), text.fewer) : "")
       : unknown?.approx > 0 ? "" : element("p", { class: "note" }, text.noParticipantLoss),
