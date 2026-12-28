@@ -15,7 +15,7 @@ test("a run without options leaves the choice of readings to the job", () => {
 test("the options of a run reach the server, and a study keeps what its file says", () => {
   const options = { questions: ["time"], solve: 30, build: 5, loads: true, delivery: false, timeLoads: true };
   assert.deepEqual(settings(plain, options), {
-    timeout: 30, build_timeout: 5, questions: ["time"], settings: { outputs: { loads: true }, time_outputs: { delivery: false, tables_at: [], loads: true } },
+    timeout: 30, build_timeout: 5, questions: ["time"], settings: { outputs: { loads: true }, time_outputs: { delivery: false, tables_at: [], loads: true, fullest: true } },
   });
   assert.deepEqual(settings({ ...plain, study: true }, options), { timeout: 30, build_timeout: 5 });
 });

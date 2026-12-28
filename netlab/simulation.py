@@ -314,6 +314,7 @@ def _run_questions(
                     tables_at=time_selection.tables_at,
                     loads=time_selection.loads,
                     recovery=time_selection.recovery,
+                    fullest=time_selection.fullest,
                 )
         elif time_selection is not None:
             raise Refused(

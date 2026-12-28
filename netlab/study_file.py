@@ -694,6 +694,7 @@ def record_loads(job: ModelJob) -> ModelJob:
         tables_at=stated.tables_at if stated else (),
         loads=True,
         recovery=stated.recovery if stated else False,
+        fullest=stated.fullest if stated else False,
     )
     study = job._study
     if study is not None and "metrics" in study["settings"]:

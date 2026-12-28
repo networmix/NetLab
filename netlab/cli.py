@@ -334,7 +334,10 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
         )
     readings = (
         TimeSelection(
-            delivery=delivery is not False, recovery=recovery is not False, loads=loads
+            delivery=delivery is not False,
+            recovery=recovery is not False,
+            loads=loads,
+            fullest=True,
         )
         if delivery is not None or recovery is not None or loads
         else None

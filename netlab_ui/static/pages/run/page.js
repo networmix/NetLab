@@ -2,7 +2,7 @@
 import { chooser, exactText } from "../../dom.js";
 import { atLeastMinute, isLong, nameText, numberFormat, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, timeTexts, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
-import { gapText, lacking, needed } from "../../metrics/reading.js";
+import { gapText, greatest, lacking, needed } from "../../metrics/reading.js";
 import { percent } from "../../metrics/values.js";
 import { button, element, focusOn, input, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
@@ -20,9 +20,9 @@ const volume = quantity => readableQuantities([quantity])[0];
 const recordedVolume = quantity => quantity == null ? text.notRecorded : volume(quantity);
 const reading = (amount, shown, missing = text.notRecorded) => amount
   ? element("span", { title: exactText(amount) }, shown) : missing;
-const combinedText = (combined, shown) => {
+const combinedText = (combined, shown, { largest = false } = {}) => {
   const { value, bound, complete, reason } = combined;
-  const said = !value ? lacking(combined) : bound === "at_least" ? text.atLeast(shown) : bound === "at_most" ? text.upTo(shown) : shown;
+  const said = !value ? lacking(combined) : bound === "at_least" ? text.atLeast(shown) : bound === "at_most" ? text.upTo(shown) : largest ? greatest(shown, value.approx) : shown;
   // The words for one missing reading are its reason.
   if (complete || !reason || !value && said !== "–") return reading(value, said, said);
   return element("span", {}, reading(value, said, said), " · ", reason);
@@ -442,10 +442,9 @@ export function mount(host, app) {
     const lossChoices = () => breakdownChoice(app, data.breakdown, data.traffic_saved ? exportLoss : null);
     const compare = file.kind === "run" && data.runs.length === 1 ? element("div", { class: "run-compare" }) : null;
     const convergence = () => {
-      const source = data.convergence_reading;
-      const reading = source.bound === "exact" && source.complete ? { ...source, bound: "at_most" } : source;
+      const reading = data.convergence_reading;
       const [shown] = readableReadingFormatter([reading.value])([reading]);
-      return metric("convergence", combinedText(reading, shown), { below: needed(source) });
+      return metric("convergence", combinedText(reading, shown, { largest: reading.complete }), { below: needed(reading) });
     };
     host.replaceChildren(lead, questions ? element("div", { class: "head" }, questions) : "", compare ?? "",
       recordNotice(app, notice),

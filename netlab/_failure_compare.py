@@ -176,6 +176,8 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
     theirs = {}
     if over_time or placed:
         theirs["after"] = combined(failed if over_time else placed, ["after"])
+    if placed:
+        theirs["fullest"] = combined(placed, ["utilization"])
     if _sources(failed):
         for name in ("during", "convergence"):
             theirs[name] = combined(failed, [name])
@@ -184,12 +186,17 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
             last = "simulated" if failed[0].static is not None else "after"
             theirs["simulated"] = combined(failed, [last])
     twins = {timed_key(one.timed): one for one in others if one.timed is not None}
+    same = {placed_key(one.case): one for one in placed if one.case is not None}
     found, known = [], set()
     for one in rows:
         row: Object = {"case": one.position}
         if one.case is not None:
             known.add(name := placed_key(one.case))
             row |= compared.case(key, name, _CASE)
+            sides = (side["cases"].get(name, {}) for side in (pair.before, pair.after))
+            if name in same and _alike(*sides):
+                part = same[name].part("utilization")
+                row["their_fullest"] = None if part is None else reading_view(part)
         if one.timed is not None:
             name = timed_key(one.timed)
             if over_time:

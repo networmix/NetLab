@@ -1,5 +1,5 @@
 // How numbers of NetLab's answers are written on the pages of the results.
-import { numberFormat, quantityReadingText, readableQuantities, unitText } from "../quantity.js";
+import { numberFormat, readableQuantities, unitText } from "../quantity.js";
 
 const amountText = numberFormat({ maximumSignificantDigits: 4 });
 const timeText = numberFormat({ maximumSignificantDigits: 7 });
@@ -14,9 +14,6 @@ export function percent(share) {
 export const amount = (value, unit) => unit ? `${amountText(value)} ${unit}` : amountText(value);
 /** A time of a run. It keeps more digits, because close steps have to differ. */
 export const time = (value, unit) => unit ? `${timeText(value)} ${unit}` : timeText(value);
-
-/** A time that another one does not exceed: it is rounded up, so that the text keeps the promise. */
-export const timeAtMost = (value, unit) => quantityReadingText({ value: { approx: value, unit }, bound: "at_most" }, { digits: 7, showUnit: true });
 
 /** A rate that lasts a time, in a unit of its size: 133300 of Gb/s and ms are 133 Gb. */
 export function volume(value, rate, unit) {

@@ -25,7 +25,7 @@ test("an ordinary run keeps delivery and recovery for selected time questions", 
   assert.deepEqual(settings(answer, standard).settings, {});
   assert.deepEqual(settings(answer, { ...standard, questions: ["/still"] }).settings, {});
   assert.deepEqual(settings(answer, { ...standard, delivery: false, recovery: false }).settings,
-    { time_outputs: { delivery: false, tables_at: [] } });
+    { time_outputs: { delivery: false, tables_at: [], fullest: true } });
   assert.deepEqual(settings({ ...answer, study: true }, standard), {});
 });
 
