@@ -818,11 +818,15 @@ test("a simulated case from the list of a study begins with its lost volume", as
     return [tagged(one, "output")[0].textContent, ...tipsIn(one)[0]];
   };
   const all = { seed: 11, runs: 3, failure_kinds: ["one-cable", "one-link"], occurrences: number(26), total_occurrences: number(900) };
-  const together = ["26 of 900 draws · all seeds", "Frequency", "How often this case comes up in 3 runs of the variant together\nKind of failure: one-cable, one-link\nThis run: 11 of 300 draws"];
+  const together = ["26 of 900 draws · all seeds · 2 kinds of failure", "Frequency", "How often this case comes up in 3 runs of the variant together\nKind of failure: one-cable, one-link\nThis run: 11 of 300 draws"];
   assert.deepEqual(await frequency(above, all), together);
   assert.deepEqual(await frequency(`${above}&variant=Today`, all), together);
   assert.deepEqual(await frequency(`${above}&variant=Today&seed=11`, { ...all, runs: 1, occurrences: number(11), total_occurrences: number(300) }),
-    ["11 of 300 draws", "Frequency", "How often this case comes up in this run\nKind of failure: one-cable, one-link"]);
+    ["11 of 300 draws · 2 kinds of failure", "Frequency", "How often this case comes up in this run\nKind of failure: one-cable, one-link"]);
+  // One text can name several kinds. One kind needs no word beside the number, and a chance covers its kinds as a count does.
+  assert.equal((await frequency(above, { ...all, failure_label: "1 cable, 1 link" }))[0], together[0]);
+  assert.equal((await frequency(above, { ...all, failure_kinds: ["one-cable"] }))[0], "26 of 900 draws · all seeds");
+  assert.equal((await frequency(above, { ...all, occurrences: null, total_occurrences: null, chance: number(0.25) }))[0], "25.0% · 2 kinds of failure");
 });
 
 test("the losses of a case have one decimal place, and the one at the end stands apart from 0.05 percentage points on", async () => {
