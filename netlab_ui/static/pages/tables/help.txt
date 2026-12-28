@@ -6,8 +6,10 @@ Tables has the rows behind the numbers of a run or a study. Open the plan of a s
 - The number of a case opens its page.
 - CSV has all matching rows in the order of the table, not only the page on the screen.
 ## Filters
-- Choose a column and enter a text to search for, or an operator with a value, for example `>= 23`, `= 7` or `< 15%`.
+- In Cases, Demands and Runs, search with the text shown in a cell. A number alone finds values that round to its written precision. For an exact comparison or range, enter an operator with a value, such as `= 7` or `< 15%`.
+- Zero and 100% match their exact values.
 - `=7` finds the number 7, and `="7"` the text.
+- Failed elements compares the whole list in the cell.
 - A filter on a number needs one unit in the whole column. Where units differ, the CSV writes the unit beside each value.
 - If a table of link loads is too large to show, filter it by case, variant or link.
 ## Missing values
@@ -16,5 +18,5 @@ Tables has the rows behind the numbers of a run or a study. Open the plan of a s
 ## How some columns are calculated
 - Load is all traffic on a direction of a link. Open capacity is what the failure leaves for traffic, and Utilization divides the load by it. A closed direction has no utilization.
 - Grouped by link, Load, Open capacity and Utilization each have their own maximum, which can come from different cases. Utilization names its case and direction.
-- Cases with lost traffic, in Demands, adds up the weights of the rows with a loss. A case in which two demands lose traffic counts twice.
+- Draws with loss in Demands adds the draw counts of the rows with a loss. For cases weighted by probability, the same column adds their probability weights. If two demands lose traffic in a case, each contributes its weight.
 - Path stretch p99 belongs to one case. A group shows the greatest of its cases, while Study compares variants by their median.

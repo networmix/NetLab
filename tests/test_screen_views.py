@@ -1085,6 +1085,234 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         )
 
 
+@pytest.mark.parametrize(("key", "text"), [("case", "1"), ("affected", "ab")])
+def test_tables_filter_by_displayed_case_and_failed_elements(checked, key, text):
+    _, _, study, selection = checked
+    query = dict(
+        include_axes=True,
+        table="cases",
+        selection=selection,
+        filters=[{"key": key, "text": text}],
+    )
+    table = table_view(study, **query)
+    assert [row["case"] for row in table["rows"]] == [1]
+    assert [
+        row["case"]
+        for row in csv.DictReader(StringIO(table_view(study, **query, format="csv")))
+    ] == ["1"]
+
+
+def test_tables_failure_name_uses_the_same_weight_as_the_typed_link(checked):
+    _, _, study, selection = checked
+    (original,) = study.rows
+    failed = original.observations[-1]
+    cable = {**failed.causes[0], "failure": "one-cable"}
+    link = {**cable, "failure": "one-link"}
+    mixed = replace(
+        failed,
+        causes=(cable, link),
+        group_keys=(),
+        weight_kind="occurrences",
+        weight=Fraction(26),
+        cause_weights=(((0,), Fraction(17)), ((1,), Fraction(9))),
+    )
+    study = ScreenStudy.from_rows([replace(original, observations=(mixed,))])
+    request = dict(
+        table="demands", include_axes=True, selection=selection, group_by=["demand"]
+    )
+    for condition in (
+        {"text": "one-cable"},
+        {"text": "cable"},
+        {"op": "eq", "value": "one-cable"},
+    ):
+        query = {**request, "filters": [{"key": "kind", **condition}]}
+        (row,) = table_view(study, **query)["rows"]
+        assert row["weight"]["exact"] == "17/1"
+        (exported,) = csv.DictReader(StringIO(table_view(study, **query, format="csv")))
+        assert exported["weight"] == "17"
+    # This caption describes alternative causes of the case, rather than a recorded combination.
+    caption = {"key": "kind", "text": "one-cable + one-link"}
+    (row,) = table_view(study, **request, filters=[caption])["rows"]
+    assert row["weight"]["exact"] == "26/1"
+
+
+@pytest.mark.parametrize("table", ["cases", "demands"])
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("one-link", [("one-link + two-links", 2)]),
+        ("two-links", [("one-link + two-links", 2), ("two-links", 3)]),
+        ("one-link + two-links", [("one-link + two-links", 2)]),
+    ],
+)
+def test_tables_filter_rules_that_acted_together(checked, table, name, expected):
+    _, _, study, selection = checked
+    (original,) = study.rows
+    failed = original.observations[-1]
+    cause = failed.causes[0]
+    mixed = replace(
+        failed,
+        causes=(
+            {**cause, "failure": "one-link"},
+            {**cause, "failure": "two-links"},
+        ),
+        group_keys=(),
+        weight_kind="occurrences",
+        weight=Fraction(5),
+        cause_weights=(((0, 1), Fraction(2)), ((1,), Fraction(3))),
+    )
+    study = ScreenStudy.from_rows([replace(original, observations=(mixed,))])
+    request = dict(
+        table=table, selection=selection, filters=[{"key": "kind", "text": name}]
+    )
+    for include_axes in (False, True):
+        query = {**request, "include_axes": include_axes}
+        rows = table_view(study, **query)["rows"]
+        assert (
+            sorted((row["kind"], Fraction(row["weight"]["exact"])) for row in rows)
+            == expected
+        )
+        exported = csv.DictReader(StringIO(table_view(study, **query, format="csv")))
+        assert (
+            sorted((row["kind"], Fraction(row["weight"])) for row in exported)
+            == expected
+        )
+
+
+@pytest.mark.parametrize(
+    ("key", "text", "wanted"),
+    [
+        ("loss", "0", "all-delivered"),
+        ("loss", "0.0", "all-delivered"),
+        ("delivery", "0%", "none-delivered"),
+        ("delivery", "100%", "all-delivered"),
+    ],
+)
+def test_tables_filter_exact_zero_and_one_hundred_percent(checked, key, text, wanted):
+    _, _, study, selection = checked
+    (original,) = study.rows
+    observation = original.observations[0]
+    readings = [
+        ("all-delivered", "0", "1"),
+        ("almost-all", "0.03125", "0.997"),
+        ("none-delivered", "10", "0"),
+        ("almost-none", "9", "0.0003125"),
+    ]
+    study = ScreenStudy.from_rows(
+        [
+            replace(
+                original,
+                row=name,
+                observations=(
+                    replace(
+                        observation,
+                        readings={
+                            **observation.readings,
+                            "loss": Reading(Fraction(loss), "Gb/s"),
+                            "delivery": Reading(Fraction(delivery)),
+                        },
+                    ),
+                ),
+            )
+            for name, loss, delivery in readings
+        ]
+    )
+    page = table_view(
+        study,
+        table="cases",
+        selection=selection,
+        include_axes=True,
+        filters=[{"key": key, "text": text}],
+    )
+    assert [row["row"] for row in page["rows"]] == [wanted]
+
+
+@pytest.mark.parametrize(
+    ("key", "text", "message"),
+    [
+        ("delivery", "abc", "enter a numeric filter value"),
+        ("case", "> x", "enter an integer"),
+        ("loss", "10 Mb/s", "different units"),
+    ],
+)
+def test_tables_report_invalid_filter_input(checked, key, text, message):
+    _, _, study, selection = checked
+    for format in ("json", "csv"):
+        with pytest.raises(ValueError, match=message):
+            table_view(
+                study,
+                table="cases",
+                include_axes=True,
+                selection=selection,
+                filters=[{"key": key, "text": text}],
+                format=format,
+            )
+
+
+def test_tables_number_filters_use_the_typed_precision_and_exact_operators(checked):
+    _, _, study, selection = checked
+    (original,) = study.rows
+    (observation, *_) = original.observations
+    rates = {
+        "lower": "0.2485",
+        "middle": "0.24933",
+        "upper": "0.2495",
+        "tiny": "0.000000001",
+        "near-all": "0.999999999",
+    }
+    volume = ("Gb/s", "ms")
+    amounts = {
+        "lower": Reading(Fraction("8.82449"), volume),
+        "middle": Reading(Fraction("1234.49"), volume),
+        "upper": Reading(Fraction("8.8245"), volume),
+        "tiny": Reading(Fraction("6.999"), volume, bound="at_least"),
+        "near-all": Reading(None, reason="not-recorded"),
+    }
+    study = ScreenStudy.from_rows(
+        [
+            replace(
+                original,
+                row=name,
+                observations=(
+                    replace(
+                        observation,
+                        readings={
+                            **observation.readings,
+                            "delivery": Reading(Fraction(rate)),
+                            "loss": amounts[name],
+                        },
+                    ),
+                ),
+            )
+            for name, rate in rates.items()
+        ]
+    )
+
+    def finds(key, text):
+        response = table_view(
+            study,
+            table="cases",
+            include_axes=True,
+            selection=selection,
+            filters=[{"key": key, "text": text}],
+        )
+        return {row["row"] for row in response["rows"]}
+
+    assert finds("delivery", "24.9%") == {"lower", "middle"}
+    assert finds("delivery", "24.933%") == {"middle"}
+    assert finds("delivery", "=24.9%") == set()
+    assert finds("delivery", "≥24.95%") == {"upper", "near-all"}
+    assert finds("delivery", "<0.000001%") == {"tiny"}
+    assert finds("delivery", ">99.999999%") == {"near-all"}
+    assert finds("loss", "8.824 Mb") == {"lower"}
+    assert finds("loss", "1,234") == {"middle"}
+    assert finds("loss", "at least 6") == finds("loss", "6") == {"tiny"}
+    assert finds("loss", "7") == set()
+    assert (
+        finds("loss", "Not recorded") == finds("loss", "not-recorded") == {"near-all"}
+    )
+
+
 def test_demand_mean_counts_only_runs_with_a_weighted_reading():
     column = Column("offered", "Offered", "metric", "mean_per_run")
     rows = [

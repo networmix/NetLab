@@ -20,7 +20,11 @@ const count = numberFormat();
 const stateNote = ({ state, message }, fallback) => state && message
   ? tip(element("span", {}, state), message) : state ?? message ?? fallback;
 // The typed text of a value keeps 20.0 apart from 20, which are one number here.
-const sent = ({ key, op, value, typed, any }) => any ? { any: any.map(sent) } : typed ? { key, op, typed } : { key, op, value };
+function sent({ key, op, value, typed, any, text }) {
+  if (any) return { any: any.map(sent) };
+  if (typed) return { key, op, typed };
+  return op ? { key, op, value } : { key, text };
+}
 
 export const up = ({ record }) => ({ page: "results", state: { record } });
 
@@ -222,7 +226,8 @@ export function mount(host, app) {
     const { state } = scope;
     // While records are read another table can become the one that opens by itself. A choice about columns keeps this one.
     const arrange = values => change({ ...answer.progress.running ? { table: answer.table } : {}, ...values });
-    const { available_columns: fields, columns, rows, group_by: groups, sort, filters } = answer;
+    const { available_columns: fields, rows, group_by: groups, sort, filters } = answer;
+    const columns = answer.columns.map(column => column.display_label ? { ...column, label: column.display_label } : column);
     const grouped = groups.length > 0 || answer.pivot;
     const table = answer.tables.find(one => one.key === answer.table);
     const available = fields.filter(one => one.available !== false);
@@ -259,9 +264,15 @@ export function mount(host, app) {
     const measure = answer.pivot ? chooser(text.value, "value", metrics.map(one => [one.key, one.label]),
       answer.value, value => arrange({ value, sort: null })) : "";
     const setFilters = next => arrange({ filters: serial(next), sort: answer.pivot ? null : state.sort });
+    const shownColumns = new Map(columns.map(column => [column.key, column]));
+    const followsCells = ["cases", "demands", "runs"].includes(answer.table);
+    const filterFields = followsCells ? available.flatMap(one => {
+      const shown = shownColumns.get(one.key);
+      return (shown || grouped) && !one.mixed_units ? [{ ...one, label: shown?.label ?? one.label }] : [];
+    }) : available;
     const field = element("select", { "aria-label": text.filterColumn, "data-focus": "filter-column" },
-      ...available.map(one => element("option", { value: one.key }, one.label)),
-      unavailable.length ? element("optgroup", { label: text.emptyColumns, disabled: "" },
+      ...filterFields.map(one => element("option", { value: one.key }, one.label)),
+      !followsCells && unavailable.length ? element("optgroup", { label: text.emptyColumns, disabled: "" },
         ...unavailable.map(one => element("option", { value: one.key }, one.label))) : "");
     const search = input({ "aria-label": text.filterValue, "data-focus": "filter-value", required: "" });
     const suggestions = element("select", { "aria-label": text.filterChoices, class: "tables-choices", hidden: "" });
@@ -272,12 +283,12 @@ export function mount(host, app) {
       suggestions.hidden = !choices.length;
       search.placeholder = column?.kind === "metric" ? text.measureFilter : text.filterValue;
     }
-    offerValues(available[0]);
-    field.addEventListener("change", () => offerValues(available.find(one => one.key === field.value)));
+    offerValues(filterFields[0]);
+    field.addEventListener("change", () => offerValues(filterFields.find(one => one.key === field.value)));
     suggestions.addEventListener("change", () => {
       if (suggestions.value) search.value = suggestions.value;
     });
-    const form = element("form", { class: "tables-filter", "aria-label": text.filters }, field, search, suggestions,
+    const form = element("form", { class: "tables-filter", "aria-label": text.filters, hidden: filterFields.length ? null : "" }, field, search, suggestions,
       element("button", { type: "submit" }, text.apply));
     form.addEventListener("submit", event => {
       event.preventDefault();
@@ -287,9 +298,10 @@ export function mount(host, app) {
     });
     const chips = filters.length ? element("ul", { class: "tables-chips", "aria-label": text.filters },
       ...filters.map((filter, index) => {
-        const label = filter.label && /^(?:[<>!=])/.test(filter.text)
-          ? `${filter.label}${filter.text.replace(/^(<=|>=|!=|=|<|>)\s+/, "$1")}`
-          : [filter.label, filter.text].filter(Boolean).join(" ");
+        const columnLabel = shownColumns.get(filter.key)?.label ?? filter.label;
+        const label = columnLabel && /^(?:[<>!=])/.test(filter.text)
+          ? `${columnLabel}${filter.text.replace(/^(<=|>=|!=|=|<|>)\s+/, "$1")}`
+          : [columnLabel, filter.text].filter(Boolean).join(" ");
         return element("li", {}, button(`${label} ×`, () => setFilters(filters.filter((_, n) => n !== index).map(sent)),
           { "aria-label": text.remove(label) }));
       }), element("li", {}, button(text.clear, () => setFilters([]), { class: "quiet" }))) : "";
@@ -337,6 +349,7 @@ export function mount(host, app) {
         if (column.key === "variant") extra.text = row.variant_label;
         else if (row.labels?.[column.key]) extra.text = row.labels[column.key];
         if (column.key === "failure_group" && row.failure_group_label) extra.text = row.failure_group_label;
+        extra.text = row.cell_text?.[column.key] ?? extra.text;
         if (row.table_query && metric && !absent(value)) extra.href = app.href("tables", tableAddress(state.record, {
           ...row.table_query, filters: [...row.table_query.filters, ...(column.filters ?? [])],
         }));
