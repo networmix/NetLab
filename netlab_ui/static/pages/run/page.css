@@ -92,7 +92,12 @@
 .run-track .run-band, .run-track-key i { background: currentColor; }
 .run-track :is([data-kind=work], [data-kind=drained]), .run-track-key [data-kind=drained] { opacity: .48; }
 .run-track :is([data-kind=wait], [data-kind=held]), .run-track-key [data-kind=wait] { height: 2px; top: 50%; }
-.run-track-key [data-kind=deadline] { width: 0; height: 1em; border-inline-start: 2px dashed var(--ink); border-radius: 0; }
+.run-track-key [data-kind=deadline] {
+  width: 2px;
+  height: 1em;
+  border-radius: 0;
+  background: repeating-linear-gradient(var(--ink) 0 3px, transparent 3px 6px);
+}
 .run-moment { grid-area: moment; min-width: 0; }
 .run-moment h2 { margin: 0; }
 .run-moment .rows :is(th, td) { padding-inline-end: var(--space-3); }

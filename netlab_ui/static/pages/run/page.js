@@ -80,7 +80,8 @@ function pages(app, state, window, field) {
     label(text.previous, window.previous), label(text.next, window.next));
 }
 
-function eventTable(app, state, events, instant, saved, clock, showVolumeReadings) {
+function eventTable(app, state, data, clock, showVolumeReadings) {
+  const { events, instant, traffic_saved: saved, covered: [begin] } = data;
   const current = events.rows.findIndex(row => row.index === instant?.period);
   const peaks = events.convergence && saved ? quantityReadingTexts(events.rows.flatMap(row =>
     [row.peak_during_reading, row.peak_after_reading]), { display: "percent" }) : [];
@@ -101,7 +102,7 @@ function eventTable(app, state, events, instant, saved, clock, showVolumeReading
     class: `run-event-link${first.at.exact === instant?.at.exact ? " run-at" : ""}`,
   }, element("span", {}, first.label), others.length ? element("span", {}, ` +${others.length}`) : "") : "";
   const rows = events.rows.map((row, index) => [
-    element("td", {}, row.initial_loss ? text.start : open(row.events)),
+    element("td", {}, !row.events.length && row.start.exact === begin.exact ? text.start : open(row.events)),
     element("td", {},
       element("a", { class: "run-event-time", title: [row.start, row.end].map(amount => exactText(amount)).join(" – "),
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
@@ -227,9 +228,13 @@ function schedule(data, choose, clock) {
     [kinds.has("wait") || kinds.has("held"), "wait", text.waiting],
     [data.chart.deadline, "deadline", text.by],
   ].filter(([present]) => present);
+  const timeWithExact = bounds => {
+    const shown = span(bounds, clock), exact = span(bounds, amount => exactText(amount));
+    return shown === exact ? shown : `${shown} (${exact})`;
+  };
   const lines = instant?.span ? [
-    [text.interval, instant.span.map(amount => exactText(amount)).join(" – ")],
-    [text.time, exactText(instant.at)],
+    [text.interval, timeWithExact(instant.span)],
+    [text.time, timeWithExact([instant.at])],
     ...loss?.lost ? [[text.lost, volume(loss.lost)]] : [],
     ...loss?.offered ? [[text.offeredVolume, volume(loss.offered)]] : [],
     ...loss?.peak_share ? [[text.intervalPeak, `${quantityText(loss.peak_share, "percent")} · ${clock(loss.peak_at)}`]] : [],
@@ -440,7 +445,7 @@ export function mount(host, app) {
       ...(data.breakdown?.rows.flatMap(row => [row.lost, row.alone]) ?? []),
       ...data.work.tasks.flatMap(task => [task.lost, task.alone])]);
     const showVolume = value => showVolumeReadings([{ value }])[0];
-    const table = () => eventTable(app, pinned, data.events, data.instant, data.traffic_saved, clock, showVolumeReadings);
+    const table = () => eventTable(app, pinned, data, clock, showVolumeReadings);
     const detail = element("div", { class: "run-details", tabindex: "-1" },
       data.scheduled ? element("details", { open: detailsOpen ? "" : null }, element("summary", {}, text.parts),
         work ? tabs(app, "run", sections, { label: text.parts }) : "",
@@ -506,8 +511,8 @@ export function mount(host, app) {
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });
     if (activeControl) focusOn(activeControl, host);
     // A folder may list a study in place of its individual runs.
-    void visit.request("/results", { model: null }).then(({ files }) => {
-      if (visit.signal.aborted) return;
+    try {
+      const { files } = await visit.request("/results", { model: null });
       const opener = list(state);
       const own = opener.page === "study" ? opener.state.record : address.record;
       const others = files.filter(one => one.name !== address.record && one.name !== own);
@@ -520,7 +525,9 @@ export function mount(host, app) {
           option.textContent = names.get(option.value) ?? option.value;
         }
       });
-    }).catch(() => {});
+    } catch (error) {
+      if (error.name === "AbortError" || error.code === "record_changed") throw error;
+    }
 
     const mapNotice = explanation => element("p", { class: "note", role: "status" }, explanation, " ",
       button(text.mapTable, () => {
