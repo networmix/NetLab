@@ -1724,7 +1724,7 @@ def check_show_whole_network(
             )
             expect(page).to_have_url(re.compile(r"select=record:recipe/0$"))
             open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             replace_source(editor, ACTIONS_STEPS)
             if width == 390:
                 link(page.locator("header"), "Model").click()
@@ -4515,7 +4515,7 @@ def check_record_header(
             expect(run).to_be_enabled(timeout=JOB_WAIT)
             model_file(page, model.name)
             open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             before = model.read_text(encoding="utf-8")
             changed = f"# Checked draft at {width} px\n{before}"
             replace_source(editor, changed)
@@ -5600,7 +5600,7 @@ def check_workbench(
         expect(options.get_by_text(f"Enter a time up to {limit} s.")).to_be_visible()
         button(options, "Cancel").click()
         open_yaml(page)
-        editor = page.get_by_role("textbox", name="Source text")
+        editor = page.get_by_role("textbox", name="Model", exact=True)
         expect(editor).to_contain_text("capacity: 10")
         draft = MODEL + "# local draft\n"
         replace_source(editor, draft)
@@ -6075,7 +6075,7 @@ def check_keyboard(
             else:
                 expect(redo.locator("svg")).to_be_visible()
             open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             expect(editor).to_contain_text("demand")
             press(button(page, "Undo"))
             expect(page.locator("header [data-action=save]")).to_be_disabled()
@@ -6148,7 +6148,7 @@ def check_draft_recovery(
             previous = wire.get_attribute("aria-label")
             assert previous
             open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             if width == 390:
                 expect(page.locator(".model .middle")).to_be_hidden()
                 source_bounds = page.locator(".model .text").bounding_box()
@@ -6221,7 +6221,7 @@ def check_capacity_directions(
             status = page.locator("footer.status")
             expect(status).to_contain_text("✓ No errors")
             open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             rows = status.locator("span").filter(has_text=re.compile(r"^Capacity "))
             for capacity, expected in (
                 ("{A: 120, B: 30}", ["Capacity A → B 100 → 120 Gb/s"]),
@@ -6285,7 +6285,7 @@ def check_model_edit_summary(
             page.set_viewport_size({"width": width, "height": 844})
             status = page.locator("footer.status")
             expect(status).to_contain_text("✓ No errors")
-            editor = page.get_by_role("textbox", name="Source text")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
             editor_frame = page.locator(".model .text")
             drawing = page.get_by_role("group", name="Network", exact=True)
             drawing_frame = page.locator(".model .drawing-host")

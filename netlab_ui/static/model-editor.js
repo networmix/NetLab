@@ -11,7 +11,7 @@ import {
   searchKeymap, setSearchQuery, syntaxHighlighting, tags, undo, unfoldAll, unfoldEffect, yaml,
 } from "./editor-deps.js";
 
-const localOK = "Local syntax OK";
+const localOK = "No errors";
 const colors = HighlightStyle.define([
   { tag: [tags.propertyName, tags.attributeName], color: "#254f62", fontWeight: "600" },
   { tag: [tags.string, tags.special(tags.string)], color: "#17633f" },
@@ -19,10 +19,10 @@ const colors = HighlightStyle.define([
   { tag: tags.comment, color: "#536565", fontStyle: "italic" },
 ]);
 const unlocated = {
-  "external-source": "This location is in another source.",
-  "unknown-location": "The source location is unknown.",
-  "unresolved-path": "The path does not identify a unique value here.",
-  "coordinate-mismatch": "The coordinates do not match this path.",
+  "external-source": "This is in another file.",
+  "unknown-location": "The line is unknown.",
+  "unresolved-path": "The line is unknown.",
+  "coordinate-mismatch": "The line is unknown.",
 };
 
 function sameKey(key, step) {
@@ -63,11 +63,6 @@ function pointOffset(doc, line, column) {
     offset += character.length;
   }
   return remaining === 0 ? offset : null;
-}
-
-function location(doc, offset) {
-  const line = doc.lineAt(offset);
-  return `${line.number}:${[...doc.sliceString(line.from, offset)].length + 1}`;
 }
 
 function resolvePlace(doc, parsed, source, place, kind) {
@@ -201,7 +196,6 @@ function searchPanel(view) {
   const one = button("Replace", () => run(replaceNext));
   const all = button("Replace all", () => run(replaceAll));
   const close = button("Close", () => closeFind(view));
-  close.setAttribute("aria-label", "Close search");
   const dom = element("div", { class: "model-editor-find" },
     element("div", {}, find, previous, next, count, close),
     element("div", {}, replacement, one, all, notice, element("label", {}, matchCase, " Match case")));
@@ -259,8 +253,8 @@ function outlineList(node, text, go) {
       const label = key ? text.slice(range[0], range[1]).replace(/\s+/g, " ") : `[${index}]`;
       const jump = button(label, () => go(range[0], range[1]));
       if ((isMap(value) || isSeq(value)) && value.items.length) {
-        jump.textContent = "Go to source";
-        jump.setAttribute("aria-label", `Go to ${label}`);
+        jump.textContent = "Go to line";
+        jump.setAttribute("aria-label", `Go to line for ${label}`);
         const branch = element("details", {}, element("summary", {}, label), jump);
         branch.addEventListener("toggle", () => {
           if (branch.open && branch.childElementCount === 2) branch.append(outlineList(value, text, go));
@@ -413,7 +407,7 @@ export function createModelEditor(parent, { onChange, showSyntaxStatus = true } 
   const diagnostics = element("div", { class: "model-editor-issues", role: "alert", hidden: "" });
   const host = element("div", { class: "model-editor-input" });
   const tools = element("div", { class: "model-editor-tools" },
-    button("Find in text", () => openFind(view)),
+    button("Find", () => openFind(view)),
     button("Fold all", () => foldAll(view)),
     button("Unfold all", () => unfoldAll(view)),
     outline, syntaxStatus);
@@ -444,7 +438,7 @@ export function createModelEditor(parent, { onChange, showSyntaxStatus = true } 
         yaml(),
         editable.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
         EditorView.cspNonce.of(document.getElementById("netlab-entry")?.nonce ?? ""),
-        EditorView.contentAttributes.of({ "aria-label": "Source text", spellcheck: "false" }),
+        EditorView.contentAttributes.of({ "aria-label": "Model", spellcheck: "false" }),
         EditorView.domEventHandlers({ beforeinput: replaceSelectedText }),
         EditorView.lineWrapping,
         lineNumbers(), foldGutter(), highlightActiveLine(), highlightActiveLineGutter(), syntaxHighlighting(colors),
@@ -480,7 +474,7 @@ export function createModelEditor(parent, { onChange, showSyntaxStatus = true } 
   function refreshOutline() {
     if (destroyed || !outline.open) return;
     if (syntaxReport.state !== "ok") {
-      structure.replaceChildren(syntaxReport.state === "pending" ? "Checking syntax…"
+      structure.replaceChildren(syntaxReport.state === "pending" ? "Checking"
         : "Outline is unavailable for the current text.");
       return;
     }
@@ -513,7 +507,7 @@ export function createModelEditor(parent, { onChange, showSyntaxStatus = true } 
     syntaxStatus.dataset.syntax = state;
     syntaxStatus.hidden = false;
     if (!problem) {
-      const label = state === "pending" ? "Checking syntax…" : state === "ok" ? localOK : "Local syntax check unavailable";
+      const label = state === "pending" ? "Checking" : state === "ok" ? localOK : "Local syntax check unavailable";
       if (syntaxStatus.textContent !== label) syntaxStatus.textContent = label;
       return;
     }
@@ -527,7 +521,7 @@ export function createModelEditor(parent, { onChange, showSyntaxStatus = true } 
       syntaxStatus.replaceChildren();
       return;
     }
-    const label = `${format.toUpperCase()} syntax error${located ? ` at ${location(view.state.doc, at)}` : ""}`;
+    const label = `1 error${located ? `, line ${view.state.doc.lineAt(at).number}` : ""}`;
     syntaxStatus.replaceChildren(located ? button(label, () => {
       selectRange(view, at, at);
       view.focus();
@@ -551,7 +545,7 @@ export function createModelEditor(parent, { onChange, showSyntaxStatus = true } 
     parsed = null;
     syntaxReport = { state: "pending" };
     structure.replaceChildren();
-    if (outline.open) structure.textContent = "Checking syntax…";
+    if (outline.open) structure.textContent = "Checking";
     renderSyntax();
   }
 
@@ -614,9 +608,8 @@ export function createModelEditor(parent, { onChange, showSyntaxStatus = true } 
     diagnostics.hidden = issues.length === 0;
     diagnostics.replaceChildren();
     if (issues.length) {
-      if (action) diagnostics.append(element("strong", {}, `${action} failed`));
       diagnostics.append(element("ul", {}, ...issues.map(issue => element("li", {},
-        element("p", {}, issue.message ?? issue.rule ?? "Source issue"),
+        element("p", {}, issue.message ?? issue.rule ?? "Error"),
         ...(issue.places ?? []).map(place => diagnosticPlace(place, captured, current))))));
     }
     renderSyntax();
@@ -626,7 +619,6 @@ export function createModelEditor(parent, { onChange, showSyntaxStatus = true } 
   function diagnosticPlace(place, captured, current) {
     const { source } = current;
     const line = place.line > 0 ? `Line ${place.line}` : "";
-    const coordinate = place.column > 0 && line ? `${line}, column ${place.column}` : line;
     const kind = "point";
     const range = resolvePlace(view.state.doc, parsed, source, place, kind);
     const details = label => element("details", {},
@@ -636,17 +628,17 @@ export function createModelEditor(parent, { onChange, showSyntaxStatus = true } 
         column: place.column ?? null, key_path: place.key_path ?? null,
       })));
     if (typeof range !== "string" || (range === "unresolved-path" && !parsed)) {
-      const jump = button(coordinate, () => {
+      const jump = button(line, () => {
         if (current !== sdkDiagnostics) return;
         const result = revealPlaces(captured, [place], kind, source);
         if (result.status === "unavailable" && snapshot === captured && syntaxReport.state !== "pending") {
-          navigationStatus.textContent = unlocated[result.reason] ?? "This location is unavailable.";
+          navigationStatus.textContent = unlocated[result.reason] ?? "The line is unknown.";
         }
       });
       return typeof range === "string" ? element("div", {}, jump, details("Location details")) : jump;
     }
-    const message = range === "external-source" ? "Other source" : unlocated[range];
-    return details(coordinate ? `${message} · ${coordinate}` : message);
+    const message = range === "external-source" ? "Another file" : unlocated[range];
+    return details(line ? `${message} · ${line}` : message);
   }
 
   publish();
