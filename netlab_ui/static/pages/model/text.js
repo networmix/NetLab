@@ -47,7 +47,7 @@ export const text = {
     count: (n, one) => count(n, one), unplaced: n => `${count(n, "node")} without coordinates`,
     need: "Paste a list of links.", needCapacity: "Enter a capacity above zero.", needNear: "Enter a distance in km.",
   },
-  start: { title: "New model", open: "Open a file", steps: "Generate in steps", draw: "Draw on the map", drawTip: "Find a city or click the map, and drag between two places to connect them.", help: "How to make a model" },
+  start: { title: "New model", steps: "Generate in steps", draw: "Draw on the map", drawTip: "Find a city or click the map, and drag between two places to connect them.", help: "Open Help" },
   place: { title: "New place", name: "Name", rename: "Rename", nodes: "Nodes, separated by commas", go: "Add place", open: "Open" },
   node: { place: "Place", none: "No place", add: "Add node" },
   link: { title: "New link", from: "From", to: "To", capacity: "Capacity", delay: "Delay", go: "Add link", needNodes: name => `${name} has no nodes.`, to_: "Add a link to", choose: "Choose a node", between: (a, b) => `${a} – ${b}`, total: "Total capacity" },

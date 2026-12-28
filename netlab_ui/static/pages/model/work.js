@@ -634,9 +634,10 @@ export function createWork(host, app) {
 
   /** The ways to begin, while there is no model yet. */
   const starting = () => [element("h3", {}, text.start.title), element("div", { class: "start" },
-    files.project.files.some(one => ["model", "folder"].includes(one.kind)) ? button(text.start.open, () => app.choose()) : "",
-    button(text.paste.title, () => pasteList(desk)), button(text.start.steps, event => outline.addStep(event.currentTarget), { title: text.outline.tips.recipe }),
-    button(text.start.draw, () => finder.focus(), { title: text.start.drawTip }), button(text.start.help, () => app.help("model"), { class: "quiet" }))];
+    button(text.start.draw, () => finder.focus(), { title: text.start.drawTip }),
+    button(text.paste.title, () => pasteList(desk)),
+    button(text.start.steps, event => outline.addStep(event.currentTarget), { title: text.outline.tips.recipe }),
+    button(text.start.help, () => app.help("model")))];
 
   /** Gives the open panel another address. The panel stays the same, so that nothing in it is lost. */
   function goOn(object) {
