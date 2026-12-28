@@ -233,7 +233,13 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
    * the middle. Gives the labels, and the boxes of what failed, which the names of the nodes leave free. */
   function countsOf(wires, lost) {
     const tall = flat() ? plan.height : height, all = [...spots.values()].map(one => ({ ...one, w: one.width / 2 || one.reach, h: one.height / 2 || one.reach })), taken = [];
-    const labels = wires.filter(one => one.count).map(({ drawn: { a, b, key }, said, parts, count }) => {
+    const groups = new Set();
+    const counted = wires.filter(({ count, said: { countGroup } }) => {
+      if (!count || groups.has(countGroup)) return false;
+      if (countGroup !== undefined) groups.add(countGroup);
+      return true;
+    });
+    const labels = counted.map(({ drawn: { a, b, key }, said, parts, count }) => {
       const half = count.length * 4 + 6, middle = middleOf(parts, a, b), { turn } = middle, [from, to] = [spots.get(a.key), spots.get(b.key)];
       const near = Math.hypot(from.x - to.x, from.y - to.y) - room(a, turn) - room(b, turn) < 2 * half;
       let at = middle;
@@ -439,7 +445,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     if (blocked) { drawTools(false); drawCrumbs(); return; }
     const focused = node.contains(document.activeElement) ? document.activeElement.dataset?.key : null, map = !flat(),
       // A state that has gone leaves only the colors of the network itself, and only where they were chosen.
-      layer = coloring(network, state, assigning() !== null ? "as" : rooms && !colorsOf(network, state).some(one => one.id === color) ? null : color), paint = layer?.paint(network, part, look.loads);
+      layer = coloring(network, state, assigning() !== null ? "as" : rooms && !colorsOf(network, state).some(one => one.id === color) ? null : color,
+        layers.defaultColor), paint = layer?.paint(network, part, look.loads);
     canvas.classList.toggle("map", map);
     canvas.classList.toggle("stacked", isStacked());
     canvas.classList.toggle("pale", locked);

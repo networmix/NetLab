@@ -15,6 +15,10 @@
 }
 .run-choices:empty { display: none; }
 .run-choices:not(:empty), .run-values, .run-range { margin: var(--space-4) 0; }
+.run .run-range-chip { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2);
+  margin-block-end: var(--space-2); border-radius: 1em; background: var(--focus-light); color: var(--ink);
+  font-size: var(--text-small); text-decoration: none; }
+.run-range-chip:hover > :first-child { text-decoration: underline; }
 .run-values dt { color: var(--muted); font-size: var(--text-small); }
 .run-values dd { margin: 0; font-size: var(--text-head); font-weight: 600; }
 .run-chart { margin: 0; position: relative; }
@@ -74,8 +78,9 @@
 .run-course .run-chart svg { margin-block-start: 0; }
 .run-course :is(.run-plot, .run-x-axis) { margin-inline-start: var(--run-axis-name); }
 .run-course .run-x-axis:has(.run-quiet) .run-quiet { background: none; }
-.run-interval { position: absolute; inset: var(--run-course-title) 0 0 var(--run-axis-name); pointer-events: none; }
+.run-interval, .run-finish { position: absolute; inset: var(--run-course-title) 0 0 var(--run-axis-name); pointer-events: none; }
 .run-interval > span { position: absolute; inset-block: 0; background: var(--focus-light); }
+.run-finish .run-deadline { position: absolute; inset-block: 0; border-inline-start: 1.5px dashed var(--ink); }
 .run-tracks { position: relative; }
 .run-track { display: grid; grid-template-columns: var(--run-axis-name) minmax(0, 1fr);
   align-items: center; border-bottom: 1px solid var(--line); font-size: var(--text-small); }
@@ -86,12 +91,11 @@
 .run-track .run-lane { margin: 0; height: .55rem; }
 .run-track .run-lane + .run-lane { margin-block-start: var(--space-1); }
 .run-tracks [data-reason=failed], .run-track-key [data-kind=failed] { color: var(--danger); }
-.run-tracks [data-reason=work], .run-track-key [data-kind=work] { color: var(--work); }
-.run-tracks [data-reason=health], .run-track-key [data-kind=health] { color: var(--automation); }
-.run-track-key :is([data-kind=down], [data-kind=drained], [data-kind=wait]) { color: var(--muted); }
+.run-tracks [data-reason=work], .run-track-key :is([data-kind=work], [data-kind=down]) { color: var(--work); }
 .run-track .run-band, .run-track-key i { background: currentColor; }
-.run-track :is([data-kind=work], [data-kind=drained]), .run-track-key [data-kind=drained] { opacity: .48; }
-.run-track :is([data-kind=wait], [data-kind=held]), .run-track-key [data-kind=wait] { height: 2px; top: 50%; }
+.run-track :is([data-kind=draining], [data-kind=drained]), .run-track-key [data-kind=drained] { color: var(--automation); opacity: .48; }
+.run-track :is([data-kind=work], [data-kind=service]), .run-track-key [data-kind=work] { opacity: .48; }
+.run-track :is([data-kind=wait], [data-kind=held]), .run-track-key [data-kind=wait] { color: var(--muted); height: 2px; top: 50%; }
 .run-track-key [data-kind=deadline] {
   width: 2px;
   height: 1em;
