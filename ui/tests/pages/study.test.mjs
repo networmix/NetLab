@@ -751,13 +751,13 @@ test("a loss at the end of the simulation has its own line 0.05 percentage point
   const both = ["Lost traffic after convergence", "Lost traffic during convergence"];
   assert.deepEqual(names(share(0.225)), both);
   assert.deepEqual(names(share(0.2254)), both);
-  assert.deepEqual(names(share(0.2255)), [...both, "Lost traffic at the end of the simulation"]);
-  assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
-  assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
+  assert.deepEqual(names(share(0.2255)), [...both, "Lost traffic at simulation end"]);
+  assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at simulation end"]);
+  assert.deepEqual(names(unsettled), [...both, "Final loss, even without convergence"]);
   assert.deepEqual(names(share(0.225), share(0.2254)), both);
-  assert.deepEqual(names(share(0.225), share(0.2255)), [...both, "Lost traffic at the end of the simulation"]);
+  assert.deepEqual(names(share(0.225), share(0.2255)), [...both, "Lost traffic at simulation end"]);
   assert.match(lines(share(0.225), share(0.248)).at(-1).textContent, /simulation.*vs 24\.8%$/);
-  assert.match(lines(share(0.225), unsettled).at(-1).textContent, /converged or not.*vs 24\.8%$/);
+  assert.match(lines(share(0.225), unsettled).at(-1).textContent, /even without convergence.*vs 24\.8%$/);
 });
 
 test("a stopped run keeps its loss after convergence with the mark of the stop", () => {

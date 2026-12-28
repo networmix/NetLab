@@ -6,8 +6,8 @@ const questionScope = ({ question, study } = {}) => [question, study].filter(val
 export const text = {
   timed: {
     title: "Comparison over time", loss_after: "Lost traffic after convergence", loss_during: "Lost traffic during convergence",
-    convergence: "Convergence time", loss: "Lost volume", loss_simulated: "Lost traffic at the end of the simulation",
-    loss_at_end: "Lost traffic at the end, converged or not",
+    convergence: "Convergence time", loss: "Lost volume", loss_simulated: "Lost traffic at simulation end",
+    loss_at_end: "Final loss, even without convergence",
     convergenceDifference: "Each time is the longest convergence time measured in that run's own cases.",
     volumeDifference: "Each volume is the largest loss measured in that run's own cases.",
     differentOffer: "Offered traffic differs.",
@@ -101,8 +101,7 @@ export const text = {
     intact: "No failure", intactTip: "Nothing failed in these cases.",
     own: "Of its cases", ownTip: "The share of the cases in which this failed that are over the limit.",
     measuredRunsTip: "Only these runs have measured values.",
-    scaleMean: (value, used, total) => `${value ? `Mean scale ${value}` : "No finite mean"} · ${used} of ${total} cases`,
-    scaleWeight: (share, kind) => `${share} of ${kind === "chance" ? "probability" : "draw weight"}`,
+    scaleMean: (value, used, total, share, kind) => `${value ? `Mean scale ${value}` : "No finite mean"} · ${used} of ${total} cases · ${share} of ${kind === "chance" ? "probability" : "draw weight"}`,
     scaleMeans: name => [name, "Mean scale"].filter(Boolean).join(" · "),
     scaleMeansTip: "Mean scale at each selected point.",
     kinds: { occurrences: "By draws", chance: "By probability" } },

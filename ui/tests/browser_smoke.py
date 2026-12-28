@@ -4435,6 +4435,67 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     print("PASS Results simulate all failures of a question", flush=True)
 
 
+def check_study_tips(page: Page, *, width: int) -> None:
+    # The simulator handoff and a missing recording can coexist beside a lower bound.
+    # Use fixed readings to exercise every state on both display widths.
+    page.evaluate("""async () => {
+      const { timedComparison } = await import('/static/pages/study/timed.js');
+      const { profile } = await import('/static/pages/study/loss.js');
+      const host = document.createElement('section');
+      host.id = 'study-tip-probe';
+      const share = (approx, exact = String(approx)) => ({ approx, exact });
+      const parts = [
+        { kind: 'stopped', reason: 'budget_exceeded', state: 'Not reached',
+          message: 'Not reached before the end of the run: budget exceeded.', count: 1 },
+        { kind: 'not_recorded', reason: 'Routing changes are not recorded: set recovery: true under study.time_outputs',
+          state: 'Not recorded', message: 'Routing changes are not recorded: set recovery: true under study.time_outputs.', count: 1 },
+      ];
+      const study = { variant_key: 'plan', variant: { type: 'str', value: 'Plan' }, label: 'Plan', rows: [] };
+      const measured = { known: 1, total: 3, positive: 1, failure_total: 3, bound: 'at_least',
+        value: share(0.25, '1/4'), gaps: parts, complete: false };
+      const metrics = Object.fromEntries(['loss_after', 'loss_during', 'convergence', 'loss'].map(key => [key, measured]));
+      const row = { variant_key: 'plan', metrics, stopped: [], series: { loss_after: [], loss_during: [] } };
+      const bars = [{ kinds: ['cable'], width: share(0.5), height: share(0.25), path: share(0.1),
+        offered: { approx: 800, exact: '800/1', unit: 'Gb/s' }, traffic_ratio: share(4 / 3, '4/3') }];
+      host.append(...timedComparison([row], [study], study, () => {}, 'Design', 300, () => null, false),
+        profile({ sources: [{ variant: study.variant, runs: { used: 1, planned: 1 },
+          profile: { bars, total: share(0.25), answered: share(0.5), unanswered: share(0.5) } }] }, study, 300));
+      document.querySelector('main').append(host);
+    }""")
+    host = page.locator("#study-tip-probe")
+    row = host.get_by_role("row", name=re.compile("Lost traffic during convergence"))
+    expect(row.get_by_text("at least 25.0%", exact=True)).to_be_visible()
+    count = row.get_by_text("1 of 3 failures", exact=True).first
+    profile = host.locator(".loss-profile")
+    drills = (
+        (
+            count,
+            (
+                "Only these failures have measured values.",
+                "budget exceeded",
+                "set recovery: true under study.time_outputs",
+            ),
+        ),
+        (
+            profile.locator("svg g[data-tip]").first,
+            ("Offered 800 Gb/s", "the average", "in Lost traffic"),
+        ),
+        (
+            profile.get_by_text("25.0% lost · Answered 50.0%", exact=True),
+            ("Share of traffic lost among answered cases", "share of case weight"),
+        ),
+    )
+    for target, messages in drills:
+        if width == 390:
+            target.tap()
+        else:
+            target.hover()
+        for message in messages:
+            expect(page.get_by_role("tooltip")).to_contain_text(message)
+        page.keyboard.press("Escape")
+    host.evaluate("el => el.remove()")
+
+
 def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     plan = publish_study(entrypoint, root / "study", GROUPED_STUDY)
     for width in WIDTHS:
@@ -4485,6 +4546,23 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
                     "el => el.getBoundingClientRect().right <= el.closest('[role=region]').getBoundingClientRect().right + 1"
                 )
                 fits(page)
+            search = page.get_by_role("searchbox", name="Find a demand")
+            search.fill("No demand has this name")
+            empty = page.locator('.study-list [aria-label="Pages"]').get_by_text(
+                "No rows", exact=True
+            )
+            if width == 390:
+                empty.tap()
+            else:
+                empty.hover()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "No rows match the selection."
+            )
+            page.keyboard.press("Escape")
+            search.fill("")
+            expect(
+                page.get_by_role("region", name="Demands", exact=True)
+            ).to_be_visible()
             open_study_view(page, "Loss")
             coverage = page.locator(".study-map-room [data-tip]").filter(
                 has_text=re.compile(r"\d+ of \d+ on the map")
@@ -4522,6 +4600,7 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(page).to_have_url(distribution)
             expect(page.get_by_role("textbox", name="Limit")).to_have_value("50")
             fits(page)
+            check_study_tips(page, width=width)
     print("PASS Study to filtered Tables, Case and back at both widths", flush=True)
 
 

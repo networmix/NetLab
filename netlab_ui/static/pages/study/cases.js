@@ -95,9 +95,8 @@ export function distribution(found, variants, { width, move, table, every, point
   const scaleMeans = (series, kind) => shown.metric === "scale" ? series.flatMap(one => {
     const coverage = scaleValues.get(one.variant_key)?.[kind]?.scale?.case_coverage ?? [];
     if (!coverage.length) return [];
-    const line = ({ used, total, weight_share, value }) => tip(element("span", {},
-      words.scaleMean(used ? quantityText(value, "ratio") : null, used, total)),
-      words.scaleWeight(quantityText(weight_share, "percent"), kind));
+    const line = ({ used, total, weight_share, value }) => words.scaleMean(
+      used ? quantityText(value, "ratio") : null, used, total, quantityText(weight_share, "percent"), kind);
     const label = variants[at(one)].label;
     if (coverage.length === 1 && !coverage[0].label) {
       return element("p", { class: "note" }, label ? `${label} · ` : "", line(coverage[0]));
