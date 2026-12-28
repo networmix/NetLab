@@ -949,7 +949,11 @@ def test_table_aggregates_report_incomplete_readings(checked):
     values = {row["coordinate:design"]: row["p99"] for row in grouped["rows"]}
     assert values["Partial"]["recording"] == {"recorded": 1, "total": 2}
     assert values["Empty"]["recording"] == {"recorded": 0, "total": 2}
-    assert values["Empty"]["message"] == "Not recorded"
+    assert values["Empty"]["state"] == "Not recorded"
+    assert (
+        values["Empty"]["message"]
+        == "The selected records do not contain this reading."
+    )
     assert "exact" not in values["Empty"]
 
     for dimensions in (grouping, {"pivot": "coordinate:design", "value": "p99"}):
@@ -993,6 +997,9 @@ def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(chec
     assert raw["Unrecorded"]["reason"] == "not-recorded"
     assert raw["Inapplicable"]["reason"] == "placement-unavailable"
     assert raw["Undefined"]["reason"] == "no-delivered-paths"
+    assert raw["Unrecorded"]["state"] == "Not recorded"
+    assert raw["Inapplicable"]["state"] == "Not calculated"
+    assert raw["Undefined"]["state"] == "No delivered paths"
 
     def assert_partial(value):
         assert value["exact"] == "3/2"
@@ -1004,7 +1011,16 @@ def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(chec
             "no-delivered-paths": 1,
         }
         assert "No traffic reached a destination" in value["recording"]["message"]
-        assert "Not recorded" in value["recording"]["message"]
+        assert (
+            "The selected records do not contain this reading"
+            in value["recording"]["message"]
+        )
+        assert {
+            item["reason"]: item["state"] for item in value["recording"]["omissions"]
+        } == {
+            "not-recorded": "Not recorded",
+            "no-delivered-paths": "No delivered paths",
+        }
 
     assert_partial(plain["summary"]["p99"])
     grouping = {"group_by": ["coordinate:design"]}
@@ -1044,7 +1060,10 @@ def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(chec
         assert record[key] == "1.5"
         assert record[f"{key} recording"] == "1 of 3 cases"
         assert "No traffic reached a destination" in record[f"{key} reason"]
-        assert "Not recorded" in record[f"{key} reason"]
+        assert (
+            "The selected records do not contain this reading"
+            in record[f"{key} reason"]
+        )
 
 
 def test_table_refuses_a_mixed_unit_filter_and_exports_row_units(checked):
@@ -1537,7 +1556,7 @@ def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):
         ]
         if source == "recomputed":
             assert all(
-                row["load"]["message"] == "Not recorded" for row in cross_case["rows"]
+                row["load"]["state"] == "Not recorded" for row in cross_case["rows"]
             )
             assert {col["key"] for col in cross_case["columns"]} >= {"load", "capacity"}
             csv_rows = list(

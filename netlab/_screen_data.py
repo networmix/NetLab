@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
 from ._combined import PartReading, ReadingGap
 from ._comparison import (
@@ -58,41 +58,118 @@ _UNRECORDED_READINGS = {
     "equipment-prices-unavailable",
 }
 
-_READING_MESSAGES = {
-    "path-costs-incomplete": "The record lacks path costs or healthy references for some delivered traffic.",
-    "inapplicable": "This reading does not apply to the selected cases.",
-    "readings-unavailable": "The selected cases lack readings for different reasons.",
-    "path-costs-unpublished": "The record does not contain healthy reference path costs.",
-    "no-delivered-paths": "No traffic reached a destination.",
-    "no-offered-traffic": "No traffic was offered.",
-    "incomplete-horizon": "The run does not cover the full horizon.",
-    "did-not-converge": "Did not converge",
-    "no-route-changed": "No route changed",
-    "no-time-elapsed": "No time elapsed",
-    "no-time-after-convergence": "No interval after convergence",
-    "different-case-readings": "This reading differs among the cases in this row.",
-    "different-horizons": "The runs cover different horizons.",
-    "no-common-points": "No point has a reading for every measured variant.",
-    "not-recorded": "Not recorded",
-    "routes-not-recorded": NEEDS_RECOVERY,
-    "closed-link": "Utilization is undefined at zero open capacity.",
-    "mixed-units": "The readings use different units.",
-    "placement-unavailable": "This case has no measured placement.",
-    "solver-refused": "The solver did not return a measurement for this case.",
-    "no-weight": "The selection has no weighted draws.",
-    "threshold-undecided": "The recorded values do not settle the threshold.",
-    "no-measured-draws": "No weighted draws have the required measurements.",
-    "loss-unavailable": "Loss over the measured window is unavailable.",
-    "equipment-prices-unavailable": "This run has no published equipment prices.",
-    "cause-weights-unpublished": "These records do not give the weights of each combination of causes.",
-    "mixed-weight-kinds": "This selection contains both exact probabilities and counts of draws.",
+
+class ScreenReason(TypedDict):
+    """A screen's reason code, short state, and explanation."""
+
+    reason: str
+    state: str
+    message: str
+
+
+_READING_REASONS = {
+    "path-costs-incomplete": (
+        "Not recorded",
+        "The record lacks path costs or healthy references for some delivered traffic.",
+    ),
+    "inapplicable": (
+        "Not applicable",
+        "This reading does not apply to the selected cases.",
+    ),
+    "readings-unavailable": (
+        "Not available",
+        "The selected cases lack readings for different reasons.",
+    ),
+    "path-costs-unpublished": (
+        "Not recorded",
+        "The record does not contain healthy reference path costs.",
+    ),
+    "no-delivered-paths": ("No delivered paths", "No traffic reached a destination."),
+    "no-offered-traffic": ("No traffic", "No traffic was offered."),
+    "incomplete-horizon": (
+        "Incomplete horizon",
+        "The run does not cover the full horizon.",
+    ),
+    "did-not-converge": ("Not reached", "The network did not converge."),
+    "no-route-changed": ("No route changed", "No route changed."),
+    "no-time-elapsed": ("No time elapsed", "No time elapsed before convergence."),
+    "no-time-after-convergence": (
+        "No interval",
+        "There is no interval after convergence.",
+    ),
+    "different-case-readings": (
+        "Different readings",
+        "This reading differs among the cases in this row.",
+    ),
+    "different-horizons": ("Different horizons", "The runs cover different horizons."),
+    "no-common-points": (
+        "No common points",
+        "No point has a reading for every measured variant.",
+    ),
+    "not-recorded": (
+        "Not recorded",
+        "The selected records do not contain this reading.",
+    ),
+    "routes-not-recorded": ("Not recorded", NEEDS_RECOVERY),
+    "closed-link": (
+        "Not applicable",
+        "Utilization is undefined at zero open capacity.",
+    ),
+    "mixed-units": ("Different units", "The readings use different units."),
+    "different-units": ("Different units", "The readings use different units."),
+    "placement-unavailable": ("Not calculated", "This case has no measured placement."),
+    "solver-refused": (
+        "Not calculated",
+        "The solver did not return a measurement for this case.",
+    ),
+    "no-weight": ("No weighted draws", "The selection has no weighted draws."),
+    "threshold-undecided": (
+        "Undecided",
+        "The recorded values do not settle the threshold.",
+    ),
+    "no-measured-draws": (
+        "No measured draws",
+        "No weighted draws have the required measurements.",
+    ),
+    "loss-unavailable": (
+        "Not recorded",
+        "Loss over the measured window is unavailable.",
+    ),
+    "equipment-prices-unavailable": (
+        "Not recorded",
+        "This run has no published equipment prices.",
+    ),
+    "cause-weights-unpublished": (
+        "Not recorded",
+        "These records do not give the weights of each combination of causes.",
+    ),
+    "mixed-weight-kinds": (
+        "Different weight kinds",
+        "This selection contains both exact probabilities and counts of draws.",
+    ),
+    "replay-loss": (
+        "Not applicable",
+        "A replay reports admitted, unadmitted and dropped rates.",
+    ),
+    "scale-no-demand": ("No traffic", None),
+    "scale-unbounded": ("Unbounded", None),
+    "no-feasible-scale": ("No feasible scale", None),
+    "scale-offer-range": ("Offer beyond range", None),
 }
+_UNKNOWN_READING = ("Not available", "The selected records do not give this reading.")
+
+
+def _reading_reason(reason: str) -> ScreenReason:
+    state, message = _READING_REASONS.get(reason, _UNKNOWN_READING)
+    return {
+        "reason": reason,
+        "state": state,
+        "message": message if message is not None else f"{scale_message(reason)}.",
+    }
 
 
 def _reading_message(reason: str) -> str:
-    return scale_message(reason) or _READING_MESSAGES.get(
-        reason, "The selected records do not give this reading."
-    )
+    return _reading_reason(reason)["message"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,11 +236,7 @@ class Reading:
                 result = scale_quantity(self.value, self.digits)
         else:
             reason = self.reason or "reading-unavailable"
-            result = {
-                "status": "unavailable",
-                "reason": reason,
-                "message": _reading_message(reason),
-            }
+            result = {"status": "unavailable", **_reading_reason(reason)}
         if self.recording is not None:
             recorded, total = self.recording
             recording: Object = {"recorded": recorded, "total": total}
@@ -173,6 +246,10 @@ class Reading:
                 recording.update(
                     message=self.omission_message(),
                     reasons=dict(self.omissions),
+                    omissions=[
+                        {**_reading_reason(reason), "count": count}
+                        for reason, count in self.omissions
+                    ],
                 )
             result["recording"] = recording
         if self.evidence is not None:

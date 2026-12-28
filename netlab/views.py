@@ -20,6 +20,12 @@ from . import _screen_cache
 from ._limits import delay_percentile, limit_label, limit_unit
 from ._link_label import LinkLabels
 from ._screen_data import (
+    ScreenReason as ScreenReason,
+)
+from ._screen_data import (
+    _reading_reason,
+)
+from ._screen_data import (
     screen_record_identity as screen_record_identity,
 )
 from ._screen_data import (
@@ -978,10 +984,11 @@ def _endpoints(item: Any, *names: str) -> dict:
 
 
 def _replay_loss() -> dict:
+    display = _reading_reason("replay-loss")
     return _reading(
         "inapplicable",
-        reason="A replay reports admitted, unadmitted and dropped rates",
-    )
+        reason=display["message"].removesuffix("."),
+    ) | {"state": display["state"], "message": display["message"]}
 
 
 def _demand_rows(case: Case) -> Callable[[str], dict]:

@@ -475,6 +475,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 #### Python
 
+- **Missing readings on screens**: the Study, Tables and Case views give a short
+  `state` and an explanatory `message` for missing readings. The `reason` code
+  identifies the cause, and partial readings can give each omission and its count.
 - **Readings of which some are unknown**: `combine_readings` makes a largest value, a sum,
   a count or a mean of several `PartReading`, and says [whether it is only a lower
   bound](docs/python.md#combine-readings-when-some-are-unknown), how many readings it
