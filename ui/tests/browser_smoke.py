@@ -3722,6 +3722,10 @@ LONG_LABELS: tuple[tuple[str, str], ...] = (
         r"(?:(?:St\. )?[^.;,]+, [A-Z]{2}(?:–[A-Z]{2})*(?:; |$))+",
         "the names that the Census gives to metro areas",
     ),
+    (
+        r".+: length \S+ km, but its ends are \S+ km apart(?:, .+)?",
+        "a card of To check: a likely slip in the person's own model, with its numbers",
+    ),
 )
 LINES_ON_PAGE = r"""skipped => {
   const lines = [], skip = `${skipped}, script, style, template, noscript, svg title, svg desc`;
