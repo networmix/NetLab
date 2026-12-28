@@ -120,15 +120,21 @@ def test_cli_reports_a_publication_error_and_keeps_previous_bytes(
     publish = jobs._publish
 
     def incomplete(job, worker, **kwargs):
-        del answer_of(worker.record, "healthy")["q"]
+        assert worker.file is not None
+        staged = worker.file.path
+        record = _read(staged)
+        del answer_of(record, "healthy")["q"]
+        staged.write_text(json.dumps(record))
         return publish(job, worker, **kwargs)
 
-    arguments[-1] = str(tmp_path / "next")
+    next_output = tmp_path / "next"
+    arguments[-1] = str(next_output)
     monkeypatch.setattr(jobs, "_publish", incomplete)
     with pytest.raises(SystemExit) as failure:
         main(arguments)
     assert failure.value.code == 1
-    assert "does not match its content_sha256" in capsys.readouterr().err
+    assert "Temporary output changed" in capsys.readouterr().err
+    assert not (next_output / path.name).exists()
     assert path.read_bytes() == previous
 
 

@@ -491,6 +491,13 @@ A batch keeps the path, the status and the digest of each record, and `batch[nam
 opens the record. It raises an error if the file was removed or replaced. If you want to
 replace the file yourself, keep the `Run` that you opened before.
 
+Use `netlab.artifacts.publication_staging_directory(path, output_parent=(device, inode))`
+to keep a worker's temporary files on the output filesystem. Pass an unused output path
+and the device and inode of its existing parent, obtained from that directory's
+`stat()`. The context manager checks the parent, yields a private working directory
+beside the output, and removes it when the block exits. Use the usual publication
+calls to write the final records.
+
 ## Follow and cancel a batch
 
 `run_jobs` calls `on_event` with a `JobEvent` for each step of a row. The calls come one
