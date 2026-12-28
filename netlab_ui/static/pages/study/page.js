@@ -679,12 +679,14 @@ export function mount(host, app) {
       const timed = currentQuestion?.panel === "time" && (answer.timed_overview ?? []).length;
       const reading = stopped ? new Set(variants.flatMap(one => one.rows.filter(row =>
         row.issues.some(issue => issue.rule === "record-reading")).map(row => row.row))) : null;
-      const body = [...timed ? [
-        metricsButton(),
-        ...overTime(every),
-      ] : !own ? [
-        ...readingTable(current?.descriptions ?? [], text.netlabQuestionReadings, reading, answer.axis),
-      ] : [], comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
+      const descriptions = current?.descriptions ?? [];
+      const readings = own || timed ? descriptions.map(variant => ({ ...variant,
+        rows: variant.rows.map(row => ({ ...row, readings: row.readings.filter(entry => entry.basis === "most_excused") }))
+          .filter(row => row.readings.length),
+      })).filter(variant => variant.rows.length) : descriptions;
+      const body = [...timed ? [metricsButton(), ...overTime(every)] : [],
+        ...readingTable(readings, text.netlabQuestionReadings, reading, answer.axis),
+        comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
       const plot = curve(answer.availability, variants, split ? room - table - 32 : room,
         { axis: answer.axis, chosen, choose: selectDesign, overlaid: other?.availability, otherAxis: other?.axis,
           other: other?.question ? text.studyQuestion(named(state.versus), other) : named(state.versus) });

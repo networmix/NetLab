@@ -78,6 +78,23 @@ _EQUIPMENT = (
 )
 
 
+def _keep_most_excused(item: Object, row: Object) -> None:
+    reading = row["excused"]
+    current = item["excused"]
+    if not reading.value or current.reason == "mixed-units":
+        return
+    if current.value and current.unit != reading.unit:
+        item.update(
+            excused=Reading(None, reason="mixed-units"),
+            excused_case_ref=None,
+            excused_row=None,
+        )
+    elif not current.value or reading.value > current.value:
+        item.update(
+            excused=reading, excused_case_ref=row["case_ref"], excused_row=row["row"]
+        )
+
+
 def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
     groups: dict[str, Object] = {}
     totals: dict[tuple[str, str, str | None], Fraction] = defaultdict(Fraction)
@@ -131,8 +148,14 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
                 "case_count": 1,
                 "name": row.get("name") or row["kind"],
             }
+            if not timed and row["excused"].value:
+                groups[identity].update(
+                    excused_case_ref=row["case_ref"], excused_row=row["row"]
+                )
             continue
         item = groups[identity]
+        if not timed:
+            _keep_most_excused(item, row)
         item["weight"] = Reading(item["weight"].value + weight)
         item["kind_labels"].update(labels)
         item["case_count"] += 1
@@ -435,6 +458,7 @@ def study_table(
         timed = any("run_index" in row["case_ref"] for row in rows)
         if timed:
             layout += (
+                Column("excused_volume", "Excused volume", "metric"),
                 Column("row", "Run"),
                 Column("seed", "Seed"),
                 Column(
@@ -463,6 +487,8 @@ def study_table(
                 Column("time_status", "Reason"),
                 Column("time_coverage", "Covered start / end / horizon"),
             )
+        else:
+            layout += (Column("excused", "Most traffic excused in one case", "metric"),)
     elif table == "demand_summary":
         rows, coverage = _demands(study, selection, load)
         layout, default_order = _DEMANDS, ("loss", "desc")
@@ -543,6 +569,11 @@ def study_table(
                 Column("runs", "Runs"),
                 *layout[2:],
             )
+            if table == "case_summary" and not timed:
+                columns += (
+                    Column("excused_case", "Case with most traffic excused"),
+                    Column("excused_row", "Run with most traffic excused"),
+                )
             question = selection.get("question")
             failures = {
                 option["study"] for option in options if option["question"] == question
@@ -580,6 +611,8 @@ def study_table(
                     and (causes := row.get("causes")) is not None
                 ):
                     item["failed_elements"] = _failed_elements(causes)
+                if ref := row.get("excused_case_ref"):
+                    item["excused_case"] = ref["case_index"]
         else:
             metric = "power" if selection.get("cost_metric") == "power" else "cost"
             planned = {
@@ -609,9 +642,11 @@ def study_table(
             demand_metrics=table == "demand_summary",
             coordinates=coordinate_names(study, axis),
             column_names={
-                "value": "power" if selection.get("cost_metric") == "power" else "cost"
+                "value": "power" if selection.get("cost_metric") == "power" else "cost",
             }
             if table == "equipment_summary"
+            else {"excused": "excused_in_one_case"}
+            if table == "case_summary"
             else None,
         )
     tag = sha256(
@@ -624,6 +659,12 @@ def study_table(
     page = rows[offset:stop]
     horizons = {row.get("loss_horizon") for row in rows} if timed else set()
     horizon = next(iter(horizons)) if len(horizons) == 1 else None
+    excused_column = "excused_volume" if timed else "excused"
+    has_excused = table == "case_summary" and any(
+        reading.value or reading.reason == "mixed-units"
+        for row in rows
+        if (reading := row.get(excused_column)) is not None
+    )
     if table in {"case_summary", "demand_summary"}:
         _loss_bars(page, rows, "loss_share" if table == "case_summary" else "loss")
     if available or table == "case_summary":
@@ -663,6 +704,7 @@ def study_table(
         status="partial" if partial else "ready" if available else "unavailable",
         runs=runs,
         columns=fields,
+        **({"has_excused": has_excused} if table == "case_summary" else {}),
         sort=order,
         filters=asked,
         available=available,

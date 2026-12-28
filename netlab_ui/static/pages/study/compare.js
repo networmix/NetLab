@@ -395,6 +395,7 @@ export function leftOut(answer) {
 const quantities = {
   offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Largest scale",
   lost_volume: "Lost volume", worst_loss: "Worst loss rate", time_with_loss: "Time with loss", convergence: "Convergence time", stable_from: "Stable from",
+  excused: "Most traffic excused", excused_volume: "Most volume excused",
 };
 /** The name of a quantity. An answer with one that the page does not know is an error, not a line called "undefined". */
 export function quantityName(key) {
@@ -423,7 +424,8 @@ function subject(item, row) {
   const name = [item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`),
     basis[item.basis]].filter(Boolean).join(" · ");
   const exact = [row, item.case == null ? null : text.timed.caseRecord(item.case)].filter(Boolean).join(" · ");
-  return tip(element("span", {}, name || text.run), [exact, item.note].filter(Boolean).join("\n"));
+  const excusedCase = item.basis === "most_excused" && item.case != null ? text.timed.caseRecord(item.case) : null;
+  return tip(element("span", {}, [name, excusedCase].filter(Boolean).join(" · ") || text.run), [exact, item.note].filter(Boolean).join("\n"));
 }
 
 function readingCoverage(reading) {

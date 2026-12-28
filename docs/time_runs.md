@@ -64,8 +64,9 @@ text and `approx` a number for display.
 | Line | Meaning |
 | --- | --- |
 | `lost 250 Mb, stable from 50 ms` | The final stable interval starts at 50 ms. Stable forwarding can still lose traffic. |
-| `no loss` | Every run reached its horizon without loss. Traffic is excused and not lost while its own source or destination is down. |
-| `no loss, all traffic excused`, `no traffic offered` | No run had traffic that it could lose. The run needs its recorded delivery to say so. |
+| `no loss` | Every run reached its horizon without loss. |
+| `no loss · 1000 Mb excused (all traffic)` | The run recorded 1000 Mb of traffic whose own source or destination was down. It had no offer left to lose. |
+| `no traffic offered` | Recorded delivery shows that there was neither an offer nor excused traffic. |
 | `lost 200 Mb by 40 ms, no stable interval` | The run reached its horizon of 40 ms with status `deadline_exceeded`. The loss is complete, but forwarding was still changing or had not been stable for `quiet_time`. |
 | `no answer: lost 250 Mb by 50 of 100 ms, then budget_exceeded` | The run stopped early. The volume covers only the first 50 ms. |
 | `no answer: nothing covered, gate_refused` | The run stopped before it covered any time. |
@@ -78,6 +79,13 @@ are incomplete and describes the first of them. If another run is known to have 
 a line such as `the worst run lost at least 775 Mb (case 3, link bc down)` follows. It
 counts what each stopped run lost until it stopped. The average over the runs is not
 printed, but Python has it as `TimeStudy.weighted_loss`.
+
+When delivery was recorded and some traffic was excused, the line also gives its
+volume over the measured time. For several runs it names the first positive-weight
+run with the greatest measured excused volume. This can be a different run from
+the one with the largest loss. If a positive-weight run stopped early or did not
+record delivery, that maximum is a lower bound. Python gives the measured volume
+of a run as `TimeRun.excused_volume`.
 
 The next line says how long traffic was lost:
 

@@ -56,7 +56,7 @@ if TYPE_CHECKING:
     from .jobs import ModelJob
     from .metrics.losses import ClassLosses, EventShare, LimitLosses, PlacementLosses
     from .metrics.model import StaticStudy
-    from .results import Case, LspPlan, Outcome, Run, TimeRun, _StateTask
+    from .results import Case, LspPlan, Outcome, Quantity, Run, TimeRun, _StateTask
     from .study import StudyReport
 
 _LEVEL = 0.9
@@ -247,6 +247,30 @@ def row_label(row: str | None, coordinates: Mapping[str, object]) -> str:
 
 def _total(rates: Mapping) -> Fraction:
     return sum((rate.amount for rate in rates.values()), Fraction(0))
+
+
+def placement_excused(study: StaticStudy) -> tuple[Case, Fraction] | None:
+    """The first answered case with the greatest positive excused rate and weight."""
+    largest = max(
+        (
+            (case, case._excused_rate())
+            for case in study.judged_cases
+            if case.weight > 0 and case.failure is None
+        ),
+        key=lambda item: item[1],
+        default=None,
+    )
+    return largest if largest and largest[1] > 0 else None
+
+
+def _excused_amount(value: Mapping, bound: str | None = None) -> str:
+    amount = _amount(value)
+    shown = _exact_bound_text(amount) if bound == "at_least" else _number(amount)
+    prefix = "at least " if bound == "at_least" else ""
+    unit = value["unit"]
+    return (
+        f"{prefix}{shown} {_unit_text(tuple(unit) if isinstance(unit, list) else unit)}"
+    )
 
 
 def _delivery(case: Case) -> dict:
@@ -718,6 +742,17 @@ def _placement_facts(
             facts.append(_fact(largest, value, count=None if known else some))
     elif view["complete"] is False:
         facts.append(_fact("Largest loss", "Not calculated", count=some))
+    if (excused := view["largest_excused"]) is not None:
+        facts.append(
+            _fact(
+                None,
+                excused["value"],
+                metric="largest_excused",
+                bound=excused["bound"],
+                count=some,
+                case=case(excused["ref"]),
+            )
+        )
     draws = study.iterations
     return [
         *facts,
@@ -769,6 +804,7 @@ def _placement_study(
         "complete": None,
         "loses_traffic": None,
         "excuses_traffic": None,
+        "largest_excused": None,
         "unanswered_case_count": sum(case.failure is not None for case in judged),
         "bandwidth_shares": [],
         "area": None,
@@ -828,9 +864,8 @@ def _placement_study(
         # The worst case is known only when every case that counts has an answer.
         view["complete"] = complete = len(answered) == len(weighted)
         view["loses_traffic"] = loses = _amount(worst["lost"]) > 0
-        view["excuses_traffic"] = excuses = any(
-            _total(case.excused) for case in answered
-        )
+        excused = placement_excused(study)
+        view["excuses_traffic"] = excused is not None
         if loses:
             known = "worst" if complete else "worst answered"
             lost = _percent(_amount(worst["lost_share"]))
@@ -838,10 +873,18 @@ def _placement_study(
             parts.append(f"{known} {shown} (lost {lost}), case {offset}")
         else:
             answer = "" if complete else "answered "
-            line = f"no {answer}case loses traffic"
-            if excuses:
-                line += " (that of failed sites is excused)"
-            parts.append(line)
+            parts.append(f"no {answer}case loses traffic")
+        if excused is not None:
+            other, amount = excused
+            value = _exact(amount, other.rate_unit)
+            bound = "exact" if complete else "at_least"
+            offset = offsets[id(other)]
+            view["largest_excused"] = {
+                "ref": _case_ref(other, offset),
+                "value": value,
+                "bound": bound,
+            }
+            parts.append(f"most excused {_excused_amount(value, bound)}, case {offset}")
     elif named and (some := _answered(study)) is not None:
         # The healthy delivery alone would read as the whole answer.
         view["complete"] = False
@@ -1667,9 +1710,33 @@ _ALL_EXCUSED = "no loss, all traffic excused"
 _NO_OFFER = "no traffic offered"
 
 
+def timed_excused(
+    runs: Iterable[TimeRun],
+) -> tuple[TimeRun, Quantity, str] | None:
+    """The greatest measured excused volume, in order of positive-weight runs."""
+    largest = None
+    complete = True
+    for run in runs:
+        if run.weight <= 0:
+            continue
+        volume = run.excused_volume
+        complete &= run.complete and volume is not None
+        if volume is not None and volume.amount > (largest[1].amount if largest else 0):
+            largest = run, volume
+    return None if largest is None else (*largest, "exact" if complete else "at_least")
+
+
 def loss_text(run: TimeRun) -> str:
-    """State the loss of one time run and what it covers."""
-    state = _loss_state(run)
+    """State the loss of one time run, including any measured excused volume."""
+    volume = run.excused_volume
+    return _loss_line(
+        run, _loss_state(run), None if volume is None or not volume.amount else volume
+    )
+
+
+def _loss_line(
+    run: TimeRun, state: dict[str, bool | None], excused: Quantity | None = None
+) -> str:
     end, time = run.covered[1].amount, run.time_unit
     if run.lost is None or not state["covers_time"]:
         return f"nothing covered, {run.status}"
@@ -1680,6 +1747,12 @@ def loss_text(run: TimeRun) -> str:
         text = _NO_LOSS
         if state["offers_traffic"] is False:
             text = _ALL_EXCUSED if state["excuses_traffic"] else _NO_OFFER
+    if excused is not None:
+        all_traffic = text == _ALL_EXCUSED
+        if all_traffic:
+            text = _NO_LOSS
+        amount = _excused_amount(json_value(excused))
+        text += f" · {amount} excused" + (" (all traffic)" if all_traffic else "")
     if not run.complete:
         horizon = _time_text(run.horizon.amount, time)
         reached = _time_text(end, time)
@@ -1984,14 +2057,20 @@ def _more_lost(one: TimeRun, other: TimeRun) -> bool:
 def _reported_time(
     outcome: Outcome, studies: Container[str | None] | None = None
 ) -> tuple[TimeRun | None, int, int]:
-    runs = [
+    runs = _weighted_runs(outcome, studies)
+    return _telling_run(runs), sum(not run.complete for run in runs), len(runs)
+
+
+def _weighted_runs(
+    outcome: Outcome, studies: Container[str | None] | None = None
+) -> list[TimeRun]:
+    return [
         run
         for study in outcome.time_studies
         if studies is None or study.name in studies
         for run in study.runs
-        if run.weight
+        if run.weight > 0
     ]
-    return _telling_run(runs), sum(not run.complete for run in runs), len(runs)
 
 
 def answer_readings(
@@ -1999,8 +2078,8 @@ def answer_readings(
 ) -> list[dict]:
     """Read the descriptive traffic measurements that NetLab reports for a question.
 
-    Each entry names its study and basis (healthy, worst, or first incomplete)
-    and carries exact quantities. None means a quantity was unavailable. Timed
+    Each entry names its study and basis (healthy, worst, first incomplete, or
+    most excused) and carries exact quantities. None means a quantity was unavailable. Timed
     entries also give the measured interval, horizon, and whether it is complete.
     A question without an answer gives an empty list. No solve is performed.
     """
@@ -2014,7 +2093,7 @@ def answer_readings(
         loss = loss_time(run)
         zero = state["covers_time"] and not state["loses_traffic"]
         lasted = convergence_view(run)
-        return [
+        readings = [
             {
                 "study": run.study,
                 "state": [] if run.task is None else [json_value(run.task)],
@@ -2042,6 +2121,22 @@ def answer_readings(
                 "convergence_reason": lasted["convergence_reason"],
             }
         ]
+        if (excused := timed_excused(_weighted_runs(outcome, studies))) is not None:
+            other, volume, bound = excused
+            readings.append(
+                {
+                    "study": other.study,
+                    "state": [] if other.task is None else [json_value(other.task)],
+                    "basis": "most_excused",
+                    "case": other.index,
+                    "complete": other.complete,
+                    **_fields(other, "covered", "horizon"),
+                    "values": {
+                        "excused_volume": {**json_value(volume), "bound": bound}
+                    },
+                }
+            )
+        return readings
     if outcome.type == "max_flow":
         return [
             {
@@ -2115,6 +2210,24 @@ def answer_readings(
                         },
                     }
                 )
+        if (excused := placement_excused(study)) is not None:
+            other, amount = excused
+            complete = len(judged) == len(answered)
+            result.append(
+                {
+                    "study": study.name,
+                    **_fields(study, "state"),
+                    "basis": "most_excused",
+                    "case": other.index,
+                    "complete": complete,
+                    "values": {
+                        "excused": {
+                            **_exact(amount, other.rate_unit),
+                            "bound": "exact" if complete else "at_least",
+                        }
+                    },
+                }
+            )
     return result
 
 
@@ -2151,7 +2264,8 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
             ],
         )
         return {"shown": None, "run_count": 0}, [none], []
-    line, state, names = loss_text(run), _loss_state(run), _time_causes(run)
+    state, names = _loss_state(run), _time_causes(run)
+    line = _loss_line(run, state)
     causes, omitted = names[:3], len(names[3:])
     role = "first_incomplete" if stopped else "worst"
 
@@ -2172,14 +2286,14 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
         failed = _time_causes(one)
         return f"case {one.index}{draw}, {_causes_text(failed[:3], len(failed[3:]))}"
 
-    weighted = [one for study in studies for one in study.runs if one.weight]
+    weighted = _weighted_runs(outcome)
     largest = combine_readings(
         "largest", [PartReading(r.lost, r.gap) for r in weighted]
     )
     facts = _loss_facts(run, None)
     if line in (_NO_LOSS, _ALL_EXCUSED, _NO_OFFER):
         # No run lost traffic, so the line speaks for all of them.
-        if any(loss_text(one) != line for one in weighted):
+        if any(_loss_line(one, _loss_state(one)) != line for one in weighted):
             line = _NO_LOSS
             facts = [_fact(None, "No loss", metric="lost_volume")]
     elif count > 1:
@@ -2194,6 +2308,39 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
             else "worst"
         )
         line += f" ({label}: {named(run)})"
+    excused = None
+    if (found_excused := timed_excused(weighted)) is not None:
+        other, volume, bound = found_excused
+        value = json_value(volume)
+        if count == 1:
+            line = _loss_line(run, state, volume)
+        else:
+            all_excused = line.startswith(_ALL_EXCUSED)
+            all_in_witness = all_excused and (line == _ALL_EXCUSED or other is run)
+            if all_excused:
+                line = _NO_LOSS + line[len(_ALL_EXCUSED) :]
+            all_traffic = "all traffic, " if all_in_witness else ""
+            line += (
+                f" · most excused {_excused_amount(value, bound)} "
+                f"({all_traffic}{named(other)})"
+            )
+            if all_excused and not all_in_witness:
+                whose = "first incomplete run" if stopped else "reported run"
+                line += f" · all traffic excused in the {whose}"
+        excused = {
+            "ref": _time_ref(outcome, other, *places[id(other)]),
+            "value": value,
+            "bound": bound,
+        }
+        facts.append(
+            _fact(
+                None,
+                value,
+                metric="largest_excused_volume" if count > 1 else "excused_volume",
+                bound=bound,
+                case=place(other) if count > 1 else None,
+            )
+        )
     if not run.complete:
         line = f"no answer: {line}"
     if any(seed is not None for seed in outcome.failure_seeds):
@@ -2244,6 +2391,7 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
             "causes_omitted": omitted,
         },
         "loss_time": lost_for,
+        "largest_excused": excused,
         "largest_loss": {
             **{k: v for k, v in largest.view().items() if k != "position"},
             "ref": None

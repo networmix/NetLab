@@ -1047,6 +1047,12 @@ class Case:
     def excused(self) -> dict[str, Quantity]:
         return self._demand_rates("excused", "placement", "replay")
 
+    def _excused_rate(self) -> Fraction:
+        """Sum the saved units before converting to the model's rate."""
+        if self._live is None:
+            return sum(row["excused_units"] for row in self._case["demands"]) * self._q
+        return sum((rate.amount for rate in self.excused.values()), Fraction(0))
+
     @property
     def lost_capacity(self) -> dict[str, Quantity]:
         """Read each placement demand's rate lost to insufficient capacity."""
@@ -2034,6 +2040,28 @@ class TimeRun:
                 for row in self._row["loss"]
             )
         )
+
+    @property
+    def excused_volume(self) -> Quantity | None:
+        """Traffic excused while the run was measured. None without measured delivery."""
+        return self._keep("excused_volume", TimeRun._excused_volume)
+
+    def _excused_volume(self) -> Quantity | None:
+        from netlab_model import read_fraction
+
+        rows = self._row.get("delivery")
+        start, end = (quantity.amount for quantity in self.covered)
+        if rows is None or start >= end:
+            return None
+        amount = Fraction(0)
+        for row in rows:
+            if not (rate := read_fraction(row["excused"])):
+                continue
+            left, right = map(read_fraction, row["interval"])
+            duration = min(right, end) - max(left, start)
+            if duration > 0:
+                amount += rate * duration
+        return Quantity(amount, (self.rate_unit, self.time_unit))
 
     @property
     def delivery(self) -> tuple[TimeDelivery, ...] | None:

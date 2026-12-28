@@ -36,6 +36,7 @@ from ._failure_list import (
     Followed,
     Loss,
     _time_lists,
+    case_reading,
     utilization,
 )
 from ._planned import _UnavailableDemand
@@ -291,7 +292,7 @@ def _placed_loss(case: Case) -> Loss | None:
     if case.failure is not None:
         return None
     offered, delivered = _total(case.offered), _total(case.delivered)
-    return Loss(offered, offered - delivered, _total(case.excused))
+    return Loss(offered, offered - delivered, case._excused_rate())
 
 
 def _failure_metrics(
@@ -320,7 +321,13 @@ def _failure_metrics(
     _largest(
         metrics,
         "excused",
-        [*(PartReading(Quantity(one.excused, unit)) for one in answered), *unknown],
+        [
+            PartReading(Quantity(loss.excused, unit))
+            if loss is not None
+            else case_reading(case)
+            for case, loss in zip(cases, losses, strict=True)
+            if case.weight > 0
+        ],
     )
     _largest(
         metrics,

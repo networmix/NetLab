@@ -52,7 +52,8 @@ function shownColumns(found, { timed, narrow, allVariants, sort }) {
   const variant = allVariants ? ["variant"] : [];
   const keys = found.table === names.cases
     ? ["name", ...narrow ? [] : ["kind"], ...variant, ...timed ? ["row", ...has("seed") ? ["seed"] : []] : [], ...has("occurrences") ? ["occurrences"] : [],
-      ...has("chance") ? ["chance"] : [], ...timed ? ["lost", ...has("time_status") ? ["time_status", "time_coverage"] : []] : has("path_share") ? ["path_share"] : [], "loss_share"]
+      ...has("chance") ? ["chance"] : [], ...timed ? ["lost", ...has("time_status") ? ["time_status", "time_coverage"] : []] : has("path_share") ? ["path_share"] : [], "loss_share",
+      ...found.has_excused ? [timed ? "excused_volume" : "excused"] : []]
     : found.table === names.demands ? ["demand", ...variant, "offered", "loss_probability", "most", "loss"]
       : ["case", "offered", "delivered", "loss"];
   const incomplete = found.table === names.demands && found.rows.some(row => row.most?.bound === "at_least");
@@ -158,7 +159,11 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       return { control: tip(element("span", {}, values.map(clock).join(" / ")), values.map(momentText).join(" / ")) };
     }
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
-    const amount = number(value.approx) + units;
+    const amount = key === "excused_volume" && value.bound === "at_least" ? lowerBoundText(value, column) : number(value.approx) + units;
+    if (key === "excused" && row.excused_case_ref) return {
+      text: amount, href: open(row.excused_case_ref), title: tooltipQuantityText(value),
+      note: text.timed.caseRecord(row.excused_case_ref.case_index),
+    };
     if (key === "most" && row.most_case_ref && row.most_case) {
       const { affected, kind, failure_label, seed, offered } = row.most_case;
       const href = value.approx > 0 ? open(row.most_case_ref, row) : null;
