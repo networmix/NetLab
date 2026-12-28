@@ -35,7 +35,9 @@ export function createLists(desk) {
   return what => {
     const title = element("h3", {}, words.counted[what] ?? what.slice("demands/".length));
     if (!desk.checked) return [title, element("p", { class: "note" }, desk.drawingStatus)];
-    const { view } = desk, all = objectsOf(view, what), left = { places: view.omitted.physical, cables: view.omitted.physical, nodes: view.omitted.nodes, links: view.omitted.wires }[what] ?? view.omitted.demands;
+    const { view } = desk, all = objectsOf(view, what), { omitted } = view;
+    // NetLab leaves out cables and places together, and demands of all sets, so the number says what it counts.
+    const [kind, left] = { places: ["physical", omitted.physical], cables: ["physical", omitted.physical], nodes: ["nodes", omitted.nodes], links: ["links", omitted.wires] }[what] ?? ["demands", omitted.demands];
     const box = input({ placeholder: text.find.any, "aria-label": text.find.any }), rows = element("div", { class: "menu-list tall" });
     const fill = () => {
       const hit = matching(all, box.value);
@@ -47,6 +49,6 @@ export function createLists(desk) {
     };
     box.addEventListener("input", fill);
     fill();
-    return [title, left ? element("p", { class: "note" }, tip(element("span", {}, text.notListed(left)), text.notListedTip)) : "", box, rows];
+    return [title, left ? element("p", { class: "note" }, tip(element("span", {}, text.notListed(text.elements[kind](left))), text.notListedTip)) : "", box, rows];
   };
 }

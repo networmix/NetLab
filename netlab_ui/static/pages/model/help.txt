@@ -32,14 +32,17 @@
 
 # Generating a network {steps}
 A large network is made in steps. Each step takes the network of the step before it. Select a step to see the network right after it. The map then has the name of the step, and × beside it shows the whole network again. If a later step fails, × is disabled and its tooltip gives the reason.
-1. Map: metros and road corridors, from a map file or from Census data of the United States. Census data needs the packages of `netlab[geography]`, installed before NetLab starts. Put the three archives that the step names into the folder of the model and press Build the map. This takes longer than a check, and you can stop it. The map then serves every later change until you close NetLab, but another number of cities or another setting of the map needs a new build. A run builds the map for itself.
+Every step is also explained in the tooltip of its name in the panel.
+1. Map: metros and road corridors, from a map file or from Census data of the United States, which gives the largest cities and the highways between them. Census data needs the packages of `netlab[geography]`, installed before NetLab starts. Put the three archives that the step names into the folder of the model and press Build the map. This takes longer than a check, and you can stop it. The map then serves every later change until you close NetLab, but another number of cities or another setting of the map needs a new build. A run builds the map for itself.
 2. Sites: PoPs in every metro and data centres in the metros that you choose.
 3. Site links: links inside metros and along the corridors, with a starting capacity.
 4. Traffic matrix: demands between the data centres from their power. Gravity and random hose need the packages of `netlab[geography]` too.
 5. Capacity from traffic: raises the capacity of the links until the traffic fits with headroom.
-6. Design inside sites: replaces each PoP by its routers, for example one router, a Clos fabric or a Dragonfly.
-7. Platforms and optics: equipment with a price and power for the routers. Add the components under Equipment first. The design of a PoP brings the optics of the links inside it. Under Optics inside a PoP you can choose others. In a comparison, the note below them names the variant on the page and says how many variants are checked. The optics of the others are added as NetLab checks them. Price and power lists the optics of the design that are not under Equipment yet. Change copies one there and opens it, so that you can edit its price and power.
-8. Ports and line cards: checks that the ports are enough.
+6. Raise chosen links: multiplies the capacity of the links that match a condition, for example of all links along the corridors.
+7. Design inside sites: replaces each PoP by its routers, for example one router, a Clos fabric or a Dragonfly.
+8. Platforms and optics: equipment with a price and power for the routers. Add the components under Equipment first. The design of a PoP brings the optics of the links inside it. Under Optics inside a PoP you can choose others. In a comparison, the note below them names the variant on the page and says how many variants are checked. The optics of the others are added as NetLab checks them. Price and power lists the optics of the design that are not under Equipment yet. Change copies one there and opens it, so that you can edit its price and power.
+9. Ports and line cards: checks that every router has enough ports, and places them on line cards.
+10. Other parts of the model: adds demands, failures, questions or other parts from a file.
 Routing, failures and questions come after the steps. NetLab writes them to the last part of the recipe.
 ## Moving steps
 Earlier and Later in the `⋯` menu of a step's panel move it, and Delete takes it out. The steps after a change are made again.
@@ -75,7 +78,7 @@ A comparison runs the same file with different values.
 - After a change NetLab builds the first 40 runs, and the one that you look at if it comes later, and marks the ones with errors. All runs are built when you press Run.
 Study compares its default readings when you leave Metrics empty. The Metrics panel shows choices and bindings from the displayed variant after its full check. Choose readings one at a time or use Use suggested metrics to apply the compatible suggestions together. Undo takes back the edit. If another variant cannot use a binding, Model names the variant and gives the reason. Open that variant to see its repair choices.
 - Available bandwidth, Loss probability and lost traffic, Cost and power, Path stretch and Delivered traffic all use one question. Question with failures under the metrics names it, and Failures names what fails in it. If you choose another question, Failures changes with it.
-- If this question cannot give a metric that you tick, NetLab offers the questions that can. Apply question and add metric takes the new question for all of these metrics. No matching question means that no question of the model fits this metric together with the ones that you have ticked: add one with `+` in Questions, or untick a metric.
+- If this question cannot give a metric that you tick, NetLab offers the questions that can. Apply question and add metric takes the new question for all of these metrics. No matching question means that no question of the model fits this metric together with the ones that you have ticked, in the displayed variant: add one with `+` in Questions, or clear a metric.
 
 # Rules and blueprints {rules}
 - A rule sets values for many objects at once, for example a delay for all links of one kind. Only where in its panel takes a condition, as in a failure.

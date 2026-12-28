@@ -1901,6 +1901,11 @@ def check_model_link_card(
             expect(form.locator(".choice").first).to_have_text(
                 re.compile("^All 3 copies · 6 links.*south")
             )
+            explains(
+                form.get_by_text("Not changed: south"),
+                "These copies have a value of their own.",
+                width == 390,
+            )
             button(form, "Cancel").click()
             change("Delay", 5)
             expect(form.locator("h2, h3")).to_have_text("Change delay")
@@ -2262,8 +2267,11 @@ def picked_nodes(page: Page) -> None:
     def in_as(count: int) -> None:
         expect(button(legend, "AS 64510")).to_have_text(f"AS 64510{count}")
 
+    hint = "Click nodes or places on the map to put them in AS 64510."
     button(legend, "AS 64510").click()
+    explains(button(legend, "Assign nodes"), hint, touch=False)
     button(legend, "Assign nodes").click()
+    explains(button(legend, "Done"), hint, touch=False)
     held: list[Route] = []
     holding = True
 
@@ -2421,6 +2429,9 @@ def model_words(page: Page, width: int) -> None:
     expect(side.locator(".chip")).to_have_text(["leaf", "core"])
     expect(side.locator(".chip[aria-pressed=true]")).to_have_count(0)
     expect(side.locator(".note")).to_have_text("Choose a value")
+    explains(
+        side.locator(".note [data-tip]"), "It adds a condition to the names.", False
+    )
     expect(side.locator(".found-count")).to_have_text("2 nodes")
     side.locator(".chip", has_text="core").click()
     expect(side.locator(".note")).to_have_count(0)
@@ -2633,7 +2644,9 @@ def check_model_short_texts(
             )
             # A name inside a label explains itself to a finger and does not lead to the field.
             example = card.locator(".time-row small [data-tip]").last
-            entered = "The model does not have this value, so enter your own."
+            entered = (
+                "An example for what the model does not state, so enter your own value."
+            )
             explains(example, entered, phone)
             admission.locator("[data-tip]").focus()
             page.keyboard.press("Shift+Tab")
@@ -2650,6 +2663,255 @@ def check_model_short_texts(
                 "Lost traffic during convergence"
             )
     print("PASS changes beside the times are rows that explain themselves", flush=True)
+
+
+TOOLTIP_PLACES = """\
+units: {rate: Gb/s, length: km}
+physical:
+  Boston: {attrs.lat: 42.36, attrs.lon: -71.06}
+  Chicago: {attrs.lat: 41.88, attrs.lon: -87.63}
+network:
+  nodes:
+    b1: {location: Boston, asn: 65010}
+    c1: {location: Chicago, asn: 65020}
+  links: {bc: {ends: [b1, c1], capacity: 10}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {d: {source: b1, destination: c1, rate: 4}}
+failures: {few: {nodes: '*', any: 1}}
+questions: {lost: {type: placement, demands: d, failures: few}}
+"""
+
+TOOLTIP_STEPS = """\
+recipe:
+  - add: {file: part.yaml}
+"""
+
+TOOLTIP_PART = """\
+units: {rate: Gb/s, time: s}
+network: {nodes: {a: {}, b: {}}, links: {ab: {ends: [a, b], capacity: 10, delay: 0.01}}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}, spf_delay: 7}}
+demands: {d: {source: a, destination: b, rate: 4}}
+failures: {one: {links: '**', any: 1}}
+"""
+
+TOOLTIP_OPTICS = """\
+units: {rate: Gb/s, length: km}
+physical:
+  A: {attrs: {kind: metro, lat: 40, lon: -100}}
+  B: {attrs: {kind: metro, lat: 41, lon: -95}}
+  ab: {ends: [A, B], length: 430, attrs.kind: segment}
+  corridor-ab: {segments: [ab], attrs.kind: corridor}
+recipe:
+  - sites: {pops: 1, dc_at: []}
+  - site_links: {intra_metro: 800, dc_to_pop: 800, inter_metro_corridor: 800}
+  - wiring: {pop: $pop}
+  - equipment: {}
+study:
+  vars: {pop: [single_router, clos_l16_s4]}
+"""
+
+TOOLTIP_VARIANTS = """\
+network: {nodes: {a: {}, b: {}}, links: {ab: {ends: [a, b], capacity: $rate}}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {d: {source: a, destination: b, rate: 4}}
+questions: {lost: {type: placement, demands: d}}
+study: {vars: {rate: [10, 20]}}
+"""
+
+
+def check_model_tooltips(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """The tooltips hold what the sentences on the page said before."""
+    project = root / "model-tooltips"
+    project.mkdir()
+    for name, text in (
+        ("places", TOOLTIP_PLACES),
+        ("steps", TOOLTIP_STEPS),
+        ("part", TOOLTIP_PART),
+        ("optics", TOOLTIP_OPTICS),
+        ("variants", TOOLTIP_VARIANTS),
+        (
+            "copies",
+            COPIES_MODEL + "failures: {some: {nodes: '**/edge', any: 1}}\n"
+            "demands: {d: {source: south/edge, destination: north/edge, rate: 1}}\n",
+        ),
+    ):
+        (project / f"{name}.yaml").write_text(text, encoding="utf-8")
+    alone = root / "model-tooltips-alone"
+    alone.mkdir()
+    (alone / "places.yaml").write_text(TOOLTIP_PLACES, encoding="utf-8")
+    draw = "Find a city or click the map, and drag between two places to connect them."
+    libraries = "Libraries and results…"
+    for width in WIDTHS:
+        phone = width == 390
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-tooltips-{width}",
+            project,
+            touch=phone,
+            address="/#/model?file=places.yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            status, side = page.locator("footer.status"), page.locator(".model .side")
+            sheet, card = page.locator("dialog"), page.locator(".map-card")
+
+            def show(address: str, page: Page = page) -> None:
+                page.evaluate("to => { location.hash = to; }", f"#/model?{address}")
+
+            expect(status).to_contain_text("No errors")
+            # A touch presses a button at once, so only the mouse and the keyboard open its tooltip.
+            if not phone:
+                explains(button(page, "Map"), draw, touch=False)
+
+            show("file=places.yaml&select=physical:Boston")
+            button(side, "Copy").click()
+            explains(
+                card.get_by_role("heading", name="Copy Boston"),
+                "Links to other places are not copied.",
+                phone,
+            )
+            explains(
+                card.get_by_text("b1 → Boston/b1", exact=True),
+                "Each node gets the name of its copy in front.",
+                phone,
+            )
+            explains(
+                card.get_by_text("Check line 12", exact=True),
+                "A name with * may select other nodes after the copy.",
+                phone,
+            )
+            button(card, "Cancel").click()
+
+            page.locator("[data-action=options]").first.click()
+            explains(
+                sheet.get_by_text("Keep in the results", exact=True),
+                re.compile("^For large networks and long runs, .* the record larger"),
+                phone,
+            )
+            button(sheet, "Cancel").click()
+
+            page.locator("button[data-action=file]").click()
+            page.get_by_role("menuitem", name=libraries).click()
+            for name, said in (
+                (
+                    "Libraries",
+                    "Files with blueprints and equipment that this model uses.",
+                ),
+                ("Results", "Files with forwarding tables that this model uses."),
+            ):
+                explains(sheet.locator("legend").get_by_text(name), said, phone)
+            button(sheet, "Cancel").click()
+
+            # The saved file has two designs, and the draft adds a third.
+            show("file=variants.yaml&left=yaml")
+            expect(status).to_contain_text("No errors")
+            editor = page.get_by_role("textbox", name="Model", exact=True)
+            replace_source(editor, TOOLTIP_VARIANTS.replace("[10, 20]", "[10, 20, 30]"))
+            expect(status).to_contain_text("Not saved")
+            expect(status).to_contain_text("No errors")
+            show("file=variants.yaml&row=2")
+            button(status, "Changes").click()
+            explains(
+                sheet.get_by_text("Not in the saved file"),
+                "The saved file does not have this variant.",
+                phone,
+            )
+            button(sheet, "Close").last.click()
+            show("file=copies.yaml")
+            button(sheet, "Discard them").click()
+            drawn = page.locator(".drawing [data-key]")
+            drawn.filter(has=page.locator("title", has_text="south")).dblclick()
+            drawn.filter(has=page.locator("title", has_text="edge")).last.press("Enter")
+            button(side, re.compile("^Delete ")).click()
+            explains(
+                card.get_by_text("Also changed", exact=True),
+                "These lines name what you are deleting.",
+                phone,
+            )
+            card.get_by_label("Only south").check()
+            explains(
+                card.get_by_text("Made separate", exact=True),
+                "Later changes to the other copies will not reach south.",
+                phone,
+            )
+            button(card, "Cancel").click()
+
+            def cut(route: Route) -> None:
+                reply = route.fetch()
+                answer = reply.json()
+                answer["omitted"] = {**answer["omitted"], "physical": 5, "nodes": 7}
+                route.fulfill(response=reply, json=answer)
+
+            page.route("**/api/v1/preview/drawing", cut, times=1)
+            show("file=places.yaml&select=record:list/places")
+            explains(
+                side.get_by_text("5 cables and places not listed", exact=True),
+                "The model is too large to list all of its objects.",
+                phone,
+            )
+
+            show("file=steps.yaml&left=outline")
+            expect(status).to_contain_text("No errors")
+            page.locator("[data-section=questions] .plus").click()
+            page.get_by_role("menuitem", name="Lost traffic during convergence").click()
+            explains(
+                card.get_by_text("From the recipe (part.yaml)", exact=True),
+                "Change it in the recipe (part.yaml).",
+                phone,
+            )
+            button(card, "Cancel").click()
+
+            held: list[Route] = []
+
+            def hold(route: Route, _request: Request, held=held) -> None:
+                held.append(route)
+
+            page.route("**/api/v1/preview/row", hold, times=1)
+            show("file=optics.yaml&select=record:recipe/3")
+            note = side.locator("small.note")
+            expect(note).to_contain_text("1 of 2 variants")
+            explains(
+                note.get_by_text("1 of 2 variants"),
+                "The optics of the other variants are added when NetLab has checked them.",
+                phone,
+            )
+            explains(
+                note.get_by_text("None in single_router"),
+                "This variant has no optics inside a PoP.",
+                phone,
+            )
+            assert held, "The page did not ask for the other variant"
+            held.pop().continue_()
+            expect(note).to_have_text("None in single_router")
+            show("file=optics.yaml&row=1&select=record:recipe/3")
+            expect(note).to_have_text("Shown for clos_l16_s4")
+            expect(status).not_to_contain_text("Check")
+            explains(
+                note.get_by_text("Shown for clos_l16_s4"),
+                "The links inside the PoPs of this variant have these optics.",
+                phone,
+            )
+
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-tooltips-alone-{width}",
+            alone,
+            touch=phone,
+            address="/#/model?file=places.yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            expect(page.locator("footer.status")).to_contain_text("No errors")
+            page.locator("button[data-action=file]").click()
+            page.get_by_role("menuitem", name=libraries).click()
+            explains(
+                page.locator("dialog").get_by_text("No other models"),
+                "Libraries and results are other models in the folder of this one.",
+                phone,
+            )
+    print("PASS tooltips of Model hold what its sentences said", flush=True)
 
 
 def check_simulate_rows(
@@ -3939,6 +4201,12 @@ def check_census_choice(
             page.set_viewport_size({"width": width, "height": 844})
             if available:
                 page.route("**/api/v1/project", without_geography)
+            if width == 1280:
+                explains(
+                    button(page, "Draw on the map"),
+                    re.compile("^Find a city or click the map, and drag between two"),
+                    touch=False,
+                )
             button(page, "Generate in steps").click()
             page.get_by_role("menuitem", name="Map from Census data").click()
             notice = page.locator(".notice")
@@ -6259,6 +6527,13 @@ def check_launch(browser: Browser | BrowserType, entrypoint: Path, root: Path) -
                 expect(
                     page.get_by_role("group", name="Network", exact=True)
                 ).to_be_visible()
+                page.locator("button[data-action=file]").click()
+                page.get_by_role("menuitem", name="Libraries and results…").click()
+                explains(
+                    page.locator("dialog").get_by_text("No project folder"),
+                    "Open the folder of the model with netlab ui to choose libraries and results.",
+                    touch=False,
+                )
     print("PASS netlab ui opens a folder, model, record and plan at /", flush=True)
 
 
@@ -7735,6 +8010,11 @@ def check_workbench(
         page.get_by_role("menuitem", name="large.yaml", exact=True).click()
         size = re.compile(r"^2\.09\d\d MB, limit 2\.0972 MB$")
         expect(page.get_by_text(size)).to_be_visible()
+        explains(
+            page.get_by_text(size),
+            "A file over the limit is changed in another program.",
+            touch=False,
+        )
         expect(page.get_by_text("✓ No errors", exact=True)).to_be_visible()
         expect(button(page, "Save")).to_be_hidden()
         # Another program breaks the file while the person looks at the results.
@@ -8328,6 +8608,7 @@ def check_draft_recovery(
             expect(page.locator("footer.status")).not_to_contain_text("1 error")
             stale = page.locator("footer.status").get_by_text("Previous drawing")
             expect(stale).to_be_visible()
+            explains(stale, "This drawing is from before the error.", touch=False)
             if width == 390:
                 link(page, "Model").click()
             expect(wire).to_have_attribute("aria-label", previous)
@@ -9542,6 +9823,7 @@ SECTIONS = {
     "model-early-choice": check_model_early_choice,
     "model-link-card": check_model_link_card,
     "model-short-texts": check_model_short_texts,
+    "model-tooltips": check_model_tooltips,
     "simulate-rows": check_simulate_rows,
     "show-whole-network": check_show_whole_network,
     "recipe-card": check_recipe_card,

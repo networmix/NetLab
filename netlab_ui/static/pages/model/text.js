@@ -13,7 +13,8 @@ export const text = {
     size: (size, most) => { const [has, limit] = sizes(size, most); return `${has}, limit ${limit}`; }, change: "A file over the limit is changed in another program.",
     again: "Check again",
   },
-  list, more: n => `and ${n} more`, notListed: n => `${Number(n).toLocaleString("en-US")} not listed`, notListedTip: "The model is too large to list all of its objects.",
+  list, more: n => `and ${n} more`,
+  notListed: what => `${what} not listed`, notListedTip: "The model is too large to list all of its objects.",
   /** How many elements a selection takes. */
   elements: { nodes: n => count(n, "node"), links: n => count(n, "link"), physical: n => n === 1 ? "1 cable or place" : `${Number(n).toLocaleString("en-US")} cables and places`, domains: n => count(n, "domain"), demands: n => count(n, "demand") },
   use: "Use", cancel: "Cancel", restore: "Restore", lost: names => `Not taken: ${names}`, close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needName: "Enter a name.",
@@ -95,7 +96,7 @@ export const text = {
   },
   settings: { standard: "default", idle: "Steps not used", every: "All", none: "None", values: "Values", runs: "Runs", baseline: "Compare with", empty: "No settings", attribute: name => `${name} (attribute)` },
   times: {
-    title: "Times for the simulation", open: "Times…", example: "Example", exampleTip: "The model does not have this value, so enter your own.", stated: expression => expression ? `From the model: ${expression}` : "From the model", entered: "Entered here", has: value => value === true ? "on" : value === false ? "off" : value, changed: had => `Entered here, ${had} in the model`,
+    title: "Times for the simulation", open: "Times…", example: "Example", exampleTip: "An example for what the model does not state, so enter your own value.", stated: expression => expression ? `From the model: ${expression}` : "From the model", entered: "Entered here", has: value => value === true ? "on" : value === false ? "off" : value, changed: had => `Entered here, ${had} in the model`,
     replaces: (expression, runs) => `Replaces ${expression}${runs > 1 ? ` in ${runs} runs` : ""}`, fixed: file => file ? `From ${file}` : "From the model", fixedTip: file => file ? `Change it in ${file}.` : "Change it in YAML.",
     /** The settings behind the fields of the form. */
     fields: { notice: "detection_time", compute: "spf_delay", decide: "decision_delay", period: "controller_period", apply: "controller_delay", install: "fib_update_time", repair: "local_repair", follow: "horizon" },
@@ -141,11 +142,11 @@ export const text = {
   metricChoice: {
     title: metric => `Choose a question for ${metric}`, question: "Study question", add: "Apply question and add metric", apply: "Apply binding",
     all: "Use suggested metrics", repair: metric => `Repair binding for ${metric}`,
-    unavailable: "No matching question",
+    unavailable: "No matching question: add one, or clear a metric.",
   },
   metrics: {
     bac: ["Available bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],
-    cost_power: ["Cost and power", "Price and power of the equipment for each unit of delivered traffic."], latency_stretch: ["Path stretch", "Length of the paths compared with the shortest ones."], delivered: ["Delivered traffic", "Traffic that is delivered without failures."], time_metrics: ["Loss over time", "Largest and average loss during convergence."],
+    cost_power: ["Cost and power", "Price and power of the equipment for each unit of delivered traffic."], latency_stretch: ["Path stretch", "Length of the paths compared with the shortest ones."], delivered: ["Delivered traffic", "Traffic that is delivered without failures."], time_metrics: ["Loss over time", "Largest and average lost traffic during convergence."],
     campaigns: ["Software campaigns", "How the campaigns end."], maintenance: ["Planned work", "How long planned work takes and waits."], health: ["Health of groups", "How often groups break their policy."], finish_by: ["Work done in time", "The part of the runs in which the work ends before the deadline."],
   },
   study: {
