@@ -176,6 +176,11 @@ completes the report with the names of the question and the failure study, or re
 `None` if the file names no metrics. To preview edited text under the name of the
 original file, pass it as `source=`.
 
+After resolving two rows' report selections, `netlab.compare_report_selections`
+returns `None` if they match or an `Issue` if they differ. Pass the original study
+source as bytes and its name, together with the row name and coordinates of the
+selection being checked, so the issue points to that row's choices.
+
 To save the results, call `netlab.run_jobs(study.jobs, steps=study.steps)`, with
 `plan_path=` for the plan. The batch
 contains a plan if the file [declares a study](#read-the-results). Each job carries the

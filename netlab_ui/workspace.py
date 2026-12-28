@@ -3494,10 +3494,7 @@ class Workspace:
         self, key: _ReportDraft, data: bytes, row: int, result: dict
     ) -> None:
         """Compare full report checks of the same draft and granted inputs."""
-        from netlab_model import Refused, read_document
-
-        from netlab.results import _issue
-        from netlab.study_file import _check_report_selection
+        from netlab import compare_report_selections
 
         selection = result.pop("_report_selection", None)
         if selection is None:
@@ -3514,16 +3511,15 @@ class Workspace:
         _, _, reference = known[order[0]]
         for number in order[1:]:
             name, coordinates, selected = known[number]
-            try:
-                _check_report_selection(
-                    selected,
-                    reference,
-                    name,
-                    coordinates,
-                    lambda: read_document(data, name=str(key[1])),
-                )
-            except Refused as error:
-                issue = _issue(error.refusals[0])
+            issue = compare_report_selections(
+                selected,
+                reference,
+                row=name,
+                coordinates=coordinates,
+                source=data,
+                source_name=str(key[1]),
+            )
+            if issue is not None:
                 result["report_mismatch"] = {"row": number, "issue": issue}
                 if number == row:
                     result.setdefault("report_issues", []).append(issue)

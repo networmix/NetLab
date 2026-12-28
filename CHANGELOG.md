@@ -438,7 +438,8 @@ and with `random_failures` over time.
   another format, a damaged one or no record. See [saved
   records](docs/python.md#run-model-jobs-in-python).
 - **Report of a running study**: the `published` event of `run_jobs` has the `report` of
-  the study with the questions that its metrics read.
+  the study with the questions that its metrics read. `compare_report_selections` checks
+  two resolved selections and locates a mismatch in the study source.
 - **Selections**: `netlab.views.selection_counts` gives the number of elements that the
   selections of domains, demands, failures, questions and health policies take, and
   `attribute_value_counts` the texts and flags in the attributes of a network with their

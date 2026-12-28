@@ -83,6 +83,7 @@ if TYPE_CHECKING:
         readings,
         study_changes,
     )
+    from .study_file import compare_report_selections
 
 _IMPORTED_RECORDS = _capture_installation()
 
@@ -160,6 +161,7 @@ __all__ = [
     "answer_readings",
     "combine_readings",
     "compare",
+    "compare_report_selections",
     "diff",
     "failure_over_time",
     "losses",
@@ -198,6 +200,7 @@ _LAZY = {
             "readings",
             "study_changes",
         ),
+        ".study_file": ("compare_report_selections",),
     }.items()
     for name in names
 }

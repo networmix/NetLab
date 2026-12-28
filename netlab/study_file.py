@@ -41,7 +41,7 @@ from .pipeline import (
     _map_recipe_files,
     preview,
 )
-from .results import StaticSelection, TimeSelection
+from .results import Issue, StaticSelection, TimeSelection, _issue
 from .run_record import _digest, _row_limit, _same_typed
 from .study import (
     _NAMED,
@@ -728,8 +728,8 @@ def _checks_inferred_report(settings: Mapping) -> bool:
 
 
 def _check_report_selection(
-    selected: dict,
-    reference: dict,
+    selected: Mapping[str, object],
+    reference: Mapping[str, object],
     row: str,
     coordinates: Mapping,
     document: Callable[[], Document],
@@ -750,6 +750,33 @@ def _check_report_selection(
     _fail(
         doc, message, *(paths or (("study", "metrics"),)), rule="study-report-selection"
     )
+
+
+def compare_report_selections(
+    selected: Mapping[str, object],
+    reference: Mapping[str, object],
+    *,
+    row: str,
+    coordinates: Mapping[str, Coordinate],
+    source: bytes,
+    source_name: str,
+) -> Issue | None:
+    """Return the issue for differing resolved reports from two rows of one study.
+
+    For a mismatch, use the study source and the selected row's coordinates to
+    locate the issue. Matching selections return ``None`` without reading the source.
+    """
+    try:
+        _check_report_selection(
+            selected,
+            reference,
+            row,
+            coordinates,
+            lambda: read_document(source, name=source_name),
+        )
+    except Refused as error:
+        return _issue(error.refusals[0])
+    return None
 
 
 def _question_candidates(model: Model, kind: str) -> dict[str, list[str]]:
