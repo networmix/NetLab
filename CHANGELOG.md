@@ -217,8 +217,12 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   build in a draft or a run. In 0.11.0, the build limits were 10 seconds in a draft
   and 30 seconds in a run.
   `--solve-seconds` raises the first up to 3600 and `--build-seconds` the second up to 600.
-  Rows run one at a time, or up to six together with `--rows-at-once`, each with a memory
-  budget of 3 GiB.
+  Rows run one at a time, or up to six together with `--rows-at-once`. Their memory
+  budget follows available memory when you press Run, with at least 3 GiB per row
+  and at least 12 GiB for rows that build maps from Census data. Use
+  `--row-memory-mib` (or Python’s `row_memory_mib`) to set the budget per row.
+  Study and Tables keep reading during the run. Like Results and Case, they can
+  use up to 12 GiB to read a large record.
 - **Run options** selects the questions of a single model. The file of a study says itself
   which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.
@@ -248,6 +252,7 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 - **`overwrite`**: **BREAKING** `run_jobs` and `write_plan` no longer
   replace existing files. Pass `overwrite=True` to replace them.
+- A row that runs out of memory with `MemoryError` is published as `refused`, and the remaining rows continue.
 - **Settings of a run**: **BREAKING** `run` and `ModelJob` take
   `StaticSelection` and `TimeSelection`, no longer the `Outputs` of NetGraph and
   NetLab-Sim.

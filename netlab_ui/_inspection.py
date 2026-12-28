@@ -10,7 +10,7 @@ import tempfile
 from base64 import b64decode, b64encode
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import asdict
 from functools import partial
 from importlib import import_module
@@ -1568,6 +1568,13 @@ class RunReader:
     def alive(self) -> bool:
         with self._lock:
             return self._session is not None and self._session[0].is_alive()
+
+    def memory_in_use(self) -> int:
+        session = self._session
+        if session is not None:
+            with suppress(ValueError):
+                return worker_memory(session[0].pid)
+        return 0
 
     def open(
         self,

@@ -11,6 +11,7 @@ import ctypes
 import os
 import signal
 import sys
+from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from functools import cache
 from pathlib import Path
@@ -20,10 +21,30 @@ from typing import Any
 from .errors import WorkspaceError
 
 PROCESS_MEMORY = 3 * 1024**3
+MIB = 1024**2
 # Generating a map from the Census archives holds the roads of the whole country.
 CENSUS_MEMORY = 12 * 1024**3
 _MAX_GROUP_PROCESSES = 16
 _EXIT_CODE_SECONDS = 1
+
+
+def memory_label(memory: int) -> str:
+    if memory >= 1024 * MIB:
+        return f"{memory / (1024 * MIB):.2f}".rstrip("0").rstrip(".") + " GiB"
+    return f"{memory // MIB} MiB"
+
+
+class WorkerMemoryExceeded(WorkspaceError):
+    """A monitored process or group ran out of its assigned memory."""
+
+    def __init__(self, scope: str, memory: int) -> None:
+        self.budget = memory
+        self.scope = scope
+        super().__init__(
+            f"{scope} exceeded its {memory_label(memory)} memory budget.",
+            code="too_large",
+            status=413,
+        )
 
 
 def enter_worker(memory: int = PROCESS_MEMORY) -> None:
@@ -88,7 +109,14 @@ def worker_memory(pid: int | None) -> int:
 def check_worker(
     pid: int | None, memory: int = PROCESS_MEMORY, *, process_memory: int | None = None
 ) -> None:
-    if pid is None or sys.platform != "darwin":
+    if pid is None:
+        return
+    if sys.platform == "linux" and process_memory is not None:
+        # A per-process address-space ceiling by itself does not bound a batch.
+        residents = (worker_memory(member) for member in _linux_group_members(pid))
+        _check_residents(residents, memory, process_memory)
+        return
+    if sys.platform != "darwin":
         return
     lib = _libproc()
     members = (ctypes.c_int * (_MAX_GROUP_PROCESSES + 1))()
@@ -107,7 +135,7 @@ def check_worker(
             code="too_large",
             status=413,
         )
-    total = 0
+    residents = []
     for member in members[:count]:
         if not member:
             continue
@@ -117,20 +145,33 @@ def check_worker(
         if lib.proc_pidinfo(member, 4, 0, task, ctypes.sizeof(task)) == ctypes.sizeof(
             task
         ):
-            resident = task[1]
-            if process_memory is not None and resident > process_memory:
-                raise WorkspaceError(
-                    f"A local process exceeded its {process_memory}-byte memory budget.",
-                    code="too_large",
-                    status=413,
-                )
-            total += resident
+            residents.append(task[1])
+    _check_residents(residents, memory, process_memory)
+
+
+def _linux_group_members(group: int) -> Iterator[int]:
+    for path in Path("/proc").iterdir():
+        if not path.name.isdecimal():
+            continue
+        try:
+            # comm can contain spaces and parentheses.
+            fields = (path / "stat").read_text().rsplit(")", 1)[-1].split()
+            if int(fields[2]) == group:
+                yield int(path.name)
+        except (OSError, ValueError, IndexError):
+            continue
+
+
+def _check_residents(
+    residents: Iterable[int], memory: int, process_memory: int | None
+) -> None:
+    total = 0
+    for resident in residents:
+        if process_memory is not None and resident > process_memory:
+            raise WorkerMemoryExceeded("A local process", process_memory)
+        total += resident
     if total > memory:
-        raise WorkspaceError(
-            f"The local operation exceeded its {memory}-byte memory budget.",
-            code="too_large",
-            status=413,
-        )
+        raise WorkerMemoryExceeded("The local operation", memory)
 
 
 def stop_worker(process: Any) -> None:

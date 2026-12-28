@@ -18,17 +18,20 @@ from fractions import Fraction
 from functools import partial
 from pathlib import Path
 from queue import Empty, SimpleQueue
+from shutil import copyfileobj
 from sys import float_info
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast
+from uuid import uuid4
 
 from numpy import floating, generic, ndarray
 
 from .artifacts import (
     _alias_keys,
     _AtomicTarget,
+    _inode,
     _require_output_parents,
     _validate_output_parent,
     _validate_overwrite,
@@ -232,8 +235,22 @@ def _error(
             "issues": [{"rule": "missing_input", "names": list(error.names)}],
         }
     return {
-        **_record(job, "failed", duration=duration),
-        "issues": [{"rule": type(error).__name__, "message": str(error)}],
+        **_record(
+            job,
+            "refused" if isinstance(error, MemoryError) else "failed",
+            duration=duration,
+        ),
+        "issues": [
+            {
+                "rule": type(error).__name__,
+                "message": str(error)
+                or (
+                    "The row ran out of memory."
+                    if isinstance(error, MemoryError)
+                    else ""
+                ),
+            }
+        ],
     }
 
 
@@ -1381,9 +1398,17 @@ def _seal_job(
 
 
 @dataclass(frozen=True, slots=True)
+class _RecordFile:
+    path: Path
+    digest: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
 class _SealedJob:
     record: _JobRecord
     projection: dict | None = None
+    file: _RecordFile | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1404,6 +1429,54 @@ def _finish_worker_record(
     if run.reuse_key is None and "answers_from" in record.get("provenance", {}):
         return _InvalidPublication("The reused answers lost their package evidence")
     return _SealedJob(record, None if project_run is None else project_run(run))
+
+
+def _record_bytes(record: _JobRecord) -> bytes:
+    header_keys = ("schema", "row", "coordinates", "status", "source")
+    header = {key: record[key] for key in header_keys if key in record}
+    return (
+        json.dumps({**header, **record}, allow_nan=False, separators=(",", ":")) + "\n"
+    ).encode()
+
+
+def _stage_record(
+    result: _SealedJob, staging: tuple[Path, _OutputParent]
+) -> _SealedJob | _InvalidPublication:
+    from .inputs import _parent
+
+    record = result.record
+    if record["content_sha256"] != _content_digest(record):
+        return _InvalidPublication(
+            f"Worker result for row {record['row']!r} does not match its content_sha256"
+        )
+    data = _record_bytes(record)
+    folder, identity = staging
+    path = folder / f"{uuid4().hex}.run.json"
+    try:
+        with _parent(path, output=True) as (directory, _, tail):
+            if len(tail) != 1 or _inode(directory) != identity:
+                raise OSError(f"Record staging directory changed: {folder}")
+            flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+            with os.fdopen(
+                os.open(path.name, flags, 0o600, dir_fd=directory), "wb"
+            ) as file:
+                file.write(data)
+    except (OSError, ValueError) as error:
+        return _InvalidPublication(str(error))
+    retained = (
+        "row",
+        "coordinates",
+        "study",
+        "status",
+        "content_sha256",
+        "provenance",
+        "build",
+    )
+    return _SealedJob(
+        {key: record[key] for key in retained if key in record},
+        result.projection,
+        _RecordFile(path, _digest(data).removeprefix("sha256:"), len(data)),
+    )
 
 
 def _with_prepared_model(record: _JobRecord, expected: dict | None) -> None:
@@ -1502,6 +1575,7 @@ def _publish(
 
     worker_sealed = isinstance(result, _SealedJob)
     record = result.record if isinstance(result, _SealedJob) else result
+    staged = result.file if isinstance(result, _SealedJob) else None
     run = None if worker_sealed else _seal_job(job, record)
     if worker_sealed and (
         record["row"] != job.row
@@ -1512,7 +1586,7 @@ def _publish(
             f"Worker result for row {job.row!r} does not match its row and coordinates"
         )
     digest = record["content_sha256"]
-    if worker_sealed and digest != _content_digest(record):
+    if worker_sealed and staged is None and digest != _content_digest(record):
         raise PublicationError(
             f"Worker result for row {job.row!r} does not match its content_sha256"
         )
@@ -1564,36 +1638,40 @@ def _publish(
                 if problems:
                     raise PublicationError("; ".join(problems))
 
-    header_keys = ("schema", "row", "coordinates", "status", "source")
-    header = {key: record[key] for key in header_keys if key in record}
-    data_record = {**header, **record}
-    data = (
-        json.dumps(data_record, allow_nan=False, separators=(",", ":")) + "\n"
-    ).encode()
-    bytes_digest = _digest(data)
+    data = _record_bytes(record) if staged is None else b""
+    bytes_digest = (
+        _digest(data).removeprefix("sha256:") if staged is None else staged.digest
+    )
+
+    def write(file: BinaryIO) -> None:
+        if staged is None:
+            file.write(data)
+        else:
+            with staged.path.open("rb") as source:
+                copyfileobj(source, file, length=1024**2)
+
     if target is None:
 
         def check() -> None:
             verify()
             with temporary.open("rb") as stream:
-                if (
-                    "sha256:" + file_digest(stream, "sha256").hexdigest()
-                    != bytes_digest
-                ):
+                if file_digest(stream, "sha256").hexdigest() != bytes_digest:
                     raise PublicationError(f"Temporary output changed: {job.output}")
             if before_replace is not None:
                 before_replace()
 
         with atomic_path(job.output, before_replace=check) as temporary:
             with temporary.open("wb") as stream:
-                stream.write(data)
+                write(stream)
     else:
         with target.open(
             validate=verify,
             before_replace=before_replace,
-            expected_digest=bytes_digest.removeprefix("sha256:"),
+            expected_digest=bytes_digest,
         ) as file:
-            file.write(data)
+            write(file)
+    if staged is not None:
+        staged.path.unlink()
     if run is not None and not publication:
         return run
     if isinstance(result, _SealedJob):
@@ -1605,8 +1683,8 @@ def _publish(
         job.row,
         record["status"],
         digest,
-        bytes_digest.removeprefix("sha256:"),
-        len(data),
+        bytes_digest,
+        len(data) if staged is None else staged.size,
         projection,
     )
 
@@ -1654,7 +1732,10 @@ class _BatchCancelled(Exception):
 
 
 def _timed(
-    function: Callable, arguments: tuple, clock: Path | None
+    function: Callable,
+    arguments: tuple,
+    clock: Path | None,
+    staging: tuple[Path, _OutputParent],
 ) -> tuple[float, Any]:
     if clock is None:
         start = perf_counter()
@@ -1663,7 +1744,10 @@ def _timed(
             start = perf_counter()
             file.write(struct.pack("d", start))
     try:
-        return start, function(*arguments)
+        value = function(*arguments)
+        return start, _stage_record(value, staging) if isinstance(
+            value, _SealedJob
+        ) else value
     except TimeoutError as error:
         # A callable's failure must not look like the pool's watchdog.
         return start, _WorkerTimeout(error)
@@ -1788,6 +1872,7 @@ def _execute_jobs(
     poll_cancel: bool,
     project_run: Callable[[Run], dict] | None,
     previous: Mapping[str, Path],
+    targets: Mapping[str, _AtomicTarget],
 ) -> None:
     from pebble import ProcessExpired
 
@@ -1810,7 +1895,16 @@ def _execute_jobs(
     width = max(lanes.values(), default=0)
     pending: dict[Future, _PendingStage] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
-    with TemporaryDirectory(prefix="netlab-stage-") as staging, ExitStack() as workers:
+    with (
+        TemporaryDirectory(prefix="netlab-stage-") as staging,
+        ExitStack() as spools,
+        ExitStack() as workers,
+    ):
+        clock_root = Path(staging).resolve()
+        staging_dirs: dict[
+            Path, tuple[tuple[Path, _OutputParent], ExitStack, set[str]]
+        ] = {}
+        staging_parents: dict[str, Path] = {}
         solve_slots = count - width
         queues = [
             workers.enter_context(
@@ -1825,6 +1919,46 @@ def _execute_jobs(
         # It may hold a custom step that must not be replayed after a solve dies.
         protected = len(lanes) if width == 1 else 0
 
+        def close_remaining_spools() -> None:
+            # The worker queues have stopped before this cleanup runs.
+            with ExitStack() as remaining:
+                for _, owned, _ in staging_dirs.values():
+                    remaining.callback(owned.close)
+
+        spools.callback(close_remaining_spools)
+
+        def record_staging(job: ModelJob) -> tuple[Path, _OutputParent]:
+            row = job.row
+            if row in staging_parents:
+                return staging_dirs[staging_parents[row]][0]
+            target = targets.get(row)
+            parent = (
+                job.output.absolute().parent if target else job.output.parent.resolve()
+            )
+            if clock_root.parent.parent == parent and target is not None:
+                # The UI supervisor owns this entire tree, including on forced stop.
+                status = clock_root.stat()
+                return clock_root, (status.st_dev, status.st_ino)
+            if parent not in staging_dirs:
+                if target is None:
+                    target = _AtomicTarget.capture(parent / f".spool-{uuid4().hex}")
+                with ExitStack() as owned:
+                    identity = owned.enter_context(target.spool())
+                    staging_dirs[parent] = identity, owned.pop_all(), set()
+            identity, _, rows = staging_dirs[parent]
+            rows.add(row)
+            staging_parents[row] = parent
+            return identity
+
+        def release_staging(row: str) -> None:
+            parent = staging_parents.pop(row, None)
+            if parent is not None:
+                _, owned, rows = staging_dirs[parent]
+                rows.remove(row)
+                if not rows:
+                    del staging_dirs[parent]
+                    owned.close()
+
         def start_stage(
             function: Callable,
             arguments: tuple,
@@ -1832,7 +1966,14 @@ def _execute_jobs(
             stage: _PendingStage,
         ) -> None:
             check_cancelled()
-            future = queues[stage.lane].submit(function, *arguments, timeout=limit)
+            future = queues[stage.lane].submit(
+                _timed,
+                function,
+                arguments,
+                None if stage.sealing else stage.clock,
+                record_staging(stage.job),
+                timeout=limit,
+            )
             pending[future] = stage
             active[stage.lane] += 1
             future.add_done_callback(
@@ -1893,7 +2034,7 @@ def _execute_jobs(
                 lane=lanes.get(job.row, 0) if building else 0,
                 expected=expected,
             )
-            task = (_timed, (function, arguments, clock), limit, stage)
+            task = (function, arguments, limit, stage)
             if protected and stage.lane:
                 protected -= 1
             if stage.lane or (active[0] < solve_slots and not queued):
@@ -1977,7 +2118,14 @@ def _execute_jobs(
                     plan[job.row] = replace(job, build_steps=(), build_input_files=())
                 return _error(stage.job, error)
             if stage.sealing:
-                sealed = future.result()
+                try:
+                    _, sealed = future.result()
+                except MemoryError as error:
+                    reason = _error(stage.job, error)
+                    _with_prepared_model(reason, stage.expected)
+                    if stage.info is not None:
+                        reason["build"] = {**stage.info, "status": "completed"}
+                    return reason
                 if isinstance(sealed, _InvalidPublication):
                     raise PublicationError(sealed.message)
                 return sealed
@@ -2101,6 +2249,7 @@ def _execute_jobs(
             result = finish_stage(stage, future, arrived)
             if result is not None:
                 publish(stage.job, result)
+                release_staging(stage.job.row)
                 if job := next(waiting, None):
                     submit(job, builds.get(job.row))
 
@@ -2252,6 +2401,7 @@ def _run_jobs(
                 project_run=project_run,
                 poll_cancel=cancel is not None,
                 previous=previous,
+                targets=targets,
             )
     except _BatchCancelled:
         save_plan()

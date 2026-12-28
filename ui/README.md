@@ -268,15 +268,32 @@ The screens show rounded numbers. JSON and Python have the exact fractions.
 
 | Operation | Limit |
 | --- | --- |
-| Solving a row | 60 seconds unless you change it, 3 GiB and one thread |
-| Building a row from a recipe in a draft or a run | 60 seconds unless you change it. A map from Census data has 600 seconds and 12 GiB |
+| Solving a row | 60 seconds unless you change it, one thread and the run memory budget described below |
+| Building a row from a recipe | 60 seconds by default, or 600 seconds when building a map from Census data. Builds in a run use its memory budget. A Census draft build gets 12 GiB |
 | Text in the editor | 2 MiB. A larger file can still be checked and run as it is |
-| Opening a record | 60 seconds and 3 GiB |
-| Reading a study or its tables | 300 seconds and 12 GiB |
+| Opening a record in Results or Case | 60 seconds and 3 GiB. Large records can use up to 12 GiB when memory is available |
+| Reading a study or its tables | 300 seconds and 12 GiB. Reading an individual record for these views uses the same estimate by file size as Results and Case |
 
-Set higher limits when you start the workspace, for example with `netlab ui
---solve-seconds 3600 --build-seconds 600 --rows-at-once 6`. These are also the highest
-values that it accepts. `--build-seconds` applies to drafts as well.
+Set higher time limits when you start the workspace. The largest settings are
+`--solve-seconds 3600` and `--build-seconds 600`. The latter also applies to drafts.
+Use `--rows-at-once` to run up to six rows together.
+
+When you press Run, NetLab sets aside 2 GiB for foreground work and divides half
+of the remaining available memory among the rows that can run together. The
+default is at least 3 GiB per row, or 12 GiB for a row that builds a map from
+Census data. These minima also apply when the system has no memory reading.
+Set a budget per row in MiB with `netlab ui --row-memory-mib 8192` or
+`open_workspace(..., row_memory_mib=8192)` in Python. If the requested total
+exceeds available memory, NetLab refuses the explicit budget before starting.
+
+Each process in a run is capped at one row budget. The coordinator and workers
+share the sum of the budgets for the rows that can run at the same time. Run
+releases the open record readers. At least one Study or Tables reader keeps working,
+and additional Study readers wait until memory is available. A record reader gets
+at least 3 GiB, up to the estimate from the file size and the available memory, and
+stops if it reaches its limit. The sealed result is staged beside the output and
+removed after publication or a stop. A `.netlab-spool-…` folder may remain after
+`kill -9`.
 
 If the browser loses its connection while it saves or runs, reload the page and look at
 the files before you repeat the action.

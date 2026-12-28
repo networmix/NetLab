@@ -621,7 +621,7 @@ def test_interrupt_cleans_up_during_allocation_and_writing(tmp_path, monkeypatch
         if (
             event == "line"
             and frame.f_code is target
-            and len(list(tmp_path.iterdir())) == 2
+            and len([path for path in tmp_path.iterdir() if path.is_file()]) == 2
         ):
             sys.settrace(None)
             signal.raise_signal(signal.SIGINT)
@@ -709,6 +709,87 @@ def test_worker_evidence_cannot_replace_the_previous_record(
     assert job.output.read_bytes() == previous
 
 
+def _memory_limited_row(job, **kwargs):
+    if job.row == "limited":
+        raise MemoryError("allocation refused")
+    return _run_job(job, **kwargs)
+
+
+def test_memory_refuses_one_row_and_spools_beside_each_output(tmp_path, monkeypatch):
+    outputs = [tmp_path / path for path in ("small", "large")]
+    temporary = tmp_path / "system-tmp"
+    temporary.mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(temporary))
+    monkeypatch.setattr(jobs, "_run_job", _memory_limited_row)
+    publish = jobs._publish
+    spooled = []
+
+    def check_spool(job, result, **kwargs):
+        if isinstance(result, jobs._SealedJob):
+            assert result.file is not None
+            assert result.file.path.parent.parent == job.output.parent
+            spooled.append(job.row)
+        return publish(job, result, **kwargs)
+
+    monkeypatch.setattr(jobs, "_publish", check_spool)
+    limited, next_row, last = (
+        _row(root, name, names="healthy", workers=1)
+        for root, name in zip(
+            [*outputs, outputs[0]], ["limited", "next", "last"], strict=True
+        )
+    )
+    records = run_jobs([limited, next_row, last])
+    assert records["limited"].status == "refused"
+    assert records["limited"].issues == (
+        {"rule": "MemoryError", "message": "allocation refused"},
+    )
+    assert records["next"].status == records["last"].status == "completed"
+    assert spooled == ["next", "last"]
+    assert set(outputs[0].iterdir()) == {limited.output, last.output}
+    assert set(outputs[1].iterdir()) == {next_row.output}
+    assert not list(temporary.iterdir())
+
+
+def test_many_output_folders_release_spools_after_publication(tmp_path):
+    import resource
+
+    rows = [
+        _row(tmp_path / str(index), str(index), names="healthy", workers=1)
+        for index in range(300)
+    ]
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(
+        resource.RLIMIT_NOFILE,
+        (256 if soft == resource.RLIM_INFINITY else min(soft, 256), hard),
+    )
+    try:
+        records = run_jobs(rows, processes=2)
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+    assert len(records) == len(rows)
+    for job in rows:
+        assert records[job.row].status == "completed", records[job.row].issues
+        assert set(job.output.parent.iterdir()) == {job.output}
+
+
+def test_changed_worker_file_cannot_replace_the_previous_record(tmp_path, monkeypatch):
+    job = _row(tmp_path, "same", names="healthy", workers=1)
+    run_jobs([job])
+    previous = job.output.read_bytes()
+    publish = jobs._publish
+
+    def change_file(job, result, **kwargs):
+        assert result.file is not None
+        assert "questions" not in result.record
+        result.file.path.write_bytes(b"changed after the solver sealed the file")
+        return publish(job, result, **kwargs)
+
+    monkeypatch.setattr(jobs, "_publish", change_file)
+    with pytest.raises(jobs.PublicationError, match="Temporary output changed"):
+        run_jobs([job], overwrite=True)
+    assert job.output.read_bytes() == previous
+
+
 def test_temporary_run_changed_after_writing_cannot_replace_previous_bytes(
     tmp_path, monkeypatch
 ):
@@ -723,7 +804,9 @@ def test_temporary_run_changed_after_writing_cannot_replace_previous_bytes(
         def change_temporary():
             assert validate is not None
             validate()
-            (temporary,) = tmp_path.glob(".netlab-*")
+            (temporary,) = (
+                path for path in tmp_path.glob(".netlab-*") if path.is_file()
+            )
             temporary.write_bytes(b"changed after verification")
 
         return open_target(target, validate=change_temporary, **options)
