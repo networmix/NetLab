@@ -129,6 +129,8 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     for phase in ("after", "during", "simulated", "convergence", "peak"):
         assert summary[phase]["at_case"]["case"] == first["case"]
         assert summary[phase]["at_case"]["causes"] == first["causes"]
+    assert summary["after"]["at_case"]["tied"] == 1
+    assert summary["during"]["at_case"]["tied"] == 1
     shortened = small.failures(limit=1)
     assert shortened["list"]["rest"]["at_case"]["case"] != first["case"]
     assert shortened["list"]["rest"]["at_case"]["causes"][0]["ends"] == ["B", "D"]

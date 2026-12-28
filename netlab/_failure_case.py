@@ -1346,20 +1346,24 @@ class Failures:
     def _largest_with_case(
         self, listed: FailureList, rows: list[Failure], named: dict, name: str
     ) -> dict:
-        """The greatest measured reading, with the failure that supplied it."""
+        """The greatest measured reading, with the first of the cases that supplied it."""
         found = combined(rows, [name])
-        at = (
-            next(
+        tied = (
+            [
                 one
                 for one in rows
                 if (part := one.part(name)) is not None and part.value == found.value
-            )
+            ]
             if found.value
-            else None
+            else []
         )
         return {
             **found.view(),
-            "at_case": self._case_name(listed, at, named) if at else None,
+            "at_case": (
+                self._case_name(listed, tied[0], named) | {"tied": len(tied) - 1}
+                if tied
+                else None
+            ),
         }
 
     def _row(self, listed: FailureList, one: Failure, named: dict) -> dict:

@@ -98,8 +98,10 @@ export function mount(host, app) {
   const runName = one => one.draw ? text.runs.drawn(one.case, one.draw.number === null ? text.runs.mean : text.runs.draw(one.draw.number)) : text.runs.name(one.case);
   const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
-  const atCase = (value, witness, lines = []) => witness || lines.length
-    ? tip(element("span", {}, value), witness ? caseName(witness) : "", { lines }) : value;
+  const atCase = (value, witness, lines = []) => {
+    const name = witness ? caseName(witness) : "";
+    return witness || lines.length ? tip(element("span", {}, value), witness?.tied ? text.tied(name, witness.tied) : name, { lines }) : value;
+  };
   /** A measured value in a unit that is easy to read, the same as that of the one `beside` it. The tooltip has it in the unit of the model. */
   const readable = (reading, { largest = false, beside = null } = {}) => {
     const { value: quantity, bound } = reading, [value] = readableReadingFormatter([quantity, beside?.value])([reading]);
