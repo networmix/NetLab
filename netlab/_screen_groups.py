@@ -8,6 +8,7 @@ from fractions import Fraction
 from functools import cached_property
 from hashlib import sha256
 from json import dumps
+from re import search
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from ._link_label import LinkLabels
@@ -71,6 +72,40 @@ def failed_elements(causes: Iterable[Object]) -> str:
         f"{count} {word}{'' if count == 1 else 's'}"
         for word, count in sorted(found.items())
     )
+
+
+def inline_rule(name: str) -> bool:
+    return search(r"/modes/\[\d+\]/failures/\[\d+\]$", name) is not None
+
+
+def failure_rule_labels(
+    causes: Iterable[Object], facts: Mapping[str, tuple[str, str, bool]]
+) -> dict[str, str]:
+    """Name recorded inline rules by their given name or the elements they fail."""
+    by_rule: dict[str, dict[str, Object]] = defaultdict(dict)
+    for cause in causes:
+        name = cause["failure"]
+        if inline_rule(name):
+            by_rule[name][object_key(cause["element"])] = cause
+    labels = {}
+    for name, members in by_rule.items():
+        fact = facts.get(name)
+        labels[name] = (
+            fact[0] if fact and fact[2] else failed_elements(members.values())
+        )
+    return labels
+
+
+def failure_label_fields(kinds: Sequence[str], labels: Mapping[str, str]) -> Object:
+    """The words to show for a case and the rule addresses for an explanation."""
+    if not labels:
+        return {}
+    return {
+        "failure_label": ", ".join(
+            dict.fromkeys(labels.get(name, name) for name in kinds)
+        ),
+        "failure_address": ", ".join(sorted(labels)),
+    }
 
 
 def member_label(member: Object) -> str:
@@ -164,9 +199,17 @@ def failure_kind_labels(
     labels, counts = {}, {}
     duplicates: dict[str, list[str]] = defaultdict(list)
     for path in sorted(kinds | facts.keys()):
-        options = facts.get(path, {(path, "", True)})
+        fallback = "Unnamed failure" if inline_rule(path) else path
+        options = facts.get(path, {(fallback, "", True)})
         count = " or ".join(sorted({pick for _, pick, _ in options if pick}))
-        selectors = " / ".join(sorted({label for label, _, _ in options}))
+        selectors = " / ".join(
+            sorted(
+                {
+                    fallback if label == path and not named else label
+                    for label, _, named in options
+                }
+            )
+        )
         numbered = count and not any(named for _, _, named in options)
         labels[path] = f"{selectors}, {count}" if numbered else selectors
         counts[path] = "" if numbered else count
@@ -176,10 +219,6 @@ def failure_kind_labels(
             for path in paths:
                 if counts[path]:
                     labels[path] += f", {counts[path]}"
-    repeated = Counter(labels.values())
-    for path, label in labels.items():
-        if repeated[label] > 1:
-            labels[path] = f"{label} · {path}"
     return distinct_labels(labels)
 
 

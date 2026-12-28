@@ -442,6 +442,10 @@ test("a column is as high as the loss of its own traffic and says how it counts 
   const mixed = shown([bar(0.542, 800, 4 / 3), bar(0.25, 400, 2 / 3)]);
   const barLabels = mixed.find("g").filter(one => Object.hasOwn(one.dataset, "tip")).map(one => one.attributes["aria-label"]);
   assert.deepEqual(barLabels, [0.542, 0.25].map(height => `cable · ${quantityText(share(0.5), "percent")} of cases · Loss ${quantityText(share(height), "percent")}`));
+  const inline = shown([{ ...bar(0.542, 800, 4 / 3), kinds: ["some/modes/[1]/failures/[0]"], failure_label: "1 link" }]);
+  const label = inline.find("g").find(one => Object.hasOwn(one.dataset, "tip")).attributes["aria-label"];
+  assert.match(label, /^1 link ·/);
+  assert.doesNotMatch(label, /some\/modes/);
   // The scale has round numbers and nothing above the whole traffic.
   assert.deepEqual(mixed.find("text").map(one => one.textContent).slice(0, 4), ["0%", "20%", "40%", "60%"]);
   // What the total is of, and the limit of the question, whose draws may not be there.
@@ -449,6 +453,9 @@ test("a column is as high as the loss of its own traffic and says how it counts 
   const classed = (shown, tag, name) => shown.find(tag).filter(one => one.attributes.class === name);
   const third = quantityText(share(1 / 3), "percent"), half = quantityText(share(0.5), "percent");
   assert.equal(classed(note({}), "p", "note")[0].textContent, `${third} lost · 1 run`);
+  assert.equal(classed(profile({ sources: [{ variant: "100", runs: { used: 3, planned: 3 },
+    profile: { unanswered: share(0), answered: share(1), total: share(1 / 3), bars: [bar(1 / 3, 3, 1)] } }] },
+  variant, 900), "p", "note")[0].textContent, `${third} lost · all 3 runs together`);
   assert.equal(classed(note({ unanswered: share(0.5), answered: share(0.5) }), "p", "note")[0].textContent, `${third} lost · Answered ${half}`);
   assert.equal(classed(note({}), "line", "limit").length, 0);
   assert.equal(classed(note({ limit: { value: share(0.3), text: "max_loss_ratio 30%" } }), "line", "limit").length, 1);
@@ -864,5 +871,23 @@ test("Study Cases shares the display unit down the lost volume column", () => {
   const parts = rowsPanel(found, { tab: "cases" }, { timed: true, find() {}, move() {} });
   const table = parts.flatMap(one => one instanceof Node ? one.find("table") : [])[0];
   assert.deepEqual(table.find("td").map(one => one.textContent), ["2,319 Gb", "at least 906 Gb"]);
+  assert.equal(table.find("thead")[0].find("th")[0].textContent, "Lost volume");
   assert.ok(table.find("td").every(one => one.find("span")[0].dataset.tip === ""));
+});
+
+test("Study Cases formats a shared or per-run period with the Case clock", () => {
+  const reading = (approx, unit) => ({ approx, exact: `${approx}/1`, unit });
+  const loss = { approx: 0.5, exact: "1/2" };
+  const periods = [reading(172800, "s"), reading(90000, "s")];
+  const found = { table: "case_summary", columns: [{ key: "loss_share", label: "Lost", kind: "metric", display: "percent" }],
+    sort: [], total: 2, offset: 0, runs: { used: 2, planned: 2 },
+    rows: periods.map(loss_horizon => ({ loss_share: loss, loss_horizon })) };
+  const result = (horizon, narrow) => rowsPanel({ ...found, loss_horizon: horizon }, { tab: "cases" }, { timed: true, narrow })
+    .flatMap(one => one instanceof Node ? one.find("table") : [])[0];
+  const heading = table => table.find("th")[0].textContent;
+  assert.equal(heading(result(periods[0], false)), "Lost over 2 d");
+  assert.equal(heading(result(periods[1], true)), "Lost · 1 d 1 h");
+  const mixed = result(null, false);
+  assert.equal(heading(mixed), "Lost over the run");
+  assert.deepEqual(mixed.find("small").map(one => one.textContent.trim()), ["2 d", "1 d 1 h"]);
 });

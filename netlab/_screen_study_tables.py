@@ -2,13 +2,15 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
 from itertools import groupby
 
+from ._combined import PartReading, ReadingGap, answered_cases
 from ._screen_cost import equipment_rows
 from ._screen_data import (
+    Coverage,
     Object,
     Reading,
     Unit,
@@ -16,6 +18,7 @@ from ._screen_data import (
     _stop_reason,
     runs_view,
 )
+from ._screen_groups import failure_label_fields
 from ._screen_study import ScreenStudy, _key, only_variant, page_start
 from ._screen_table import (
     _COORDINATE,
@@ -112,6 +115,7 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
                 loss.unit,
             ]
         )
+        labels = row.get("kind_labels", {})
         if identity not in groups:
             groups[identity] = {
                 **row,
@@ -122,6 +126,7 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
             continue
         item = groups[identity]
         item["weight"] = Reading(item["weight"].value + weight)
+        item["kind_labels"].update(labels)
         item["case_count"] += 1
         kinds = sorted(set(item["failure_kinds"]) | set(row["failure_kinds"]))
         item["failure_kinds"], item["kind"] = kinds, ", ".join(kinds) or "No failure"
@@ -149,13 +154,18 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
                 item[field] = row[field]
 
     for item in groups.values():
+        labels = item.pop("kind_labels", {})
+        if labels:
+            item.update(failure_label_fields(item["failure_kinds"], labels))
         weight = item["weight"]
         key = population(item)
         total = Reading(totals[key])
         item["runs"] = len(runs[key])
         if item["weight_kind"] == "occurrences":
             item.update(
-                occurrences=weight, total_occurrences=total, chance=Reading(None)
+                occurrences=weight,
+                total_occurrences=total,
+                chance=Reading(None),
             )
         else:
             item.update(
@@ -199,10 +209,13 @@ class _Demand:
 
 def _demands(
     study: ScreenStudy, selection: Object, load: LoadRun | None
-) -> list[Object]:
+) -> tuple[list[Object], Coverage | None]:
     totals: dict[str, Fraction] = defaultdict(Fraction)
     run_variants: dict[str, str] = {}
     variants: Object = {}
+    readings: dict[str, list[tuple[Fraction, PartReading]]] = defaultdict(list)
+    answered = PartReading(0)
+    refused = PartReading(None, ReadingGap("calculation_failed"))
 
     def weighted_cases() -> Iterator[Object]:
         for case in _base_rows(
@@ -221,6 +234,9 @@ def _demands(
                     key = _key(variant)
                     run_variants[name] = key
                     variants[key] = variant
+                readings[run_variants[name]].append(
+                    (weight, refused if case["failed"] else answered)
+                )
                 yield case
 
     grouped: dict[tuple[str, str], _Demand] = defaultdict(_Demand)
@@ -247,6 +263,9 @@ def _demands(
             group.weight += 1
 
     runs = Counter(run_variants.values())
+    coverage = {
+        key: Coverage(*answered_cases(parts), "case") for key, parts in readings.items()
+    }
     # Demands of a variant with the same ends are told apart by their names.
     pairs = Counter(
         (key, pair)
@@ -254,8 +273,16 @@ def _demands(
         for pair in group.references
         if len(group.references) == 1
     )
-    return [
-        _demand_view(name, variants[key], group, runs[key], study.snapshot, selection)
+    rows = [
+        _demand_view(
+            name,
+            variants[key],
+            group,
+            runs[key],
+            coverage[key],
+            study.snapshot,
+            selection,
+        )
         | {
             "label": name
             if any(pairs[key, pair] > 1 for pair in group.references)
@@ -263,6 +290,9 @@ def _demands(
         }
         for (key, name), group in grouped.items()
     ]
+    total = sum(item.total for item in coverage.values())
+    all_refused = total and all(item.used == 0 for item in coverage.values())
+    return rows, Coverage(0, total, "case") if all_refused else None
 
 
 def _demand_view(
@@ -270,6 +300,7 @@ def _demand_view(
     variant: object,
     group: _Demand,
     runs: int,
+    coverage: Coverage,
     snapshot: str,
     selection: Object,
 ) -> Object:
@@ -285,6 +316,7 @@ def _demand_view(
             unit,
             reason or (None if used else "no-measured-draws"),
             recording=count,
+            recording_unit="runs",
         )
 
     sender, receiver = (
@@ -294,6 +326,15 @@ def _demand_view(
         "mixed-units" if mixed_units else "mixed-weight-kinds" if mixed_kinds else None
     )
     worst = None if mixed_units else group.worst
+    most = (
+        worst["most"]
+        if worst is not None
+        else Reading(None, reason="mixed-units" if mixed_units else None)
+    )
+    if worst is not None:
+        most = replace(
+            most, coverage=coverage, bound=None if coverage.complete else "at_least"
+        )
     return {
         "id": _key([variant, name]),
         "demand": name,
@@ -304,15 +345,14 @@ def _demand_view(
         "loss_probability": mean(
             group.hits, None, "mixed-weight-kinds" if mixed_kinds else None
         ),
-        "most": worst["most"]
-        if worst is not None
-        else Reading(None, reason="mixed-units" if mixed_units else None),
+        "most": most,
         "most_case_ref": None if worst is None else worst["case_ref"],
         "most_case": None
         if worst is None
         else {
             "affected": worst["affected"],
             "kind": worst["kind"],
+            "failure_label": worst.get("failure_label"),
             "seed": worst["seed"],
             "offered": worst["offered"].view(),
         },
@@ -380,6 +420,7 @@ def study_table(
     selection, options = study.observation_selection(selection)
     axis = study.axis(selection.get("axis"))
     timed = False
+    coverage = None
     if table == "case_summary":
         rows = _cases(study, selection)
         layout, default_order = _CASES, ("loss_share", "desc")
@@ -415,11 +456,8 @@ def study_table(
                 Column("time_coverage", "Covered start / end / horizon"),
             )
     elif table == "demand_summary":
-        rows, layout, default_order = (
-            _demands(study, selection, load),
-            _DEMANDS,
-            ("loss", "desc"),
-        )
+        rows, coverage = _demands(study, selection, load)
+        layout, default_order = _DEMANDS, ("loss", "desc")
     else:
         rows, layout, default_order = (
             equipment_rows(study, selection),
@@ -439,7 +477,12 @@ def study_table(
         raise ValueError("Choose a column and sort order in this study table")
     key, direction = default_order
     order = list(sort) or [{"key": key, "order": direction}]
-    asked = _parse_filters(study, filters, fields)
+    filter_fields = (
+        [*fields, {"key": "failure_label", "label": "Kind of failure"}]
+        if table == "case_summary"
+        else fields
+    )
+    asked = _parse_filters(study, filters, filter_fields)
     source_rows = rows
     available = len(source_rows)
     rows = [
@@ -531,6 +574,7 @@ def study_table(
             source_rows if fixed_header else rows,
             None,
             fixed_header=fixed_header,
+            demand_metrics=table == "demand_summary",
             column_names={
                 "value": "power" if selection.get("cost_metric") == "power" else "cost"
             }
@@ -545,10 +589,14 @@ def study_table(
     )
     stop = offset + limit
     page = rows[offset:stop]
+    horizons = {row.get("loss_horizon") for row in rows} if timed else set()
+    horizon = next(iter(horizons)) if len(horizons) == 1 else None
     if table in {"case_summary", "demand_summary"}:
         _loss_bars(page, rows, "loss_share" if table == "case_summary" else "loss")
     if available or table == "case_summary":
         reason = {}
+    elif coverage:
+        reason = dict(_reading_reason("solver-refused"))
     elif table == "demand_summary" and any(
         obs.ref.timed for *_, obs in study.select(selection, axis)
     ):
@@ -583,5 +631,7 @@ def study_table(
         offset=offset,
         previous=f"{tag}:{max(0, offset - limit)}" if offset else None,
         next=f"{tag}:{stop}" if stop < len(rows) else None,
+        **({"loss_horizon": horizon.view()} if horizon else {}),
+        **({"row_coverage": coverage.view()} if coverage else {}),
         **reason,
     )

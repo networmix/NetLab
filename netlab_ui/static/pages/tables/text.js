@@ -1,4 +1,5 @@
 export const text = {
+  demandCoverage: "Source rows in this selection, including the case without failures when present.",
   title: "Tables", back: "Results", none: "No table chosen", noneHelp: "Open a run record or study plan to see its tables.",
   loading: "Reading results…", sortReset: "Sort reset",
   sortResetHelp: "Choose a column and sort direction in this table.",

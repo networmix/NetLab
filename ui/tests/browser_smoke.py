@@ -6978,6 +6978,36 @@ def check_study_tables_question(
             == "west"
         )
         assert json.loads(drop.input_value())["study"] == selection["study"] == "mix"
+
+        screen(page, f"study?record={plan.name}&question=west&failures=mix&tab=cases")
+        study = page.locator(".page.study:not([hidden])")
+        case_table = table(study, "Cases")
+        expect(
+            case_table.get_by_text(re.compile(r"of 57 draws · all seeds")).first
+        ).to_be_visible()
+        study.get_by_role("combobox", name="Variant", exact=True).select_option(
+            label="Cedar"
+        )
+        study.get_by_role("combobox", name="Seed", exact=True).select_option(label="12")
+        expect(
+            case_table.get_by_text(re.compile(r"of 19 draws · Seed 12")).first
+        ).to_be_visible()
+        toolbar = study.locator(".study-toolbar").filter(has=button(page, "CSV"))
+        with page.expect_request(
+            lambda query: query.method == "POST"
+            and query.url.endswith("/screens/table")
+            and query.post_data_json.get("table") == "cases"
+        ) as requested:
+            link(toolbar, "Tables").click()
+        chosen = requested.value.post_data_json["selection"]
+        assert {
+            key: chosen[key]
+            for key in ("question", "study", "variant_keys", "seed_keys")
+        } == {
+            key: selection[key]
+            for key in ("question", "study", "variant_keys", "seed_keys")
+        }
+        expect(rows).to_have_count(7)
     print("PASS selected question, rows and CSV agree on west · mix", flush=True)
 
 
@@ -10871,7 +10901,11 @@ questions:
                 number.tap()
                 expect(page).to_have_url(re.compile(r"#/study\?"))
                 expect(tip).to_contain_text("Offered")
-                button(page, re.compile("Most lost in one case")).tap()
+                most = button(page, re.compile(r"^Most lost\b"))
+                most.tap()
+                expect(tip).to_contain_text("Most lost in one case")
+                expect(page).not_to_have_url(re.compile(r"[?&]sort=most(?:&|$)"))
+                most.tap()
                 expect(page).to_have_url(re.compile(r"[?&]sort=most(?:&|$)"))
                 expect(tip).to_have_count(0)
                 number.tap()
@@ -10883,9 +10917,198 @@ questions:
                 number.click()
             expect(page).to_have_url(re.compile(r"#/case\?"))
             screen(page, demands)
+            expect(number.locator("..")).not_to_contain_text("cases answered")
+            number.tap() if touch else number.hover()
+            expect(tip).to_contain_text("1 of 1 case answered")
+            expect(tip).to_contain_text("Cases with positive weight")
             number.press("Enter")
             expect(page).to_have_url(re.compile(r"#/case\?"))
-    print("PASS a touch explains a number in a row that opens", flush=True)
+
+            screen(
+                page,
+                "study?record=falls.run.json&question=timed&failures=cut&tab=cases",
+            )
+            cases = table(page, "Cases")
+            expect(button(cases, "Lost volume")).to_be_visible()
+            period = button(cases, re.compile(r"^Lost (?:·|over) 100 ms"))
+            expect(period).to_be_visible()
+            if touch:
+                period.tap()
+                expect(tip).to_have_text("Lost over 100 ms")
+            toolbar = page.locator(".study-list .study-toolbar").filter(
+                has=button(page, "CSV")
+            )
+            expect(link(toolbar, "Tables")).to_have_attribute(
+                "href", re.compile(r"[?&]table=runs(?:&|$)")
+            )
+    refused = Path(__file__).parents[2] / "tests/data/demand_cases_refused.yaml"
+    job = ModelJob("partial", refused, project / "partial.run.json", workers=1)
+    result = run_jobs((job,))
+    assert result["partial"].status == "completed", result["partial"].reason
+    from yaml import safe_dump, safe_load
+
+    declared = safe_load(refused.read_text(encoding="utf-8"))
+    modes = declared["failures"]["some"]["modes"]
+    declared["failures"]["some"]["modes"] = [modes[0], modes[-1]]
+    source = project / "all-refused.yaml"
+    source.write_text(safe_dump(declared), encoding="utf-8")
+    job = ModelJob("all-refused", source, project / "all-refused.run.json", workers=1)
+    result = run_jobs((job,))
+    assert result[job.row].status == "completed", result[job.row].reason
+
+    study_address = (
+        "study?record=partial.run.json&question=fit&failures=some&tab=demands"
+    )
+    with workspace(
+        browser, entrypoint, root / "partial-demands-narrow", project, touch=True
+    ) as page:
+        page.set_viewport_size({"width": 390, "height": 844})
+        screen(page, study_address)
+        one = table(page, "Demands").get_by_role("row", name=re.compile("S1 → T"))
+        number = link(one, "at least 6")
+        expect(number).to_be_in_viewport(ratio=1)
+        assert number.evaluate("""node => {
+          const value = node.getBoundingClientRect();
+          const scroller = node.closest('.screen-scroll').getBoundingClientRect();
+          return value.left >= scroller.left && value.right <= scroller.right;
+        }""")
+        assert number.locator("..").inner_text().splitlines() == [
+            "at least 6",
+            "2 of 4 cases answered",
+        ]
+
+        screen(page, study_address.replace("tab=demands", "tab=cases"))
+        cases = table(page, "Cases")
+        failure = link(cases, "1 link").first
+        failure.tap()
+        expect(page.get_by_role("tooltip")).to_contain_text("some/modes/")
+        expect(cases).not_to_contain_text("some/modes/")
+        shown = failure.inner_text()
+        search = page.get_by_role("searchbox", name="Find a failure")
+        rows = cases.locator("tbody tr")
+        expect(rows).to_have_count(4)
+
+        held: list[Route] = []
+        endpoint = "**/api/v1/screens/table"
+
+        def hold_search(route: Route) -> None:
+            query = route.request.post_data_json
+            if query.get("table") == "case_summary" and query.get("filters"):
+                held.append(route)
+            else:
+                route.continue_()
+
+        page.route(endpoint, hold_search)
+        with page.expect_request(
+            lambda request: request.url.endswith("/screens/table")
+            and request.method == "POST"
+            and request.post_data_json.get("table") == "case_summary"
+            and request.post_data_json.get("filters")
+        ) as requested:
+            search.fill(shown)
+        source_rows = link(page.locator(".study-list"), "Tables")
+        expect(source_rows).to_have_attribute("aria-disabled", "true")
+        assert source_rows.get_attribute("href") is None
+        save = button(page.locator(".study-list"), "CSV")
+        expect(save).to_be_disabled()
+        held.pop().continue_()
+        page.unroute(endpoint, hold_search)
+        expect(rows).to_have_count(2)
+        expect(cases.get_by_role("link", name=shown, exact=True)).to_have_count(2)
+        expect(source_rows).to_have_attribute("href", re.compile(r"[?&]table=cases"))
+        expect(save).to_be_enabled()
+
+        page.evaluate("""() => {
+          const original = URL.createObjectURL;
+          URL.createObjectURL = (blob) => {
+            if (blob.type.includes("csv")) blob.text().then(text => { window.tableCsv = text; });
+            return original.call(URL, blob);
+          };
+        }""")
+        with page.expect_request(
+            lambda request: request.url.endswith("/screens/table")
+            and request.method == "POST"
+            and request.post_data_json.get("format") == "csv"
+        ) as exported:
+            save.tap()
+        assert (
+            exported.value.post_data_json["filters"]
+            == requested.value.post_data_json["filters"]
+        )
+        page.wait_for_function("() => typeof window.tableCsv === 'string'")
+        csv_rows = list(csv.DictReader(page.evaluate("window.tableCsv").splitlines()))
+        assert {row["kind"] for row in csv_rows} == {
+            "some/modes/[1]/failures/[0]",
+            "some/modes/[2]/failures/[0]",
+        }
+        search.fill("some/modes/[1]/failures/[0]")
+        expect(rows).to_have_count(1)
+        expect(cases.get_by_role("link", name=shown, exact=True)).to_have_count(1)
+    with workspace(browser, entrypoint, root / "partial-demands", project) as page:
+        screen(page, study_address)
+        one = table(page, "Demands").get_by_role("row", name=re.compile("S1 → T"))
+        number = link(one, "at least 6")
+        expect(number).to_be_visible()
+        assert number.locator("..").inner_text().splitlines() == [
+            "at least 6",
+            "2 of 4 cases answered",
+        ]
+        unavailable = one.get_by_text("No measured draws", exact=True).first
+        assert unavailable.locator("..").inner_text().splitlines() == [
+            "No measured draws",
+            "0 of 1 run",
+        ]
+        one.get_by_role("link", name="S1 → T", exact=True).click()
+        expect(page.get_by_text("3 of 5 rows recorded", exact=True)).to_be_visible()
+        details = table(page, "Demands")
+        expect(details.locator("tbody tr")).to_have_count(3)
+        expect(details.get_by_text("No failure", exact=True)).to_be_visible()
+        expect(details).not_to_contain_text("some/modes/")
+        failure = details.get_by_text("1 link", exact=True).first
+        failure.hover()
+        expect(page.get_by_role("tooltip")).to_contain_text("some/modes/")
+
+        selection = quote(json.dumps({"question": "fit", "study": "some"}))
+        grouping = quote(json.dumps(["demand"]))
+        screen(
+            page,
+            f"tables?record=partial.run.json&table=demands&selection={selection}&group={grouping}",
+        )
+        one = (
+            table(page, "Demands")
+            .locator("tbody tr")
+            .filter(has=page.get_by_text("one", exact=True))
+        )
+        expect(one.get_by_role("link", name="at least 6", exact=True)).to_be_visible()
+        expect(
+            one.get_by_role("link", name="3", exact=True).locator("..")
+        ).to_contain_text("3 of 5 rows recorded")
+        one.get_by_role("link", name="at least 6", exact=True).click()
+        expect(page.locator(".tables-count")).to_contain_text("3 of 5 rows recorded")
+        expect(table(page, "Demands").locator("tbody tr")).to_have_count(3)
+        expect(
+            table(page, "Demands").get_by_text("No failure", exact=True)
+        ).to_be_visible()
+
+        complete = quote(json.dumps({"question": "placed", "study": "cut"}))
+        screen(
+            page,
+            f"tables?record=falls.run.json&table=demands&selection={complete}&group={grouping}",
+        )
+        demands = table(page, "Demands")
+        maximum = demands.locator("tbody a[data-tip]").first
+        maximum.hover()
+        expect(maximum.locator("..")).not_to_contain_text("rows recorded")
+        expect(page.get_by_role("tooltip")).to_contain_text("2 of 2 rows recorded")
+        expect(page.get_by_role("tooltip")).to_contain_text(
+            "including the case without failures"
+        )
+
+        screen(page, study_address.replace("partial.run.json", "all-refused.run.json"))
+        study = page.locator(".page.study:not([hidden])")
+        expect(study.get_by_text("0 of 2 cases answered", exact=True)).to_be_visible()
+        expect(study.get_by_text("No rows", exact=True)).to_have_count(0)
+    print("PASS touch explanations and demand coverage", flush=True)
 
 
 def check_case_arrangement(

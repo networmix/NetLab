@@ -1,0 +1,182 @@
+# In the five cases, placement cannot settle with either duct down.
+units:
+  rate: Gb/s
+  resolution: 1
+physical:
+  A: {}
+  B: {}
+  first:
+    ends:
+    - A
+    - B
+  second:
+    ends:
+    - A
+    - B
+network:
+  nodes:
+    n0:
+      location: A
+    n1:
+      location: B
+    n2: {}
+    n3: {}
+    n4: {}
+    n5: {}
+    S1: {}
+    S2: {}
+    A: {}
+    M: {}
+    T: {}
+  links:
+    e0:
+      ends:
+      - n0
+      - n1
+      capacity: 2
+      via:
+        first: 1
+        second: 1
+    e1:
+      ends:
+      - n1
+      - n2
+      capacity: 1000
+    e2:
+      ends:
+      - n1
+      - n5
+      capacity: 1000
+    e3:
+      ends:
+      - n2
+      - n3
+      capacity: 2
+    e4:
+      ends:
+      - n3
+      - n0
+      capacity: 1000
+    e5:
+      ends:
+      - n3
+      - n5
+      capacity: 1000
+    e6:
+      ends:
+      - n4
+      - n0
+      capacity: 1000
+    e7:
+      ends:
+      - n4
+      - n2
+      capacity: 1000
+    s1:
+      ends:
+      - S1
+      - A
+      capacity: 100
+    s2:
+      ends:
+      - S2
+      - A
+      capacity: 100
+    short:
+      ends:
+      - A
+      - T
+      capacity: 10
+    long1:
+      ends:
+      - A
+      - M
+      capacity: 10
+    long2:
+      ends:
+      - M
+      - T
+      capacity: 10
+domains:
+  net:
+    nodes:
+    - n0
+    - n1
+    - n2
+    - n3
+    - n4
+    - n5
+    forwarding:
+      admission: none
+      routing: pinned
+      routes:
+        one:
+          nodes:
+          - n4
+          - n0
+          - n1
+          - n2
+          - n3
+          - n5
+          weight: 1
+        two:
+          nodes:
+          - n4
+          - n2
+          - n3
+          - n0
+          - n1
+          - n5
+          weight: 2
+  heads:
+    nodes:
+    - S1
+    - S2
+    - A
+    - M
+    - T
+    forwarding:
+      routing: shortest_paths
+    meshes:
+      gold:
+        demands:
+        - one
+        - two
+        routing: centralized_te
+        count: 8
+demands:
+  d:
+    source: n4
+    destination: n5
+    rate: 3
+    priority: 0
+  one:
+    source: S1
+    destination: T
+    rate: 12
+    priority: 1
+  two:
+    source: S2
+    destination: T
+    rate: 8
+    priority: 1
+failures:
+  some:
+    modes:
+    - weight: 1
+      failures:
+      - physical: first
+    - weight: 1
+      failures:
+      - links: short
+    - weight: 1
+      failures:
+      - links: e1
+    - weight: 1
+      failures:
+      - physical: second
+questions:
+  fit:
+    type: placement
+    demands: '**'
+    failures: some

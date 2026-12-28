@@ -405,6 +405,26 @@ def _reading_message(reason: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class Coverage:
+    used: int
+    total: int
+    kind: Literal["case", "row"]
+
+    @property
+    def complete(self) -> bool:
+        return self.used == self.total
+
+    @property
+    def label(self) -> str:
+        noun = self.kind if self.total == 1 else self.kind + "s"
+        status = "answered" if self.kind == "case" else "recorded"
+        return f"{self.used} of {self.total} {noun} {status}"
+
+    def view(self) -> Object:
+        return {"used": self.used, "total": self.total, "label": self.label}
+
+
+@dataclass(frozen=True, slots=True)
 class Reading:
     value: Fraction | None
     unit: Unit = None
@@ -417,6 +437,8 @@ class Reading:
     # A scale of a search is written with the digits that tell it from the next probe.
     digits: int | None = None
     recording_unit: Literal["runs"] | None = None
+    coverage: Coverage | None = None
+    bound: Literal["at_least"] | None = None
 
     @property
     def inapplicable(self) -> bool:
@@ -484,6 +506,10 @@ class Reading:
                     ],
                 )
             result["recording"] = recording
+        if self.coverage is not None:
+            result["coverage"] = self.coverage.view()
+        if self.bound is not None and self.value is not None:
+            result["bound"] = self.bound
         if self.evidence is not None:
             result["evidence"] = self.evidence
         return result

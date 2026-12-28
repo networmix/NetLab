@@ -1,5 +1,5 @@
 // A study's checked table. Controls and page cursors are stored in the address.
-import { dataTable } from "../../data-table.js";
+import { dataTable, lowerBoundText } from "../../data-table.js";
 import { chooser, exactText, redraw } from "../../dom.js";
 import { absent, nameText, numberFormat, quantityText, unitText } from "../../quantity.js";
 import { button, element, input, readingPlace } from "../../frame/controls.js";
@@ -323,9 +323,9 @@ export function mount(host, app) {
       footer,
       cell(row, column) {
         const value = row[column.key], metric = column.kind === "metric";
-        const extra = {};
+        const extra = { coverageNote: text.demandCoverage };
         if (metric && !absent(value)) {
-          extra.title = exactText(value);
+          extra.title = value.bound === "at_least" ? lowerBoundText(value, { ...column, unit: null }) : exactText(value);
           if (column.unit == null && value.unit) extra.text = quantityText(value, column.display, true);
         } else if (metric && value?.state && value.message) {
           extra.control = stateNote(value);
@@ -358,6 +358,7 @@ export function mount(host, app) {
       element("div", { class: "tables-controls" }, answer.choices.length ? question : "", group, pivot, measure),
       form, chips, missing, element("div", { class: "tables-count note" },
         text.matched(count(answer.matched), count(answer.available)),
+        answer.row_coverage && answer.row_coverage.used < answer.row_coverage.total ? element("div", {}, answer.row_coverage.label) : "",
         scope.waiting ?? ""),
       pagination, grid));
   }

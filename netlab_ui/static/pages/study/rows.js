@@ -1,9 +1,9 @@
 // Cases and Demands use the checked table order for the screen, links and CSV.
-import { dataTable } from "../../data-table.js";
+import { coverageLines, dataTable, lowerBoundText } from "../../data-table.js";
 import { button, element, input } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
-import { absent, momentText, percent, readableReadingFormatter, tooltipQuantityText, unitText } from "../../quantity.js";
+import { absent, momentText, percent, readableReadingFormatter, runClock, tooltipQuantityText, unitText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { number, over, stateTip } from "./names.js";
 import { axisSelection } from "./selection.js";
@@ -36,7 +36,7 @@ export function rowsQuery(state, answer, chosen) {
   const find = state.find?.trim();
   const filters = direct ? [filter("demand", "eq", state.demand)]
     : !find ? [] : panel === "cases"
-      ? [{ any: ["name", "kind"].map(key => filter(key, "contains", find)) }]
+      ? [{ any: ["name", "kind", "failure_label"].map(key => filter(key, "contains", find)) }]
       : [{ any: ["demand", "from", "to"].map(key => filter(key, "contains", find)) }];
   return {
     selection, table: direct ? "demands" : names[panel], filters, include_axes: true,
@@ -55,7 +55,8 @@ function shownColumns(found, { timed, narrow, allVariants, sort }) {
       ...has("chance") ? ["chance"] : [], ...timed ? ["lost", ...has("time_status") ? ["time_status", "time_coverage"] : []] : has("path_share") ? ["path_share"] : [], "loss_share"]
     : found.table === names.demands ? ["demand", ...variant, "offered", "loss_probability", "most", "loss"]
       : ["case", "offered", "delivered", "loss"];
-  const active = sort ?? found.sort[0]?.key;
+  const incomplete = found.table === names.demands && found.rows.some(row => row.most?.bound === "at_least");
+  const active = sort ?? (incomplete ? "most" : found.sort[0]?.key);
   const index = keys.indexOf(active);
   if (narrow && index > 1) keys.splice(1, 0, ...keys.splice(index, 1));
   return keys.flatMap(key => all.filter(column => column.key === key));
@@ -69,15 +70,25 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     placeholder: cases ? words.findCase : words.findDemand, "data-action": "study-find" });
   search.addEventListener("input", () => find(search.value));
   const waiting = !found || found.progress?.running;
+  const disabled = waiting || !save;
+  const sourceRows = () => element("a", {
+    href: disabled ? null : table, role: "link",
+    "aria-disabled": disabled || !table ? "true" : null,
+  }, text.tables);
   const toolbar = element("div", { class: "study-toolbar" }, direct ? element("a", {
     href: href(listOf(state)),
   }, words.allDemands) : search,
-  button(words.csv, save, { disabled: waiting || !save ? "" : null }));
+  button(words.csv, save, { disabled: disabled ? "" : null }),
+  cases ? sourceRows() : "");
   const reading = () => element("p", { class: "note", role: "status" }, text.readingTab);
   if (!found) return [toolbar, reading()];
   const columns = shownColumns(found, { timed, narrow, allVariants: state.variant === "all", sort: state.sort });
   const changePage = cursor => move({ cursor, snapshot: found.snapshot });
-  const line = found.rows.length ? words.page(found.offset + 1, found.offset + found.rows.length, found.total) : words.noRows;
+  const line = found.rows.length ? words.page(found.offset + 1, found.offset + found.rows.length, found.total) : null;
+  const coverage = found.row_coverage;
+  const incompleteCoverage = coverage && coverage.used < coverage.total;
+  const duration = horizon => horizon ? runClock(horizon).duration(horizon) : null;
+  const period = duration(found.loss_horizon);
 
   const labels = cases ? words.caseColumns : direct ? {} : {
     ...words.demandColumns,
@@ -91,12 +102,28 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
   }
   function cell(row, column) {
     const key = column.key, value = row[key];
-    if (cases && key === "name") return { href: open(row.case_ref, row), note: narrow && row.kind !== row.name ? row.kind : null, title: row.affected?.join(", ") };
-    if (direct && key === "case") return {
-      href: open(row.case_ref, row),
-      text: row.affected?.length ? row.affected.join(", ") : row.kind ?? String(row.case),
-      note: row.affected?.length ? row.kind : null,
-    };
+    if (cases && key === "name") {
+      const useKind = narrow && row.failure_address;
+      const name = row.name === row.kind ? row.failure_label ?? row.name : row.name;
+      const kind = row.failure_label ?? row.kind;
+      return {
+        href: open(row.case_ref, row), text: useKind ? kind : name,
+        control: useKind ? tip(element("a", { href: open(row.case_ref, row) }, kind), row.failure_address, { tapFirst: true }) : null,
+        note: name !== kind && narrow ? (useKind ? name : kind) : null,
+        title: row.affected?.join(", "),
+      };
+    }
+    if (cases && key === "kind" && row.failure_label) return { control: tip(element("span", {}, row.failure_label), row.failure_address) };
+    if (direct && key === "case") {
+      const kind = row.failure_label ?? row.kind;
+      const href = open(row.case_ref, row), affected = row.affected?.join(", ");
+      return {
+        href, text: affected || kind || String(row.case),
+        note: affected && kind ? tip(element("span", {}, kind), row.failure_address) : null,
+        control: !affected && row.failure_address
+          ? tip(element("a", { href }, kind), row.failure_address, { tapFirst: true }) : null,
+      };
+    }
     if (key === "demand") return {
       href: href({ ...state, demand: row.demand, demand_variant: row.variant_key, cursor: null, snapshot: found.snapshot, sort: null, order: null,
         list: tupleKey([state.sort ?? null, state.order ?? null, state.cursor ?? null, found.snapshot]) }),
@@ -110,10 +137,13 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       lines: evidence.omissions.map(({ state, count, message }) => [`${count} ${state.toLowerCase()}`, message]), scroll: true,
     }) : undefined;
     if (absent(value)) return value?.state ? { control: stateTip(value), title: "", recording } : {};
-    if (key === "occurrences" && !absent(row.total_occurrences)) return {
-      text: number(value.approx, 12),
-      title: words.occurrences(tooltipQuantityText(value), tooltipQuantityText(row.total_occurrences)),
-    };
+    if (key === "occurrences" && !absent(row.total_occurrences)) {
+      const scope = timed ? words.thisRun : state.seed ? text.seedName(row.seed) : words.allSeeds;
+      const label = words.occurrences(number(value.approx, 12), number(row.total_occurrences.approx, 12), scope);
+      const cause = row.failure_kinds?.length === 1 ? row.failure_label ?? row.kind : null;
+      const lines = cause ? [[cause, tooltipQuantityText(value)]] : [];
+      return { control: tip(element("span", {}, label), null, { lines }) };
+    }
     if (key === "lost" && losses.has(row)) return {
       recording, control: amountTip(value, row.loss_bound === "at_least" ? text.timed.atLeast(losses.get(row)) : losses.get(row)),
     };
@@ -126,18 +156,24 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
     const amount = number(value.approx) + units;
     if (key === "most" && row.most_case_ref && row.most_case) {
-      const { affected, kind, seed, offered } = row.most_case;
+      const { affected, kind, failure_label, seed, offered } = row.most_case;
       const href = value.approx > 0 ? open(row.most_case_ref, row) : null;
-      const name = affected.length ? affected.join(", ") : kind;
+      const name = affected.length ? affected.join(", ") : failure_label ?? kind;
       const lines = [
         [words.case, `${row.most_case_ref.case_index} · ${name}`],
         ...seed == null ? [] : [[text.seed, String(seed)]],
         [words.offered, tooltipQuantityText(offered)],
+        ...coverageLines(value, words.caseCoverage),
       ];
-      return { control: tip(element(href ? "a" : "span", { href }, amount), tooltipQuantityText(value), { lines, tapFirst: true }) };
+      const partial = value.bound === "at_least";
+      const shown = partial ? lowerBoundText(value, column) : amount;
+      const said = partial ? lowerBoundText(value, { ...column, unit: null }) : tooltipQuantityText(value);
+      return { control: tip(element(href ? "a" : "span", { href }, shown), said, { lines, tapFirst: true }) };
     }
     return {
       recording,
+      coverageNote: words.caseCoverage,
+      note: timed && cases && key === "loss_share" && !period ? duration(row.loss_horizon) : null,
       text: column.kind === "metric" ? column.display === "percent" ? percent(value) : amount : undefined,
       title: key === "path_share" && !absent(row.path) ? `${tooltipQuantityText(value)} · ${tooltipQuantityText(row.path)}` : value.exact ? tooltipQuantityText(value) : undefined,
       bar: !narrow && (cases ? key === "loss_share" : key === "loss") ? row.loss_bar : undefined,
@@ -147,21 +183,25 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
   return [
     toolbar,
     over(found.runs),
+    incompleteCoverage ? element("p", { class: "note" }, coverage.label) : "",
     direct ? element("h2", {}, state.demand) : "",
-    table ? element("p", {}, element("a", { href: table }, text.tables)) : "",
+    direct && table ? element("p", {}, sourceRows()) : "",
     waiting ? reading() : "",
     found.rows.length ? dataTable({
       label: text.tabs[state.tab], columns: columns.map(col => {
-        const full = labels[col.key] ?? col.label, short = narrow ? words.narrowColumns[col.key] : null;
+        const share = timed && cases && col.key === "loss_share";
+        const full = share ? words.period(period)
+          : timed && cases && col.key === "lost" ? words.lossVolume : labels[col.key] ?? col.label;
+        const short = narrow ? (share ? words.periodShort(period) : words.narrowColumns[col.key]) : null;
         return { ...col, label: short ?? full, headingTip: short && short !== full ? full : null,
           unit: timed && cases && col.key === "lost" ? null : col.unit, numeric: col.kind === "metric" || col.numeric };
       }),
       rows: found.rows, sort: found.sort[0], cell, className: "study-rows",
       onSort: ({ key, order }) => move({ sort: key, order, cursor: null, snapshot: null }),
     }) : found.state ? element("p", { class: "note", role: "status" }, stateTip(found)) : "",
-    element("div", { class: "study-toolbar", "aria-label": words.pages },
+    !line && incompleteCoverage ? "" : element("div", { class: "study-toolbar", "aria-label": words.pages },
       button(words.previous, () => changePage(found.previous), { disabled: found.previous && !waiting ? null : "" }),
-      element("span", { role: "status" }, found.rows.length ? line : tip(element("span", {}, line), words.noRowsTip)),
+      element("span", { role: "status" }, line ?? tip(element("span", {}, words.noRows), words.noRowsTip)),
       button(words.next, () => changePage(found.next), { disabled: found.next && !waiting ? null : "" })),
   ];
 }

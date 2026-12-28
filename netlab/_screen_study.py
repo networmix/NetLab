@@ -38,6 +38,7 @@ from ._screen_groups import (
     combinations,
     failure_kind_labels,
     failure_populations,
+    inline_rule,
     member_label,
     object_key,
     population_stats,
@@ -1227,6 +1228,9 @@ def _attribution(
             label="Cause not recorded"
             if kinds is None
             else _failure_label(kinds, labels),
+            failure_address=", ".join(
+                kind for kind in kinds or () if inline_rule(kind)
+            ),
             weight=_quantity(weight),
             share=_past_share(weight, total, pending),
             table_query=_jump(

@@ -13,8 +13,9 @@ Overview has a row for each metric and a column for each variant of the study.
 - Loss by kind and case has the cases of this variant by the kind of failure, the greatest loss of each kind first. A bar is as wide as the share of its cases and as high as the share of their own traffic that they lost. If the runs offer different traffic, the tooltip of a bar says how much its loss counts in Lost traffic.
 - The map marks the failed elements by their share of this loss.
 ## One failure or one demand
-- Cases lists the failures of a variant. Times says how often each was drawn. Click a failure to open it. The arrows on its page follow the order of this list, and Frequency says how often the case comes up in all runs of the variant.
-- Demands lists the demands by the traffic that they lose on average. Click a demand to see it in every case, or its greatest loss to open that case.
+- Cases lists the failures of a variant. Draws says how often each was drawn and how many draws and seeds were counted. Click a failure to open it. The arrows on its page follow the order of this list.
+- For time runs, Lost volume is the amount and Lost over the stated period is its share of the whole run. Tables beside CSV opens the source rows for the selected question, variant and seed. The Cases search applies to the summary list and its CSV.
+- Demands lists the demands by the traffic that they lose on average. Click a demand to see it in every case, or its greatest loss to open that case. Its tooltip names the cases that were counted. An incomplete count is shown below the number.
 - CSV has all rows that match the search, not only the page on the screen.
 ## Distribution and Loss
 - Both take the cases of all runs together, which can give another number than the median in Overview. The table says beside each number which of the two it is.
