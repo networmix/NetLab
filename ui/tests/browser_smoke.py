@@ -4459,6 +4459,294 @@ def explains(name: Locator, reason: str | re.Pattern[str], touch: bool) -> None:
     expect(tooltip).to_have_text(reason)
 
 
+# The page shows names, values, units and short labels. Explanations are in tooltips and Help.
+LONGEST_LABEL = 6
+# What is not a label: explanations, what the page marks as an error, and the YAML of a model.
+NOT_LABELS = (
+    "[role=tooltip], .help, [role=alert], .problem, .cm-editor, .yaml-changes, textarea"
+)
+# Every longer text that stays: the element that holds it, the text and the reason.
+LONG_LABELS: tuple[tuple[str, str, str], ...] = (
+    (
+        "div.settings dd",
+        r"(?:(?:Available bandwidth|Loss probability and lost traffic|Loss over time|"
+        r"Traffic growth limit|Cost and power|Path stretch|Delivered traffic|"
+        r"Software campaigns|Planned work|Health of groups|Work done in time)(?:, |$))+",
+        "Settings lists the metrics that the study computes by their names",
+    ),
+    (
+        "div.settings dd, svg text.name",
+        r"(?:(?:St\. )?[^.;,]+, [A-Z]{2}(?:–[A-Z]{2})*(?:; |$))+",
+        "the names that the Census gives to metro areas",
+    ),
+    (
+        "div.slips",
+        r".+: length \S+ km, but its ends are \S+ km apart(?:, .+)?",
+        "a card of To check: a likely slip in the person's own model, with its numbers",
+    ),
+    (
+        "table.study-rows",
+        r"Loss prob\.",
+        "a column of the demands on a phone: the word is cut short, not a sentence",
+    ),
+)
+# Where the pages write the names of files and of the parts of a model: only there a name
+# is no word of the page.
+NAMED = (
+    "button.file, button.part, .study-selection, .page.case tr.opens td, .page.case h1"
+)
+LINES_ON_PAGE = r"""([skipped, places, named]) => {
+  const lines = [], skip = `${skipped}, script, style, template, noscript, svg title, svg desc`;
+  // A gap in a line up to this part of the size of its letters is a space between words, and a wider one parts two values.
+  const space = 0.75, near = "span, b, strong, em, i, small, mark, code, time, abbr, sub, sup, bdi";
+  const styleOf = node => getComputedStyle(node), pieces = "text tspan, text textPath";
+  const inline = node => node.matches("svg, svg *") ? node.matches(pieces) : /^(inline|contents|ruby)$/.test(styleOf(node).display);
+  const drawn = node => {
+    while (styleOf(node).display === "contents" && node.parentElement) node = node.parentElement;
+    if (!node.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    // Words for a screen reader alone stand in a box of one pixel.
+    for (let at = node; at && at !== document.body; at = at.parentElement) {
+      const { width, height } = at.getBoundingClientRect();
+      if (width <= 1 && height <= 1 && styleOf(at).display !== "contents") return false;
+    }
+    return true;
+  };
+  const place = node => {
+    const page = node.closest("section.page, dialog, [role=menu], header, footer"), named = one => one.tagName.toLowerCase() + [...one.classList].map(name => `.${name}`).join("");
+    const holder = node.closest("[class]");
+    return [page, holder === page ? null : holder, holder === node ? null : node].filter(Boolean).map(named).join(" ");
+  };
+  // The element that holds each character of a line, for who looks at a part of it next.
+  const holders = window.shortLabelHolders = [];
+  const owners = (line, at, pieces) => {
+    const found = [];
+    let gap = true;
+    for (const one of line) {
+      const space = /\s/.test(one);
+      if (!space) found.push(pieces.find(piece => piece.start <= at && at < piece.end)?.node.parentElement);
+      else if (!gap) found.push(null);
+      gap = space;
+      at += one.length;
+    }
+    return found;
+  };
+  const add = (text, node, kind, pieces = []) => {
+    const held = places.flatMap((one, i) => node.closest(one) ? [i] : []), names = node.closest(named) !== null;
+    let at = 0;
+    // Between two values that share a line the pages write " · ".
+    for (const line of text.split(/(\n| · )/)) {
+      const said = line.replace(/\s+/g, " ").trim();
+      if (said && said !== "·") {
+        lines.push({ text: said, where: place(node), kind, held, names, at: holders.length });
+        holders.push(owners(line, at, pieces));
+      }
+      at += line.length;
+    }
+  };
+  const blocks = new Map(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const parent = node.parentElement;
+    if (!node.data.trim() || parent.closest(`${skip}, select`) || !drawn(parent)) continue;
+    let block = parent;
+    // A flex row makes blocks of its spans, but a person reads them as one line.
+    while (block !== document.body && (inline(block) || block.matches(near) && /flex|grid/.test(styleOf(block.parentElement).display))) block = block.parentElement;
+    if (!blocks.has(block)) blocks.set(block, []);
+    blocks.get(block).push(node);
+  }
+  const boxes = node => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()].filter(one => one.width); };
+  const between = (last, node) => {
+    const range = document.createRange();
+    range.setStartAfter(last);
+    range.setEndBefore(node);
+    if (range.cloneContents().querySelector("br, div, p, ul, ol, table, svg, button, select, input")) return "\n";
+    const from = boxes(last).at(-1), to = boxes(node)[0];
+    if (!from || !to || last.parentElement === node.parentElement) return "";
+    const size = parseFloat(styleOf(node.parentElement).fontSize), gap = to.left - from.right;
+    // The next piece can stand below, where the line is full. In a flex column or grid it is a value of its own.
+    if (to.top >= from.bottom - 1) return inline(node.parentElement) ? " " : "\n";
+    return gap > space * size ? "\n" : gap > 1 ? " " : "";
+  };
+  for (const [block, nodes] of blocks) {
+    let text = "", last = null;
+    const pieces = [];
+    for (const node of nodes) {
+      text += last ? between(last, node) : "";
+      const start = text.length;
+      text += node.data.replace(/\s+/g, " ");
+      if (node.data.trim()) pieces.push({ node, start, end: text.length });
+      last = node;
+    }
+    add(text, block, "text", pieces);
+  }
+  for (const select of document.querySelectorAll("select")) {
+    if (!select.closest(skip) && drawn(select)) for (const option of select.options) add(option.label, select, "choice");
+  }
+  for (const input of document.querySelectorAll("input[placeholder]")) {
+    if (!input.closest(skip) && drawn(input) && !input.value) add(input.placeholder, input, "placeholder");
+  }
+  return lines;
+}"""
+UNITS_ON_PAGE = frozenset(
+    "ns us µs ms s min h d w y b kb Mb Gb Tb Pb B kB MB GB TB km m W kW MW dB pp "
+    "Jan Feb Mar Apr May Jun Jul Aug Sep Sept Oct Nov Dec".split()
+)
+
+
+def names_in(project: Path) -> tuple[str, ...]:
+    """The files of a project, and the names of the parts of its models.
+
+    A name in lower-case letters without a space is one word at most and stays a word.
+    """
+    import yaml
+
+    names = {one.name for one in project.rglob("*") if one.is_file()}
+
+    def take(value: object) -> None:
+        if isinstance(value, dict):
+            names.update(str(key) for key in value)
+            if isinstance(value.get("name"), str):
+                names.add(value["name"])
+            for below in value.values():
+                take(below)
+        elif isinstance(value, list):
+            for one in value:
+                take(one)
+
+    for file in project.rglob("*.yaml"):
+        with suppress(yaml.YAMLError, UnicodeDecodeError):
+            take(yaml.safe_load(file.read_text(encoding="utf-8")))
+    return tuple(
+        name for name in names if len(name) > 1 and re.search(r"[A-Z\s]", name)
+    )
+
+
+def label_words(line: str, names: tuple[str, ...] = ()) -> list[str]:
+    """The words of a line without its numbers, units and names from the model."""
+    # A bound belongs to its number.
+    line = re.sub(r"\b(?:up to|at least|about) (?=[\d.]*\d)", " ", line)
+    for name in sorted(names, key=len, reverse=True):
+        line = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", " ", line)
+    words = (part.strip(".,:;!?()[]{}«»\"'“”‹›×~±→–—-") for part in line.split())
+    return [
+        word
+        for word in words
+        if word not in UNITS_ON_PAGE
+        and any(letter.isalpha() for letter in word)
+        and not any(letter.isdigit() or letter in "/_[]*$=" for letter in word)
+    ]
+
+
+def is_long(line: dict, names: tuple[str, ...] = ()) -> bool:
+    """Whether a line is a sentence and not a label, and is not one that stays in its place."""
+    text = line["text"]
+    words = label_words(text, names if line["names"] else ())
+    sentence = words and re.search(r"[^\W\d_]{2,}[)\"'”]?[.!](?:\s|$)", text)
+    return bool(sentence or len(words) > LONGEST_LABEL) and not any(
+        re.fullmatch(LONG_LABELS[one][1], text) for one in line["held"]
+    )
+
+
+def lines_on(page: Page) -> list[dict]:
+    """Every line that a person can read now, with its place."""
+    return page.evaluate(
+        LINES_ON_PAGE, [NOT_LABELS, [one for one, *_ in LONG_LABELS], NAMED]
+    )
+
+
+def long_labels(page: Page, names: tuple[str, ...] = ()) -> list[dict]:
+    """The lines on the page that are sentences and not labels."""
+    return [line for line in lines_on(page) if is_long(line, names)]
+
+
+# What can explain a line: its own elements, else the heads of its column and its row.
+# A refusal says its reason beside the word. `window.explains` keeps the elements.
+EXPLAINS_LINE = r"""([at, start, end]) => {
+  // Only the elements of these characters: a neighbour in the line explains something else.
+  const held = [...new Set(window.shortLabelHolders[at].slice(start, end))].filter(Boolean);
+  const cell = held[0].closest("td, th"), table = cell?.closest("table");
+  const heads = cell ? [...[...table.tHead?.rows ?? []].map(row => row.cells[cell.cellIndex]), cell.parentElement.querySelector("th")] : [];
+  const own = held.map(one => one.closest("[data-tip]"));
+  const above = heads.filter(Boolean).flatMap(one => [one, ...one.querySelectorAll("[data-tip]")]).filter(one => one.matches("[data-tip]"));
+  window.explains = [...new Set([...own, ...above])].filter(Boolean);
+  const told = held[0].parentElement.querySelector(":scope > [role=alert], :scope > .problem") !== null;
+  return { by: window.explains.map(one => own.includes(one) ? "itself" : "heading"), told };
+}"""
+# A person comes with the keyboard from what stands before: a stop is put there, and the
+# keys do the rest. `row` puts it at the start of the row, where the arrows go on.
+STOP_BEFORE = """([i, row]) => {
+  const node = window.explains[i], line = node.closest("tr, [data-metric]"), stop = document.createElement("span");
+  if (row && !line) return false;
+  stop.tabIndex = 0;
+  stop.className = "stop-before";
+  if (row) (line.matches("tr") ? line.cells[0] : line).prepend(stop); else node.before(stop);
+  stop.focus({ preventScroll: true });
+  return true;
+}"""
+# "there" with a tooltip that says something, "silent" without one, else where the focus is.
+FOCUS_AT = """i => {
+  const node = window.explains[i], active = document.activeElement;
+  if (active !== node) return node.closest("tr, [data-metric]")?.contains(active) ? "in the row" : "elsewhere";
+  const tip = document.getElementById(node.getAttribute("aria-describedby"));
+  return tip?.matches("[role=tooltip]") && tip.textContent.trim() ? "there" : "silent";
+}"""
+
+
+def reached_by_keys(page: Page, which: int) -> bool:
+    """Whether Tab, or Tab and the arrows of a row, open the explanation."""
+    for row in (False, True):
+        if not page.evaluate(STOP_BEFORE, [which, row]):
+            return False
+        page.keyboard.press("Tab")
+        page.evaluate("document.querySelector('.stop-before').remove()")
+        at = page.evaluate(FOCUS_AT, which)
+        for key in ("Tab", "ArrowRight") if row else ():
+            for _ in range(40):
+                before = page.evaluate_handle("document.activeElement")
+                if at != "in the row":
+                    break
+                if key == "Tab" and page.evaluate(
+                    "document.activeElement.matches('[data-tip]')"
+                ):
+                    break
+                page.keyboard.press(key)
+                if page.evaluate("was => was === document.activeElement", before):
+                    break
+                at = page.evaluate(FOCUS_AT, which)
+        if at in ("there", "silent"):
+            return at == "there"
+    return False
+
+
+def state_words() -> list[str]:
+    """The short states that the screens share, as netlab.views.ScreenReason gives them."""
+    reasons = import_module("netlab._screen_data")._READING_REASONS
+    return sorted({state for state, _ in reasons.values()}, key=len, reverse=True)
+
+
+def states_on(page: Page, words: list[str]) -> list[dict]:
+    """Every state word on the page, and what explains it to a person with a keyboard."""
+    found = []
+    # A number or another label can stand beside the word: Loss Not recorded 3%.
+    states = re.compile(
+        rf"(?<![^ (])({'|'.join(map(re.escape, words))})(?=$|[^\w ]| [^a-z])"
+    )
+    for line in lines_on(page):
+        if line["kind"] != "text":
+            continue
+        for match in states.finditer(line["text"]):
+            explains = page.evaluate(EXPLAINS_LINE, [line["at"], *match.span(1)])
+            by = next(
+                (
+                    how
+                    for i, how in enumerate(explains["by"])
+                    if reached_by_keys(page, i)
+                ),
+                "refusal" if explains["told"] else "",
+            )
+            found.append({"word": match[1], "where": line["where"], "by": by})
+    return found
+
+
 def fits(page: Page) -> None:
     width, content = page.evaluate("[innerWidth, document.documentElement.scrollWidth]")
     assert content <= width, f"Document is {content}px wide at {width}px"
@@ -5582,6 +5870,225 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             fits(page)
             check_study_tips(page, width=width)
     print("PASS Study to filtered Tables, Case and back at both widths", flush=True)
+
+
+def check_short_labels(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """The main screens show labels. Their sentences are in tooltips, Help and errors.
+
+    A state word, such as Not recorded, has an explanation that Tab reaches: its own or
+    that of its column or row.
+
+    It opens All answers in Results and the comparison of two studies, and shows a refusal.
+    It does not see: a sentence of six words or fewer without a full stop, and a question;
+    a sentence that " · " or a wide gap parts into short pieces; a text in a CSS variable or
+    in a title in single quotes; the text of an image or a canvas; what other presses,
+    forms and records show. Texts in CSS and in the attribute
+    title are in ui/tests/pages/texts.test.mjs.
+    """
+    project = root / "short-labels"
+    project.mkdir()
+    publish_study(entrypoint, project / "study", GROUPED_STUDY)
+    # The same study with one more link and fewer failures, to stand beside the first.
+    spare = GROUPED_STUDY.replace(
+        "    to: {", "    spare: {ends: [d, t], capacity: 4}\n    to: {"
+    ).replace("any: 2}", "any: 1}")
+    assert spare.count("spare") == 1 and "any: 1}" in spare
+    publish_study(entrypoint, project / "spare", spare)
+    jobs = []
+    for name, text in {"answers": RESULTS_MODEL, "events": TWO_EVENTS_MODEL}.items():
+        (project / f"{name}.yaml").write_text(text, encoding="utf-8")
+        jobs.append(
+            ModelJob(
+                name,
+                project / f"{name}.yaml",
+                project / f"{name}.run.json",
+                workers=1,
+            )
+        )
+    for name, done in run_jobs(tuple(jobs)).items():
+        assert done.status == "completed", (name, done.reason)
+    study = "study?record=study/study.plan.json"
+    case = "case?record=events.run.json&question=timed&run=1"
+    tables = "xpath=self::*[@data-record='{}' and @data-table='{}']//table"
+    answers = "results?record=answers.run.json&question=by-link"
+    # The address, and what this screen alone has when it is drawn.
+    screens = (
+        (answers, "table.losses[aria-label^='Any one link']"),
+        ("results?record=events.run.json", "table.losses[aria-label^='Runs']"),
+        (f"{case}&tab=nodes", "table[aria-label=Nodes]"),
+        (f"{case}&tab=demands", "table[aria-label=Demands]"),
+        (f"{case}&tab=path", "table[aria-label='Path over time']"),
+        (f"{case}&tab=fib", "table[aria-label='FIB updates']"),
+        (f"{case}&tab=loss", "table[aria-label='Lost traffic by demand']"),
+        (f"{case}&tab=links", "table[aria-label^='Network links']"),
+        (case.replace("case", "run", 1), "table[aria-label='Events over time']"),
+        (f"{study}&metrics=all", "table.compare"),
+        (f"{study}&tab=cases", "table.study-rows th:has-text('No path')"),
+        (f"{study}&tab=demands", "table.study-rows th:has-text('Offered')"),
+        (f"{study}&tab=growth", "dl.facts dt:has-text('Added CAPEX')"),
+        (f"{study}&tab=distribution", "table[aria-label='Failed elements']"),
+        (f"{study}&tab=loss", "table.rows th:has-text('Share of lost traffic')"),
+        (
+            "tables?record=study/study.plan.json&table=cases",
+            tables.format("study/study.plan.json", "cases"),
+        ),
+        (
+            "tables?record=study/study.plan.json&table=demands",
+            tables.format("study/study.plan.json", "demands"),
+        ),
+        ("tables?record=answers.run.json", tables.format("answers.run.json", "cases")),
+        ("run", ".empty"),
+        ("tables", "p.note"),
+    )
+    names, words = names_in(project), state_words()
+    sentences: dict[str, set[str]] = {}
+    unexplained: dict[str, set[str]] = {}
+
+    def left_behind(path: str, status: int, body: str) -> bool:
+        # The next screen cancels what the last one still reads.
+        return (path, status, error_code(body)) == ("/api/v1/open", 409, "cancelled")
+
+    def look(page: Page, name: str, drawn: str) -> None:
+        # On a phone a table keeps its heads without showing them.
+        shown = page.locator("section.page:not([hidden])").locator(drawn)
+        expect(shown.first).to_be_attached()
+        # A second reading can still fill the drawn screen.
+        page.wait_for_function(
+            """() => {
+              const text = document.body.innerText, now = performance.now();
+              const busy = /(Reading|Loading|Checking|Building|Comparing)\\b[^\\n]*…/.test(text)
+                || document.querySelector("[aria-busy=true]");
+              const kept = window.shortLabels;
+              if (busy || kept?.text !== text) { window.shortLabels = { text, at: now }; return false; }
+              return now - kept.at > 500;
+            }""",
+            polling=100,
+        )
+        page.evaluate("delete window.shortLabels")
+        for line in long_labels(page, names):
+            sentences.setdefault(f"{line['text']} [{line['where']}]", set()).add(name)
+        for one in states_on(page, words):
+            if not one["by"]:
+                state = f"{one['word']} [{one['where']}]"
+                unexplained.setdefault(state, set()).add(name)
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"short-labels-{width}",
+            project,
+            allow_refusal=left_behind,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            for address, drawn in screens:
+                screen(page, address)
+                look(page, address, drawn)
+            screen(page, answers)
+            # A question that NetLab refuses says what to write. The other limits are answers.
+            strips = page.locator(".page.results .problems")
+            expect(strips.first).to_contain_text("must state resolution, the step of")
+            expect(strips.last).to_contain_text(re.compile("by-link: .*2 of 4"))
+            page.locator("details.answers > summary").click()
+            look(page, "All answers", "details.answers[open] table.questions")
+            screen(page, f"{study}&versus=spare/study.plan.json")
+            differences = page.locator(".study-network-differences details")
+            look(page, "Compare with", ".study-network-differences summary")
+            differences.locator("summary").click()
+            look(page, "Compare with, opened", ".study-network-differences li")
+            for file in ("study/study.yaml", "answers.yaml"):
+                screen(page, f"model?file={file}")
+                expect(page.locator("footer")).to_contain_text("No errors")
+                look(page, file, "svg.drawing")
+                button(page, "Settings").click()
+                look(page, f"{file}, Settings", "div.settings dd")
+            # The check sees a sentence on the page, also in pieces, and leaves a tooltip.
+            page.evaluate("""() => {
+              for (const role of ["note", "tooltip"]) {
+                const said = document.createElement("p");
+                said.setAttribute("role", role);
+                for (const word of ["This", role, "explains", "a value."]) {
+                  const piece = document.createElement("span");
+                  piece.style.marginRight = ".3em";
+                  piece.textContent = word;
+                  said.append(piece);
+                }
+                document.body.append(said);
+              }
+            }""")
+            planted = [line["text"] for line in long_labels(page, names)]
+            assert "This note explains a value." in planted, planted
+            assert "This tooltip explains a value." not in planted
+            # So does the rule for the states: without a reason, with its own, in two
+            # pieces, by an arrow in a row, where no key goes in a row and in a line, twice
+            # in a line, over two pieces with one reason, and under a head.
+            page.evaluate(
+                """async word => {
+                  const { tip, tipRow } = await import("/static/frame/tips.js");
+                  const make = (name, ...inner) => {
+                    const one = document.createElement(name);
+                    one.append(...inner);
+                    return one;
+                  };
+                  const own = tip(make("p", `${word} 3%`), "Why it is so.");
+                  const [first, ...rest] = word.split(" ");
+                  const parts = make("p", make("span", first), " ", make("span", rest.join(" ")));
+                  const barred = tip(make("span", word), "Nobody comes here.");
+                  barred.tabIndex = -1;
+                  const beside = tip(make("span", "Loss"), "What is lost.");
+                  const row = make("tr", make("td", beside), make("td", barred));
+                  const alone = tip(make("span", word), "Nobody comes here.");
+                  alone.tabIndex = -1;
+                  const line = make("p", tip(make("span", "Loss"), "What is lost."), " ", alone);
+                  const twice = make("p", tip(make("span", `${word} 3%`), "Why it is so."), " ", make("span", `${word} 7%`));
+                  const across = tip(make("p", make("span", `Loss ${first}`), " ", make("span", `${rest.join(" ")} 3%`)), "Why it is so.");
+                  const table = make("table", make("tbody", make("tr", make("td", word))));
+                  table.createTHead().append(make("tr", tip(make("th", "Loss"), "What is lost.")));
+                  const stops = [tip(make("span", "Loss"), "What is lost."), tip(make("span", word), "Why it is so.")];
+                  const arrows = tipRow(make("tr", ...stops.map(one => make("td", one))));
+                  document.body.append(make("div", make("p", word), own, parts, make("table", make("tbody", arrows)),
+                    make("table", make("tbody", row)), line, twice, across, table));
+                }""",
+                words[0],
+            )
+            found = [one["by"] for one in states_on(page, words)][-10:]
+            assert found == [
+                "",
+                "itself",
+                "",
+                "itself",
+                "",
+                "",
+                "itself",
+                "",
+                "itself",
+                "heading",
+            ], found
+            # A name of the model is a word of the page where the page does not write names.
+            page.evaluate("""() => {
+              const said = document.createElement("p");
+              said.textContent = "One name of a file is North Campus.yaml";
+              document.body.append(said);
+            }""")
+            assert any(
+                line["text"].endswith("North Campus.yaml")
+                for line in long_labels(page, (*names, "North Campus.yaml"))
+            )
+    faults = [
+        f"{len(found)} {what}:\n"
+        + "\n".join(
+            f"{one}: {', '.join(sorted(at)[:3])}" for one, at in sorted(found.items())
+        )
+        for what, found in (
+            ("texts of the pages are not labels", sentences),
+            ("states have no explanation that Tab reaches", unexplained),
+        )
+        if found
+    ]
+    assert not faults, "\n".join(faults)
+    print("PASS the pages show labels and keep sentences in tooltips", flush=True)
 
 
 def check_table_export(
@@ -11948,6 +12455,7 @@ SECTIONS = {
     "record-status": check_record_status,
     "cables": check_record_with_cables,
     "studies": check_studies,
+    "short-labels": check_short_labels,
     "table-export": check_table_export,
     "later-runs": check_later_runs,
     "changed-record": check_changed_and_missing,
