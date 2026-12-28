@@ -554,6 +554,9 @@ def _convergence_without_recovery(
     """The convergence time of a run, or of an interval that has all of one."""
     unknown = PartReading(None, ReadingGap("not_recorded"))
     begin, finish = (bound.amount for bound in run.covered)
+    if begin == finish:
+        # The run stopped at once, and its route changes would not say more.
+        return PartReading(None, run.gap or ReadingGap("not_reached"))
     if selected or left == right:
         return unknown
     spans, longest = spans_without_recovery(run)

@@ -2601,7 +2601,9 @@ class RunExplorer:
         run, ``whole_run`` its bounds, the ``position`` of this period among the
         ``total`` with events, the number of ``events`` in them, the starts of the ``previous`` and the ``next`` one,
         and the greatest share of lost traffic, ``peaks``, in equal parts of the run, and ``static`` names the case of a placement with the same elements
-        down. What the run did not record is ``None``. ``failure_group`` is the key of a
+        down. A run without its route changes is shown whole, and ``has_parts`` says that
+        ``at`` chooses the part between two of its events. A number of the part that
+        needs the route changes is not recorded. What the run did not record is ``None``. ``failure_group`` is the key of a
         group of alike failures, as in a row of the table of demands. ``group`` then
         names its nodes and wires.
 

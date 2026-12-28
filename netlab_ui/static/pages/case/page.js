@@ -168,7 +168,7 @@ export function mount(host, app) {
     // A run that was stopped at its start shows only the network that the failure finds.
     if (healthy || course && !instants().length) return "before";
     // A run that ended before convergence has nothing after it, and an event can come as soon as the routes are at rest.
-    if (course && !course.after_at) return row.during?.lost > 0 ? worst() : instants().at(-1).exact;
+    if (course && !course.after_at) return row.during?.lost > 0 || row.readings.during?.gap?.kind === "not_recorded" ? worst() : instants().at(-1).exact;
     const last = row.simulated ?? row.after;
     if (!course || last?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
@@ -584,10 +584,11 @@ export function mount(host, app) {
   }
 
   // The answers -------------------------------------------------------------------------------------------------------
+  const within = (at, { start, end }) => exactNumber(at) >= start && exactNumber(at) < end;
   const isIn = (at, course) => {
-    // Without its changes of routes a run is one part, and only its convergence time is that of one event.
-    const part = course?.part ? course : course?.convergence_in;
-    return !part || at === null || exactNumber(at) >= part.start && exactNumber(at) < part.end;
+    // Without its changes of routes a run is shown whole until the address names a time, and then in parts.
+    if (course?.part && !course.routes || course?.has_parts) return at === null ? course.has_parts : course.part && within(at, course);
+    return !course?.part || at === null || within(at, course);
   };
 
   function refuse(said) {

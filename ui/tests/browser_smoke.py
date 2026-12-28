@@ -6770,6 +6770,29 @@ questions:
     )
     result = run_jobs((job,))
     assert result["square"].status == "completed", result["square"].reason
+    # The same event without the route changes, and a run that stopped at its start.
+    bare = TimeSelection(delivery=True)
+    run_jobs(
+        [
+            ModelJob(
+                "bare", source, project / "bare.run.json", workers=1, time_outputs=bare
+            )
+        ]
+    )
+    struck = project / "struck.yaml"
+    struck.write_text(
+        TWO_EVENTS_MODEL.replace("hub, start: 150", "hub, start: 0"), encoding="utf-8"
+    )
+    simulator, jobs = import_module("netlab_sim.frontend"), import_module("netlab.jobs")
+    solve = simulator.run
+    simulator.run = lambda *args, **more: solve(*args, event_budget=1, **more)
+    try:
+        job = ModelJob(
+            "struck", struck, project / "at-once.run.json", workers=1, time_outputs=bare
+        )
+        jobs._publish(job, jobs._run_job(job))
+    finally:
+        simulator.run = solve
 
     def box(part: Locator) -> tuple[float, float, float, float]:
         found = part.bounding_box()
@@ -6865,6 +6888,30 @@ questions:
             expect(button(case, "Before this period")).to_have_attribute(
                 "aria-pressed", "true"
             )
+            fits(page)
+            # Without the route changes the numbers are of the named moment too.
+            figures, still = case.locator(".figures"), "No route changed"
+            for place, shown in (
+                ("&event=0", "0 s"),
+                ("&at=0", "0 s"),
+                ("&event=10", None),
+                ("", None),
+            ):
+                screen(page, f"case?record=bare.run.json&question=timed&run=0{place}")
+                expect(figures).to_be_visible()
+                if shown:
+                    expect(figures).to_contain_text(still)
+                    expect(figures).not_to_contain_text("100%")
+                    expect(figures).not_to_contain_text("Lost volume")
+                    expect(case.locator(".when output")).to_have_text(shown)
+                else:
+                    expect(figures).not_to_contain_text(still)
+            # A run that stopped at its start would not tell more with them.
+            screen(page, "run?record=at-once.run.json&question=timed&run=1")
+            time = page.locator("section.page.run:not([hidden])").get_by_role(
+                "group", name="Convergence time", exact=True
+            )
+            expect(time).to_contain_text("Not reached before the end of the run")
             fits(page)
     print("PASS an event shows its time and its map together", flush=True)
 

@@ -15,6 +15,7 @@ from netlab_model import fraction_text
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
 from ._run_course import (
+    NEEDS_RECOVERY,
     ConvergenceSpan,
     convergence_gap,
     convergence_reading,
@@ -95,12 +96,17 @@ class Followed:
     position: int
     run: TimeRun
     period: ConvergencePeriod | None = None
+    span: ConvergenceSpan | None = None
+    """The part of a run without its route changes, in place of a period."""
 
     def __post_init__(self) -> None:
-        run, period = self.run, self.period
+        run, period, span = self.run, self.period, self.span
         self.steps = steps(run)
-        bounds = run.covered if period is None else (period.start, period.end)
-        self.start, self.end = (bound.amount for bound in bounds)
+        if span is not None:
+            self.start, self.end = span.start, span.end
+        else:
+            bounds = run.covered if period is None else (period.start, period.end)
+            self.start, self.end = (bound.amount for bound in bounds)
         self.traffic = [
             (
                 max(row.start.amount, self.start),
@@ -122,12 +128,35 @@ class Followed:
         self._longest: PartReading | None = None
         if run.recovery is None and self.start < self.end:
             self.spans, self._longest = spans_without_recovery(run)
-        if period is None and settled is not None and last_change(run) is None:
+        if span is not None:
+            self.settled = span.settled
+        elif period is None and settled is not None and last_change(run) is None:
             # The run was quiet from its last event, and its routes maybe before that.
             if windows := routing_periods(run, run.recovery):
                 self.settled = windows[-1].settled
             elif self.spans and (rest := self.spans[-1].settled) is not None:
                 self.settled = rest
+
+    @property
+    def is_part(self) -> bool:
+        """Whether this is one part of the run, and not all of it."""
+        return self.period is not None or self.span is not None
+
+    @property
+    def events(self) -> tuple[int, ...]:
+        """Places in ``TimeRun.events`` of the events that began this part."""
+        part = self.period or self.span
+        return () if part is None else part.events
+
+    @property
+    def unproven(self) -> ReadingGap | None:
+        """Why the losses of this part are unknown, if its bounds are not proven.
+
+        Without the route changes of the run, an event can belong to the part before.
+        """
+        if self.span is None or self.span.proven:
+            return None
+        return ReadingGap("not_recorded", NEEDS_RECOVERY)
 
     @property
     def has_after(self) -> bool:
@@ -175,6 +204,8 @@ class Followed:
         """Why the run does not say when its routes came to rest, or None if it does."""
         if self.settled is not None:
             return None
+        if self.span is not None:
+            return self.span.reading.gap
         return convergence_gap(self.run, self.end)
 
     @property
@@ -190,6 +221,8 @@ class Followed:
         """The greatest share lost while routes still changed."""
         if not self.recorded:
             return PartReading(None, ReadingGap("not_recorded"))
+        if self.unproven is not None:
+            return PartReading(None, self.unproven)
         if (loss := self.during) is None:
             return PartReading(None, self.unsettled or self.without_time)
         stop = self.end if self.settled is None else self.settled
@@ -218,6 +251,8 @@ class Followed:
         """All that the network lost. A run that ended before convergence lost more."""
         if not self.recorded:
             return PartReading(None, ReadingGap("not_recorded"))
+        if self.unproven is not None:
+            return PartReading(None, self.unproven)
         lost = sum(
             ((end - start) * loss.lost for start, end, loss, _ in self.traffic),
             Fraction(0),
@@ -260,6 +295,8 @@ class Followed:
 
     @property
     def _lasted(self) -> PartReading:
+        if self.span is not None:
+            return self.span.reading
         if self.period is not None:
             return self.period.convergence(self.run)
         unit = self.run.time_unit
@@ -272,18 +309,6 @@ class Followed:
         if self._longest is not None:
             return self._longest
         return PartReading(None, self.unsettled or ReadingGap("not_recorded"))
-
-    def span(self, at: Fraction | None) -> ConvergenceSpan | None:
-        """The part of a run without recovery around a time, or after its first cause."""
-        if not self.spans:
-            return None
-        if at is None:
-            found = next((one for one in self.spans if one.caused), self.spans[0])
-        else:
-            found = next(
-                (one for one in reversed(self.spans) if one.start <= at), self.spans[0]
-            )
-        return found
 
 
 @dataclass(eq=False)
