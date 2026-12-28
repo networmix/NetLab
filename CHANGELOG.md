@@ -458,8 +458,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Studies with several axes**: if you compare the variants of one axis and the study also
   varies another, such as the traffic, each number of a single run names the run by the
   coordinates that differ, such as `cut one · load high`. This holds for the readings in
-  Overview, the largest losses, the equipment, the page of a case and the CSV of Cases,
-  Demands and Equipment. See [Compare variants in a
+  Overview, the largest losses, the equipment, the runs that are left out and the CSV of
+  Cases, Demands and Equipment. A case or a run opened from Study or Tables also names its
+  variant under the title. See [Compare variants in a
   study](ui/README.md#compare-variants-in-a-study).
 - **Two studies side by side**: **Compare with** sets a second study beside the first. It
   says what differs between the networks and gives a difference where the questions, the

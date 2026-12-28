@@ -170,9 +170,10 @@ A study can vary more than the axis that **Compare** names. If it varies the des
 the traffic, and you compare the designs, each design has a run for every traffic. A
 number of one run then has the traffic beside its variant, such as `design Small · load
 high`: the readings in **Overview**, the largest loss in **Cases**, **Demands** and
-**Loss**, the cost of a run in **Equipment**, and the page of a case. Only the axes in
-which the runs differ are named. If you choose one value of the traffic beside
-**Compare**, all the runs have it, and it is not repeated.
+**Loss**, the cost of a run in **Equipment**, and the page of a case or a run that you
+open from the study or from **Tables**. Only the axes in which the runs differ are named.
+If you choose one value of the traffic beside **Compare**, all the runs have it, and it is
+not repeated.
 
 Follow a number to the rows behind it. On **Cases**, the draw count names its seed scope,
 and timed loss shares name the run period. **Tables** beside **CSV** opens the source rows

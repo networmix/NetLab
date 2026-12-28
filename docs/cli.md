@@ -602,8 +602,9 @@ names the field.
 | `table` | `selection` (required), `table`, `filters`, `sort`, `group_by`, `pivot`, `value`, `limit`, `cursor`, `format` | `tables` lists the tables and `available_columns` the columns for filters and grouping. `rows` has one page of up to `limit` rows, and `next` is the `cursor` of the next page. |
 | `case` | `ref` (required), `demand`, `map`, `loads` | `statement` says what was lost and `losses` by which demands. `cases` lists the other cases, `timeline` the intervals of a time run, and `map` and `loads` the drawing and the link loads. With `"loads": true` the case is solved again if the record has no loads. |
 
-A `selection` can have `question`, `study`, `state`, `variants`, `variant_keys` and
-`seeds`. A variant key is the `variant_key` of an answer, a text that keeps the types:
+A `selection` can have `question`, `study`, `state`, `variants`, `variant_keys`, `seeds`
+and `records`, the content digests of runs that a row gives as `record_revision` in its
+`case_ref`. A variant key is the `variant_key` of an answer, a text that keeps the types:
 `20`, `20.0` and `"20"` are three variants. If the selection is `{}`, a table covers all
 questions, and a study opens the first one. Each entry of `variants[].values` has a
 `table_query`, a complete table request for the rows behind the number. A number has

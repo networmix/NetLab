@@ -136,6 +136,31 @@ def test_the_largest_loss_names_its_run(study, ask):
     assert {row["point"] for row in single["rows"]} == set(points)
 
 
+def test_a_record_finds_its_run_in_the_study(study, ask, capsys):
+    folder, points = study
+    asked = {"table": "runs", "include_axes": True, "limit": 1}
+    runs = ask("table", selection=CHOSEN, table="runs", include_axes=True)
+    assert runs["axis"] == "cut" and len(runs["rows"]) == 2 * len(points)
+    for row in runs["rows"]:
+        records = [row["case_ref"]["record_revision"]]
+        found = ask("table", selection={**CHOSEN, "records": records}, **asked)
+        (one,) = found["rows"]
+        # The choice of one record does not make its coordinates common to all runs.
+        assert (one["row"], one["variant_label"], one["point"]) == (
+            row["row"],
+            row["variant_label"],
+            row["point"],
+        )
+    # Its variants along another axis have other names.
+    selection = {**CHOSEN, "records": records, "axis": "load"}
+    other = ask("table", selection=selection, **asked)
+    assert (other["axis"], other["rows"][0]["variant_label"]) == ("load", "high")
+    assert other["rows"][0]["point"].startswith("cut two")
+    with pytest.raises(SystemExit):
+        ask("table", selection={**CHOSEN, "records": ["another"]}, **asked)
+    assert "The study does not have this record" in capsys.readouterr().err
+
+
 def test_csv_names_the_run_of_the_largest_loss_and_of_each_bill(study, ask):
     _, points = study
     asked = {"selection": CHOSEN, "include_axes": True, "format": "csv"}

@@ -382,10 +382,13 @@ export function leftOut(answer) {
     if (lines.has(key)) lines.get(key).runs.push(one.run);
     else lines.set(key, { ...one, runs: [one.run] });
   }
+  // A run without a label is one that the answer names only by its row.
+  const called = new Map(answer.variants.flatMap(one => one.rows.map(row =>
+    [row.row, one.label == null ? row.row : [variantHeading(answer.axis, one), runName(row)].filter(Boolean).join(" · ")])));
   const names = list => list.includes(null) || list.length === answer.metrics.length ? words.all : element("ul", {}, ...list.map(one => element("li", {}, nameOf(one, answer))));
   return element("section", { class: "left" }, element("h2", {}, words.title), element("div", { class: "scroll" }, element("table", { class: "rows" },
     element("thead", {}, element("tr", {}, ...[words.run, words.reason, words.metrics].map(one => element("th", { scope: "col" }, one)))),
-    element("tbody", {}, ...[...lines.values()].map(one => element("tr", {}, element("th", { scope: "row" }, one.runs.length === total ? words.all : one.runs.join(", ")), element("td", {}, reasonOf(one)), element("td", {}, names(one.metrics))))))));
+    element("tbody", {}, ...[...lines.values()].map(one => element("tr", {}, element("th", { scope: "row", title: one.runs.join(", ") }, one.runs.length === total ? words.all : one.runs.map(run => called.get(run) ?? run).join(", ")), element("td", {}, reasonOf(one)), element("td", {}, names(one.metrics))))))));
 }
 
 // The quantities of a question, with the run and coverage they refer to.

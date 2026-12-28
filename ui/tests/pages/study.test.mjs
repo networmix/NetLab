@@ -10,6 +10,9 @@ import { comparison, comparisonExplanation, least, leftOut, networkDifferences, 
 import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf, theirVariant } from "../../../netlab_ui/static/pages/study/page.js";
+import { runAbove, saidOf } from "../../../netlab_ui/static/pages/study/run-of.js";
+import { writeAddress } from "../../../netlab_ui/static/frame/address.js";
+import { tupleKey } from "../../../netlab_ui/static/identity.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
 import { often, profile, sources } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, finished, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
@@ -88,6 +91,30 @@ test("runs that are left out for one reason take one line", () => {
   assert.deepEqual(lines([metric("one", ["r1", "r2", "r3"].map(row => point(row, false, why))), metric("two", [point("r1", true), point("r2", true), point("r3", false, "No answer")])]),
     [["All", why, "One"], ["r3", "No answer", "Two"]]);
   assert.equal(leftOut(answer([metric("one", [point("r1", true)])])), "");
+  // A run has the name of its variant and what tells it apart, as in the readings above. Its row is in the tooltip.
+  const runs = [{ row: "r1", point: "load normal", issues: [] }, { row: "r2", point: "load high", seed: { type: "int", value: "2" }, issues: [] }];
+  const [, line] = leftOut({ axis: "cut", variants: [{ label: "one", rows: runs }], metrics: [metric("one", [point("r1", true), point("r2", false, why)])] }).find("tr");
+  assert.deepEqual([line.children[0].textContent, line.children[0].attributes.title], ["cut one · load high · Seed 2", "r2"]);
+});
+
+test("a run that a study or a table opened is named by the record, in the words of the page above", async () => {
+  const asked = [], row = { variant_label: "one", point: "load high", seed: 2, coordinates: { cut: "one", load: "high", seed: 2 } };
+  const visit = { request: async (path, body) => { asked.push([path, body]); return { axis: "cut", rows: [row] }; } };
+  const find = async name => ({ id: name, kind: name.endsWith("plan.json") ? "plan" : "run" });
+  const said = async above => saidOf(await runAbove({ above, revision: "rev", question: "q" }, visit, find));
+  const fixed = tupleKey([["load", JSON.stringify(["str", "high"])]]);
+  assert.equal(await said(writeAddress("study", { record: "a.plan.json", revision: "p", tab: "loss", axis: "cut", axis_values: fixed })), "cut one · load high · Seed 2");
+  assert.deepEqual(asked[0], ["/screens/table", { plan: "a.plan.json", plan_revision: "p", table: "runs", include_axes: true, limit: 1,
+    selection: { question: "q", axis: "cut", coordinate_values: { load: { type: "str", value: "high" } }, records: ["rev"] } }]);
+  // A table keeps its own selection. Of that only the coordinates decide the name, and not a filter for one variant.
+  await said(writeAddress("tables", { record: "a.run.json", revision: "p", selection: JSON.stringify({ axis: "load", variant_keys: ["1"] }) }));
+  const { selection, ...target } = asked[1][1];
+  assert.deepEqual([target.record, target.record_revision, target.study_rows], ["a.run.json", "p", true]);
+  assert.deepEqual(JSON.parse(JSON.stringify(selection)), { question: "q", axis: "load", records: ["rev"] });
+  // Results and a run of its own have no variant.
+  assert.deepEqual([await said(undefined), await said("#/results?record=a.run.json")], ["", ""]);
+  Object.assign(row, { coordinates: {} });
+  assert.equal(await said(writeAddress("tables", { record: "a.run.json" })), "");
 });
 
 test("a record that cannot be used has a short reason", () => {

@@ -7955,7 +7955,40 @@ def check_study_run_names(
                     f"cut one · {worst}"
                 )
 
+                # Without a list of cases, the page asks for the run of its record.
+                called = page.locator(".case-top .variant")
+                screen(page, f"{placed}&tab=loss")
+                page.locator(".sources tbody a").first.click()
+                expect(called).to_have_text(f"cut one · {worst}")
+                for axis, first in (
+                    (None, f"cut one · {points[0]}"),
+                    ("load", points[0].replace("normal", "normal · cut one", 1)),
+                ):
+                    query = {"record": plan.name, "table": "cases"}
+                    if axis:
+                        chosen = {"question": "q", "study": "fail", "axis": axis}
+                        query["selection"] = json.dumps(chosen)
+                    screen(page, f"tables?{urlencode(query)}")
+                    page.locator(".tables-content tbody a").first.click()
+                    expect(called).to_have_text(first)
+                fits(page)
+
                 over_time = f"study?record={plan.name}&question=timed&failures=fail"
+                screen(page, over_time)
+                progress(page, f"{2 * len(points)} of {2 * len(points)} runs finished")
+                page.get_by_role("row", name=re.compile("^Lost volume")).get_by_role(
+                    "link"
+                ).first.click()
+                expect(called).to_have_text(f"cut one · {worst}")
+                query = parse_qs(urlsplit(page.url).fragment.partition("?")[2])
+                run = {
+                    key: query[key][0] for key in ("record", "question", "run", "above")
+                }
+                screen(page, f"run?{urlencode(run)}")
+                expect(page.locator(".run > .variant")).to_have_text(
+                    f"cut one · {worst}"
+                )
+                fits(page)
                 screen(page, over_time)
                 volume = page.get_by_role("row", name=re.compile("^Lost volume"))
                 expect(volume.locator("td").first).to_contain_text(worst)
