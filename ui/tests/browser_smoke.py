@@ -4516,19 +4516,31 @@ LINES_ON_PAGE = r"""([skipped, places, named]) => {
     const holder = node.closest("[class]");
     return [page, holder === page ? null : holder, holder === node ? null : node].filter(Boolean).map(named).join(" ");
   };
-  // The elements that hold each line, for who looks at them next.
+  // The element that holds each character of a line, for who looks at a part of it next.
   const holders = window.shortLabelHolders = [];
+  const owners = (line, at, pieces) => {
+    const found = [];
+    let gap = true;
+    for (const one of line) {
+      const space = /\s/.test(one);
+      if (!space) found.push(pieces.find(piece => piece.start <= at && at < piece.end)?.node.parentElement);
+      else if (!gap) found.push(null);
+      gap = space;
+      at += one.length;
+    }
+    return found;
+  };
   const add = (text, node, kind, pieces = []) => {
     const held = places.flatMap((one, i) => node.closest(one) ? [i] : []), names = node.closest(named) !== null;
     let at = 0;
     // Between two values that share a line the pages write " · ".
     for (const line of text.split(/(\n| · )/)) {
-      const said = line.replace(/\s+/g, " ").trim(), end = at + line.length;
+      const said = line.replace(/\s+/g, " ").trim();
       if (said && said !== "·") {
         lines.push({ text: said, where: place(node), kind, held, names, at: holders.length });
-        holders.push(pieces.filter(one => one.start < end && one.end > at).map(one => one.node.parentElement));
+        holders.push(owners(line, at, pieces));
       }
-      at = end;
+      at += line.length;
     }
   };
   const blocks = new Map(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -4648,10 +4660,10 @@ def long_labels(page: Page, names: tuple[str, ...] = ()) -> list[dict]:
 
 # What can explain a line: its own elements, else the heads of its column and its row.
 # A refusal says its reason beside the word. `window.explains` keeps the elements.
-EXPLAINS_LINE = r"""([at, word]) => {
-  // Only the elements of the word itself: its neighbour in the line explains something else.
-  const said = one => one.textContent.replace(/\s+/g, " ").trim();
-  const held = window.shortLabelHolders[at].filter(one => said(one).includes(word) || word.includes(said(one))), cell = held[0].closest("td, th"), table = cell?.closest("table");
+EXPLAINS_LINE = r"""([at, start, end]) => {
+  // Only the elements of these characters: a neighbour in the line explains something else.
+  const held = [...new Set(window.shortLabelHolders[at].slice(start, end))].filter(Boolean);
+  const cell = held[0].closest("td, th"), table = cell?.closest("table");
   const heads = cell ? [...[...table.tHead?.rows ?? []].map(row => row.cells[cell.cellIndex]), cell.parentElement.querySelector("th")] : [];
   const own = held.map(one => one.closest("[data-tip]"));
   const above = heads.filter(Boolean).flatMap(one => [one, ...one.querySelectorAll("[data-tip]")]).filter(one => one.matches("[data-tip]"));
@@ -4721,8 +4733,8 @@ def states_on(page: Page, words: list[str]) -> list[dict]:
     for line in lines_on(page):
         if line["kind"] != "text":
             continue
-        for word in dict.fromkeys(states.findall(line["text"])):
-            explains = page.evaluate(EXPLAINS_LINE, [line["at"], word])
+        for match in states.finditer(line["text"]):
+            explains = page.evaluate(EXPLAINS_LINE, [line["at"], *match.span(1)])
             by = next(
                 (
                     how
@@ -4731,7 +4743,7 @@ def states_on(page: Page, words: list[str]) -> list[dict]:
                 ),
                 "refusal" if explains["told"] else "",
             )
-            found.append({"word": word, "where": line["where"], "by": by})
+            found.append({"word": match[1], "where": line["where"], "by": by})
     return found
 
 
@@ -5995,7 +6007,8 @@ def check_short_labels(
             assert "This note explains a value." in planted, planted
             assert "This tooltip explains a value." not in planted
             # So does the rule for the states: without a reason, with its own, in two
-            # pieces, by an arrow in a row, where no key goes in a row and in a line, and under a head.
+            # pieces, by an arrow in a row, where no key goes in a row and in a line, twice
+            # in a line, over two pieces with one reason, and under a head.
             page.evaluate(
                 """async word => {
                   const { tip, tipRow } = await import("/static/frame/tips.js");
@@ -6014,17 +6027,30 @@ def check_short_labels(
                   const alone = tip(make("span", word), "Nobody comes here.");
                   alone.tabIndex = -1;
                   const line = make("p", tip(make("span", "Loss"), "What is lost."), " ", alone);
+                  const twice = make("p", tip(make("span", `${word} 3%`), "Why it is so."), " ", make("span", `${word} 7%`));
+                  const across = tip(make("p", make("span", `Loss ${first}`), " ", make("span", `${rest.join(" ")} 3%`)), "Why it is so.");
                   const table = make("table", make("tbody", make("tr", make("td", word))));
                   table.createTHead().append(make("tr", tip(make("th", "Loss"), "What is lost.")));
                   const stops = [tip(make("span", "Loss"), "What is lost."), tip(make("span", word), "Why it is so.")];
                   const arrows = tipRow(make("tr", ...stops.map(one => make("td", one))));
                   document.body.append(make("div", make("p", word), own, parts, make("table", make("tbody", arrows)),
-                    make("table", make("tbody", row)), line, table));
+                    make("table", make("tbody", row)), line, twice, across, table));
                 }""",
                 words[0],
             )
-            found = [one["by"] for one in states_on(page, words)][-7:]
-            assert found == ["", "itself", "", "itself", "", "", "heading"], found
+            found = [one["by"] for one in states_on(page, words)][-10:]
+            assert found == [
+                "",
+                "itself",
+                "",
+                "itself",
+                "",
+                "",
+                "itself",
+                "",
+                "itself",
+                "heading",
+            ], found
             # A name of the model is a word of the page where the page does not write names.
             page.evaluate("""() => {
               const said = document.createElement("p");
