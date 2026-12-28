@@ -185,9 +185,10 @@ export function watchTips() {
     if (gone(pointed?.node) || gone(focused?.node) || gone(resting)) dropDetachedTips();
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
   // Use pointerdown to identify touch even when the browser reports the ensuing click as a MouseEvent.
-  let pressedNumber = null;
+  let pressedNumber = null, touched = false;
   document.addEventListener("pointerdown", event => {
     pressedNumber = null;
+    touched = event.pointerType === "touch";
     if (event.pointerType !== "touch") return;
     const node = held(event);
     if (node?.matches("a[href]") && notes.get(node).number) pressedNumber = node;
@@ -212,7 +213,12 @@ export function watchTips() {
   });
   document.addEventListener("click", event => {
     const node = held(event);
-    if (node && !node.matches(own)) { point(node); return; }
+    if (node && !node.matches(own)) {
+      // A label would give the focus to its field, and that closes the explanation. The mouse has another way to it.
+      if (touched && node.parentElement.closest("label")) event.preventDefault();
+      point(node);
+      return;
+    }
     if (inBox(event.target)) return;
     if (focused) focused.closed = true;
     leave();
