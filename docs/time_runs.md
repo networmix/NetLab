@@ -38,7 +38,8 @@ answer, or a run that does not reach the end of its window, is saved with the re
 and the command exits with code 1.
 
 An ordinary model run keeps delivered traffic over time and the steps of routing
-recovery. This is the default for **Run** in the workspace, `netlab run` (including
+recovery. It also keeps the link direction with the highest utilization in each interval,
+which is a small part of the loads of all links. This is the default for **Run** in the workspace, `netlab run` (including
 `--seeds`), and Python's `run_jobs` with `ModelJob(time_outputs=None)`. The record can
 show the loss chart, loss by period of convergence, and forwarding changes. Link
 loads over time and snapshots at specified instants are optional.
@@ -46,8 +47,8 @@ loads over time and snapshots at specified instants are optional.
 To keep a smaller record, clear **Delivered traffic over time** or **Recovery steps**
 under **Run options** → **Keep in the results**. On the command line use
 `--no-delivery`, `--no-recovery`, or both. The loss of the whole run is still saved.
-A declared study or recipe build keeps the readings it selects. Set `delivery` and
-`recovery` under `study.time_outputs` in the file. Python's
+A declared study or recipe build keeps the readings it selects. Set `delivery`,
+`recovery` and `fullest` under `study.time_outputs` in the file. Python's
 `ModelJob(time_outputs=TimeSelection())` keeps only the loss readings. The lower-level
 `run` call keeps the outputs requested with its own `time_outputs` argument.
 
@@ -179,6 +180,13 @@ and expansion in each interval, and `tables_at` the table at each instant or the
 why it is missing. The instants are in the time unit of the model and can be integers,
 finite floats or fractions, and `Fraction(1, 10)` is exactly a tenth. To save these
 readings in a record, pass the same selection as `ModelJob.time_outputs`.
+
+With `TimeSelection(fullest=True)`, `TimeRun.fullest` has the direction with the greatest
+share of its capacity in use, for each interval in which it stays the same. A row has its
+`interval` and `fullest`, with the `direction`, `load`, `capacity`, `share` and `ties` of
+[`case.fullest`](python.md#set-execution-options), or `None` while no direction has any
+capacity. This does not need the loads of the links. `TimeRun.fullest` is `None` if the
+run did not record it.
 
 With `TimeSelection(recovery=True, delivery=True, loads=True)` a run also shows how
 routing recovered:

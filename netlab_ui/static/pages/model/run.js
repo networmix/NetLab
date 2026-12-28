@@ -24,7 +24,7 @@ export function settings(now, options) {
   const questions = chosen(now, options);
   const timed = now.questions.some(one => one.type === "loss_over_time" && (!questions || questions.includes(one.name)));
   const time = timed && (!delivery || !recovery || timeLoads) ? {
-    time_outputs: { delivery, tables_at: [], ...recovery ? { recovery: true } : {}, ...timeLoads ? { loads: true } : {} },
+    time_outputs: { delivery, tables_at: [], ...recovery ? { recovery: true } : {}, ...timeLoads ? { loads: true } : {}, fullest: true },
   } : {};
   return { ...limits, questions: questions ?? [], settings: { ...loads ? { outputs: { loads: true } } : {}, ...time } };
 }

@@ -31,7 +31,7 @@ from .results import Quantity, _takes_nothing
 
 if TYPE_CHECKING:
     from ._run_course import ConvergencePeriod
-    from .results import Case, Leaf, Outcome, Run, TimeRun
+    from .results import Case, Fullest, Leaf, Outcome, Run, TimeRun
     from .topology import Topology
 
 
@@ -247,6 +247,30 @@ class Followed:
         return loss.reading
 
     @property
+    def fullest(self) -> Fullest | None:
+        """The fullest link direction once routes have stopped changing, as of a case."""
+        rows, settled = self.run.fullest, self.settled
+        if rows is None or settled is None or not self.has_after:
+            return None
+        return next(
+            row.fullest
+            for row in rows
+            if row.interval[0].amount <= settled < row.interval[1].amount
+        )
+
+    @property
+    def utilization(self) -> PartReading | None:
+        """The share of its capacity that this direction has in use.
+
+        It is None if the failure leaves no link any capacity.
+        """
+        if not self.has_after:
+            return PartReading(None, self.unsettled or ReadingGap("no_time"))
+        if self.run.fullest is None:
+            return PartReading(None, ReadingGap("not_recorded"))
+        return None if self.fullest is None else PartReading(self.fullest.share)
+
+    @property
     def volume(self) -> PartReading:
         """All that the network lost. A run that ended before convergence lost more."""
         if not self.recorded:
@@ -401,8 +425,11 @@ class Failure:
         """One reading of the failure, or None if nothing asks for it.
 
         It is the share lost ``after`` or ``during`` convergence or at the end of the
-        run (``simulated``), the time of ``convergence``, or the ``peak`` of the shares.
+        run (``simulated``), the time of ``convergence``, the ``peak`` of the shares, or
+        the ``utilization`` of the fullest link of its placement.
         """
+        if name == "utilization":
+            return None if self.case is None else utilization(self.case)
         if name == "after":
             if self.static is not None:
                 return self.static.reading
@@ -434,6 +461,23 @@ class Failure:
         return part
 
 
+def case_fullest(case: Case | None) -> Fullest | None:
+    """The fullest link direction of a placement, if it is recorded."""
+    return None if case is None or not case.has_fullest else case.fullest
+
+
+def utilization(case: Case) -> PartReading | None:
+    """The share of its capacity that the fullest link of a placement has in use.
+
+    It is None if the case leaves no link any capacity.
+    """
+    if case.failure is not None:
+        return PartReading(None, ReadingGap("not_run", case.failure.message))
+    if not case.has_fullest:
+        return PartReading(None, ReadingGap("not_recorded"))
+    return None if case.fullest is None else PartReading(case.fullest.share)
+
+
 def reading_view(part: PartReading) -> dict:
     """One reading as a row has it: a value, whether it is a bound, and what lacks."""
     found = combine_readings("largest", [part])
@@ -458,7 +502,7 @@ def combined(failures: Iterable[Failure], names: Sequence[str]) -> CombinedReadi
             part
             for one in failures
             for name in names
-            if (timed or name in ("after", "peak"))
+            if (timed or name in ("after", "peak", "utilization"))
             and (part := one.part(name)) is not None
         ],
     )
@@ -719,6 +763,38 @@ def gather(run: Run) -> list[FailureList]:
     return [*(one for one, _ in static), *apart]
 
 
+def following(
+    lists: Sequence[FailureList], question: object, study: object
+) -> list[FailureList]:
+    """The lists, first those named as this study: several can have its runs."""
+    names = {
+        each.run.study
+        for listed in lists
+        for one in listed.failures
+        for each in one.runs
+        if (each.question, each.study) == (question, study)
+    }
+    return sorted(lists, key=lambda one: one.name not in names)
+
+
+def placed_losses(
+    lists: Sequence[FailureList], question: str, study: int
+) -> dict[int, Loss]:
+    """The loss after convergence that a placement gives for the runs of a time study.
+
+    It is by the position of the run, and only for those whose failure has a placement.
+    """
+    found: dict[int, Loss] = {}
+    for listed in following(lists, question, study):
+        for one in listed.failures:
+            if one.static is None:
+                continue
+            for each in one.runs:
+                if (each.question, each.study) == (question, study):
+                    found.setdefault(each.position, one.static)
+    return found
+
+
 def parallel_pairs(topology: Topology) -> frozenset[frozenset[str]]:
     """The pairs of nodes that several links join."""
     joined = Counter(frozenset(key[1:]) for key in topology.wires)
@@ -777,9 +853,9 @@ def direction_view(
     return {"link": link, "from": sender, "to": receiver}
 
 
-def fullest_view(case: Case | None, topology: Topology) -> dict | None:
+def fullest_view(found: Fullest | None, topology: Topology) -> dict | None:
     """The link direction with the greatest share of its remaining capacity in use."""
-    if case is None or not case.has_fullest or (found := case.fullest) is None:
+    if found is None:
         return None
     return {
         **direction_view(found.direction, topology),

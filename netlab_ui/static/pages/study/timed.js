@@ -1,5 +1,6 @@
 import { exactText, svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
+import { greatest } from "../../metrics/reading.js";
 import { quantityReadingTexts, quantityText } from "../../quantity.js";
 import { swatch } from "./marks.js";
 import { over } from "./names.js";
@@ -75,14 +76,11 @@ function stoppedRuns(rows, variants, link) {
   });
 }
 
-const isPhase = key => phases.includes(key) || key === "loss_at_end";
+const isPhase = key => key.startsWith("loss_");
 
 function maximumTexts(key, rows) {
   const phase = isPhase(key);
-  return quantityReadingTexts(rows.map(row => {
-    const measured = row?.metrics[key];
-    return measured?.bound === "exact" ? { ...measured, bound: "at_most" } : measured;
-  }), { display: phase ? "percent" : "number", showUnit: !phase });
+  return quantityReadingTexts(rows.map(row => row?.metrics[key]), { display: phase ? "percent" : "number", showUnit: !phase });
 }
 
 function reading(key, row, link, value, variant) {
@@ -93,13 +91,13 @@ function reading(key, row, link, value, variant) {
   const said = reason => reason === "routes-not-recorded" ? measured.needs : words.reasons[reason];
   const notes = Object.entries(reasons).map(([reason, count]) => element("small", {},
     known || Object.keys(reasons).length > 1 ? `${said(reason)} (${count})` : said(reason)));
-  const stopped = measured.gaps.filter(gap => gap.kind === "stopped").reduce((n, gap) => n + gap.count, 0);
+  // A placement gives the loss after convergence of a run that stopped too, and the mark of the stop stays beside it.
+  const stopped = (key === "loss_after" ? row.stopped : measured.gaps.filter(gap => gap.kind === "stopped")).reduce((n, group) => n + group.count, 0);
   if (stopped) notes.push(element("small", {}, `${stopped} ${words.stoppedReading.toLowerCase()}`));
   if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
   if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
   if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
-  const shown = phase && bound === "exact" && maximum.approx === 0 ? value
-    : bound === "at_least" ? words.atLeast(value) : words.upTo(value);
+  const shown = bound === "at_least" ? words.atLeast(value) : greatest(value, maximum.approx);
   return [element("span", { class: "timed-reading" },
     element("strong", {}, caseLink(measured, link, variant, shown, exactText(maximum))),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
@@ -140,13 +138,17 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
     return element("th", { scope: "col", class: column(variant) },
       element("span", { class: "variant" }, swatch(i), pick), runs ? over(runs) : "");
   });
-  const untilEnd = rows.some(({ metrics }) => Object.keys(metrics.loss_after.reasons)
+  const untilEnd = rows.some(({ metrics }) => Object.keys(metrics.loss_simulated.reasons)
     .some(reason => reason === "did-not-converge" || reason === "no-time-after-convergence"));
-  const keys = untilEnd ? [...phases, "loss_at_end", ...metrics.slice(phases.length)] : metrics;
+  // A simulation is named apart where it ends with another loss than the placement has, as on Case.
+  const compared = variants.map(variant => byVariant.get(variant.variant_key));
+  const [placed, simulated] = ["loss_after", "loss_simulated"].map(key => maximumTexts(key, compared));
+  const apart = compared.some((row, i) => row?.metrics.loss_after.value && row.metrics.loss_simulated.value && placed[i] !== simulated[i]);
+  const keys = [...phases, ...apart ? ["loss_simulated"] : [], ...untilEnd ? ["loss_at_end"] : [], ...metrics.slice(phases.length)];
   table.append(element("thead", {}, element("tr", {},
     element("th", { scope: "col" }, axis ?? text.variant), ...headings)));
   const body = keys.map(key => {
-    const compared = variants.map(variant => byVariant.get(variant.variant_key)), values = maximumTexts(key, compared);
+    const values = maximumTexts(key, compared);
     const cells = variants.map((variant, i) =>
       element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i], variant)));
     return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);

@@ -1547,8 +1547,8 @@ result has a difference, 0 included, as `known` of `total`. The weight of a case
 result.
 
 A `placement` has the largest reading over its failures as `largest.lost_share`,
-`largest.excused`, `largest.path_stretch` and, if nothing is lost,
-`largest.utilization`. A `loss_over_time` question has `largest.during.lost_share`,
+`largest.excused`, `largest.path_stretch` and `largest.utilization`, the share of its
+capacity that the fullest link has in use. A `loss_over_time` question has `largest.during.lost_share`,
 the greatest loss at any moment while routes change, and `largest.end.lost_share`, that
 at the end of the runs whose routes came to rest. `largest.convergence` is the longest
 time from an event until the last change of a route that it caused, and a run in which no

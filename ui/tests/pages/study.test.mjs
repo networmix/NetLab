@@ -477,7 +477,7 @@ test("a convergence time that needs recorded routes says how to have it", () => 
   const missing = { ...known, value: null, bound: null, known: 0, positive: 0, reasons: { "routes-not-recorded": 1 }, case_ref: undefined, needs };
   const zero = { ...known, value: { exact: "0/1", approx: 0 }, positive: 0 };
   const wholeRun = { ...known, several_events: true };
-  const row = { variant_key: "a", metrics: { loss_after: zero, loss_during: known, loss: wholeRun, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
+  const row = { variant_key: "a", metrics: { loss_after: zero, loss_during: known, loss_simulated: zero, loss: wholeRun, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
   const variant = { variant_key: "a", label: "a", rows: [{ revision: "rev", record: "r.run.json", seed: { type: "int", value: "13" } }] };
   const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, (_, row) => row?.several_events ? "#/run" : "#/case", false);
   const zeroLink = table.find("a").find(one => one.textContent === "0%");
@@ -489,4 +489,30 @@ test("a convergence time that needs recorded routes says how to have it", () => 
   assert.doesNotMatch(table.textContent, /up to 0%|r\.run\.json|case 0/i);
   const line = table.find("tr").find(one => one.textContent.startsWith("Convergence time"));
   assert.equal(line.textContent, `Convergence time–${needs}`);
+});
+
+test("a loss at the end of the simulation has its own name beside another one after convergence", () => {
+  const share = approx => ({ value: { exact: String(approx), approx, unit: null }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } });
+  const unsettled = { ...share(0), value: null, bound: null, known: 0, positive: 0, reasons: { "did-not-converge": 1 }, case_ref: undefined };
+  const names = simulated => {
+    const metrics = { loss_after: share(0.225), loss_during: share(0.3), loss_simulated: simulated, loss_at_end: share(0.248), loss: share(5), convergence: share(4) };
+    const row = { variant_key: "a", metrics, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null }, variant = { variant_key: "a", label: "a", rows: [] };
+    const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
+    return table.find("tr").slice(1).map(one => one.find("th")[0].textContent).slice(0, -2);
+  };
+  const both = ["Lost traffic after convergence", "Lost traffic during convergence"];
+  assert.deepEqual(names(share(0.225)), both);
+  assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
+  assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
+});
+
+test("a stopped run keeps its loss after convergence with the mark of the stop", () => {
+  const known = { value: { exact: "1/12", approx: 1 / 12, unit: null }, bound: "exact", known: 2, failure_total: 2, positive: 2, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } };
+  const cut = { ...known, value: null, bound: null, known: 0, positive: 0, gaps: [{ kind: "stopped", count: 2 }], complete: false, case_ref: undefined };
+  const row = { variant_key: "a", metrics: { loss_after: known, loss_during: cut, loss_simulated: cut, loss_at_end: cut, loss: cut, convergence: cut }, stopped: [{ count: 2, reason: "budget_exceeded" }], series: { loss_after: [], loss_during: [] }, runs: null };
+  const variant = { variant_key: "a", label: "a", rows: [] };
+  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
+  const line = name => table.find("tr").find(one => one.textContent.startsWith(name)).textContent;
+  assert.equal(line("Lost traffic after convergence"), "Lost traffic after convergenceup to 8.33%2 of 2 failures2 stopped");
+  assert.equal(line("Lost traffic during convergence"), "Lost traffic during convergence–2 stopped");
 });

@@ -10,7 +10,8 @@ import { runLabels } from "../../../netlab_ui/static/pages/results/labels.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { metricText } from "../../../netlab_ui/static/metrics/text.js";
-import { exactNumber, percent, ticks, time, timeAtMost, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
+import { greatest, readingText } from "../../../netlab_ui/static/metrics/reading.js";
+import { exactNumber, percent, ticks, time, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { text as caseText } from "../../../netlab_ui/static/pages/case/text.js";
 import { text as studyText } from "../../../netlab_ui/static/pages/study/text.js";
@@ -401,7 +402,7 @@ test("a question over time is added, and the rest of the model stays", () => {
 
 test("a study file asks for what the pages of a failure show, and keeps what it asks for already", () => {
   const next = written(`${file}study:\n  time_outputs: {delivery: true}\n`, { changes, study: true });
-  assert.deepEqual(next.value(["study", "time_outputs"]), { delivery: true, loads: true, recovery: true });
+  assert.deepEqual(next.value(["study", "time_outputs"]), { delivery: true, loads: true, recovery: true, fullest: true });
 });
 
 /** A page whose model is `draft`, and what it says and asks for. */
@@ -617,7 +618,7 @@ test("Results begin with the kinds of failure, and all that is said in words is 
   assert.deepEqual([moves[1][0].question, moves[1][0].answer], [null, "growth"]);
   // Nothing stands above the tabs, and the name of a question is no heading.
   const shown = host.children.filter(one => one !== "");
-  assert.deepEqual([shown[0].attributes.class, shown[2].attributes.class], ["head", "figures"]);
+  assert.deepEqual([shown[0].attributes.class, shown[1].attributes.class], ["head", "figures"]);
   assert.deepEqual([tagged(host, "h2"), tagged(host, "h3")], [[], []]);
   assert.deepEqual(shown.slice(-2).map(one => [one.tag, one.attributes.open, one.children[0].textContent]),
     [["details", undefined, "1 warning"], ["details", undefined, "All answers"]]);
@@ -661,7 +662,7 @@ test("the loss with outages only is one figure if all rows have it, and else sta
 test("without any loss the fullest link stands for each failure, and what was not recorded is no zero", async () => {
   const full = (share, ties = 0, over_limit = null) => ({ link: "x-y", from: "x", to: "y", load: 1, capacity: 1, share, ties, over_limit });
   const shown = async (rows, most, recorded, limit = null) => {
-    const empty = list("lost", "link", rows.length), links = { ...empty, summary: { ...empty.summary, after: { ...empty.summary.after, value: exact(0), losing: 0, higher: 0 }, fullest: most, fullest_recorded: recorded, utilization_limit: limit } };
+    const empty = list("lost", "link", rows.length), links = { ...empty, summary: { ...empty.summary, after: { ...empty.summary.after, value: exact(0), losing: 0, higher: 0 }, fullest: most, utilization: recorded && read(most?.share ?? null, rows.filter(Boolean).length, recorded === true ? {} : { bound: most && "at_least", total: rows.length, gaps: [{ kind: "not_recorded", count: rows.filter(one => !one).length }] }), utilization_limit: limit } };
     const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, rows: rows.map(fullest => ({ ...lost("a-b", 0), fullest })), found: rows.length, rest: null } });
     const metric = classed(host, "metric").find(one => one.attributes["data-metric"] === "utilization"), body = classed(host, "losses")[0].children[1];
     return { figure: metric?.children.slice(1).map(one => one.textContent).filter(Boolean) ?? null, rows: body.children.map(row => row.children.slice(1, 3).map(one => one.textContent)), over: classed(host, "over").length, key: classed(host, "key").map(one => one.textContent) };
@@ -670,8 +671,8 @@ test("without any loss the fullest link stands for each failure, and what was no
     { figure: ["up to 97.2%", "x – y"], rows: [["x → y and 2 more", "97.2%"], ["x – y", "50.0%"], ["–", "0%"], ["", "–"]], over: 2, key: ["above the limit of 90.0%"] });
   assert.deepEqual(await shown([full(0.95)], full(0.95), true), { figure: ["up to 95.0%", "x – y"], rows: [["x – y", "95.0%"]], over: 0, key: [] });
   assert.deepEqual((await shown([full(0)], full(0), true)).figure, ["0%"]);
-  assert.deepEqual((await shown([full(0.5), null], full(0.5), false)).figure, ["at least 50.0%", "x – y"]);
-  const missing = await shown([null], null, false);
+  assert.deepEqual((await shown([full(0.5), null], full(0.5), "some")).figure, ["at least 50.0%", "x – y"]);
+  const missing = await shown([null], null, "some");
   assert.deepEqual([missing.figure, missing.rows], [["Not recorded"], [["0", ""]]]);
   assert.equal((await shown([null], null, null)).figure, null);
 });
@@ -925,6 +926,21 @@ test("a second run that ended early says so at its number, and the line above sa
   assert.deepEqual(classed(classed(host, "losses")[0], "other").slice(1).map(one => one.textContent), ["Not reached before the end of the run", "–"]);
 });
 
+test("the fullest links of a second run stand in the column, or why there are none", async () => {
+  const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25)], full = { link: "x-y", from: "x", to: "y", load: 1, capacity: 1, share: 0.5, ties: 0, over_limit: null };
+  const links = list("lost", "link", 2), calm = { ...links, summary: { ...links.summary, after: read(0, 2), fullest: full, utilization: read(0.5, 2) } };
+  const answer = { questions: [question("lost")], lists: [calm], list: { ...calm, rows: [{ ...lost("a-b", 0), fullest: full }, { ...lost("b-c", 0), case: 2, fullest: full }], found: 2, rest: null } };
+  const shown = async (fullest, ...rows) => {
+    const compared = () => ({ other_revision: "two", warnings: [], changes: [], lists: [{ question: "lost", study: 0, reason: null, unanswered: [], warnings: [], added: 0, theirs: { fullest }, metrics: {}, rows: rows.map((their_fullest, i) => ({ case: i + 1, their_fullest })) }] });
+    const { host } = await results(answer, { files, state: { versus: "b.run.json", versus_revision: "two" }, compared });
+    return [classed(host, "vs").map(one => one.textContent), classed(classed(host, "losses")[0], "other").slice(1).map(one => one.textContent)];
+  };
+  assert.deepEqual(await shown(read(0.973, 2), exact(0.973), exact(0.25)), [["other run: up to 97.3%"], ["97.3%", "25.0%"]]);
+  const gap = { kind: "not_recorded", count: 1 }, none = { value: null, bound: null, gap };
+  assert.deepEqual(await shown(read(null, 0, { total: 2, gaps: [{ ...gap, count: 2 }] }), none, none), [["other run: Not recorded"], ["Not recorded", "Not recorded"]]);
+  assert.deepEqual(await shown(read(0.25, 1, { bound: "at_least", total: 2, gaps: [gap] }), exact(0.25), none), [["other run: at least 25.0% · 1 not recorded"], ["25.0%", "Not recorded"]]);
+});
+
 test("results that cannot be compared leave this record on the screen", async () => {
   const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25)];
   const fail = error => () => { throw Object.assign(new Error("The record is damaged."), error); };
@@ -1022,11 +1038,16 @@ test("missing input names distinguish reasons even when no message was recorded"
   ), ['row-1, row-2Run not answeredMissing inputs: "delay", "rate"', 'row-3Run not answeredMissing inputs: "rate"']);
 });
 
-test("a time that is promised as the longest is rounded up", () => {
-  assert.equal(time(18.000004, "ms"), "18 ms");
-  assert.equal(timeAtMost(18.000004, "ms"), "18.00001 ms", "the run takes 4500001/250000 ms");
-  assert.equal(timeAtMost(12345691, "ms"), "12,345,700 ms");
-  for (const [value, said] of [[12, "12 s"], [0.6, "0.6 s"], [12.6, "12.6 s"], [350, "350 s"]]) assert.equal(timeAtMost(value, "s"), said, "a short number stays as it is");
+test("the greatest of several measured values reads as its own row, and only an unknown value is rounded outward", () => {
+  // The share is 97.2222…%.
+  const share = more => ({ value: { exact: "35/36", approx: 35 / 36 }, bound: "exact", gaps: [], ...more });
+  assert.equal(readingText(share(), percent), "97.2%");
+  assert.equal(readingText(share(), percent, { largest: true }), "up to 97.2%");
+  assert.equal(readingText(share({ bound: "at_most" }), percent, { largest: true }), "up to 97.3%");
+  assert.equal(readingText({ ...share(), value: { exact: "35/36", approx: 35 / 36 }, bound: "at_least" }, percent, { largest: true }), "at least 97.2%");
+  assert.equal(greatest(time(18.000004, "ms"), 18.000004), "up to 18 ms");
+  // These say themselves on which side the value is, and nothing is no greatest value.
+  assert.deepEqual([0.0002, 0.9999, 0].map(value => greatest(percent(value), value)), ["<0.1%", ">99.9%", "0%"]);
 });
 
 test("a run of an earlier model says so and leads to the run of the model as it is now", async () => {

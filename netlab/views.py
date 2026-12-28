@@ -291,7 +291,7 @@ def decode_settings(settings: object) -> dict:
         time = settings["time_outputs"]
         if time is not None and (
             not isinstance(time, Mapping)
-            or set(time) - {"loads", "recovery"} != {"delivery", "tables_at"}
+            or set(time) - {"loads", "recovery", "fullest"} != {"delivery", "tables_at"}
             or not isinstance(time["tables_at"], (list, tuple))
         ):
             raise ValueError(
@@ -304,6 +304,7 @@ def decode_settings(settings: object) -> dict:
             else TimeSelection(
                 delivery=time["delivery"],
                 recovery=time.get("recovery", False),
+                fullest=time.get("fullest", False),
                 tables_at=[_decode_offset(value) for value in time["tables_at"]],
                 loads=tuple(loads) if isinstance(loads, list) else loads,
             )
@@ -2372,8 +2373,9 @@ def compared_failures(before: Run, after: Run) -> dict:
     reading has no such failure in ``after``, or it is a run with several events.
     ``added`` counts the failures that only ``after`` has.
 
-    ``theirs`` has the largest readings of ``after`` itself, and ``their_after`` of a row
-    its loss there, both with their gaps as in `RunExplorer.failures`. If a time window
+    ``theirs`` has the largest readings of ``after`` itself. A row has its loss there as
+    ``their_after`` and the share of its fullest link as ``their_fullest``, also if other
+    failures lost traffic. All have their gaps as in `RunExplorer.failures`. If a time window
     is incomplete, ``stopped`` counts the runs of each side that ended early.
     """
     from ._failure_compare import compared_failures
@@ -2534,7 +2536,8 @@ class RunExplorer:
         them, and ``rest`` is the greatest loss of those past ``limit``. Without any
         loss, the rows start with the fullest link instead, and ``fullest`` in
         ``summary`` is that of the first. ``over_limit`` tells whether it breaks the
-        ``utilization_limit`` of the question. With ``several_events``
+        ``utilization_limit`` of the question, and ``utilization`` in ``summary`` is the
+        greatest share with what is unknown of it. With ``several_events``
         the rows of a list are runs with a history of events. ``stretch`` is the 99th
         percentile of the path stretch of a case.
 
@@ -2603,7 +2606,10 @@ class RunExplorer:
         and the greatest share of lost traffic, ``peaks``, in equal parts of the run, and ``static`` names the case of a placement with the same elements
         down. A run without its route changes is shown whole, and ``has_parts`` says that
         ``at`` chooses the part between two of its events. A number of the part that
-        needs the route changes is not recorded. What the run did not record is ``None``. ``failure_group`` is the key of a
+        needs the route changes is not recorded. What the run did not record is ``None``.
+        ``fullest`` in ``row`` is the fullest link of the placement, or of the run once its
+        routes are at rest, and ``utilization`` its share or the ``gap`` that says why
+        there is none. ``failure_group`` is the key of a
         group of alike failures, as in a row of the table of demands. ``group`` then
         names its nodes and wires.
 

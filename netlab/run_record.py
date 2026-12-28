@@ -721,6 +721,13 @@ def _check_time_answer(
                 "observation.document delivery",
                 "does not match settings.time_outputs",
             )
+        fullest = time_outputs is not None and time_outputs.fullest
+        if ("fullest" in row) != fullest:
+            raise _invalid(
+                question,
+                "observation.document fullest",
+                "does not match settings.time_outputs",
+            )
         recovery = (
             time_outputs is not None
             and time_outputs.recovery

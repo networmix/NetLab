@@ -32,21 +32,25 @@ export function lacking(reading) {
   return said.size === 1 && !reading.known ? [...said][0] : said.size ? "–" : words.not_run;
 }
 
-/** A value, `at least` a value if it can be larger, or why there is none. `largest` is written for one of several. */
+/**
+ * The greatest of several measured values, as its own row writes it. "Up to" is a word for the others and no bound of an
+ * unknown value, so nothing is rounded up for it. A text such as "<0.1%" already says that the value is not above it.
+ */
+export const greatest = (shown, value) => value > 0 && !/^[<>]/.test(shown) ? `up to ${shown}` : shown;
+
+/** A value, `at least` a value if it can be larger, or why there is none. `largest` tells that it is the greatest of several. */
 export const readingText = (reading, write, options) => readingTexts([reading], write, options)[0];
 
-export function readingTexts(readings, write, { largest, display = "percent", unit } = {}) {
+export function readingTexts(readings, write, { largest = false, display = "percent", unit } = {}) {
   const converted = readings.map(reading => {
     if (numberOf(reading) === null) return reading;
-    const { bound, value } = reading;
-    return { ...reading,
-      bound: bound === "at_least" || bound === "at_most" ? bound : largest && numberOf(reading) > 0 ? "at_most" : bound,
-      value: typeof value === "number" ? { approx: value, unit } : { ...value, unit: value.unit ?? unit } };
+    const { value } = reading;
+    return { ...reading, value: typeof value === "number" ? { approx: value, unit } : { ...value, unit: value.unit ?? unit } };
   });
   const shown = quantityReadingTexts(converted, { display, showUnit: display !== "percent", digits: display === "percent" ? 1 : 7,
     writeExact: value => value?.approx == null ? quantityText(value, display, display !== "percent") : write(value.approx) });
   return converted.map((reading, i) => !reading ? "–" : numberOf(reading) === null ? lacking(reading)
-    : reading.bound === "at_least" ? `at least ${shown[i]}` : reading.bound === "at_most" ? (largest ?? (one => `up to ${one}`))(shown[i]) : shown[i]);
+    : reading.bound === "at_least" ? `at least ${shown[i]}` : reading.bound === "at_most" ? `up to ${shown[i]}` : largest ? greatest(shown[i], numberOf(reading)) : shown[i]);
 }
 
 /** How many of the readings are unknown, for each reason. `phase` is what they measure: `after` or `during` convergence. */

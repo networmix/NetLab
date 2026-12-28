@@ -23,7 +23,7 @@
 .results .part .figures { margin: 0; }
 .results .metric .vs { display: block; color: var(--muted); }
 .versus { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); align-items: baseline; }
-.versus select { max-width: min(320px, 60vw); }
+.beside select { max-width: min(320px, 60vw); }
 .versus details { overflow-wrap: anywhere; }
 .versus summary { color: var(--muted); cursor: pointer; }
 .losses th.other span { display: inline-block; min-width: 56px; max-width: 96px; overflow-wrap: anywhere; }

@@ -482,13 +482,15 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
     whose traffic and capacity a run keeps: True for every link, or a tuple of link
     addresses. The mapping names it only when set. Its addresses are checked against
     the model when a time question is asked. ``recovery`` keeps changes in
-    forwarding and the steps that caused them.
+    forwarding and the steps that caused them. ``fullest`` keeps the link direction with
+    the greatest share of its capacity in use, for each interval between changes.
     """
 
     delivery: bool
     tables_at: tuple[_Offset, ...]
     loads: _Loads
     recovery: bool
+    fullest: bool
 
     def __init__(
         self,
@@ -497,11 +499,12 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
         tables_at: Sequence[_Offset] = (),
         loads: _Loads = False,
         recovery: bool = False,
+        fullest: bool = False,
     ) -> None:
-        if type(delivery) is not bool:
-            raise _OutputError("time_outputs.delivery: expected a boolean", "delivery")
-        if type(recovery) is not bool:
-            raise _OutputError("time_outputs.recovery: expected a boolean", "recovery")
+        flags = {"delivery": delivery, "recovery": recovery, "fullest": fullest}
+        for name, flag in flags.items():
+            if type(flag) is not bool:
+                raise _OutputError(f"time_outputs.{name}: expected a boolean", name)
         if not isinstance(tables_at, Sequence) or isinstance(
             tables_at, (str, bytes, bytearray)
         ):
@@ -529,6 +532,7 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
         object.__setattr__(self, "tables_at", offsets)
         object.__setattr__(self, "loads", loads)
         object.__setattr__(self, "recovery", recovery)
+        object.__setattr__(self, "fullest", fullest)
 
     def __getitem__(self, key: str) -> bool | tuple[_Offset, ...] | tuple[str, ...]:
         if key not in tuple(self):
@@ -541,9 +545,11 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
             yield "loads"
         if self.recovery:
             yield "recovery"
+        if self.fullest:
+            yield "fullest"
 
     def __len__(self) -> int:
-        return 2 + (self.loads is not False) + self.recovery
+        return 2 + (self.loads is not False) + self.recovery + self.fullest
 
 
 def _normalize_static_outputs(
@@ -585,6 +591,7 @@ def _time_settings(time: TimeSelection | None) -> _Data | None:
         ],
         **({} if time.loads is False else {"loads": _written_loads(time.loads)}),
         **({"recovery": True} if time.recovery else {}),
+        **({"fullest": True} if time.fullest else {}),
     }
 
 
@@ -615,7 +622,11 @@ def _read_static_settings(value: object, *, publish: bool = True) -> StaticSelec
 def _read_time_settings(value: object) -> TimeSelection:
     from netlab_model import fraction_text, read_fraction
 
-    if not isinstance(value, dict) or value.keys() - {"loads", "recovery"} != {
+    if not isinstance(value, dict) or value.keys() - {
+        "loads",
+        "recovery",
+        "fullest",
+    } != {
         "delivery",
         "tables_at",
     }:
@@ -644,6 +655,7 @@ def _read_time_settings(value: object) -> TimeSelection:
     return TimeSelection(
         delivery=value["delivery"],
         recovery=value.get("recovery", False),
+        fullest=value.get("fullest", False),
         tables_at=offsets,
         loads=_read_loads(value["loads"], "settings.time_outputs.loads")
         if "loads" in value
@@ -1543,6 +1555,14 @@ class TimeDelivery:
 
 
 @dataclass(frozen=True, slots=True)
+class TimeFullest:
+    """The fullest link direction of one interval, or None if none has any capacity."""
+
+    interval: tuple[Quantity, Quantity]
+    fullest: Fullest | None
+
+
+@dataclass(frozen=True, slots=True)
 class TableCapture:
     """A forwarding table captured at an instant, or the reason why there is none."""
 
@@ -1789,8 +1809,8 @@ class TimeRun:
     """One run of a time question, for an exact case or for one draw.
 
     A run can stop before its horizon. ``covered`` is the period it measured, and
-    ``complete`` says whether that is the whole window. ``delivery``, ``traffic`` and
-    ``recovery`` are read once and kept. Threads that ask for one of them first at the
+    ``complete`` says whether that is the whole window. ``delivery``, ``fullest``,
+    ``traffic`` and ``recovery`` are read once and kept. Threads that ask for one of them first at the
     same time can get separate, equal objects.
     """
 
@@ -2020,6 +2040,40 @@ class TimeRun:
                     for reason, amount in row["loss"].items()
                 ),
             )
+            for row in rows
+        )
+
+    @property
+    def fullest(self) -> tuple[TimeFullest, ...] | None:
+        """The direction with the greatest share of its capacity in use, over time.
+
+        The intervals follow one another through the covered period. Among equal shares
+        the first in address order stands for the interval, and ``ties`` counts the
+        others. It is None if the run did not record it.
+        """
+        return self._keep("fullest", TimeRun._fullest)
+
+    def _fullest(self) -> tuple[TimeFullest, ...] | None:
+        from netlab_model import read_fraction
+
+        rows = self._row.get("fullest")
+        if rows is None:
+            return None
+
+        def reading(row: _Data) -> Fullest | None:
+            if "direction" not in row:
+                return None
+            wire = row["direction"]
+            load, capacity = (
+                Quantity(read_fraction(row[name]), self.rate_unit)
+                for name in ("load", "capacity")
+            )
+            direction = cast(_Direction, (wire["link"], wire["from"], wire.get("to")))
+            share = Fraction(load.amount) / capacity.amount
+            return Fullest(direction, load, capacity, share, row["ties"])
+
+        return tuple(
+            TimeFullest(_period(row["interval"], self.time_unit), reading(row))
             for row in rows
         )
 

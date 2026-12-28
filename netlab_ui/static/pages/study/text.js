@@ -4,7 +4,8 @@ const questionScope = ({ question, study } = {}) => [question, study].filter(val
 export const text = {
   timed: {
     title: "Comparison over time", loss_after: "Lost traffic after convergence", loss_during: "Lost traffic during convergence",
-    convergence: "Convergence time", loss: "Lost volume", loss_at_end: "Lost traffic at the end",
+    convergence: "Convergence time", loss: "Lost volume", loss_simulated: "Lost traffic at the end of the simulation",
+    loss_at_end: "Lost traffic at the end, converged or not",
     peak_loss: "Peak loss rate", time_with_loss: "Time with loss", worst: "Worst case by lost volume",
     worstRecorded: "Largest lost volume among complete cases",
     reasons: { "not-recorded": "Not recorded", "did-not-converge": "Did not converge", "no-time-after-convergence": "No interval after convergence", "no-route-changed": "No route changed", "no-time-elapsed": "No time elapsed", "no-offered-traffic": "No traffic offered", "mixed-units": "Mixed units" },
@@ -14,7 +15,7 @@ export const text = {
     stopped: (variant, count) => `${variant} · ${count} ${count === 1 ? "case" : "cases"} stopped`,
     stopReason: (count, reason) => `${count} · ${reason}`,
     covered: (from, to, end) => `Covered ${from} to ${to} of ${end}`,
-    case: "Open case", run: "Open run", caseRecord: index => `Case ${index}`, runRecord: index => `Run ${index}`, maximum: label => `Maximum · ${label}`, upTo: value => `up to ${value}`,
+    case: "Open case", run: "Open run", caseRecord: index => `Case ${index}`, runRecord: index => `Run ${index}`, maximum: label => `Maximum · ${label}`,
     failures: (losing, total) => `${losing} of ${total} ${total === 1 ? "failure" : "failures"}`,
     atLeast: value => `at least ${value}`,
     measured: (known, total) => `${known} of ${total} failures measured`,
