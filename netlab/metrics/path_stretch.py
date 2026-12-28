@@ -53,17 +53,17 @@ def _positive(paths: Iterable[PathObservation] | None) -> list[PathObservation] 
     return positive
 
 
-def _exact(value: float) -> Fraction:
-    """A caller's number as a fraction of Python integers.
+def _ratio(value: float) -> tuple[int, int]:
+    """A caller's number as an exact ratio of Python integers.
 
     NumPy integers become ``int``: ``Fraction`` would keep their fixed width
     and overflow in later sums. Other reals give their exact integer ratio,
     whose parts may themselves be NumPy integers (a Fraction built from one).
     """
     if isinstance(value, Integral):
-        return Fraction(int(value))
+        return int(value), 1
     n, d = value.as_integer_ratio()
-    return Fraction(int(n), int(d))
+    return int(n), int(d)
 
 
 def _portions(
@@ -72,22 +72,23 @@ def _portions(
     """The delivered volume at each stretch, from the least stretch."""
     from netlab_model import read_fraction
 
-    # Many paths share a cost and a reference, so their volumes are added first.
-    volumes: dict[tuple[float, float], Fraction | int] = {}
+    # Many paths share a cost and a reference, so their volumes are added first. The key is
+    # exact: NumPy rounds a large integer that it compares with a float.
+    volumes: dict[tuple[tuple[int, int], tuple[int, int]], Fraction | int] = {}
     for path in paths:
         denominator = nonnegative(references.get(path.pair), "path reference")
         if not denominator or path.cost is None:
             return None
         volume = path.delivered
         assert volume is not None
-        key = path.cost, denominator
+        key = _ratio(path.cost), _ratio(denominator)
         volumes[key] = volumes.get(key, 0) + (
             int(volume) if isinstance(volume, Integral) else read_fraction(str(volume))
         )
     # Exact ratios: a path at the reference cost has stretch exactly 1.
     portions: dict[Fraction, Fraction] = {}
     for (cost, denominator), volume in volumes.items():
-        stretch = _exact(cost) / _exact(denominator)
+        stretch = Fraction(*cost) / Fraction(*denominator)
         portions[stretch] = portions.get(stretch, Fraction()) + volume
     return sorted(portions.items())
 

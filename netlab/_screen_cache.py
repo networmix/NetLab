@@ -243,17 +243,24 @@ def _fact(value: Any) -> str | None:
 
 
 def read_network(digest: str, staging: Path) -> dict | None:
-    """Return the network of a checked model, kept for the comparisons of a study."""
-    path = staging / digest
-    if path.is_file():
-        return json.loads(decompress(path.read_bytes()))
+    """Return the network of a checked model, kept for the comparisons of a study.
+
+    A file that another model or other code wrote, or a damaged one, is no network.
+    """
+    with suppress(OSError):
+        network = _unpack_network(digest, (staging / digest).read_bytes())
+        if network is not None:
+            return network
     kept = read_part("network", digest, digest)
-    return None if kept is None else json.loads(decompress(b64decode(kept["packed"])))
+    if kept is None:
+        return None
+    return _unpack_network(digest, b64decode(kept["packed"]))
 
 
 def write_network(digest: str, staging: Path, value: Mapping[str, Any]) -> None:
     """Keep the network of a checked model for this server, and for later ones."""
-    packed = compress(_encode(value), level=1)
+    body = compress(_encode(value), level=1)
+    packed = _network_header(digest, body) + b"\n" + body
     draft = staging / token_hex(16)
     try:
         with draft.open("xb") as file:
@@ -263,6 +270,18 @@ def write_network(digest: str, staging: Path, value: Mapping[str, Any]) -> None:
         draft.unlink(missing_ok=True)
     entry = {"packed": b64encode(packed).decode("ascii")}
     write_part("network", digest, digest, entry)
+
+
+def _network_header(digest: str, body: bytes) -> bytes:
+    """What a stored network has to match: its model, the code that wrote it and its bytes."""
+    return json.dumps([digest, _code(), sha256(body).hexdigest()]).encode()
+
+
+def _unpack_network(digest: str, packed: bytes) -> dict | None:
+    header, _, body = packed.partition(b"\n")
+    if header != _network_header(digest, body):
+        return None
+    return json.loads(decompress(body))
 
 
 def prune_summaries() -> None:
