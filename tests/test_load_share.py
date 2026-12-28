@@ -213,7 +213,10 @@ def test_opening_a_run_compares_every_kept_load_with_the_capacity(
         if outputs is _LOADS
         else case["readings"]["case.selected_loads"]["values"][0]
     )
-    assert scope["loads"]["m"]["b"] == 0
+    if outputs is _LOADS:
+        assert scope["loads"]["m"]["b"] == 0
+    else:
+        assert "b" not in scope["loads"]["m"]
     for load, message in ((41, None if not fullest else "fullest"), (42, "load of 42")):
         scope["loads"]["m"]["b"] = load
         if not fullest:

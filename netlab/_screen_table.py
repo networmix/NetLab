@@ -1083,6 +1083,7 @@ class _LoadCase:
     state: int
     amounts: Mapping[str, str]
     members: Mapping[str, str]
+    covered: bool
 
     def row(self, position: int) -> Object:
         from netlab_model import read_fraction
@@ -1090,7 +1091,13 @@ class _LoadCase:
         link, sender, receiver = self.directions[position]
         amount = self.amounts.get(str(position))
         capacity = self.capacities[self.state][position]
-        rate = read_fraction(amount) if amount is not None else None
+        rate = (
+            read_fraction(amount)
+            if amount is not None
+            else Fraction(0)
+            if self.covered
+            else None
+        )
         left = read_fraction(capacity) if capacity is not None else None
         if left == 0:
             utilization = Reading(None, reason="closed-link")
@@ -1141,7 +1148,7 @@ def _load_cases(
         address = demand_address(ref["question"], ref["study_index"], ref["case_index"])
         entry = record["cases"].get(address)
         if entry is not None and record["directions"]:
-            unit, state, amounts = entry
+            unit, state, amounts, *coverage = entry
             yield _LoadCase(
                 base,
                 revision,
@@ -1151,6 +1158,7 @@ def _load_cases(
                 state,
                 amounts,
                 record["members"],
+                bool(coverage and coverage[0]),
             )
 
 
@@ -1196,9 +1204,12 @@ class _LoadSelection:
             if key not in present:
                 capacity = case.capacities[state]
                 present[key] = any(capacity[pos] is not None for pos in positions)
-            has_load = bool(case.amounts) and (
-                isinstance(positions, range)
-                or any(str(pos) in case.amounts for pos in positions)
+            has_load = case.covered or (
+                bool(case.amounts)
+                and (
+                    isinstance(positions, range)
+                    or any(str(pos) in case.amounts for pos in positions)
+                )
             )
             link, sender, receiver = case.directions[positions[0]]
             result.append(
@@ -1310,13 +1321,15 @@ def _load_summary(
 ) -> Object:
     from netlab_model import read_fraction
 
-    # Parse each capacity state once. Only the recorded (sparse) load entries
-    # can contribute a measured load or a utilization with an open capacity.
+    # Count the measured zeroes from coverage and parse each capacity state once.
+    # Only nonzero directions can raise the maxima above zero.
     exact = lru_cache(maxsize=4096)(read_fraction)
     positions = {
         revision: frozenset(indices) for revision, indices in chosen.positions.items()
     }
-    capacity_states: dict[tuple[str, int], tuple[int, int, Fraction | None]] = {}
+    capacity_states: dict[
+        tuple[str, int], tuple[int, int, Fraction | None, int | None]
+    ] = {}
     capacity_units: set[Unit] = set()
     load_units: set[Unit] = set()
     total = closed = capacity_count = load_count = utilization_count = 0
@@ -1334,8 +1347,16 @@ def _load_summary(
             recorded = len(selected) - counts.pop(None, 0)
             zero = sum(count for text, count in counts.items() if not exact(text))
             maximum = max((exact(text) for text in counts), default=None)
-            capacity_states[key] = recorded, zero, maximum
-        recorded, zero, maximum = capacity_states[key]
+            first_open = min(
+                (
+                    pos
+                    for pos in selected
+                    if (text := capacities[pos]) is not None and exact(text)
+                ),
+                default=None,
+            )
+            capacity_states[key] = recorded, zero, maximum, first_open
+        recorded, zero, maximum, first_open = capacity_states[key]
         total += len(selected)
         closed += zero
         capacity_count += recorded
@@ -1343,6 +1364,16 @@ def _load_summary(
             capacity_units.add(case.unit)
             if capacity_max is None or maximum > capacity_max:
                 capacity_max = maximum
+
+        if case.covered:
+            load_count += len(selected)
+            load_units.add(case.unit)
+            if load_max is None:
+                load_max = Fraction(0)
+            utilization_count += recorded - zero
+            if peak is None and first_open is not None:
+                peak = case, first_open
+                utilization_max = Fraction(0)
 
         if len(case.amounts) <= len(selected):
             amounts = ((int(pos), value) for pos, value in case.amounts.items())
@@ -1356,14 +1387,16 @@ def _load_summary(
             if pos not in selected:
                 continue
             load = exact(text)
-            load_count += 1
-            load_units.add(case.unit)
+            if not case.covered:
+                load_count += 1
+                load_units.add(case.unit)
             if load_max is None or load > load_max:
                 load_max = load
             capacity = capacities[pos]
             if capacity is None or not (left := exact(capacity)):
                 continue
-            utilization_count += 1
+            if not case.covered:
+                utilization_count += 1
             ratio = load / left
             if (
                 peak is None

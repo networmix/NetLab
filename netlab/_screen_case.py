@@ -1004,7 +1004,7 @@ def _case_readings(
     left = _open_and_physical(
         case.model, {**held, "drained": case.drained}, q, case.rate_unit
     )
-    return {key: _Reading(load, *left[key]) for key, load in loads.items()}
+    return {key: _Reading(loads[key], *capacity) for key, capacity in left.items()}
 
 
 def _interval_readings(

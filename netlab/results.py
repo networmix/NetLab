@@ -1316,7 +1316,19 @@ class Case:
         if self._live is not None:
             return _live_loads(self._live, self.index, self._unit)
         rows = self._case["scopes"] if selected is None else selected
-        return _scope_loads(rows, self._unit)
+        loads = _scope_loads(rows, self._unit)
+        if selected is not None:
+            from netlab_model import resolved_network
+
+            zero = Quantity(Fraction(0), self._unit)
+            wires = _load_directions(self.model, resolved_network(self.model))
+            for scope, readings in loads.items():
+                loads[scope] = {
+                    direction: readings.get(direction, zero)
+                    for pair in wires
+                    for _, direction in pair
+                }
+        return loads
 
     @property
     def open_capacities(self) -> dict[_Direction, Quantity]:

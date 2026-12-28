@@ -51,48 +51,44 @@ def _weight(case: Object) -> Fraction:
     )
 
 
-def _loss(case: Object) -> int:
-    return sum(row["offered_units"] - row["delivered_units"] for row in case["demands"])
+def placement_load_selection(
+    request: Request,
+) -> tuple[list[int], list[int], list[int]]:
+    required: list[int] = []
+    groups: list[int] = []
+    candidates: list[int] = []
+    for group, study in enumerate(request.studies):
+        cases = study.cases
+        weights = cases.chances if cases.occurrences is None else cases.occurrences
+        assert weights is not None
+        for case, weight in enumerate(weights):
+            required.append(int(case == 0))
+            groups.append(group)
+            candidates.append(int(case == 0 or weight > 0))
+    return required, groups, candidates
 
 
-def _selection(kind: str, cases: list[Object]) -> list[int]:
+def _scale_selection(cases: list[Object]) -> list[int]:
     reference = cases[0]
-    if kind == "placement":
-        measured = [case for case in cases if "demands" in case]
-        candidates = [case for case in measured if case is reference or _weight(case)]
-        worst = max(map(_loss, candidates), default=0)
-        return [
-            case["index"]
-            for case in candidates
-            if case is reference or worst > 0 and _loss(case) == worst
-        ]
-    if kind == "max_scale":
-        if reference.get("scale") is None:
-            return []
-        eligible = [
-            case
-            for case in cases[1:]
-            if _weight(case)
-            and "scale" in case
-            and case.get("stop_reason") != "unbounded"
-        ]
-        if any(case["scale"] is None for case in eligible):
-            return [0]
-        worst = min(
-            (read_fraction(case["scale"]) for case in eligible),
-            default=read_fraction(reference["scale"]),
-        )
-        if worst >= read_fraction(reference["scale"]):
-            return [0]
-        return [
-            0,
-            *(
-                case["index"]
-                for case in eligible
-                if read_fraction(case["scale"]) == worst
-            ),
-        ]
-    return []
+    if reference.get("scale") is None:
+        return []
+    eligible = [
+        case
+        for case in cases[1:]
+        if _weight(case) and "scale" in case and case.get("stop_reason") != "unbounded"
+    ]
+    if any(case["scale"] is None for case in eligible):
+        return [0]
+    worst = min(
+        (read_fraction(case["scale"]) for case in eligible),
+        default=read_fraction(reference["scale"]),
+    )
+    if worst >= read_fraction(reference["scale"]):
+        return [0]
+    return [
+        0,
+        *(case["index"] for case in eligible if read_fraction(case["scale"]) == worst),
+    ]
 
 
 def _amounts(row: Object, fields: Sequence[str], q: Fraction) -> tuple:
@@ -176,39 +172,17 @@ def _collect(
     ]
 
 
-def keep_selected_loads(request: Request, answer: Object) -> None:
-    from netlab_model import Refused, answer_view, set_selected_loads
-    from ngraph import InputError
-
-    kind = answer["result"]["kind"]
-    if kind not in {"placement", "max_scale"}:
-        return
-    view = answer_view(answer)
+def trim_scale_loads(answer: Object) -> None:
     retained = False
-    for study_index, study in enumerate(view["result"]["studies"]):
+    for study in answer["result"]["studies"]:
         cases = study["cases"]
-        selected = _selection(kind, cases)
-        if kind == "max_scale":
-            keep = set(selected)
-            for case in cases:
-                if case["index"] not in keep:
-                    case.pop("scopes", None)
-                elif case.get("scopes"):
-                    retained = True
-            continue
-        for index in selected:
-            case = cases[index]
-            if any("loads" in scope for scope in case.get("scopes", ())):
-                continue
-            try:
-                loads = _collect(request, view, study_index, index)
-            except (Refused, InputError, ValueError) as error:
-                loads = {"unavailable": str(error)}
-            stored = answer["result"]["studies"][study_index]["cases"]
-            set_selected_loads(
-                stored[index], loads, control=stored[0] if index else None
-            )
-    if kind == "max_scale" and not retained:
+        keep = set(_scale_selection(cases))
+        for case in cases:
+            if case["index"] not in keep:
+                case.pop("scopes", None)
+            elif case.get("scopes"):
+                retained = True
+    if not retained:
         answer.pop("load_basis", None)
 
 
@@ -279,7 +253,11 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
                 readings = case
                 if ref is not None:
                     measured = case_loads(run, answer, index, number)
-                    readings = {"selected_loads": measured.get("scopes", ())}
+                    readings = {"selected_loads": measured.get("scopes")}
+                scoped = readings.get("selected_loads")
+                covered = isinstance(scoped, list) or any(
+                    "loads" in scope for scope in readings.get("scopes", ())
+                )
                 totals: dict[str, Fraction] = defaultdict(Fraction)
                 for row in load_readings(readings):
                     key = row["link"], row["from"], row["to"]
@@ -290,7 +268,9 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
                     {
                         position: fraction_text(value)
                         for position, value in totals.items()
+                        if value
                     },
+                    covered,
                 )
     return {
         "cases": cases,
@@ -303,7 +283,7 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
 def load_readings(case: Object) -> Iterator[Object]:
     """Iterate existing scoped load readings in their recorded traffic unit."""
     scopes = case.get("selected_loads", case.get("scopes", ()))
-    if isinstance(scopes, dict):
+    if scopes is None or isinstance(scopes, dict):
         return
     for scope in scopes:
         for link, values in scope.get("loads", {}).items():
