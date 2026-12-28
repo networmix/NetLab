@@ -2,11 +2,11 @@ import { svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
-import { apart, exactEnd, exactShares, greatest } from "../../metrics/reading.js";
+import { apart, exactEnd, exactShares, greatest, lacking, lackingTip } from "../../metrics/reading.js";
 import { axisPercent, momentText, quantityReadingTexts, readableQuantities, readableReadingFormatter, tooltipQuantityText, tooltipShareText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { swatch } from "./marks.js";
-import { over, same } from "./names.js";
+import { over, same, stateTip } from "./names.js";
 import { text } from "./text.js";
 
 const phases = ["loss_after", "loss_during"];
@@ -44,7 +44,7 @@ function rankedLoss(series, width, comparison) {
       d: style === "after" && !other ? `${shape}V${base}H${left}Z` : shape,
     }));
   }
-  return element("div", { class: "timed-loss" }, element("h3", {}, words.chart), graph,
+  return element("div", { class: "timed-loss" }, element("h3", {}, tip(element("span", {}, words.chart), words.chartTip)), graph,
     element("p", { class: "keys" }, ...lines.map(({ phase, style, name, other }) =>
       element("span", {}, element("i", { class: other ? `${style} other` : style }),
         name ? `${name} · ${words.phase[phase]}` : words.phase[phase]))));
@@ -70,23 +70,23 @@ function stoppedRuns(rows, variants, link) {
     if (!row.stopped.length) return [];
     const variant = variants.find(one => one.variant_key === row.variant_key);
     const total = row.stopped.reduce((count, group) => count + group.count, 0);
-    return [element("section", { class: "timed-stops", "aria-label": words.stopped(variant.label, total) },
-      element("h3", {}, words.stopped(variant.label, total)),
+    const heading = words.stopped(variant.label, row.stopped[0].state, total);
+    return [element("section", { class: "timed-stops", "aria-label": heading },
+      element("h3", {}, heading),
       element("ul", {}, ...row.stopped.map(group => {
         const { start, end, horizon } = group;
         let coverage = "";
         if (start) {
           const clock = studyClock([horizon], [start, end, horizon]);
-          coverage = tip(element("span", {}, ` · ${words.covered(clock(start), clock(end), clock(horizon))}`),
-            words.covered(momentText(start), momentText(end), momentText(horizon)));
+          coverage = tip(element("span", {}, ` · ${words.interval(clock(start), clock(end), clock(horizon))}`),
+            words.coveredTip(momentText(start), momentText(end), momentText(horizon)));
         }
-        return element("li", {}, words.stopReason(group.count, group.reason), coverage, " · ", caseLink(group, link, variant));
+        return element("li", {}, stateTip(group, `${group.state} · ${group.count}`), coverage, " · ", caseLink(group, link, variant));
       })))];
   });
 }
 
 const isPhase = key => key.startsWith("loss_");
-const reasonText = (reading, reason) => reason === "routes-not-recorded" ? reading.needs : text.timed.reasons[reason];
 
 function maximumTexts(key, readings) {
   if (isPhase(key)) return quantityReadingTexts(readings, { display: "percent" });
@@ -102,10 +102,11 @@ function referenceReading(key, own, peer, value, other) {
   const words = text.timed;
   if (!peer?.value) {
     if (key !== "convergence" || !peer) return "";
-    const reasons = Object.keys(peer.reasons).map(reason => reasonText(peer, reason)).filter(Boolean);
-    if (!reasons.length) return "";
+    const [explanation, options] = lackingTip(peer);
+    const lines = (peer.omissions ?? []).map(({ state, message, count }) => [`${state} · ${count}`, message]);
     return element("span", { class: "beside" },
-      tip(element("span", {}, text.vs("–")), null, { lines: [[text.otherRun, reasons.join(" · ")]] }));
+      tip(element("span", {}, text.vs(peer.omissions?.length === 1 ? peer.omissions[0].state : lacking(peer))),
+        explanation, { ...options, lines: [...lines, ...options.lines ?? []] }));
   }
 
   const phase = isPhase(key);
@@ -124,24 +125,35 @@ function reading(key, row, link, value, variant, absent = "") {
   const words = text.timed, measured = row?.metrics[key];
   const marked = (...parts) => tip(element("span", { class: "timed-reading" }, ...parts), absent);
   if (!row) return [absent ? marked("–") : "–"];
-  const { value: maximum, bound, known, failure_total: total, positive, reasons } = measured;
+  const { value: maximum, bound, known, failure_total: total, positive, omissions = [] } = measured;
   const phase = isPhase(key);
-  const notes = Object.entries(reasons).map(([reason, count]) => {
-    const said = reasonText(measured, reason);
-    return element("small", {}, known || Object.keys(reasons).length > 1 ? `${said} (${count})` : said);
-  });
-  // A placement gives the loss after convergence of a run that stopped too, and the mark of the stop stays beside it.
-  const stopped = (key === "loss_after" ? row.stopped : measured.gaps.filter(gap => gap.kind === "stopped")).reduce((n, group) => n + group.count, 0);
-  if (stopped) notes.push(element("small", {}, `${stopped} ${words.stoppedReading.toLowerCase()}`));
-  if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
-  if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
-  if (!maximum) return [marked("–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
+  const notes = omissions.map(reason => element("small", {}, stateTip(reason, `${reason.state} · ${reason.count}`)));
+  // The placement also gives loss after convergence for cases that stopped. Keep their stop reasons with that value.
+  const stops = key === "loss_after" ? row.stopped.map(group => ({ kind: "stopped", ...group }))
+    : measured.gaps.filter(gap => gap.kind === "stopped");
+  const stopped = stops.reduce((n, group) => n + group.count, 0);
+  const note = (label, ...details) => element("small", {}, tip(element("span", {}, label), ...details));
+  if (stopped) notes.push(note(`${stopped} ${stops[0].state}`, ...lackingTip({ gaps: stops, known })));
+  for (const [state, gaps] of Map.groupBy(row.run_omissions ?? [], gap => gap.state)) {
+    const count = gaps.reduce((total, gap) => total + gap.count, 0);
+    notes.push(note(`${count} ${state}`, ...lackingTip({ gaps, known })));
+  }
+  if (!maximum) {
+    const [explanation, options] = lackingTip(measured);
+    const needsOther = !notes.length || absent || (options.lines?.length ?? 0) > omissions.length;
+    const state = needsOther ? tip(element("span", {}, notes.length ? "–" : lacking(measured)),
+      [explanation, absent].filter(Boolean).join(" "), options) : "";
+    return [element("span", { class: "timed-reading" }, state,
+      known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
+  }
   const shown = maximumText(measured, value);
   const end = key === "loss_after" ? exactEnd(measured, row.metrics.loss_simulated) : [];
   const exact = end.length ? end.map(line => line.join(" ")).join("\n") : (phase ? tooltipShareText : tooltipQuantityText)(maximum);
+  const [explanation, options] = lackingTip(measured);
   return [element("span", { class: "timed-reading" },
     element("strong", {}, caseLink(measured, link, variant, shown, [exact, absent].filter(Boolean).join("\n"))),
-    bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
+    bound === "at_least" ? note(words.failures(known, total),
+      [words.measuredTip, explanation].filter(Boolean).join(" "), options) : "",
     phase ? element("small", {}, words.failures(positive, known)) : "",
     ...notes)];
 }
@@ -157,10 +169,11 @@ function worstCases(rows, variants, link) {
       return !complete || ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
     });
     return [element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
-      element("p", {}, row.metrics.loss.complete ? words.worst : words.worstRecorded, " · ", caseLink(row.worst, link, variant)),
+      element("p", {}, tip(element("span", {}, words.worst), row.metrics.loss.complete ? words.worstTip : words.worstRecordedTip),
+        " · ", caseLink(row.worst, link, variant)),
       element("dl", { class: "facts" }, ...keys.flatMap(key => [
-        element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ??
-          amountTip(row.worst.readings[key], readableQuantities([row.worst.readings[key]])[0])),
+        element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].state ? stateTip(row.worst.readings[key])
+          : amountTip(row.worst.readings[key], readableQuantities([row.worst.readings[key]])[0])),
       ]), ...different.flatMap(key => [
         element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link, maximumTexts(key, [row.metrics[key]])[0], variant)),
       ])))];

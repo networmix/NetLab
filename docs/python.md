@@ -1640,6 +1640,10 @@ with a `count`, `state` and `message` for each `reason` that a reading is missin
 Show the state beside the value or in its place and use the message as its explanation.
 The view of a `ReadingGap` gives the same `state` and `message`. Its `kind` is the
 stable code and its `reason` is the detail from the record, when present.
+Timed maxima in `timed_overview` also list their omissions by cause, and stopped
+cases give their explanation separately from their measured interval.
+The `draw_losses.sample` object gives the common draw count and the confidence
+level as `draws` and `confidence`. Either can be `None`.
 
 `bottleneck` in the answer joins the rows that the same boundary holds at their [maximum
 scale](cli.md#what-holds-the-maximum-scale). Each of its `boundaries` has the rows with

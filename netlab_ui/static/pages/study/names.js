@@ -87,6 +87,11 @@ export function over({ used, planned }, words = text.few) {
   return used < planned ? element("small", { class: "few" }, ` ${words(used, planned)}`) : "";
 }
 
+/** The API supplies both the visible state and its explanation. */
+export function stateTip({ state, message }, label = state) {
+  return tip(element("span", {}, label), message);
+}
+
 /** The name of a failed element among `rows`. Parallel links have one label, so their addresses tell them apart. */
 export function elementName(row, rows) {
   const alike = rows.filter(one => one.label === row.label).length > 1;

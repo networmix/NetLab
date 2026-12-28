@@ -139,6 +139,19 @@ _READING_REASONS = {
         "No measured draws",
         "No weighted draws have the required measurements.",
     ),
+    "question-unanswered": ("Not answered", "This question has no recorded answer."),
+    "loss-volume-unmeasured": (
+        "Not recorded",
+        "The exact lost volume is unknown for this share of cases.",
+    ),
+    "failure-share-unrecorded": (
+        _NOT_RECORDED,
+        "The available readings do not establish this share.",
+    ),
+    "series-unmeasured": (
+        "No values",
+        "This share of cases has no measured value.",
+    ),
     "loss-unavailable": (
         _NOT_RECORDED,
         "Loss over the measured window is unavailable.",
@@ -292,7 +305,6 @@ _READING_REASONS = {
     "run-timeout": ("Run timed out", "The run timed out."),
     "run-failed": ("Run failed", "The run failed."),
     "question-refused": ("Question refused", "The question was refused."),
-    "question-unanswered": ("Not answered", "The question was not answered."),
     "delivery-not-recorded": (
         _NOT_RECORDED,
         "Delivery over time is not recorded: set delivery: true under study.time_outputs.",
@@ -360,6 +372,10 @@ _PRINTED_REASONS = {
     "healthy-delivery-unavailable": "The selected records do not give this reading.",
     "zero-healthy-delivery": "The selected records do not give this reading.",
 }
+
+
+def _stop_reason(reason: str) -> ScreenReason:
+    return {**_gap_reason("stopped", reason), "reason": reason}
 
 
 def _reading_message(reason: str) -> str:

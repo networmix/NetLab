@@ -21,6 +21,7 @@ from ._screen_data import (
     Reading,
     ScreenRow,
     _reading_reason,
+    _stop_reason,
     runs_view,
     time_part,
 )
@@ -224,6 +225,7 @@ def _sources(
         tuple[tuple[str, ...], Fraction, Fraction, Fraction | None], Fraction
     ] = defaultdict(Fraction)
     path = no_failure = unknown = unanswered = Fraction()
+    known_cases = missing_cases = 0
     path_known = True
     parts: dict[str, dict[str, Object]] = defaultdict(dict)
     worst: dict[str, tuple[Fraction, Observation]] = {}
@@ -236,7 +238,9 @@ def _sources(
             continue
         if reading is None or lost is None or offered is None:
             unanswered += row.weight
+            missing_cases += 1
             continue
+        known_cases += 1
         unit = reading.unit
         loss.add(row.weight, offered, lost)
         used.add(row.ref.record_revision)
@@ -270,7 +274,7 @@ def _sources(
     if not loss.offered:
         return (
             {
-                "reason": "no-offered-traffic",
+                **_reading_reason("no-offered-traffic"),
                 "rows": [],
                 "runs": runs_view(len(used), planned),
             }
@@ -345,6 +349,7 @@ def _sources(
         "lost": Reading(all_lost / total, unit).view(),
         "lost_share": _share(all_lost, Fraction(loss.offered)),
         "unanswered": _share(unanswered, total),
+        "case_coverage": {"used": known_cases, "total": known_cases + missing_cases},
         "no_failure": _share(no_failure, all_lost),
         "unknown": _share(unknown, all_lost),
         "path": _share(path, all_lost) if path_known else None,
@@ -401,6 +406,7 @@ def _time_overview(
                 key,
                 {
                     **stop,
+                    **_stop_reason(stop["reason"]),
                     "count": 0,
                     **_timed_source(row),
                 },
@@ -448,6 +454,10 @@ def _time_overview(
             "recorded": maximum.known,
             "positive": sum(value > 0 for value, _ in recorded),
             "reasons": dict(reasons),
+            "omissions": [
+                {**_reading_reason(reason), "count": count}
+                for reason, count in reasons.items()
+            ],
         }
         if "routes-not-recorded" in reasons:
             metrics[key]["needs"] = NEEDS_RECOVERY
@@ -1729,18 +1739,19 @@ def _study_questions(
         if row is None:
             continue
         for name in row.questions:
-            fact = row.question_facts.get(name, {})
             if name not in asked:
+                facts = {"status": "unanswered", **row.question_facts.get(name, {})}
+                explanation = reading_state(
+                    study, row.row, row, "reading for this question", facts
+                )
                 asked[name] = dict(
                     question=name,
                     study=None,
                     panel=None,
                     status="unanswered",
-                    reason=fact.get("reason")
-                    or "This question has no recorded answer.",
-                    reading_state=reading_state(
-                        study, row.row, row, "reading for this question", fact
-                    ),
+                    state=explanation["state"],
+                    message=explanation["message"],
+                    reason=facts.get("reason") or explanation["message"],
                 )
         for entry in row.observations:
             if entry.basis == "control":
@@ -2065,6 +2076,10 @@ def variants_view(
                     "variant_key": _key(address),
                     **_time_overview(timed, len(rows), unavailable),
                     "unavailable_runs": len(unavailable),
+                    "run_omissions": [
+                        {**gap.view(), "count": count}
+                        for gap, count in Counter(unavailable).items()
+                    ],
                     "not_run": sum(gap.kind == "not_run" for gap in unavailable),
                 }
             )

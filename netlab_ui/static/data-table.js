@@ -58,11 +58,11 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     const reason = column.kind === "metric" && absent(value) ? value?.message ?? value?.reason : undefined;
     const recording = value?.recording;
     const mainTitle = extra.title ?? (recording?.reasons?.[value.reason] ? undefined : reason);
-    const title = recording?.message ? [mainTitle, recording.message].filter(Boolean).join(" ") : mainTitle;
+    const title = !extra.recording && recording?.message ? [mainTitle, recording.message].filter(Boolean).join(" ") : mainTitle;
     const content = [
       extra.control ?? (extra.href ? element("a", { href: extra.href }, text) : text),
       extra.note ? element("small", {}, extra.note) : "",
-      recording ? element("small", {}, recording.label ?? `${recording.recorded} of ${recording.total} recorded`) : "",
+      recording ? element("small", {}, extra.recording ?? recording.label ?? `${recording.recorded} of ${recording.total} recorded`) : "",
       value?.evidence ? element("small", {}, value.evidence) : "",
     ];
     if (extra.bar !== undefined) {

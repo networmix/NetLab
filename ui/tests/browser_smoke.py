@@ -3775,7 +3775,7 @@ def check_study_growth(
             ).to_be_visible()
             open_study_view(page, "Loss")
             expect(
-                page.get_by_role("heading", name="What loses the traffic")
+                page.get_by_role("heading", name="Lost traffic by failure")
             ).to_be_visible()
             expect(link(page, "Equipment")).to_be_hidden()
             open_study_view(page, "Growth")
@@ -4436,11 +4436,102 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     print("PASS Results simulate all failures of a question", flush=True)
 
 
+def check_study_tips(page: Page, *, width: int) -> None:
+    # The simulator handoff and a missing recording can coexist beside a lower bound.
+    # Use fixed readings to exercise every state on both display widths.
+    page.evaluate("""async () => {
+      const { timedComparison } = await import('/static/pages/study/timed.js');
+      const { profile } = await import('/static/pages/study/loss.js');
+      const { distribution } = await import('/static/pages/study/cases.js');
+      const host = document.createElement('section');
+      host.id = 'study-tip-probe';
+      const share = (approx, exact = String(approx)) => ({ approx, exact });
+      const parts = [
+        { kind: 'stopped', reason: 'budget_exceeded', state: 'Not reached',
+          message: 'Not reached before the end of the run: budget exceeded.', count: 1 },
+        { kind: 'not_recorded', reason: 'Routing changes are not recorded: set recovery: true under study.time_outputs',
+          state: 'Not recorded', message: 'Routing changes are not recorded: set recovery: true under study.time_outputs.', count: 1 },
+      ];
+      const study = { variant_key: 'plan', variant: { type: 'str', value: 'Plan' }, label: 'Plan', rows: [] };
+      const measured = { known: 1, total: 3, positive: 1, failure_total: 3, bound: 'at_least',
+        value: share(0.25, '1/4'), gaps: parts, complete: false };
+      const metrics = Object.fromEntries(['loss_after', 'loss_during', 'convergence', 'loss'].map(key => [key, measured]));
+      const row = { variant_key: 'plan', metrics, stopped: [], series: { loss_after: [], loss_during: [] } };
+      const bars = [{ kinds: ['cable'], width: share(0.25), height: share(0.25), path: share(0.1),
+        offered: { approx: 800, exact: '800/1', unit: 'Gb/s' }, traffic_ratio: share(4 / 3, '4/3') },
+        { kinds: ['site'], width: share(0.25), height: share(0.1),
+          offered: { approx: 600, exact: '600/1', unit: 'Gb/s' }, traffic_ratio: share(1) }];
+      const represented = { used: 1, planned: 1 };
+      const past = { runs: represented, share: share(0.75), unmeasured_weight: share(0), table_query: 'all' };
+      const series = [{ variant: study.variant, variant_key: 'plan', seed: null, weight_kind: 'chance', runs: represented,
+        points: [], steps: [], measured_weight: share(1), unmeasured_share: share(0), past }];
+      const noFailure = { variant: study.variant, variant_key: 'plan', kinds: [], label: 'No failure',
+        weight_kind: 'chance', share: share(0.75), table_query: 'none' };
+      const found = { distribution: { metric: 'loss', label: 'Loss', display: 'number', curve: 'above',
+        unit: null, limit: null, past: { label: 'Cases losing traffic' }, series },
+        limits: [], metrics: [{ distribution: 'loss', label: 'Loss' }],
+        failure_kinds: [noFailure], participants: { label: 'No failure', focus: noFailure, rows: [] } };
+      host.append(distribution(found, [study], { width: 300, move() {}, table: () => '#' }),
+        ...timedComparison([row], [study], study, () => {}, 'Design', 300, () => null, false),
+        profile({ sources: [{ variant: study.variant, runs: { used: 1, planned: 1 },
+          profile: { bars, total: share(0.25), answered: share(0.5), unanswered: share(0.5) } }] }, study, 300));
+      document.querySelector('main').append(host);
+    }""")
+    host = page.locator("#study-tip-probe")
+    row = host.get_by_role("row", name=re.compile("Lost traffic during convergence"))
+    expect(row.get_by_text("at least 25.0%", exact=True)).to_be_visible()
+    count = row.get_by_text("1 of 3 failures", exact=True).first
+    profile = host.locator(".loss-profile")
+    drills = (
+        (
+            host.locator("p [data-tip]").filter(has_text=re.compile(r"^No failure$")),
+            ("Nothing failed in these cases.",),
+        ),
+        (
+            count,
+            (
+                "Only these failures have measured values.",
+                "budget exceeded",
+                "set recovery: true under study.time_outputs",
+            ),
+        ),
+        (
+            profile.locator("svg g[data-tip]").first,
+            ("Offered 800 Gb/s", "the average", "in Lost traffic"),
+        ),
+        (
+            profile.get_by_text("25.0% lost · Answered 50.0%", exact=True),
+            ("Share of traffic lost among answered cases", "share of case weight"),
+        ),
+    )
+    for target, messages in drills:
+        if width == 390:
+            target.tap()
+        else:
+            target.hover()
+        for message in messages:
+            expect(page.get_by_role("tooltip")).to_contain_text(message)
+        page.keyboard.press("Escape")
+    average = profile.locator('svg g[aria-label^="site"]')
+    if width == 390:
+        average.tap()
+    else:
+        average.hover()
+    expect(page.get_by_role("tooltip")).to_contain_text("Loss 10.0%")
+    expect(page.get_by_role("tooltip")).not_to_contain_text("Offered")
+    page.keyboard.press("Escape")
+    host.evaluate("el => el.remove()")
+
+
 def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     plan = publish_study(entrypoint, root / "study", GROUPED_STUDY)
     for width in WIDTHS:
         with workspace(
-            browser, entrypoint, root / f"study-{width}", plan.parent
+            browser,
+            entrypoint,
+            root / f"study-{width}",
+            plan.parent,
+            touch=width == 390,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             open_file(page, plan.name)
@@ -4466,7 +4557,52 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             baseline = page.get_by_role("combobox", name="Baseline", exact=True)
             baseline.select_option(label="large")
             expect(baseline.locator("option:checked")).to_have_text("large")
+            for name in ("Cases", "Demands"):
+                link(page.locator(".study-navigation"), name).click()
+                scroller = page.get_by_role("region", name=name, exact=True)
+                cells = scroller.locator("tbody tr").first.locator("td")
+                expect(cells.last).to_be_visible()
+                bars = scroller.locator(".screen-bar-scale")
+                if width == 390:
+                    expect(bars).to_have_count(0)
+                else:
+                    expect(bars.first).to_be_visible()
+                scroller.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+                expect(cells.last).to_be_in_viewport()
+                assert cells.last.evaluate(
+                    "el => el.getBoundingClientRect().right <= el.closest('[role=region]').getBoundingClientRect().right + 1"
+                )
+                fits(page)
+            search = page.get_by_role("searchbox", name="Find a demand")
+            search.fill("No demand has this name")
+            empty = page.locator('.study-list [aria-label="Pages"]').get_by_text(
+                "No rows", exact=True
+            )
+            if width == 390:
+                empty.tap()
+            else:
+                empty.hover()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "No rows match the selection."
+            )
+            page.keyboard.press("Escape")
+            search.fill("")
+            expect(
+                page.get_by_role("region", name="Demands", exact=True)
+            ).to_be_visible()
             open_study_view(page, "Loss")
+            coverage = page.locator(".study-map-room [data-tip]").filter(
+                has_text=re.compile(r"\d+ of \d+ on the map")
+            )
+            expect(coverage).to_be_visible()
+            if width == 390:
+                coverage.tap()
+            else:
+                coverage.hover()
+            expect(page.get_by_role("tooltip")).to_contain_text(
+                "it shows the largest participation"
+            )
+            page.keyboard.press("Escape")
             worst = link(page, re.compile("Open the case with the largest loss")).first
             expect(worst).to_be_visible()
             loss = page.url
@@ -4491,6 +4627,7 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(page).to_have_url(distribution)
             expect(page.get_by_role("textbox", name="Limit")).to_have_value("50")
             fits(page)
+            check_study_tips(page, width=width)
     print("PASS Study to filtered Tables, Case and back at both widths", flush=True)
 
 
@@ -5631,12 +5768,25 @@ def check_study_metric_limits(
 def check_study_price_scope(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
+    def check_total_tip(page: Page, total: Locator, width: int, expected: str) -> None:
+        target = total.locator("[data-tip]")
+        if width == 390:
+            target.tap()
+        else:
+            target.hover()
+        expect(page.get_by_role("tooltip")).to_contain_text(expected)
+        page.keyboard.press("Escape")
+
     plan = publish_study(
         entrypoint, root / "study-price-scope", different_limits_study()
     )
     for width in WIDTHS:
         with workspace(
-            browser, entrypoint, root / f"study-price-scope-{width}", plan.parent
+            browser,
+            entrypoint,
+            root / f"study-price-scope-{width}",
+            plan.parent,
+            touch=width == 390,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, f"study?record={plan.name}&question=west&failures=mix&seed=12")
@@ -5645,13 +5795,13 @@ def check_study_price_scope(
             expect(rates.filter(has_text="33").first).to_be_visible()
             link(page, "Equipment").click()
             total = page.locator(".equipment-totals tfoot td").nth(1)
-            expect(total).to_have_attribute("title", re.compile(r"33 cost per Gb/s"))
+            check_total_tip(page, total, width, "33 cost per Gb/s")
             link(page, "east").click()
             expect(link(page, "east")).to_have_attribute("aria-current", "true")
             expect(total).to_have_text("330")
-            expect(total).to_have_attribute("title", "330 · study-5.run.json")
+            check_total_tip(page, total, width, "330 · study-5.run.json")
             page.get_by_role("button", name="Power", exact=True).click()
-            expect(total).to_have_attribute("title", "39 W · study-5.run.json")
+            check_total_tip(page, total, width, "39 W · study-5.run.json")
             link(page, "Overview").click()
             expect(page.get_by_text("Total cost", exact=True)).to_be_visible()
             expect(page.get_by_text("Total power", exact=True)).to_be_visible()

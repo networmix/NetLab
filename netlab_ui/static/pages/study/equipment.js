@@ -2,7 +2,7 @@
 import { button, element, segmented } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { absent, tooltipQuantityText } from "../../quantity.js";
-import { number, over } from "./names.js";
+import { number, over, stateTip } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.equipment;
@@ -16,7 +16,7 @@ const head = (...parts) => element("th", { scope: "col" }, ...parts);
 
 export function equipment({ cost, progress, variants }, { shows, choose, download }) {
   const ready = Object.keys(kinds).filter(id => cost[kinds[id]].status === "ready");
-  if (!ready.length) return element("p", { class: "note" }, words.unavailable);
+  if (!ready.length) return element("p", { class: "note" }, stateTip(cost.capex));
   const kind = ready.includes(shows) ? shows : ready[0], metric = kinds[kind], found = cost[metric];
   const columns = found.variants.map(one => {
     const run = found.runs.find(run => run.row === one.bounds[0]?.row);
@@ -46,11 +46,13 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
   const onePlatform = rows.filter(row => row.item.kind === "platforms").length === 1;
   const cell = item => {
     const reading = item?.value;
-    if (absent(reading)) return element("td", { class: "number", title: count(item) || null }, "–");
+    if (absent(reading)) return element("td", { class: "number" },
+      reading?.state ? stateTip(reading) : count(item) ? tip(element("span", {}, "–"), count(item)) : "–");
     const bar = element("span", { class: "study-equipment-bar", "aria-hidden": "true" });
     bar.style.inlineSize = `${largest ? 100 * reading.approx / largest : 0}%`;
-    return element("td", { class: "number", title: [tooltipQuantityText(reading), count(item)].filter(Boolean).join(" · ") },
-      element("span", { class: "equipment-reading" }, number(reading.approx, 12), element("span", { class: "equipment-scale" }, bar)));
+    return element("td", { class: "number" },
+      tip(element("span", { class: "equipment-reading" }, number(reading.approx, 12),
+        element("span", { class: "equipment-scale" }, bar)), [tooltipQuantityText(reading), count(item)].filter(Boolean).join(" · ")));
   };
   const total = column => {
     const own = column.run?.total;
@@ -58,8 +60,9 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
     const rate = column.run?.per_rate;
     const perRate = rate?.exact ? [tooltipQuantityText(rate), rate.question, rate.study].filter(Boolean).join(" · ") : "";
     const basis = column.bounds.length > 1 || perRate && column.runs.used > 1 ? words.at(column.run?.point) : "";
-    return element("td", { class: "number", title: [source, perRate, basis, column.source?.record ?? column.source?.row].filter(Boolean).join(" · ") },
-      own?.approx == null ? "–" : number(own.approx, 12),
+    return element("td", { class: "number" },
+      tip(element("span", {}, own?.approx == null ? "–" : number(own.approx, 12)),
+        [source, perRate, basis, column.source?.record ?? column.source?.row].filter(Boolean).join(" · ")),
       over(column.runs));
   };
   const layout = element("table", { class: "rows equipment-totals", "aria-label": words[kind] },

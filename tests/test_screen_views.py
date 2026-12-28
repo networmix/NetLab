@@ -1797,7 +1797,17 @@ def test_a_stopped_run_keeps_the_loss_that_its_placement_gives(tmp_path, monkeyp
     assert variant["series"]["loss_after"] == [[1, pytest.approx(1 / 12)]]
     case = RunExplorer(run).failure("timed", run=failed.ref.index)["row"]
     assert case["readings"]["after"]["value"] == after["value"]
-    assert [group["count"] for group in variant["stopped"]] == [1]
+    (stop,) = variant["stopped"]
+    assert stop["count"] == 1
+    assert (stop["state"], stop["message"]) == (
+        "Not reached",
+        "Not reached before the end of the run: budget exceeded.",
+    )
+    cases = table_view(study, selection={"question": "timed"}, table="case_summary")
+    (case_stop,) = [
+        row["time_status_detail"] for row in cases["rows"] if row.get("time_status")
+    ]
+    assert case_stop == {key: stop[key] for key in ("reason", "state", "message")}
     for key in ("loss_during", "loss_simulated", "loss_at_end"):
         reading = variant["metrics"][key]
         assert reading["value"] is None and reading["gaps"][0]["kind"] == "stopped"
