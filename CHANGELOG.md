@@ -135,9 +135,15 @@ and with `random_failures` over time.
 - **Rounded numbers**: a value and its limit, or two values that are compared, get as
   many digits as it takes to tell them apart. Before, a confidence level of 99.999% read
   `100%`.
-- **Name of a time metric**: tables call `time_metrics.largest_convergence`
-  `latest start of stable forwarding`. In a run with maintenance it is usually the
-  end of the last task and says nothing about how fast routes converge.
+- **Time of convergence**: **BREAKING** `convergence` was the moment from which a run is
+  stable, counted from time zero. It is now the longest time from an event until the last
+  change of a route that it caused, in `TimeRun.convergence`, `largest_convergence`,
+  `time_metrics.largest_convergence` and `--json`. The moment is `stable_from`, and text
+  still prints it as `stable from 200 ms`. `TimeRun.convergence` is a reading with a
+  `gap`. If something happens after the start of a run, a study needs `recovery: true`
+  under `study.time_outputs`. Without it the metric is not established and says so. See
+  [Read the results in
+  Python](docs/time_runs.md#read-the-results-in-python).
 
 #### Workspace
 

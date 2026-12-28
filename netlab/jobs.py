@@ -338,7 +338,8 @@ def _time_answer(
     document = _projected(model, answer, ("netlab-sim",))
     (projected,) = document["answers"]
     metrics = [
-        _plain(_study_metrics(study)) for study in projected["result"]["studies"]
+        _plain(_study_metrics(projected["result"], study))
+        for study in projected["result"]["studies"]
     ]
     digest = fingerprint(document)
     limit = answer.load_size_limit

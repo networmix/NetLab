@@ -330,8 +330,8 @@ def test_time_examples_publish_timing_and_gates(
         assert tuple(table.instant.amount for table in captures) == tables
         assert all(table.status == "recorded" and table.table for table in captures)
         assert tuple(q.amount for q in realization.covered) == (0, 4)
-        assert study.largest_convergence is not None
-        assert study.largest_convergence.amount == 3
+        assert realization.stable_from is not None
+        assert realization.stable_from.amount == 3
         assert realization.delivery is not None
         assert [
             (tuple(q.amount for q in obs.interval), obs.delivered.amount)

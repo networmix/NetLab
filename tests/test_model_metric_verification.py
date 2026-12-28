@@ -132,7 +132,7 @@ def test_reopened_capture_and_equipment_pricing_hold_together(tmp_path):
     (study,) = result["timed"].time_studies
     (observed,) = study.runs
     assert observed.lost == Quantity(Fraction(4), ("Gb/s", "s"))
-    assert observed.convergence == Quantity(Fraction(3), "s")
+    assert observed.stable_from == Quantity(Fraction(3), "s")
     captures = observed.tables_at
     assert captures is not None
     assert [(entry.instant, entry.status) for entry in captures] == [

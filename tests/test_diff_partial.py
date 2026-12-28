@@ -195,7 +195,8 @@ def test_convergence_counts_from_the_event(tmp_path, monkeypatch):
         outages=outages,
         recovery=True,
     )
-    assert netlab.read_run(run)["timed"].time_studies[0].largest_convergence.amount > 50
+    (_, last) = netlab.read_run(run)["timed"].time_studies[0].runs
+    assert last.stable_from.amount > 50
     answers, text = compared(run, stopped)
     reading = answers["all"]["metrics"]["largest.convergence"]
     assert (reading["before"]["exact"], reading["before"].get("bound")) == (

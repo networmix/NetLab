@@ -2,7 +2,7 @@
 import { chooser, exactText } from "../../dom.js";
 import { atLeastMinute, isLong, nameText, numberFormat, quantityText, readableQuantities, readableQuantityFormatter, timeText, timeTexts, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
-import { gapText, lacking } from "../../metrics/reading.js";
+import { gapText, lacking, needed } from "../../metrics/reading.js";
 import { percent } from "../../metrics/values.js";
 import { button, element, focusOn, input, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
@@ -434,6 +434,8 @@ export function mount(host, app) {
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
     const lossChoices = () => breakdownChoice(app, data.breakdown, data.traffic_saved ? exportLoss : null);
     const compare = file.kind === "run" && data.runs.length === 1 ? element("div", { class: "run-compare" }) : null;
+    const convergence = () => metric("convergence", combinedText(data.convergence_reading,
+      amount => data.convergence_reading.complete ? text.upTo(readableQuantities([amount])[0]) : readableQuantities([amount])[0]), { below: needed(data.convergence_reading) });
     host.replaceChildren(lead, questions ? element("div", { class: "head" }, questions) : "", compare ?? "",
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
@@ -443,11 +445,10 @@ export function mount(host, app) {
         ...isSchedule ? [data.work.finish ? metric("work_finish", data.work.finish.late?.approx > 0
           ? text.lateBy(timeText(data.work.finish.late))
           : data.work.finish.slack?.approx > 0 ? text.earlyBy(timeText(data.work.finish.slack))
-            : text.finishStatus[data.work.finish.status], { label: text.by }) : ""] : [
+            : text.finishStatus[data.work.finish.status], { label: text.by }) : "", data.scheduled ? "" : convergence()] : [
         metric("run_loss", reading(share, shareText, gapText(data.chart.share_status)), { label: shareLabel }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0])),
-        metric("convergence", combinedText(data.convergence_reading,
-          amount => data.convergence_reading.complete ? text.upTo(readableQuantities([amount])[0]) : readableQuantities([amount])[0]))]),
+        convergence()]),
       element("div", { class: "run-choices" }, ...choices),
       element("div", { class: `run-layout ${isSchedule ? "run-schedule-layout" : ""}` },
         element("section", { class: `run-time ${isSchedule ? "" : "run-history"} ${data.breakdown?.by === "element" ? "run-failure-axis" : ""}` },
@@ -466,7 +467,7 @@ export function mount(host, app) {
             range(data, zoom),
             element("dl", { class: "run-values" }, value(text.covered, span(data.covered)),
               precise(text.peak, data.chart.peak, recordedVolume(data.chart.peak)),
-              data.stable == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable, timeText(data.stable))))) : ""),
+              data.stable_from == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable_from, timeText(data.stable_from))))) : ""),
         mapRoom, isSchedule ? annotations : "", detail),
       several || state.above ? "" : toList(app, pinned));
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });

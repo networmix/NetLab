@@ -525,7 +525,7 @@ def test_run_screen_distinguishes_a_cut_convergence_from_a_finished_one(
     )
     run = _run(tmp_path, doc)
     explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
-    assert (run.convergence is not None) == settled
+    assert (run.stable_from is not None) == settled
 
     last = run.convergence_periods[-1]
     whole = explorer.time_screen(event_order="convergence")

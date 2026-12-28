@@ -273,7 +273,7 @@ def _losing(downtime, delivery=None):
     run |= {"time_unit": "s", "rate_unit": "Gb/s"}
     row = {
         "run": run,
-        "convergence": {"start": 40},
+        "convergence": {"stable_from": 40},
         "loss": [
             {"period": [0, 100], "leaf": {"demand": d, "expansion": 0}, "volume": 30}
             for d in downtime
