@@ -1975,7 +1975,7 @@ class TimeRun:
         """The start of the final stable interval, or None if the run has none."""
         from netlab_model import read_fraction
 
-        start = self._row["convergence"].get("start")
+        start = self._row["convergence"].get("stable_from")
         return (
             None
             if start is None
