@@ -86,6 +86,11 @@ def _amounts(breakdown):
 
 def test_operation_overlap_counts_full_loss_and_only_one_total(tmp_path):
     doc = _document()
+    # Keep both events effective during the overlap. Rebooting X leaves b up.
+    nodes, links = doc["network"]["nodes"], doc["network"]["links"]
+    nodes["Y"] = dict(nodes["X"])
+    links["middle"] = {**links["b"], "ends": ("X", "Y")}
+    links["b"]["ends"] = ("Y", "T")
     doc["maintenance"] = {
         "reboot": {
             "select": {"nodes": "X"},
@@ -780,6 +785,36 @@ def test_masked_repair_does_not_join_running_failure_convergence(tmp_path):
     result = netlab.losses(run, by="failure", within=(25, 29))
     assert result.lost.amount == 32
     assert _amounts(result) == {"a": (32, 32)}
+
+
+@pytest.mark.parametrize("section, target", [("nodes", "X"), ("links", "a")])
+@pytest.mark.parametrize(
+    "cover, failure_end", [("work", 20), ("work", 15), ("outage", 20)]
+)
+def test_failure_enters_when_the_same_element_is_released(
+    tmp_path, section, target, cover, failure_end
+):
+    doc = _maintenance_document(phase=[{"effect": "down"}], start=5, stop=15)
+    doc["maintenance"]["m"]["select"] = {section: target}
+    del doc["network"]["links"]["ay"], doc["network"]["links"]["yt"]
+    doc["failures"]["later"] = {section: target, "effect": "down"}
+    question = doc["questions"]["time"]
+    if cover == "outage":
+        doc.pop("maintenance")
+        question.pop("maintenance")
+        doc["failures"]["earlier"] = doc["failures"]["later"].copy()
+        question["outages"].append({"failures": "earlier", "start": 5, "end": 15})
+    question["outages"].append({"failures": "later", "start": 10, "end": failure_end})
+    run = _run(tmp_path, doc)
+
+    covered = netlab.losses(run, by="failure", within=(10, 15))
+    assert covered.lost.amount == 40
+    assert _amounts(covered) == ({"earlier": (40, 40)} if cover == "outage" else {})
+    released = netlab.losses(run, by="failure", within=(15, 20))
+    if failure_end == 20:
+        assert _amounts(released) == {"later": (40, 40)}
+    else:
+        assert "later" not in _amounts(released)
 
 
 @pytest.mark.parametrize("first", ["work", "outage", "same_batch"])

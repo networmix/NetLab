@@ -216,8 +216,7 @@ class Course:
     @property
     def has_after(self) -> bool:
         """Whether any time is left after convergence."""
-        settled = self.followed.settled
-        return settled is not None and settled < self.end and bool(self.instants)
+        return self.followed.has_after and bool(self.instants)
 
     def _to(self, link: str, node: str, stated: str | None) -> str:
         return self._far[link, node] if stated is None else stated
@@ -296,6 +295,8 @@ class Course:
         losses = self._losses()
         leaves = self.ends if len(self.ends) <= _FLOWS else losses
         rows = sorted(leaves, key=lambda leaf: self._flow_order(losses, leaf))[:_FLOWS]
+        after = self.has_after
+        gap = self.followed.unsettled
         view = []
         for leaf in rows:
             last, volume, longest = losses.get(
@@ -314,11 +315,11 @@ class Course:
                     if self.start < last < self.end
                     else None,
                     # The part can end before anybody knows how long the loss lasts.
-                    "lasting": last == self.end and self.has_after,
+                    "lasting": last == self.end and after,
                     "unknown": None
-                    if last != self.end or self.has_after
-                    else "not_reached"
-                    if self.followed.settled is None
+                    if last != self.end or after
+                    else gap.kind
+                    if gap is not None
                     else "no_time",
                     "volume": _number(volume),
                 }
@@ -411,7 +412,7 @@ class Course:
                 for change in needed:
                     key = last, change.node
                     groups[key].append(leaf)
-                    caused.setdefault(key, change.step)
+                    caused.setdefault(key, change)
         ordered = sorted(groups, key=lambda key: (-key[0], -len(groups[key]), key[1]))
         return [
             {
@@ -424,9 +425,39 @@ class Course:
             for key in ordered
         ], overlap
 
-    def steps(self, step: int | None) -> list[dict]:
+    def steps(self, change: RoutingChange) -> list[dict]:
         assert self.recovery is not None
-        return [self._step(one) for one in self.recovery.chain(step)]
+        if change.controller is not None:
+            return self._controller_steps(change)
+        return [self._step(one) for one in self.recovery.chain(change.step)]
+
+    def _controller_steps(self, change: RoutingChange) -> list[dict]:
+        controller = change.controller
+        assert controller is not None
+        read, ready = controller.read.amount, controller.ready.amount
+        stages: list[tuple[str, str | None, Fraction, Fraction]] = []
+        if controller.events is not None:
+            stages.append(("controller_read", None, controller.events[1].amount, read))
+        stages.extend(
+            (
+                ("controller", None, read, ready),
+                ("tunnel_installation", change.node, ready, change.instant.amount),
+            )
+        )
+
+        return [
+            {
+                "kind": kind,
+                "node": node,
+                "to": None,
+                "link": None,
+                "start": _number(start),
+                "end": _number(end),
+                "duration": _number(end - start),
+            }
+            for kind, node, begin, finish in stages
+            if (start := max(self.start, begin)) < (end := min(self.end, finish))
+        ]
 
     @staticmethod
     def _step(step: RecoveryStep) -> dict:
@@ -678,7 +709,11 @@ class Course:
     def fullest(self, topology: Topology) -> dict | None:
         """The fullest link direction once routes have stopped changing, as of a case."""
         settled = self.followed.settled
-        rows = None if settled is None else self.loads(settled)
+        rows = (
+            None
+            if settled is None or not self.followed.has_after
+            else self.loads(settled)
+        )
         if not rows:
             return None
         direction = min(
@@ -1728,6 +1763,7 @@ class Failures:
                         for cause in course.moments.at(course.start).causes
                     ],
                     "readings": {
+                        **view["row"]["readings"],
                         "after": reading_view(part.loss_after),
                         "during": reading_view(part.loss_during),
                     },
@@ -2554,7 +2590,11 @@ class Failures:
             when = course.state(requested)
         elif at == "after":
             if course is not None:
-                if course.followed.settled is None:
+                if (gap := course.followed.unsettled) is not None:
+                    if gap.kind == "interrupted":
+                        raise ValueError(
+                            "Routes were still changing when the next event began"
+                        )
                     raise ValueError("Routes were still changing when the run ended")
                 if not course.has_after:
                     raise ValueError(

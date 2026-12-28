@@ -4,6 +4,7 @@ import { tupleKey } from "../../identity.js";
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
+import { gapText } from "../../metrics/reading.js";
 import { quantityText } from "../../quantity.js";
 import { amount, percent, time } from "../../metrics/values.js";
 import { demandAddress, sameDemand } from "./demand.js";
@@ -116,7 +117,7 @@ export function limitPanel({ scale, moment, units, link, chosen = () => false, n
 
 const shades = 5;
 /** Why a demand has no recovery time though its route was lost: the loss stays, or this part ended before anybody knows. */
-const stillLost = ({ lasting, unknown }) => lasting ? text.demands.lasting : unknown === "not_reached" ? text.unfinished : unknown === "no_time" ? text.demands.nextEvent : null;
+const stillLost = ({ lasting, unknown }) => lasting ? text.demands.lasting : unknown === "no_time" ? text.demands.nextEvent : gapText(unknown) ?? null;
 const shortTime = value => value >= 10 ? String(Math.round(value)) : String(Number(value.toPrecision(2)));
 /** When each demand had its route again: a cell for each pair of nodes, or a row for each demand when some have several nodes. */
 export function demandsPanel({ course, units, link, chosen, find, words, names = addresses }) {
@@ -160,7 +161,7 @@ export function pathPanel({ course, moment, units, link, now, clock, update, nam
     flow?.recovered ? element("p", {}, metricName("recovery"), ` ${time(flow.recovery_time, units.time)}`) : flow && stillLost(flow) ? element("p", {}, stillLost(flow)) : "",
     table(text.path.ways, heads(text.path.ways, number("th", text.path.share)), path.ways.map(one => element("tr", {}, element("td", {}, way(one.nodes, one.outcome, names)), number("td", percent(one.share))))),
     path.ways_total > path.ways.length ? note(text.path.more(path.ways_total - path.ways.length)) : "",
-    update?.steps.length ? table(text.path.step, heads(text.path.step, text.path.node, number("th", units.time ?? "")), update.steps.map(step => element("tr", {}, element("td", {}, swatch(lookOf[step.kind]), text.steps[step.kind] ?? step.kind, text.parameters[step.kind] ? element("code", {}, text.parameters[step.kind]) : ""),
+    update?.steps.length ? table(text.path.step, heads(text.path.step, text.path.node, number("th", units.time ?? "")), update.steps.map(step => element("tr", {}, element("td", { title: text.stepHelp[step.kind]?.join(" ") }, swatch(lookOf[step.kind]), text.steps[step.kind] ?? step.kind, text.parameters[step.kind] ? element("code", {}, text.parameters[step.kind]) : ""),
       element("td", {}, ...[step.node ? names.show(step.node) : text.looks.controller, step.to && names.show(step.to)].filter(Boolean).flatMap((one, i) => i ? [" → ", one] : [one])), number("td", time(step.duration))))) : "",
     paths ? table(text.path.changes, heads(text.when.title, text.path.changes), paths.map(one => opens(one.at === now, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, clock(one.at))),
       element("td", {}, way(one.nodes, one.outcome, names), one.ways > 1 ? element("small", {}, ` ${text.path.more(one.ways - 1)}`) : "")))) : "",

@@ -349,12 +349,20 @@ and with `random_failures` over time.
   loss, a number says **at least**, and the page counts the failures that it leaves out.
 - **Case** shows a failure before, during and after convergence, with the paths of a
   demand and the forwarding table of a node at any recorded time. It says why traffic is
-  lost, which limits the case breaks, how much the failure counts and which others lose
-  as much, and finds any object of the network. The network without failures opens at
-  the largest scale of a `max_scale` question, with the links that hold it. When a
-  demand needs several simultaneous forwarding updates to recover, each of those routers
-  counts it. The loss stands beside that of the same network at the same time without
-  the failure, which can still have the outages and works of the question.
+  lost, which limits the case breaks, how much the failure counts and which others lose as
+  much, and finds any object of the network. The network without failures opens at the
+  largest scale of a `max_scale` question, with the links that hold it.
+  When a demand needs several simultaneous forwarding updates to recover,
+  each of those routers counts it. Loss stands beside that of the same network
+  at the same time without the failure, with the outages and works of the question.
+  For a tunnel, Last FIB update and Path show the wait for the controller,
+  its computation and installation from the cycle recorded at that router.
+  The steps show the part of each interval that falls within the selected period.
+  Loss during a controller cycle counts before convergence. The period starts
+  at the latest network event newly visible to the cycle. Earlier periods from
+  its first newly visible event count as interrupted. An event during
+  computation or installation joins the same period. Older records without
+  these event times require a rerun.
 - **Simulate** follows one failure over time from its page, or all failures of a question
   from Results. It asks for the times that the model lacks, says of each value whether it
   is an example, from the model or entered, and lists the lines of the file that will

@@ -5,15 +5,16 @@ const unreached = "Not reached before the end of the run";
 const words = {
   stopped: unreached, not_reached: unreached, not_recorded: "Not recorded", not_run: "Not simulated",
   no_traffic: "No traffic offered", no_change: "No route changed", no_time: "No time before the next event", not_in_interval: "Not in this interval",
+  interrupted: "Interrupted by the next event",
 };
 /** Why a reading has no value, in words. */
 export const gapText = kind => words[kind];
-const nothing = new Set(["no_traffic", "no_change", "no_time", "not_in_interval"]);  // There is nothing to measure, so nothing is unknown.
+const nothing = new Set(["no_traffic", "no_change", "no_time", "not_in_interval", "interrupted"]);  // There is nothing to measure, so nothing is unknown.
 const short = {
   after: { stopped: n => `${n} not reached`, not_reached: n => `${n} not reached` },
   during: { stopped: n => `${many(n, "run")} ended earlier`, not_reached: n => `${many(n, "run")} ended earlier` },
 };
-const absent = { no_traffic: n => `${n} without traffic`, no_change: n => `${n} without a route change`, no_time: n => `${n} with no time before the next event`, not_in_interval: n => `${n} not in this interval` };
+const absent = { no_traffic: n => `${n} without traffic`, no_change: n => `${n} without a route change`, no_time: n => `${n} with no time before the next event`, not_in_interval: n => `${n} not in this interval`, interrupted: n => `${n} interrupted by the next event` };
 const counted = { not_recorded: n => `${n} not recorded`, not_run: n => `${n} not simulated` };
 
 /** The reading as a number, or null where there is none. */

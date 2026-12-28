@@ -17,7 +17,7 @@ from netlab_model import Model, Number, fraction_text, read_fraction
 from ._combined import PartReading, ReadingGap, combine_readings
 from ._failure_list import messages
 from ._losses import LossKey, _identity, losses
-from ._run_course import TrafficPeriod, _loss_integral, convergence_reading
+from ._run_course import TrafficPeriod, _loss_integral
 from ._screen_data import Object
 from ._screen_study import ScreenConflict
 from ._screen_table import _csv_number
@@ -288,7 +288,7 @@ def _periods(
             {
                 "start": part.start,
                 "settled": part.settled,
-                "lasted": part.convergence(None).value,
+                "_convergence": part.convergence(run),
                 "unfinished": part.settled is None,
                 "end": part.end,
                 "events": events[index],
@@ -486,10 +486,13 @@ def _period_readings(
     run: TimeRun,
     gap: ReadingGap | None,
 ) -> None:
+    covered_end = run.covered[1].amount
     for period in periods:
         if "settled" not in period:
             continue
         settled = period["settled"]
+        duration = _convergence_part(period)
+        unfinished = duration.gap if period["unfinished"] else None
         start, middle, end = (
             period["start"].amount,
             (settled or period["end"]).amount,
@@ -502,7 +505,7 @@ def _period_readings(
                 middle,
                 "no_change" if period.get("no_change") else "no_time",
             ),
-            ("after", middle, end, "not_reached" if settled is None else "no_time"),
+            ("after", middle, end, "no_time"),
         )
         for phase, left, right, empty in when:
             outside = period.get(f"{phase}_outside", False)
@@ -511,36 +514,30 @@ def _period_readings(
                 if left < right
                 else {"status": "not_in_interval" if outside else empty}
             )
-            period[f"peak_{phase}"] = reading.get("peak_share")
-            period[f"peak_{phase}_status"] = reading["status"]
             missing = reading["status"]
-            stopped = gap if right == run.covered[1].amount else None
-            phase_gap = (
-                stopped
-                if stopped
-                and not outside
-                and (period["unfinished"] or phase == "after" and missing != "no_time")
-                else ReadingGap("not_reached")
-                if period["unfinished"] and phase == "during" and not missing
-                else ReadingGap(missing)
-                if missing
-                else None
-            )
+            stopped = gap if right == covered_end else None
+            phase_gap = ReadingGap(missing) if missing else None
+            if not outside:
+                if phase == "after":
+                    if unfinished is not None:
+                        phase_gap, missing = unfinished, unfinished.kind
+                    elif stopped and missing != "no_time":
+                        phase_gap = stopped
+                elif not missing and unfinished and unfinished.kind != "interrupted":
+                    phase_gap = unfinished
+            period[f"peak_{phase}"] = reading.get("peak_share")
+            period[f"peak_{phase}_status"] = missing
             period[f"peak_{phase}_reading"] = combine_readings(
                 "largest", [PartReading(reading.get("peak_share"), phase_gap)]
             ).view()
-        duration = _convergence_part(
-            period, gap if end == run.covered[1].amount else None
-        )
         period["duration"] = duration.value
         period["duration_reading"] = combine_readings("largest", [duration]).view()
 
 
-def _convergence_part(period: Object, gap: ReadingGap | None) -> PartReading:
+def _convergence_part(period: Object) -> PartReading:
     if period.get("during_outside"):
         return PartReading(None, ReadingGap("not_in_interval"))
-    gap = (gap or ReadingGap("not_reached")) if period["unfinished"] else None
-    return convergence_reading(period["lasted"], gap)
+    return period["_convergence"]
 
 
 def _event_in_selection(
@@ -1268,7 +1265,7 @@ def time_run_view(
         def rank(item: tuple[int, Object]) -> tuple[bool, Fraction | float]:
             _, row = item
             if event_order == "convergence":
-                reading = _convergence_part(row, None)
+                reading = _convergence_part(row)
                 return False, -reading.value.amount if isinstance(
                     reading.value, Quantity
                 ) else float("inf")
@@ -1295,6 +1292,8 @@ def time_run_view(
     if not by_peak:
         _period_readings(page, traffic, measurement, chosen, requested_gap)
     for row in page:
+        if (part := row.pop("_convergence", None)) is not None:
+            row["lasted"] = part.value
         gap = requested_gap if row["end"].amount == finish else None
         if row["lost"] is None:
             gap = gap or ReadingGap("not_recorded")
@@ -1302,13 +1301,7 @@ def time_run_view(
             "sum", [PartReading(row["lost"], gap)]
         ).view()
     if converged:
-        parts = [
-            _convergence_part(
-                row,
-                requested_gap if row["end"].amount == finish else None,
-            )
-            for row in window
-        ]
+        parts = [_convergence_part(row) for row in window]
         if requested_gap and not any(part.gap == requested_gap for part in parts):
             parts.append(PartReading(None, requested_gap))
     else:
@@ -1418,7 +1411,9 @@ def time_run_view(
             "stable": chosen.convergence,
             "convergence_time": duration,
             "convergence_reading": convergence.view(),
-            "convergence_at_least": any(row.get("unfinished") for row in window),
+            "convergence_at_least": any(
+                gap.kind in {"stopped", "not_reached"} for gap, _ in convergence.gaps
+            ),
             "variant": "schedule" if schedule_view else "recovery",
             "scheduled": scheduled,
             "tracks": track_rows,
