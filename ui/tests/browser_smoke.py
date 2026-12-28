@@ -3523,7 +3523,7 @@ def moments_with_cables(page: Page, record: str) -> None:
         page.locator(".run-event-time").get_by_text(
             "0:11:40.0000001", exact=True
         ).first.hover()
-        expect(page.get_by_role("tooltip")).to_contain_text(
+        expect(page.get_by_role("tooltip")).to_have_text(
             "700.0000001 s – 700.0000002 s"
         )
 
@@ -5975,7 +5975,7 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         window = link(interval, "0:00:01")
         expect(interval.locator("tbody tr").first).to_contain_text("A – B · wire down")
         window.hover()
-        expect(page.get_by_role("tooltip")).to_contain_text("1 s – 3 s")
+        expect(page.get_by_role("tooltip")).to_have_text("1 s – 3 s")
         window.click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         expect(loss.get_by_role("status")).to_have_text("2 Gb")
