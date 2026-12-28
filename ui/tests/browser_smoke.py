@@ -1400,7 +1400,7 @@ def check_model_metric_choices(
             expect(all_metrics).to_be_visible()
             expect(status).to_contain_text("No errors")
             expect(bac).not_to_be_checked()
-            expect(undo).to_be_disabled()
+            expect(page.locator("header [data-action=undo]")).to_be_disabled()
             expect(run).to_be_enabled()
             assert model_text(page) == original
 
@@ -2507,7 +2507,7 @@ def model_actions(page: Page, project: Path, *, new_draft: bool = False) -> None
         wait_held()
         before = len(sent)
         expect(status.locator(".model-status-state")).to_have_text(
-            re.compile(r"^Checking, \d+ s$")
+            re.compile(r"^Checking, \d+ s$"), use_inner_text=True
         )
         expect(actions["run"]).to_be_enabled()
         label = actions["run"].inner_text()
@@ -4036,7 +4036,7 @@ questions:
                     expect(page.get_by_text("1 error", exact=True)).to_be_visible()
                     expect(form).to_be_visible()
                     button(page, "Undo").click()
-                    expect(button(page, "Undo")).to_be_disabled()
+                    expect(page.locator("header [data-action=undo]")).to_be_disabled()
             for screen in ("study", "tables"):
                 page.goto(f"{address}#/{screen}?record=study/batch.plan.json")
                 notices = page.locator(
@@ -6042,7 +6042,7 @@ def check_single_results(
         model_address = "/#" + urlsplit(page.url).fragment
         link(page, "Results").click()
         expect(events).to_be_visible()
-        link(events, "1 s").click()
+        link(events, "1,000 ms").click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         expect(page.get_by_role("group", name="Lost volume")).to_contain_text("2 Gb")
         link(events, "A – B · wire down").click()
