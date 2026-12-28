@@ -53,6 +53,7 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
       bottom -= amount;
     }
   });
+  const drawn = Object.entries(paths).filter(([, path]) => path.length);
   const drag = svgElement("rect", { y: 0, height, class: "run-selection" });
   const at = instant && instant.position.approx * width;
   const selected = instant?.span_positions?.map(position => position.approx);
@@ -66,7 +67,7 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
     "aria-valuetext": instant ? exactText(instant.at) : text.whole,
   }, svgElement("title", { id: "run-chart-help" }, help), ...marks.map(mark => svgElement("line", {
     x1: 0, x2: width, y1: height * (1 - mark / ceiling), y2: height * (1 - mark / ceiling), class: "run-grid",
-  })), ...Object.entries(paths).map(([cause, path]) => svgElement("path", {
+  })), ...drawn.map(([cause, path]) => svgElement("path", {
     "data-cause": cause, d: path.join(" "),
   })), ...selected && variant !== "schedule" ? [svgElement("rect", { x: selected[0] * width, y: 0, width: (selected[1] - selected[0]) * width,
     height, class: "run-selection" })] : [], drag, ...instant ? [line(at, "run-cursor")] : [],
@@ -131,13 +132,14 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
     observer.observe(timeAxis);
     signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   }
-  return element("figure", { class: `run-chart${saved ? "" : " no-traffic"}` },
+  const figure = element("figure", { class: `run-chart${saved ? "" : " no-traffic"}` },
     saved ? element("span", { class: "run-axis-title", "aria-hidden": "true" }, text.share)
       : element("p", { class: "note", id: "run-no-traffic" }, text.noTraffic),
     element("div", { class: "run-plot" }, saved ? element("div", { class: "run-y-axis", "aria-hidden": "true" },
       ...marks.map(value => mark(percent(value), 1 - value / ceiling, "top"))) : "", plot),
     axis.unit || variant === "schedule" ? element("div", { class: "run-time-unit" },
       element("span", { class: "run-axis-title" }, text.withUnit(text.time, axis.unit)), timeAxis) : timeAxis);
+  return { figure, drawnCauses: causes.filter(({ cause }) => paths[cause].length) };
 }
 
 export function lossLegend(chart, showVolume, downtime = false) {
