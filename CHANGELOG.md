@@ -470,8 +470,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   study](ui/README.md#compare-variants-in-a-study).
 - **Two studies side by side**: **Compare with** sets a second study beside the first. It
   says what differs between the networks and gives a difference where the questions, the
-  seeds and the traffic are the same, or else the reason why there is none. See [See what a
-  change of the network gives](ui/README.md#see-what-a-change-of-the-network-gives).
+  seeds and the traffic are the same, or else the reason why there is none. In a large study
+  the readings of the first come before those of the second, and what differs between the
+  networks fills in as the records are read. See [See what a change of the network
+  gives](ui/README.md#see-what-a-change-of-the-network-gives).
 - **Results and their model**: the pages of a result name the model that was run and can
   run it again.
 - **Tables** pages through large studies, sets any axis of the study as columns and says

@@ -22,7 +22,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Lock, Thread
 from time import monotonic
-from typing import Any
+from typing import Any, TypeGuard
 from zlib import compress, decompress
 
 from ._editor_reply import MAX_VIEW_BYTES, editor_json
@@ -695,20 +695,13 @@ def _render(operation: str, values: tuple) -> dict:
     if operation == "screen_network":
         from netlab.views import screen_cache
 
-        from ._changes import model_changes
+        from ._changes import network_changes
 
-        directory, before, after = values
-        with screen_cache.record_allocations():
-            return model_changes(
-                screen_cache.comparison_model(before, directory),
-                screen_cache.comparison_model(after, directory),
-                group_fields=True,
-                count_fields=True,
-                omit_kinds=frozenset(
-                    {"questions", "failures", "maintenance", "campaigns", "health"}
-                ),
-                merge_link_members=True,
-            )
+        directory, *digests = values
+        before, after = (screen_cache.read_network(one, directory) for one in digests)
+        if before is None or after is None:
+            raise ValueError("The checked network is unavailable")
+        return network_changes(before, after)
     if operation == "compare_failures":
         return _compared_failures(*values)
     if operation == "source":
@@ -834,19 +827,22 @@ def _screen(operation: str, values: tuple) -> dict:
         if operation == "screen_summary":
             artifact, revision, receipt, report, *directory = args
             target = staging / "screen.run.json"
+
+            def lacks_network(model: str | None) -> TypeGuard[str]:
+                """Whether a comparison would not find the network of this record."""
+                return (
+                    bool(directory)
+                    and model is not None
+                    and screen_cache.read_network(model, directory[0]) is None
+                )
+
             file_sha256 = _snapshot(artifact, target)
             try:
                 if revision is not None and file_sha256 != revision:
                     raise ScreenConflict("Records changed")
                 cached = screen_cache.read_summary(file_sha256, report, receipt)
-                if cached is not None:
-                    model = cached.get("model_digest")
-                    if (
-                        not directory
-                        or model is None
-                        or screen_cache.has_model(model, directory[0])
-                    ):
-                        return _pack_screen_questions(cached)
+                if cached is not None and not lacks_network(cached.get("model_digest")):
+                    return _pack_screen_questions(cached)
                 with screen_cache.record_allocations():
                     try:
                         run, _ = checked(
@@ -857,15 +853,16 @@ def _screen(operation: str, values: tuple) -> dict:
                             # The workspace needs the checked file's identity even on refusal.
                             error.issues.append({"_file_sha256": file_sha256})
                         raise
-                    if directory:
-                        screen_cache.remember_model(run, directory[0])
-                    if cached is not None:
-                        return _pack_screen_questions(cached)
-                    packed = {
+                    packed = cached or {
                         **screen_summary(run, report=report),
                         "_file_sha256": file_sha256,
                     }
-                screen_cache.write_summary(file_sha256, report, packed)
+                    model = packed.get("model_digest")
+                    if lacks_network(model):
+                        network = screen_cache.network_facts(run.model)
+                        screen_cache.write_network(model, directory[0], network)
+                if cached is None:
+                    screen_cache.write_summary(file_sha256, report, packed)
                 return _pack_screen_questions(packed)
             finally:
                 target.unlink(missing_ok=True)

@@ -567,10 +567,10 @@ class Observation:
 
 def _read_time_gap(value: Object | None) -> ReadingGap | None:
     """Restore the gap packed with a checked time observation."""
-    from netlab_model import read_fraction
-
     if value is None:
         return None
+
+    from netlab_model import read_fraction
 
     def time(key: str) -> Quantity:
         item = value[key]

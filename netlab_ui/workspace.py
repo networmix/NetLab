@@ -2338,10 +2338,9 @@ class Workspace:
                     reply["other_revision"] = revision
                     reply["other_running"] = beside.running
                     pending = reply.pop("_network_pending", ())
-                    if not beside.running and not state.running:
-                        self._screen_networks.want(
-                            network_visit, ((left, right) for left, right in pending)
-                        )
+                    self._screen_networks.want(
+                        network_visit, ((left, right) for left, right in pending)
+                    )
                 for row in (row for one in reply["variants"] for row in one["rows"]):
                     found = state.artifacts.get(row["revision"])
                     row["record"] = found and "/".join(found[0].relative)

@@ -484,3 +484,29 @@ def test_summary_parts_and_cli_keep_record_refusal(
     assert refused.value.code == 2
     assert json.loads(capsys.readouterr().out)["issues"] == [direct.value.issue]
     assert direct.value.issue["rule"] == rule
+
+
+def test_a_stored_network_belongs_to_its_model_and_code(folder, tmp_path, monkeypatch):
+    """Whatever stands under its name, a comparison reads the facts of the model or none."""
+    staging, network = tmp_path / "staging", {"facts": {}, "links": {"x": "ab"}}
+    staging.mkdir()
+    first, second = "1" * 64, "2" * 64
+    _screen_cache.write_network(first, staging, network)
+    assert _screen_cache.read_network(first, staging) == network
+    whole = (staging / first).read_bytes()
+
+    for other in (whole, whole[:-9], whole[:-1] + b"?", b""):
+        (staging / second).write_bytes(other)
+        assert _screen_cache.read_network(second, staging) is None
+    entry = _screen_cache.read_part("network", first, first)
+    assert entry is not None
+    (staging / second).unlink()
+    _screen_cache.write_part("network", second, second, {"packed": entry["packed"]})
+    assert _screen_cache.read_network(second, staging) is None
+
+    # A damaged file of this server leaves the entry that later servers read.
+    (staging / first).write_bytes(whole[:-9])
+    assert _screen_cache.read_network(first, staging) == network
+    monkeypatch.setattr(_screen_cache, "_code", lambda: "another version")
+    (staging / first).write_bytes(whole)
+    assert _screen_cache.read_network(first, staging) is None

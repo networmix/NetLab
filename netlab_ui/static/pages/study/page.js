@@ -332,7 +332,7 @@ export function mount(host, app) {
     await visit(whileReading(visit, async () => {
       try {
         ({ visit: networkVisit } = await visit.request(interest, {}));
-        let revision = state.versus_revision, shown = null;
+        let revision = state.versus_revision, shown = null, read = false;
         const otherQuestion = readQuestionKey(state.other_question);
         while (!gone) {
           const began = performance.now();
@@ -362,7 +362,9 @@ export function mount(host, app) {
             draw({ ...drawn, key: keyOf(state), answer, waiting });
           }
           if (!waiting && !network_comparison?.pending) break;
-          const delay = Math.min(Math.max(pause[0], 2 * (performance.now() - began)), pause[1]);
+          // The networks of the last records are compared soon after these are read.
+          const delay = read || waiting ? Math.min(Math.max(pause[0], 2 * (performance.now() - began)), pause[1]) : pause[0];
+          read = !waiting;
           await visit(new Promise(done => { setTimeout(done, delay); }));
         }
       } finally {
