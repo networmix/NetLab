@@ -362,8 +362,9 @@ export function mount(host, app) {
     return kind ? text.withoutUntil[kind === "changed" && at <= origin() ? "at_once" : kind](name, time(at - origin(), units.time)) : null;
   }
   const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: fullestName(one, course) }) : "";
-  function fullestName({ from, to }, course) {
-    const { node } = known.names ?? addresses, said = text.flow(node(from), node(to)), below = course ? text.at(said, text.when.after.toLowerCase()) : said, title = tipOf(text.flow(from, to), said);
+  function fullestName({ from, to, share, ties }, course) {
+    if (!share) return null;
+    const { node } = known.names ?? addresses, tied = flow => ties ? text.tied(flow, ties) : flow, said = tied(text.flow(node(from), node(to))), below = course ? text.at(said, text.when.after.toLowerCase()) : said, title = tipOf(tied(text.flow(from, to)), said);
     return title ? element("span", { title }, below) : below;
   }
 

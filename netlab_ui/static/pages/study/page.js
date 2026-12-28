@@ -56,7 +56,7 @@ export function parts(answer, requested) {
   const panel = answer.study_questions?.find(one => questionKey(one) === questionKey(answer))?.panel;
   const available = { overview: true, cases: answer.question && panel !== "growth",
     demands: answer.question && (!panel || panel === "placement"), distribution: answer.question && panel !== "growth",
-    loss: answer.sources.length || answer.draw_losses || answer.timed_overview?.length || answer.questions.length > 1,
+    loss: answer.sources.length || answer.draw_losses || answer.timed_overview?.length || (answer.missing_selection && panel === "time") || answer.questions.length > 1,
     growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost };
   return Object.entries(text.tabs).flatMap(([id, label]) => {
     if (available[id]) return [{ id, label }];
@@ -143,6 +143,8 @@ export function mount(host, app) {
         || !parts(answer, state.tab).some(one => one.id === state.tab && !one.reading)) return;
       const design = state.variant === "all" ? null : designOf(answer.variants, state.variant, readKey, same);
       const request = { ...target, ...rowsQuery(state, answer, design), study_rows: true };
+      // An empty selection can lack the timed columns the previous seed sorted by.
+      if (answer.missing_selection) request.sort = [];
       try {
         const rows = await visit.request(tableEndpoint, request);
         const download = rows.progress.running ? null : () => saveCsv({ ...request, snapshot: rows.snapshot });
@@ -197,7 +199,7 @@ export function mount(host, app) {
       if (error.name === "AbortError" || error.code === "record_changed") throw error;
     }
     if (waited && followPlan(state, (await visit.request("/results", {})).files)) return;
-    if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), ...target }) });
+    if (state.tab === "distribution" && drawn.answer.question && !drawn.answer.missing_selection) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), ...target }) });
     const shown = drawn.answer, question = shown.study_questions?.find(one => questionKey(one) === questionKey(shown));
     const tab = chosenTab(parts(shown, state.tab), state);
     const map = ["overview", "growth", "loss"].includes(tab) && mapTarget(shown,
@@ -357,6 +359,8 @@ export function mount(host, app) {
         download: saveCsv })] }[tab];
     const reading = list.find(one => one.id === tab).reading;
     const content = pending || reading ? [element("p", { class: "note", role: "status" }, text.readingTab)]
+      : answer.missing_selection && !isRowsTab(tab)
+        ? [element("p", { class: "note", role: "status" }, text.noSelectedRecords(answer.missing_selection))]
       : unanswered && tab !== "equipment" && (tab !== "overview" || !variants.length)
         ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
       : variants.length ? view() : state.axis_values ? [element("p", { class: "note", role: "status" }, text.noAxisRows)] : [];
@@ -384,7 +388,7 @@ export function mount(host, app) {
         ? text.questionScope(one) : one.question;
       return element("nav", { class: "segmented study-questions", "aria-label": text.question },
         ...questions.map(one => element("a", {
-          href: app.href("study", { ...state, ...resetQuestion, ...questionAddress(one.status === "answered" ? one : { question: null, study: null }),
+          href: app.href("study", { ...state, ...resetQuestion, ...questionAddress(one.status === "unanswered" ? { question: null, study: null } : one),
             tab: one.panel === "growth" || one.status === "unanswered" ? "overview" : state.tab,
             unanswered: one.status === "unanswered" ? one.question : null }),
           title: questionTitle(one),
@@ -395,6 +399,7 @@ export function mount(host, app) {
     function readingRows() {
       if (rowError) return [element("p", { role: "alert" }, rowError),
         button(text.studyRows.reload, () => app.move(resetRows))];
+      if (answer.missing_selection && rows) return [element("p", { class: "note", role: "status" }, text.noSelectedRecords(rows.runs.planned))];
       return [element("section", { class: "study-list" }, ...rowsPanel(rows, state, {
         timed: currentQuestion?.panel === "time",
         narrow: roomOf() < 600,
@@ -467,7 +472,7 @@ export function mount(host, app) {
       const notes = [...new Set([...(other.reading_notes ?? []),
         ...other.metrics.filter(one => !one.variants).map(one => one.reason),
         ...metrics.filter(cell => !cell.difference && cell.reason && other.paired_variants.some(each => same(each, cell.variant)))
-          .map(cell => cell.reason),
+          .flatMap(cell => cell.reasons ?? [cell.reason]),
       ])];
       if (!unpairedVariants.length && !notes.length) return "";
 

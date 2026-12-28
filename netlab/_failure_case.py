@@ -216,8 +216,7 @@ class Course:
     @property
     def has_after(self) -> bool:
         """Whether any time is left after convergence."""
-        settled = self.followed.settled
-        return settled is not None and settled < self.end and bool(self.instants)
+        return self.followed.has_after and bool(self.instants)
 
     def _to(self, link: str, node: str, stated: str | None) -> str:
         return self._far[link, node] if stated is None else stated
@@ -296,6 +295,8 @@ class Course:
         losses = self._losses()
         leaves = self.ends if len(self.ends) <= _FLOWS else losses
         rows = sorted(leaves, key=lambda leaf: self._flow_order(losses, leaf))[:_FLOWS]
+        after = self.has_after
+        gap = self.followed.unsettled
         view = []
         for leaf in rows:
             last, volume, longest = losses.get(
@@ -314,11 +315,11 @@ class Course:
                     if self.start < last < self.end
                     else None,
                     # The part can end before anybody knows how long the loss lasts.
-                    "lasting": last == self.end and self.has_after,
+                    "lasting": last == self.end and after,
                     "unknown": None
-                    if last != self.end or self.has_after
-                    else "not_reached"
-                    if self.followed.settled is None
+                    if last != self.end or after
+                    else gap.kind
+                    if gap is not None
                     else "no_time",
                     "volume": _number(volume),
                 }
@@ -411,7 +412,7 @@ class Course:
                 for change in needed:
                     key = last, change.node
                     groups[key].append(leaf)
-                    caused.setdefault(key, change.step)
+                    caused.setdefault(key, change)
         ordered = sorted(groups, key=lambda key: (-key[0], -len(groups[key]), key[1]))
         return [
             {
@@ -424,9 +425,39 @@ class Course:
             for key in ordered
         ], overlap
 
-    def steps(self, step: int | None) -> list[dict]:
+    def steps(self, change: RoutingChange) -> list[dict]:
         assert self.recovery is not None
-        return [self._step(one) for one in self.recovery.chain(step)]
+        if change.controller is not None:
+            return self._controller_steps(change)
+        return [self._step(one) for one in self.recovery.chain(change.step)]
+
+    def _controller_steps(self, change: RoutingChange) -> list[dict]:
+        controller = change.controller
+        assert controller is not None
+        read, ready = controller.read.amount, controller.ready.amount
+        stages: list[tuple[str, str | None, Fraction, Fraction]] = []
+        if controller.events is not None:
+            stages.append(("controller_read", None, controller.events[1].amount, read))
+        stages.extend(
+            (
+                ("controller", None, read, ready),
+                ("tunnel_installation", change.node, ready, change.instant.amount),
+            )
+        )
+
+        return [
+            {
+                "kind": kind,
+                "node": node,
+                "to": None,
+                "link": None,
+                "start": _number(start),
+                "end": _number(end),
+                "duration": _number(end - start),
+            }
+            for kind, node, begin, finish in stages
+            if (start := max(self.start, begin)) < (end := min(self.end, finish))
+        ]
 
     @staticmethod
     def _step(step: RecoveryStep) -> dict:
@@ -678,7 +709,11 @@ class Course:
     def fullest(self, topology: Topology) -> dict | None:
         """The fullest link direction once routes have stopped changing, as of a case."""
         settled = self.followed.settled
-        rows = None if settled is None else self.loads(settled)
+        rows = (
+            None
+            if settled is None or not self.followed.has_after
+            else self.loads(settled)
+        )
         if not rows:
             return None
         direction = min(
@@ -689,11 +724,14 @@ class Course:
         if direction is None:
             return None
         load, capacity = rows[direction]
+        share = load / capacity
+        tied = sum(units * share == amount for amount, units in rows.values() if units)
         return {
             **direction_view(direction, topology),
             "load": _number(load),
             "capacity": _number(capacity),
-            "share": _number(load / capacity),
+            "share": _number(share),
+            "ties": tied - 1,
         }
 
     def places(self, at: Fraction) -> list[dict] | None:
@@ -1028,6 +1066,25 @@ class Failures:
     def _parallel(self) -> frozenset[frozenset[str]]:
         return parallel_pairs(self.topology)
 
+    def _filled_over(self, listed: FailureList) -> tuple[float | None, set[int]]:
+        """The question's ``max_utilization``, and the cases that break it."""
+        outcome = self.run[listed.question]
+        limit = outcome._limits.get(("max_utilization", None))
+        cases = {
+            (case.study, case.state, case.index): one.position
+            for one in listed.failures
+            if (case := one.case) is not None
+        }
+        over = {
+            cases.get((row["study"], row["state"], row["case"]))
+            for row in (outcome.violations if limit is not None else ())
+            if row["bound"] == "max_utilization"
+        }
+        return (
+            None if limit is None else _number(Fraction(limit.limit)),
+            {place for place in over if place is not None},
+        )
+
     def _named(self, listed: FailureList) -> dict:
         """Name and order the rows once. The order gives a failure its rank."""
         key = listed.question, listed.study
@@ -1045,25 +1102,36 @@ class Failures:
                 for one in listed.rows
                 for loss in (one.after, one.during, one.simulated)
             )
+            limit, over = self._filled_over(listed)
             fullest = (
                 {}
-                if losing or len(listed.rows) > _FLOWS
+                if losing
                 else {
-                    one.position: fullest_view(one.case, self.topology)
+                    one.position: found
+                    and found
+                    | {"over_limit": None if limit is None else one.position in over}
                     for one in listed.rows
+                    for found in [fullest_view(one.case, self.topology)]
                 }
             )
 
             def share(one: Failure) -> float:
                 found = fullest.get(one.position)
-                if found is None:
-                    return -1
-                return float("inf") if found["share"] is None else found["share"]
+                return -1 if found is None else found["share"]
 
             order(listed.rows, names, share if fullest else None)
             self._ordered[key] = {
                 "causes": causes,
                 "fullest": fullest if any(fullest.values()) else None,
+                "utilization_limit": limit,
+                # Without any loss the reader asks for it, and a record can lack it.
+                "fullest_recorded": None
+                if losing
+                else all(
+                    one.case.has_fullest
+                    for one in listed.rows
+                    if one.case is not None and one.case.failure is None
+                ),
                 "kind": kind_of([causes[one.position] for one in listed.rows])
                 if listed.varies == "failure"
                 else listed.varies,
@@ -1246,7 +1314,9 @@ class Failures:
         timed = [one.timed for one in listed.rows if one.timed is not None]
         lasted = {one.convergence.value for one in timed}
         excused = [one.after.excused for one in listed.rows if one.after is not None]
-        fullest = [one for one in (named["fullest"] or {}).values() if one is not None]
+        # In the order of the rows, so that the first of equal shares is the page's first.
+        filled = named["fullest"] or {}
+        fullest = [found for one in listed.rows if (found := filled.get(one.position))]
         # The rows of a list are answers to one question, which kept the same for all.
         recorded = {one.recorded for one in timed}
         longest = max(
@@ -1276,11 +1346,9 @@ class Failures:
             if timed
             else None,
             "excused": _number(max(excused, default=Fraction(0))),
-            "fullest": max(
-                fullest,
-                key=lambda one: float("inf") if one["share"] is None else one["share"],
-                default=None,
-            ),
+            "fullest": max(fullest, key=lambda one: one["share"], default=None),
+            "utilization_limit": named["utilization_limit"],
+            "fullest_recorded": named["fullest_recorded"],
         }
 
     def _apart(self, lists: Sequence[FailureList]) -> dict[tuple[str, int], list[dict]]:
@@ -1728,6 +1796,7 @@ class Failures:
                         for cause in course.moments.at(course.start).causes
                     ],
                     "readings": {
+                        **view["row"]["readings"],
                         "after": reading_view(part.loss_after),
                         "during": reading_view(part.loss_during),
                     },
@@ -2554,7 +2623,11 @@ class Failures:
             when = course.state(requested)
         elif at == "after":
             if course is not None:
-                if course.followed.settled is None:
+                if (gap := course.followed.unsettled) is not None:
+                    if gap.kind == "interrupted":
+                        raise ValueError(
+                            "Routes were still changing when the next event began"
+                        )
                     raise ValueError("Routes were still changing when the run ended")
                 if not course.has_after:
                     raise ValueError(

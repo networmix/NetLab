@@ -101,8 +101,15 @@ export function createOutline(host, desk) {
   }
 
   function paint() {
-    const draft = read(), { view } = desk;
-    if (draft.tree.errors.length) return;  // The list stays as it was until the text can be read again.
+    const draft = read(), { view, checked, drawingStatus } = desk;
+    if (draft.tree.errors.length) {
+      // Keep navigation while the YAML is unfinished, with no measurements from the previous drawing.
+      host.querySelectorAll('small, [data-section="demands"] [data-address^="list/"]').forEach(node => node.remove());
+      const head = host.querySelector('[data-section="network"] .head'), note = head?.querySelector("small");
+      if (note) note.textContent = drawingStatus;
+      else head?.append(element("small", {}, drawingStatus));
+      return;
+    }
     const { omitted } = view, some = omitted.physical ? "+" : "";  // How many of the left out are places is not known.
     const counts = [["places", view.places.length, some, byKind(view.places)], ["nodes", view.nodes.length + omitted.nodes], ["links", view.links.length + omitted.wires], ["cables", view.cables.length, some, byKind(view.cables)]].filter(([, n]) => n);
     const units = draft.value(["units"]), rules = draft.rules.map((one, i) => part(ruleName(one) || String(i + 1), Object.keys(one.set ?? {}).join(", "), `rules/${i}`));
@@ -113,10 +120,12 @@ export function createOutline(host, desk) {
     const chosen = desk.compare.chosen(), axes = desk.compare.axes(), { rows } = view;
     keepFocus(host, () => host.replaceChildren(
       section("recipe", made),
-      section("network", counts.map(([name, n, more, about]) => count(words.counted[name], n, name, more, about))),
-      ...["domains", "demands", "failures", "questions"].map(name => section(name, [...named(name), ...name === "demands" ? madeSets() : []])),
-      section("compare", axes.map(([name, note]) => part(name, note, `compare/${name}`)), rows.length > 1 ? words.runs(rows.length) : ""),
-      view.study && view.questions.length || chosen.length || axes.length ? section("metrics", [part(chosen[0] ?? text.record.unset, chosen.length > 1 ? `+${chosen.length - 1}` : "", "metrics")]) : "",
+      section("network", counts.map(([name, n, more, about]) => checked
+        ? count(words.counted[name], n, name, more, about)
+        : part(words.counted[name], "", `list/${name}`)), checked ? "" : drawingStatus),
+      ...["domains", "demands", "failures", "questions"].map(name => section(name, [...named(name), ...checked && name === "demands" ? madeSets() : []])),
+      section("compare", axes.map(([name, note]) => part(name, note, `compare/${name}`)), checked && rows.length > 1 ? words.runs(rows.length) : ""),
+      checked && view.study && view.questions.length || chosen.length || axes.length ? section("metrics", [part(chosen[0] ?? text.record.unset, chosen.length > 1 ? `+${chosen.length - 1}` : "", "metrics")]) : "",
       section("components", named("components")),
       ...others.filter(([name, rows]) => more || (name === "units" ? units : rows.length)).map(([name, rows]) => section(name, rows)),
       button(more ? words.less : words.more, () => { more = !more; paint(); }, { class: "quiet" })));

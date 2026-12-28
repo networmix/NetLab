@@ -18,10 +18,11 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 import yaml
-from netlab_model import build_model, read_document, view_digest
+from netlab_model import Refused, build_model, read_document, view_digest
 
 import netlab
 from netlab.jobs import _publish, _run_job
+from netlab.study_file import read_study_file
 from netlab_ui import _job_runner as controller
 from netlab_ui import _project_files
 from netlab_ui import workspace as service
@@ -1202,6 +1203,105 @@ def test_a_full_drawing_offers_its_own_metric_bindings_and_checks_other_rows(tmp
         with pytest.raises(WorkspaceError, match="near") as rejected:
             workspace.preview_row(draft)
         assert rejected.value.issues[0]["places"] == issue["places"]
+    finally:
+        workspace.close()
+
+
+def test_a_row_checks_inferred_report_bindings_against_the_study(tmp_path):
+    text = (ROW_REPORT + ROW_BINDING).replace("  failure_study: near\n", "")
+    source = tmp_path / "inferred.yaml"
+    source.write_text(text)
+    dependency = tmp_path / "links.csv"
+    dependency.write_text("A,B,100\n")
+    workspace = open_workspace(tmp_path)
+    try:
+        entries = {item["name"]: item for item in workspace.project_view()["files"]}
+        entry = entries[source.name]
+        input_id = entries[dependency.name]["id"]
+
+        def inputs():
+            return [
+                {
+                    "id": input_id,
+                    "revision": workspace.input_revision({"id": input_id})["revision"],
+                }
+            ]
+
+        revision = workspace.source({"id": entry["id"]})["revision"]
+        draft = {"id": entry["id"], "revision": revision, "text": text}
+        later = workspace.preview_drawing({**draft, "row": 1})
+        assert later["report_issues"] == []
+        assert "report_mismatch" not in later and "_report_selection" not in later
+        earlier = workspace.preview_row(draft)
+        assert earlier["report_mismatch"]["row"] == 1
+        issue = earlier["report_mismatch"]["issue"]
+        assert "_report_selection" not in earlier
+        assert issue["rule"] == "study-report-selection"
+        assert (
+            "one failure study name" in issue["message"] and "vars" in issue["message"]
+        )
+        assert issue["places"][0]["key_path"] == ["study", "vars", "design", "Far"]
+        assert issue["places"][0]["line"] == 10
+        (drawn,) = workspace.preview_drawing({**draft, "row": 1})["report_issues"]
+        assert {key: drawn[key] for key in issue} == issue
+
+        changed = {**draft, "text": text + "\n# Different draft\n"}
+        assert "report_mismatch" not in workspace.preview_row({**changed, "row": 1})
+        assert workspace.preview_drawing(changed)["report_mismatch"]["issue"] == issue
+        with_input = {**draft, "inputs": inputs()}
+        assert workspace.preview_drawing(with_input)["report_issues"] == []
+        assert (
+            workspace.preview_row({**with_input, "row": 1})["report_mismatch"]["row"]
+            == 1
+        )
+        dependency.write_text("A,B,200\n")
+        changed_input = {**with_input, "inputs": inputs(), "row": 1}
+        assert "report_mismatch" not in workspace.preview_row(changed_input)
+        unnamed = {"text": text, "inputs": inputs()}
+        # A new draft has its own source path and gets the same checks.
+        assert "report_mismatch" not in workspace.preview_row({**unnamed, "row": 1})
+        assert workspace.preview_drawing(unnamed)["report_mismatch"]["row"] == 1
+
+        output = tmp_path / "output"
+        output.mkdir()
+        study = read_study_file(source, output_dir=output)
+        jobs = list(study.jobs)
+        events = []
+        with pytest.raises(
+            Refused, match="different questions or failure studies"
+        ) as start:
+            netlab.run_jobs(
+                jobs, report=study.settings, processes=1, on_event=events.append
+            )
+        started_solves = [
+            event.row
+            for event in events
+            if event.kind == "started" and event.stage == "solve"
+        ]
+        assert started_solves == [jobs[0].row]
+        (failure,) = start.value.refusals
+        assert failure.message == issue["message"]
+        assert list(failure.places[0].key_path) == issue["places"][0]["key_path"]
+        assert failure.places[0].line == issue["places"][0]["line"]
+
+        repaired = (
+            text.replace("failures: $events", "failures: near")
+            .replace("failures: [{links: ab}]", "failures: [$outage]")
+            .replace("{events: near}", "{outage: {links: ab}}")
+            .replace("{events: far}", "{outage: {nodes: B}}")
+        )
+        assert (
+            workspace.preview_drawing({**draft, "text": repaired, "row": 1})[
+                "report_issues"
+            ]
+            == []
+        )
+        source.write_text(repaired)
+        fixed_output = tmp_path / "fixed"
+        fixed_output.mkdir()
+        fixed = read_study_file(source, output_dir=fixed_output)
+        result = netlab.run_jobs(fixed.jobs, report=fixed.settings, processes=1)
+        assert [row.status for row in result.values()] == ["completed", "completed"]
     finally:
         workspace.close()
 

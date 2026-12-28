@@ -40,8 +40,10 @@ from ._screen_study import (
     OPERATORS,
     ScreenConflict,
     ScreenStudy,
+    _compare_reading,
     _group_facts,
     _key,
+    _loss_reading,
     page_start,
     screen_title,
     variant_label,
@@ -449,6 +451,11 @@ def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
             and isinstance(expected, str)
             and expected.casefold() in actual.casefold()
         )
+    lower_bound = False
+    if key == "loss" and "_loss_reading" in row:
+        actual, lower_bound = row["_loss_reading"]
+        if actual is None:
+            return False
     if isinstance(actual, Reading):
         if actual.value is None:
             return False
@@ -463,7 +470,15 @@ def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
             raise ValueError(
                 f"{expression.get('label', key)}: the filter and reading use different units"
             )
-        return OPERATORS[op](actual.value, read_fraction(expected["exact"]))
+        return (
+            _compare_reading(
+                actual.value,
+                op,
+                read_fraction(expected["exact"]),
+                lower_bound=lower_bound,
+            )
+            is True
+        )
     if op in ("eq", "ne"):
         return OPERATORS[op](_key(actual), _key(expected))
     if type(actual) is not type(expected) or not isinstance(actual, (int, float, str)):
@@ -563,6 +578,11 @@ def _base_rows(
         )
         for key in METRICS:
             base[key] = observation.readings.get(key, unavailable_metric)
+        if ref.timed and table in {"runs", "case_summary"}:
+            loss, lower_bound = _loss_reading(observation)
+            base["_loss_reading"] = loss, lower_bound
+            if table == "runs" and lower_bound:
+                base["recorded_loss"] = loss
         if table == "case_summary":
             delivery = base["delivery"]
             base["loss_share"] = (
@@ -1350,7 +1370,13 @@ def _wire(row: Mapping[str, Any], names: Mapping[str, Mapping[str, str]]) -> Obj
         key: value.view() if isinstance(value, Reading) else value
         for key, value in row.items()
         if key
-        not in {"_failure_groups", "failure_group_alone", "_load_order", "_link_member"}
+        not in {
+            "_failure_groups",
+            "failure_group_alone",
+            "_load_order",
+            "_link_member",
+            "_loss_reading",
+        }
     }
     if "variant" in row:
         result["variant_label"] = names["variant"][_key(row["variant"])]
@@ -1886,6 +1912,11 @@ def table_view(
             case_readings=case_readings,
         )
     )
+    if table == "runs" and any("recorded_loss" in row for row in bases):
+        columns = (
+            *columns,
+            Column("recorded_loss", "Recorded loss (minimum)", "metric", "max"),
+        )
     if table == "runs" and any("max_concurrent" in row for row in bases):
         columns = (
             *columns,

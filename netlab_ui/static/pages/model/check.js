@@ -4,7 +4,7 @@ import { emptyAnswer } from "../../editing/view.js";
 import { readWith } from "./inputs.js";
 
 /** How many runs of a study are built after each change. */
-const most = 40;
+const rowsToCheck = (rows, all = false) => all ? rows : Math.min(rows, 40);
 /**
  * What an answer depends on, without the list of files that may serve it. A save gives the file another version and keeps
  * the text, so the answer stays. Another program that changes the file is noticed by the server.
@@ -22,7 +22,8 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  * { issues, read } for a text that NetLab refuses, with the versions of the files that it was read with, and the question. `onWait` is called when a question begins or ends,
  * and `onStale` when one of those files has another version now. The other runs of a study are built one after another, and
  * so is the whole of a recipe that stops after a step. `onRow(row, issue, answer)` tells of each, with no issue for a good one. The server stops
- * such a build when anything else is asked. It is asked for again while the page is open. `onMissingRow()` selects the first
+ * a background build to give way to a foreground request. A break in the connection is retried once. Rows without an
+ * answer are left unchecked. `onMissingRow()` selects the first
  * row after a refused drawing address. `saving()` is the save that is under way, or null. When `hasVariants()`
  * says the text may declare a batch, `onVariants(rows, key)` gets its roster before the drawing is built.
  */
@@ -55,7 +56,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
         ...path === "/preview/drawing" && capacityComparison ? { capacity_comparison: capacityComparison } : {}, ...read }) };
     } catch (error) {
       // Without an answer about the text itself, the next look at the page asks again.
-      return error.issues?.length ? { read, issues: error.issues } : { read, issues: [{ message: error.message, places: [] }], lost: true, stopped: error.code === "cancelled", missingRow: error.code === "row_not_found" };
+      return error.issues?.length ? { read, issues: error.issues } : { read, issues: [{ message: error.message, places: [] }], lost: true, interrupted: error.unanswered, stopped: error.code === "cancelled", missingRow: error.code === "row_not_found" };
     }
   }
 
@@ -70,16 +71,22 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     const send = at(here, allow);
     while (work.rows.length && current()) {
       const [row] = work.rows;
-      let said;
-      do {
-        const metricChoices = work.whole && row === work.shown;
-        said = await ask({ ...work.asked.question, row, upto: null, metricChoices }, "/preview/row", send);
+      const metricChoices = work.whole && row === work.shown;
+      const asked = { ...work.asked.question, row, upto: null, metricChoices };
+      let said, retried = false;
+      while (true) {
+        said = await ask(asked, "/preview/row", send);
         if (!current()) return;
-      } while (said.stopped);
-      if (said.lost && row !== work.shown) return;
+        if (said.stopped) continue;
+        if (!said.interrupted || retried) break;
+        retried = true;
+      }
       work.rows.shift();
-      const answer = JSON.stringify(said.read) === work.inputs ? said.answer : null;
-      onRow(row, said.issues?.[0] ?? answer?.report_issues?.[0] ?? null, answer);
+      const same = JSON.stringify(said.read) === work.inputs;
+      if (row !== work.shown && (said.lost || !same)) continue;
+      const answer = same ? said.answer : null;
+      const issue = said.issues?.[0] ?? answer?.report_issues?.[0] ?? null;
+      onRow(row, issue, answer);
     }
   }
 
@@ -126,7 +133,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     if (last && !last.asked.draft?.aborted && (last.rows > 1 || last.whole)) {
       const { asked, inputs, rows, whole, shown } = last;
       // The run on the screen comes first when its network was made only up to a step.
-      const count = allRows(asked.question) ? rows : Math.min(rows, most);
+      const count = rowsToCheck(rows, allRows(asked.question));
       const remaining = Array.from({ length: count }, (_, row) => row).filter(row => row !== shown);
       if (whole) remaining.unshift(shown);
       pending = { asked, inputs, shown, whole, rows: remaining };

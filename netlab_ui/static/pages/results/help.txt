@@ -2,6 +2,7 @@
 Each tab is a set of failures that a question asks about, or an answer without failures. The page opens with the first tab that lost traffic.
 ## The list of failures
 - The list starts with the greatest loss after convergence. If no failure loses traffic, it starts with the fullest link. A row opens the failure on the map.
+- Fullest link is the link with the greatest share of the capacity that the failure leaves it. If several directions of links are as full, the row names one, with an arrow, and counts the others. A bar has another color if it is above the max_utilization of the question.
 - The bar is the loss after convergence, and the dot the greatest loss during convergence. A row also has the loss at the end of its run if that is not the loss after convergence.
 - Loss without failures is a part of every loss in the list. A failure can also lower it. With outages only means that the outages of the question are still there. If the failures lose their traffic at different times, that loss can differ, and then each row has its own.
 - The loss during convergence comes from a question over time with the same failures and the same traffic. Not simulated means that no such question was asked. Simulate adds it for all failures of the question at once, or for one failure on its page. While they are computed, the tab of the question says simulating.

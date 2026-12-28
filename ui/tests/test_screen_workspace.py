@@ -8,8 +8,10 @@ from contextlib import closing, contextmanager
 from copy import deepcopy
 from csv import DictReader
 from dataclasses import replace
+from functools import partial
 from hashlib import sha256
 from json import dumps, loads
+from multiprocessing import get_context
 from pathlib import Path
 from queue import Queue
 from shutil import copyfile
@@ -33,7 +35,7 @@ from netlab.cli import main
 from netlab.jobs import _publish, _run_job
 from netlab.plan import _remember_model
 from netlab.study_file import read_study_file
-from netlab_ui import _inspection, server
+from netlab_ui import _inspection, _job_runner, server
 from netlab_ui import workspace as workspace_module
 from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
@@ -595,6 +597,17 @@ def test_previous_answer_survives_launch_for_one_generation(tmp_path):
         workspace.close()
 
 
+def _hold_study_after_first_publication(pipe, *args, finish):
+    def send(update):
+        pipe.send(update)
+        kind, data = update
+        if kind == "event" and data[2] == "published":
+            if not finish.wait(30):
+                raise TimeoutError("The study test did not release publication.")
+
+    _job_runner._execute(SimpleNamespace(send=send, close=pipe.close), *args)
+
+
 def test_running_study_keeps_planned_variants_before_and_after_first_publication(
     tmp_path, monkeypatch
 ):
@@ -614,7 +627,7 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
     )
     workspace = open_workspace(tmp_path)
     started, published = Event(), Event()
-    begin, finish = Event(), Event()
+    begin, finish = Event(), get_context("spawn").Event()
     original_run, original_event = workspace._run, workspace._job_event
 
     def inspect_queue(*args):
@@ -622,18 +635,23 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
         assert begin.wait(30)
         original_run(*args)
 
-    def pause_after_publication(
+    def note_publication(
         job, outputs, folder, parent, name, stage, state, status, content, revision
     ):
         original_event(
             job, outputs, folder, parent, name, stage, state, status, content, revision
         )
-        if state == "published" and not published.is_set():
+        if state == "published":
             published.set()
-            assert finish.wait(30)
 
+    # Hold the batch process where it publishes files. The workspace only receives its events.
+    monkeypatch.setattr(
+        _job_runner,
+        "_execute",
+        partial(_hold_study_after_first_publication, finish=finish),
+    )
     monkeypatch.setattr(workspace, "_run", inspect_queue)
-    monkeypatch.setattr(workspace, "_job_event", pause_after_publication)
+    monkeypatch.setattr(workspace, "_job_event", note_publication)
     try:
         (entry,) = workspace.project_view()["files"]
         draft = workspace.source({"id": entry["id"]})
@@ -662,9 +680,9 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
         assert published.wait(30)
         workspace.screen_study(request)
         wait_for_screen_rows(workspace, timeout=30)
-        partial = workspace.screen_study(request)
-        assert partial["progress"] == {"ready": 1, "total": 2, "running": True}
-        baseline, candidate = partial["variants"]
+        running = workspace.screen_study(request)
+        assert running["progress"] == {"ready": 1, "total": 2, "running": True}
+        baseline, candidate = running["variants"]
         assert baseline["rows"]["key"] != queued["variants"][0]["rows"]["key"]
         assert candidate["rows"]["key"] == queued["variants"][1]["rows"]["key"]
         assert (baseline["key"], baseline["baseline"], row_counts(baseline)) == (
@@ -685,7 +703,7 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
             "job": job["id"],
         }
         table = workspace.screen_table(table_request)
-        assert table["progress"] == partial["progress"]
+        assert table["progress"] == running["progress"]
         assert table["missing_count"] == 1
         (record,) = [
             entry
@@ -701,7 +719,7 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
             }
             assert workspace.screen_table(named)["progress"]["total"] == 1
             cases = workspace.screen_table({**named, "study_rows": True})
-            assert cases["progress"] == partial["progress"]
+            assert cases["progress"] == running["progress"]
             assert cases["runs"]["planned"] == 2
             with pytest.raises(WorkspaceError) as pending:
                 workspace.screen_table({**named, "study_rows": True, "format": "csv"})

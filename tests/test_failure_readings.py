@@ -119,6 +119,18 @@ def test_a_stopped_run_bounds_its_readings_from_below(solve):
     # Routes changed last at 50 ms, not at the end of the run.
     times = [_said(one) for one in _parts(run, "convergence").values()]
     assert max(value or 0 for value, *_ in times) == 50
+    explorer = RunExplorer(run)
+    position = next(
+        one.position for one in listed.rows if one.timed.convergence.value is not None
+    )
+    screen = explorer.time_screen(question="timed", run=position)
+    latest = screen["events"]["rows"][-1]
+    at = latest["start"]["exact"].removesuffix("/1")
+    case = explorer.failure("timed", run=position, at=at)["row"]["readings"]
+    reading = latest["duration_reading"]
+    assert case["convergence"]["value"] == reading["value"]["approx"] == 50
+    assert case["convergence"]["bound"] == reading["bound"] == "at_least"
+    assert case["convergence"]["gap"]["kind"] == reading["gaps"][0]["kind"] == "stopped"
 
 
 def test_a_run_whose_window_is_too_short_says_so(solve):

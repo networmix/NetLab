@@ -785,11 +785,15 @@ def _remember_model(preparation: _Preparation, job: ModelJob, model: dict) -> No
     row = job.row
     selected = model.pop("report", None)
     if selected is not None:
-        if preparation.selected is not None and not _same_typed(
-            selected, preparation.selected
-        ):
-            raise ValueError(
-                f"Row {row!r} selects different questions or failure studies"
+        from .study_file import _check_report_selection, _study_document
+
+        if preparation.selected is not None:
+            _check_report_selection(
+                selected,
+                preparation.selected,
+                row,
+                job.coordinates,
+                lambda: _study_document(job),
             )
         if not _same_typed(
             {k: selected.get(k) for k in preparation.report}, preparation.report

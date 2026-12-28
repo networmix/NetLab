@@ -14,7 +14,7 @@ from netlab_model import fraction_text
 
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
-from ._run_course import convergence_reading, routing_periods
+from ._run_course import convergence_gap, convergence_reading, routing_periods
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
 from .metrics.model import _published as published
@@ -30,7 +30,7 @@ STRETCH_SHARE = 0.99
 """The share of delivered traffic whose path stretch a row states."""
 
 _KINDS = {"link": "link", "wire": "link", "node": "node"}
-_NONE = ("no_traffic", "no_change", "no_time")
+_NONE = ("no_traffic", "no_change", "no_time", "interrupted")
 """The gaps of a reading that has nothing to measure."""
 
 
@@ -111,6 +111,11 @@ class Followed:
         self.settled = None if settled is None else settled.amount
 
     @property
+    def has_after(self) -> bool:
+        """Whether the period includes any time with settled routes."""
+        return self.settled is not None and self.settled < self.end
+
+    @property
     def recorded(self) -> bool:
         return self.run.traffic is not None
 
@@ -151,7 +156,7 @@ class Followed:
         """Why the run does not say when its routes came to rest, or None if it does."""
         if self.settled is not None:
             return None
-        return self.run.gap or ReadingGap("not_reached")
+        return convergence_gap(self.run, self.end)
 
     @property
     def loss_during(self) -> PartReading:
@@ -163,13 +168,16 @@ class Followed:
         stop = self.end if self.settled is None else self.settled
         if not any(row[2].offered for row in self.traffic if row[0] < stop):
             return PartReading(None, ReadingGap("no_traffic"))
-        return PartReading(loss.share, self.unsettled)
+        gap = self.unsettled
+        return PartReading(
+            loss.share, gap if gap is None or gap.kind != "interrupted" else None
+        )
 
     @property
     def loss_after(self) -> PartReading:
         """The share lost at the end, after routes have stopped changing."""
-        if self.unsettled is not None:
-            return PartReading(None, self.unsettled)
+        if (gap := self.unsettled) is not None:
+            return PartReading(None, gap)
         assert self.settled is not None
         if self.settled >= self.end:
             # The next event came as soon as the routes were at rest.
@@ -187,7 +195,10 @@ class Followed:
             ((end - start) * loss.lost for start, end, loss, _ in self.traffic),
             Fraction(0),
         )
-        return PartReading(lost, self.unsettled or self._cut)
+        gap = self.unsettled
+        return PartReading(
+            lost, self._cut if gap is None or gap.kind == "interrupted" else gap
+        )
 
     @property
     def _cut(self) -> ReadingGap | None:
@@ -217,10 +228,17 @@ class Followed:
     def convergence(self) -> PartReading:
         """The longest time from an event until the last change of a route it caused."""
         if self.period is not None:
-            return self.period.convergence(self.unsettled)
+            return self.period.convergence(self.run)
         unit = self.run.time_unit
         if windows := routing_periods(self.run, self.run.recovery):
-            longest = max(changed - start for start, changed, *_ in windows)
+            longest = max(
+                (
+                    changed - start
+                    for start, changed, *_ in windows
+                    if changed is not None
+                ),
+                default=Fraction(0),
+            )
             return convergence_reading(Quantity(longest, unit), self.unsettled)
         if self.settled is not None and self.one_state:
             return convergence_reading(Quantity(self.settled - self.start, unit), None)
@@ -695,14 +713,14 @@ def direction_view(
 
 def fullest_view(case: Case | None, topology: Topology) -> dict | None:
     """The link direction with the greatest share of its remaining capacity in use."""
-    found = None if case is None or not case.has_loads else case.fullest
-    if found is None:
+    if case is None or not case.has_fullest or (found := case.fullest) is None:
         return None
     return {
         **direction_view(found.direction, topology),
         "load": float(found.load.amount),
         "capacity": float(found.capacity.amount),
-        "share": None if found.share is None else float(found.share),
+        "share": float(found.share),
+        "ties": found.ties,
     }
 
 

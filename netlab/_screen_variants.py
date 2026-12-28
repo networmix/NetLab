@@ -755,15 +755,16 @@ def _beside(
                 "text": match["text"],
                 "runs": match["runs"],
             }
-            reason = _incomparable(metric, cell, other, match)
+            reasons = _incomparable(metric, cell, other, match)
             compared, offers, roundings = compare(name, cell, match)
             if offers:
                 entry["offered"] = offers
             if roundings:
                 entry["roundings"] = roundings
-            reason = compared if reason is None or offers else reason
-            entry["comparable"] = reason is None
-            if reason is None:
+            if not reasons or offers:
+                reasons = [compared] if compared else []
+            entry["comparable"] = not reasons
+            if not reasons:
                 normalization = metric_facts(name).normalization
                 effect, unusable = paired_effect(
                     _amount(cell["median"]),
@@ -773,7 +774,7 @@ def _beside(
                     baseline_label="the other run",
                 )
                 if effect is None:
-                    reason = "; ".join(item.message for item in unusable)
+                    reasons = [item.message for item in unusable]
                 else:
                     before, after = _amount(match["median"]), _amount(cell["median"])
                     change = (
@@ -786,8 +787,9 @@ def _beside(
                         "estimate": {"approx": float(change)},
                         **_effect_text(name, normalization, change),
                     }
-            if reason is not None:
-                entry["reason"] = reason
+            if reasons:
+                entry["reason"] = " / ".join(reasons)
+                entry["reasons"] = reasons
             shown.append(entry)
         result.append(
             {
@@ -806,7 +808,7 @@ def _cell_key(value: Mapping[str, Any]) -> tuple[str, Any]:
 
 def _incomparable(
     metric: Object, cell: Object, other: Object, match: Object
-) -> str | None:
+) -> list[str]:
     """Why the medians of two runs do not compare, if they do not."""
     missing = list(
         dict.fromkeys(
@@ -817,20 +819,20 @@ def _incomparable(
         )
     )
     if missing:
-        return " / ".join(missing)
+        return missing
     for item, name in ((cell, "This run"), (match, "The other run")):
         if item["median"] is None or item["median"].get("status"):
-            return f"{name} has no finite median"
+            return [f"{name} has no finite median"]
     if metric["units"] != other["units"]:
         units = " and ".join(
             " or ".join(view["units"]) or "no unit" for view in (metric, other)
         )
-        return f"Different units: {units}"
+        return [f"Different units: {units}"]
     if metric["horizons"] != other["horizons"]:
         horizons = " and ".join(
             " or ".join(view["horizons"]) or "none" for view in (metric, other)
         )
-        return f"Different horizons: {horizons}"
+        return [f"Different horizons: {horizons}"]
     points, others = (
         {
             tuple(
@@ -844,11 +846,11 @@ def _incomparable(
         for view, item in ((metric, cell), (other, match))
     )
     if points != others:
-        return (
+        return [
             f"Different points: {len(points)} and {len(others)}, "
             f"{len(points & others)} the same"
-        )
-    return None
+        ]
+    return []
 
 
 def _question_variants(
@@ -1644,6 +1646,25 @@ def variants_view(
     questions = _questions(study)
     study_questions, default_study_question = _study_questions(study, rows_asked, axis)
     choices = _answered_scopes(study_questions)
+    selected_rows = [row for rows in groups.values() for row in rows]
+    ready = {row.row: row for row in study.rows}
+    missing_selection = bool(selected_rows) and not any(
+        (record := ready.get(row.row)) is not None and record.identity is not None
+        for row in selected_rows
+    )
+    if missing_selection:
+        known, default_study_question = _study_questions(study, {}, axis)
+        study_questions = [
+            {
+                **{key: item[key] for key in ("question", "study", "panel")},
+                "status": "unavailable",
+                "has_failures_or_works": item["has_failures_or_works"],
+            }
+            if item["status"] == "answered"
+            else item
+            for item in known
+        ]
+        choices = _answered_scopes(known)
     chosen = (
         QuestionScope.from_view(questions[0])
         if questions and "metrics" not in report
@@ -1677,12 +1698,12 @@ def variants_view(
         if (
             chosen not in choices
             and chosen.view() not in questions
+            and chosen != planned_scope
             and not study.running
         ):
             raise ValueError("The study has no such question under these failures")
     if chosen is not None:
         selection.update(chosen.view())
-    ready = {row.row: row for row in study.rows}
     points = StudyPoints(
         {
             row.row: study.shared(row.coordinates, axis)
@@ -1915,6 +1936,9 @@ def variants_view(
         "study": selection.get("study"),
         "questions": questions,
         "study_questions": study_questions,
+        "missing_selection": len(selected_rows)
+        if missing_selection and not study.running
+        else 0,
         "default_study_question": None
         if default_study_question is None
         else {key: default_study_question[key] for key in ("question", "study")},

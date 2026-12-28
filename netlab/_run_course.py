@@ -37,7 +37,7 @@ class ConvergencePeriod:
 
     start: Quantity
     settled: Quantity | None
-    """The last route change (the start if none changed), or None if cut by the run."""
+    """The last route change (the start if none changed), or None if interrupted."""
     end: Quantity
     events: tuple[int, ...]
     """Places in ``TimeRun.events`` of the events that changed the network."""
@@ -48,13 +48,23 @@ class ConvergencePeriod:
     last_change: Quantity | None = None
     """The last observed routing change, even if the run did not confirm settlement."""
 
-    def convergence(self, gap: ReadingGap | None) -> PartReading:
+    def convergence(self, run: TimeRun) -> PartReading:
         """The time from the start to the last route change, as `convergence_reading`."""
+        gap = convergence_gap(run, self.end.amount) if self.settled is None else None
+        if gap is not None and gap.kind == "interrupted":
+            return PartReading(None, gap)
         last = self.settled or self.last_change
         if last is None:
             return convergence_reading(None, gap)
         lasted = Quantity(last.amount - self.start.amount, last.unit)
         return convergence_reading(lasted, gap)
+
+
+def convergence_gap(run: TimeRun, end: Fraction) -> ReadingGap:
+    """Why routes were still changing when a period ended."""
+    if end < run.covered[1].amount:
+        return ReadingGap("interrupted")
+    return run.gap or ReadingGap("not_reached")
 
 
 def convergence_reading(lasted: Quantity | None, gap: ReadingGap | None) -> PartReading:
@@ -188,10 +198,22 @@ def _peaks(run: TimeRun, cuts: list[Fraction]) -> dict[int, DirectionPeak]:
     return peaks
 
 
+def _changes_network(event: Mapping[str, object]) -> bool:
+    # Redundant actions can change the network together without an individual effect.
+    settings = event.get("set")
+    return (
+        ("change" in event or "batch" in event)
+        and (event.get("work_effect") != "none" or bool(event.get("change")))
+        or event["kind"] == "task_end"
+        and isinstance(settings, Mapping)
+        and "capacity" in settings
+    )
+
+
 def routing_periods(
     run: TimeRun,
     recovery: Recovery | None,
-) -> tuple[tuple[Fraction, Fraction, Fraction, tuple[int, ...]], ...] | None:
+) -> tuple[tuple[Fraction, Fraction | None, Fraction, tuple[int, ...]], ...] | None:
     """Cuts and settling instants without reading traffic or loads."""
     from netlab_model import read_fraction
 
@@ -202,13 +224,10 @@ def routing_periods(
         return ()
     raw_events = run._row["events"]
     instants = [read_fraction(event["instant"]) for event in raw_events]
-    # Redundant actions can change the network together without an individual effect.
     triggers = [
         index
         for index, event in enumerate(raw_events)
-        if instants[index] < finish
-        and (event.get("work_effect") != "none" or event.get("change"))
-        and ("change" in event or "batch" in event)
+        if instants[index] < finish and _changes_network(event)
     ]
 
     # Use the cause of each change to assign it to a period. A change at the
@@ -226,15 +245,19 @@ def routing_periods(
         origins.append(origin)
         windows[origin] = max(windows.get(origin, origin), step.end.amount)
     changes: list[tuple[Fraction, Fraction]] = []
+    observed: set[tuple[Fraction, Fraction]] = set()
     for change in recovery.changes:
-        origin = (
-            instants[change.event]
-            if change.event is not None
-            else change.instant.amount
-            if change.step is None
-            else origins[change.step]
-        )
         at = change.instant.amount
+        if (controller := change.controller) is not None:
+            origin = at
+            if controller.events is not None:
+                first, last = controller.events
+                origin = last.amount
+                observed.add((first.amount, origin))
+        elif change.event is not None:
+            origin = instants[change.event]
+        else:
+            origin = at if change.step is None else origins[change.step]
         changes.append((origin, at))
         windows[origin] = max(windows.get(origin, origin), at)
 
@@ -272,8 +295,20 @@ def routing_periods(
         rest = max(cuts[last], run.convergence.amount)
         latest[last] = max(latest.get(last, rest), rest)
 
+    # Earlier periods the answer still accounts for ended before its last cause.
+    interrupted: set[int] = set()
+    for first, last in observed:
+        interrupted.update(
+            range(bisect_right(cuts, first) - 1, bisect_right(cuts, last) - 1)
+        )
+
     return tuple(
-        (start, min(end, latest.get(index, start)), end, tuple(event_groups[index]))
+        (
+            start,
+            None if index in interrupted else min(end, latest.get(index, start)),
+            end,
+            tuple(event_groups[index]),
+        )
         for index, (start, end) in enumerate(pairwise(cuts))
     )
 
@@ -290,13 +325,15 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
     peaks = _peaks(run, cuts)
     unit = run.rate_unit, run.time_unit
     found = []
-    for index, (start, settled, end, events) in enumerate(windows):
-        reached = index < len(windows) - 1 or run.convergence is not None
+    for index, (start, changed, end, events) in enumerate(windows):
+        settled = changed
+        if index == len(windows) - 1 and run.convergence is None:
+            settled = None
         lost_before = lost_after = excused = None
         if integral is not None:
             left, excused_left = integral(start)
             right, excused_right = integral(end)
-            if reached:
+            if settled is not None:
                 middle, _ = integral(settled)
                 lost_before = Quantity(middle - left, unit)
                 lost_after = Quantity(right - middle, unit)
@@ -306,14 +343,14 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
         found.append(
             ConvergencePeriod(
                 Quantity(start, run.time_unit),
-                Quantity(settled, run.time_unit) if reached else None,
+                None if settled is None else Quantity(settled, run.time_unit),
                 Quantity(end, run.time_unit),
                 events,
                 lost_before,
                 lost_after,
                 excused,
                 peaks.get(index),
-                Quantity(settled, run.time_unit),
+                None if changed is None else Quantity(changed, run.time_unit),
             )
         )
     return tuple(found)

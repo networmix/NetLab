@@ -415,6 +415,28 @@ def test_timed_study_reports_recorded_loss_without_a_loss_share(checked):
     assert page["status"] == "unavailable"
     assert page["reason"] == "placement-required"
 
+    def distribute(offered):
+        zero = replace(
+            timed,
+            readings={
+                "loss": Reading(Fraction(), ("Gb/s", "s")),
+                "loss_share": Reading(Fraction())
+                if offered
+                else Reading(None, reason="no-offered-traffic"),
+            },
+        )
+        chosen = ScreenStudy.from_rows([replace(row, observations=(zero,))])
+        answer = study_view(chosen, selection={"question": "works"}, metric="loss")
+        (series,) = answer["distribution"]["series"]
+        return series
+
+    no_traffic = distribute(False)
+    assert not no_traffic["points"] and no_traffic["no_traffic_share"]["exact"] == "1/1"
+    assert no_traffic["past"]["share"]["reason"] == "no-weight"
+    measured_zero = distribute(True)
+    assert measured_zero["points"][0]["value"]["exact"] == "0/1"
+    assert measured_zero["past"]["share"]["exact"] == "0/1"
+
 
 def test_case_explains_why_a_scale_search_has_no_loads(tmp_path):
     doc = yaml.safe_load(STATIC)
@@ -1629,6 +1651,49 @@ def test_incomplete_timed_case_bounds_the_volume_but_does_not_rank(
     assert (
         not case["loss_during"] and not case["loss_after"] and not case["loss_at_end"]
     )
+
+    # The recorded amount establishes a strict exceedance only below the bound.
+    for threshold, proven in ((100, True), (250, False)):
+        answer = study_view(
+            study,
+            selection={"question": "timed", "study": failed.study},
+            metric="loss",
+            limits=[
+                {
+                    "metric": "loss",
+                    "op": "le",
+                    "exact": f"{threshold}/1",
+                    "unit": failed.readings["loss"].unit,
+                }
+            ],
+        )
+        (series,) = answer["distribution"]["series"]
+        assert all(point["value"]["exact"] != "250/1" for point in series["points"])
+        assert series["runs"] == {"used": 0, "planned": 1}
+        past = series["past"]
+        assert past["runs"] == {"used": int(proven), "planned": 1}
+        assert past["weight"]["approx"] == int(proven)
+        assert past["unmeasured_weight"]["approx"] == int(not proven)
+        (group,) = answer["failure_kinds"]
+        (participant,) = answer["participants"]["rows"]
+        if proven:
+            assert (
+                group["share"]["exact"] == participant["past_share"]["exact"] == "1/1"
+            )
+        else:
+            assert (
+                group["share"]["reason"]
+                == participant["past_share"]["reason"]
+                == "threshold-undecided"
+            )
+        matched = table_view(study, **group["table_query"])
+        assert isinstance(matched, dict)
+        matches = matched["rows"]
+        if proven:
+            assert matches[0]["recorded_loss"]["exact"] == "250/1"
+        assert [row["case_ref"] for row in matches] == (
+            [failed.ref.view()] if proven else []
+        )
 
 
 def test_timed_runs_start_with_the_greatest_loss(tmp_path):

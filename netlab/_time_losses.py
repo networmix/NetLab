@@ -26,7 +26,7 @@ from ._losses import (
     _Traffic,
 )
 from ._run_course import routing_periods
-from ._time_failures import _changes, batch_change, failure_spans
+from ._time_failures import _changes, batch_change, failure_spans, unmasked_starts
 from .results import Quantity, _facts
 
 if TYPE_CHECKING:
@@ -205,32 +205,82 @@ class _Participants:
 class _Failures(_Participants):
     """Physical causes at an instant and causes that enter the current period."""
 
-    def __init__(self, run: TimeRun) -> None:
+    def __init__(
+        self, run: TimeRun, operations: _Operations, covered: Fraction
+    ) -> None:
         super().__init__()
+        self._operations = operations
         spans = failure_spans(run._row)
+        unmasked = unmasked_starts(
+            run._row, run._owner_model, spans, operations.down, covered
+        )
         self.values: dict[str, Mapping[str, object] | None] = {}
+        self.mask_changes: dict[Fraction, list[tuple[str, int]]] = defaultdict(list)
+        self.releases: dict[Fraction, set[str]] = defaultdict(set)
+        self.masked: Counter[str] = Counter()
         starts_at_zero = {_identity(span.cause) for span in spans if span.start == 0}
         for cause in run._row["case"]["causes"]:
             key = _identity(cause)
             if key not in starts_at_zero:
                 self.values[key] = cause
                 self.active[key] = 1
-        for span in spans:
+        for index, span in enumerate(spans):
             key = _identity(span.cause)
             self.values[key] = span.cause
-            self.changes[span.start].append((key, 1))
-            if span.start_changed:
-                self.entries[span.start].add(key)
+            released = unmasked.get(index)
+            start = span.start if released is None else released.at
+            if start != span.start:
+                self.mask_changes[span.start].append((key, 1))
+                until = start if start is not None else span.stop
+                if until is not None:
+                    self.mask_changes[until].append((key, -1))
+            if start is None:
+                continue
+            self.changes[start].append((key, 1))
+            if released is not None and released.same_element:
+                self.releases[start].add(key)
+            elif released is not None or span.start_changed:
+                self.entries[start].add(key)
             if span.stop is not None:
                 self.changes[span.stop].append((key, -1))
                 if span.stop_changed:
                     self.entries[span.stop].add(key)
 
+    def advance(self, instant: Fraction, *, new_period: bool) -> None:
+        super().advance(instant, new_period=new_period)
+        for key, sign in self.mask_changes.get(instant, ()):
+            self.masked[key] += sign
+            if not self.masked[key]:
+                del self.masked[key]
+        if released := self.releases.get(instant):
+            # A same-element handoff can continue this period's cause without
+            # changing the network. It cannot join an unrelated convergence.
+            operations = self._operations
+            earlier = {
+                (_identity(cause["element"]), cause["effect"])
+                for key in self.joined
+                if (cause := self.values[key]) is not None
+            }
+            earlier.update(
+                (_identity(work["target"]), "down")
+                for key in operations.joined
+                if (work := operations.values[key])["kind"] == "work"
+            )
+            for key in released:
+                cause = self.values[key]
+                assert cause is not None
+                element = _identity(cause["element"])
+                if (element, "down") in earlier or (
+                    element,
+                    cause["effect"],
+                ) in earlier:
+                    self.joined.add(key)
+
     def down_elements(self) -> tuple[object, ...]:
         """Physical outages, even during a period attributed to other events."""
         return tuple(
             cause["element"]
-            for key in self.active
+            for key in dict.fromkeys((*self.active, *self.masked))
             if (cause := self.values[key]) is not None and cause["effect"] == "down"
         )
 
@@ -267,6 +317,7 @@ class _Operations(_Participants):
     ) -> None:
         super().__init__()
         self.values: dict[str, Mapping[str, object]] = {}
+        self.down: list[tuple[Mapping[str, object], Fraction, Fraction]] = []
         if not has_operations(run):
             return
 
@@ -279,6 +330,7 @@ class _Operations(_Participants):
                     )
 
         running: dict[str, str] = {}
+        working_down: dict[str, tuple[Mapping[str, object], Fraction]] = {}
         campaigns: dict[str, tuple[str, ...]] = {}
         maintenance = run._owner_model.maintenance
         phases: dict[str, Sequence[Mapping[str, object]]] = {}
@@ -294,6 +346,9 @@ class _Operations(_Participants):
             subject = _identity((health, name, section, address))
             at = read_fraction(event["instant"])
             previous = running.get(subject)
+            target = operation_target(section, address)
+            if (down := working_down.pop(subject, None)) is not None:
+                self.down.append((*down, at))
             if kind == "task_start" and event.get("set"):
                 campaigns[subject] = tuple(
                     event.get(
@@ -309,11 +364,10 @@ class _Operations(_Participants):
                         maintenance.value("phases", maintenance.row(name)) or (),
                     )
                 program = phases[name]
-                action = (
-                    "drain"
-                    if program and "drain" in program[event.get("phase", 0)]
-                    else "work"
-                )
+                phase = program[event.get("phase", 0)] if program else {}
+                action = "drain" if "drain" in phase else "work"
+                if phase.get("effect") == "down":
+                    working_down[subject] = target, at
             else:
                 action = (
                     "undrain"
@@ -351,7 +405,7 @@ class _Operations(_Participants):
             key: dict[str, object] = {
                 "kind": action,
                 "name": name,
-                "target": operation_target(section, address),
+                "target": target,
             }
             if len(names) == 1:
                 key["campaign"] = names[0]
@@ -373,6 +427,9 @@ class _Operations(_Participants):
             elif traced[index] > at:
                 self.changes[at].append((identity, 1))
                 self.changes[traced[index]].append((identity, -1))
+        if working_down:
+            covered = run.covered[1].amount
+            self.down.extend((*down, covered) for down in working_down.values())
 
 
 def _unknown_bgp(recovery: Recovery | None) -> dict[Fraction, int]:
@@ -462,8 +519,8 @@ def time_losses(
     delivery = _delivery_changes(run, traffic, rows, by) if stop > first else {}
     leaves = len(run.leaves)
     rates = _Rates()
-    failures = _Failures(run)
     operations = _Operations(run, recovery)
+    failures = _Failures(run, operations, covered)
     operation_names = operations.values
     if merge_work_phases:
         # A Maintenance row is one task even if it includes several actions.
@@ -480,7 +537,9 @@ def time_losses(
     failed_with = {axis: _identity(kept[axis]) for axis in _CAUSES if axis in kept}
     operated_with = _identity(kept["operation"]) if "operation" in kept else None
     # Without a trace, use the measured final convergence for changes of either kind.
-    uncertain_since = min((*failures.entries, *operations.entries), default=covered)
+    uncertain_since = min(
+        (*failures.entries, *failures.releases, *operations.entries), default=covered
+    )
     certain_again = run.convergence.amount if run.convergence is not None else covered
     windows = periods or ((Fraction(0), Fraction(0), covered, ()),)
     if (
@@ -501,13 +560,14 @@ def time_losses(
         certain_again,
         *delivery,
         *failures.changes,
+        *failures.mask_changes,
         *operations.changes,
         *starts,
         *unknown_bgp,
         *unknown_routes,
         *operations.entries,
     }
-    boundaries.update(window[1] for window in windows)
+    boundaries.update(settled for _, settled, _, _ in windows if settled is not None)
     no_failure = operation = unknown = bgp_unknown = Fraction(0)
     causes_known = True
     prior_loss: bool | None = False
@@ -521,8 +581,8 @@ def time_losses(
         if new_period:
             start, settled, end, _ = starts[instant]
             lost_before = prior_loss
-        failures.advance(instant, new_period=new_period)
         operations.advance(instant, new_period=new_period)
+        failures.advance(instant, new_period=new_period)
         for change, sign in delivery.get(instant, ()):
             rates.change(change, sign)
         observed = rates.covered == leaves
@@ -538,7 +598,7 @@ def time_losses(
         period = _window_key(start, end)
         if period_filter is not None and period != period_filter:
             continue
-        rebuilding = instant < settled
+        rebuilding = settled is None or instant < settled
         unknown_period = periods is None and uncertain_since <= instant < certain_again
         failed, unresolved = failures.participants(
             rebuilding=rebuilding,
