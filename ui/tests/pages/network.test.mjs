@@ -62,6 +62,20 @@ test("a state tells which cables were cut", () => {
   assert.deepEqual([cut({}), cut({ physical: ["duct"] }), cut({ either: [["duct"], ["r[1]"]] }), readState(null, network).cut(duct)], [false, true, true, false]);
 });
 
+test("a cable that failed stands apart from the others between the same places", () => {
+  const [duct] = now.cables, group = { ...duct, cables: ["duct", "spare", "third"].map(id => ({ id })) };
+  const parts = (down, groups = [group]) => {
+    const look = readState({ down: { nodes: [], wires: [], physical: [], ...down } }, network);
+    return look.parted(groups).map(one => [one.cables.map(({ id }) => id).join(" "), look.cable(one).failed, look.cable(one).either]);
+  };
+  assert.deepEqual(parts({}), [["duct spare third", false, false]]);
+  assert.deepEqual(parts({ physical: ["duct"] }), [["spare third", false, false], ["duct", true, false]]);
+  assert.deepEqual(parts({ physical: ["duct"], either: [["spare"], ["r[1]"]] }), [["third", false, false], ["spare", false, true], ["duct", true, false]]);
+  assert.deepEqual(parts({ physical: ["duct", "spare", "third"] }), [["duct spare third", true, false]]);
+  const keys = readState({ down: { physical: ["duct"] } }, network).parted([group]).map(one => one.key);
+  assert.equal(new Set([group.key, ...keys]).size, 3);
+});
+
 test("a state tells what failed, and the fuller direction of a link decides", () => {
   const { item, bundle, cable, loads } = readState({
     down: { nodes: ["r[1]"], wires: [["up", "o", "r[1]"]], physical: ["duct"] },

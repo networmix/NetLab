@@ -45,7 +45,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   tools.addEventListener("click", () => edit?.onLook?.());
   host.append(node);
 
-  let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
+  let network, index, whole = null, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
   let sought = false;  // Whether the chosen object was asked for outside the drawing, which then has to bring it into sight.
   let seeking = false;  // Whether the next drawing has to do that.
   let returning = false;  // Whether a drawing gives the focus back to the mark that had it.
@@ -90,10 +90,18 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const placedSpots = () => now.items.map(item => item.spot).filter(Boolean);
   const lowest = () => Math.max(width / 1000, 0.6);
 
+  /** The level with what failed of its cables apart from the others. */
+  const withState = () => ({ ...whole, cables: look.parted(whole.cables) });
+  function see(next) {
+    state = next;
+    look = readState(state, network, shortFailureCounts);
+    now = withState();
+  }
   /** Prepares a level: its arcs and the side of the map. A place that is added can move the side, and the middle of the window stays. */
   function enter() {
     index = indexModel(network);
-    now = level(index, at);
+    whole = level(index, at);
+    now = withState();
     const next = sideOf(placedSpots());
     if (next !== side) { side = next; camera.x = onMap(camera.x, side); }
     arcs = new Map();
@@ -260,7 +268,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   /** A cable lies beside the links, so that both can be seen and picked. */
   function cable(group) {
     const said = look.cable(group), thin = now.cables.length > 40, offset = thin ? 3.5 : 7;
-    const beside = said.gap ? -offset : isStacked() ? 0 : offset, parts = aside(lineOf(group.a, group.b, stack().routes), beside), d = pathOf(parts);
+    const beside = (said.gap ? -offset : isStacked() ? 0 : offset) + (showsCables() ? (group.beside ?? 0) * offset : 0), parts = aside(lineOf(group.a, group.b, stack().routes), beside), d = pathOf(parts);
     const measured = measurements?.cable?.(group.cables);
     return { drawn: group, said, parts, line: pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", said.either && "either", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, measured ? `${said.said}\n${measured.label}` : said.said,
       ...around(d), svg("path", { class: "line", d }), ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : []) };
@@ -305,7 +313,10 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       const count = item.nodes.length, [x, y] = onPlane(apart && !count ? lower : upper, toScreen(item.spot));
       return [item.key, { x, y, reach: item.way ? 2 : count > 1 ? 11 : 6.5 }];
     }));
-    const drawn = placed.map(item => {
+    // A point on the way of a cable is a part of it, and is drawn with it.
+    const ends = new Set(shownCables().flatMap(group => [group.a, group.b]));
+    const shown = placed.filter(item => !item.way || ends.has(item) || isChosen(item) || look.item(item).failed);
+    const drawn = shown.map(item => {
       const { x, y, reach } = spots.get(item.key), count = item.nodes.length, said = look.item(item), paints = said.failed || !count ? null : paint?.item(item);
       const measured = measurements?.item(item.nodes, item.placeId);
       return pickable({ class: classes("mark", isChosen(item) && "chosen", !count && "empty", item.way && "bend", said.failed ? "failed" : said.some && "partly", paints?.[0].look === "as-none" && "unnumbered"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
@@ -320,8 +331,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const feet = apart ? placed.filter(item => item.nodes.length).map(item => [spots.get(item.key), onPlane(lower, toScreen(item.spot))]) : [];
     marks.replaceChildren(...apart ? [...lines(cables), ...feet.flatMap(([top, [x, y]]) => [svg("line", { class: "upright", x1: top.x, y1: top.y, x2: x, y2: y }), svg("circle", { class: "foot", cx: x, cy: y, r: 3 })]),
       svg("rect", { class: "plane", width, height, transform: `matrix(${upper.matrix.join(" ")})` }), ...lines(wires)] : [...lines(wires), ...lines(cables)], ...counts.labels,
-      ...drawn.filter((_, i) => placed[i].way), ...way.lines, ...names, ...drawn.filter((_, i) => !placed[i].way && !(sought && isChosen(placed[i]))),
-      ...drawn.filter((_, i) => !placed[i].way && sought && isChosen(placed[i])), ...crosses([...wires, ...cables]), ...way.lost.map(one => one.mark));
+      ...drawn.filter((_, i) => shown[i].way), ...way.lines, ...names, ...drawn.filter((_, i) => !shown[i].way && !(sought && isChosen(shown[i]))),
+      ...drawn.filter((_, i) => !shown[i].way && sought && isChosen(shown[i])), ...crosses([...wires, ...cables]), ...way.lost.map(one => one.mark));
     // A generated map can have many places without nodes, and the outline lists them.
     const away = now.items.filter(item => !item.spot), off = away.filter(item => item.nodes.length), bare = away.length - off.length;
     tray.hidden = !away.length;
@@ -624,9 +635,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   return {
     node,
     /** Shows a state on top of the network, or the network alone for null. `state.js` describes it. */
-    show(next) { rooms = null; state = next; look = readState(state, network, shortFailureCounts); paintState(); },
+    show(next) { rooms = null; see(next); paintState(); },
     /** Takes away all that belongs to the state, until the next one is there. The drawing and the view do not move. */
-    clear() { rooms ??= [legend.offsetHeight, foot.offsetHeight]; state = null; look = readState(null, network, shortFailureCounts); marked = new Set(); paintState(); },
+    clear() { rooms ??= [legend.offsetHeight, foot.offsetHeight]; see(null); marked = new Set(); paintState(); },
     /** Marks an object, or nothing for null, and brings it into sight unless `find` is false. */
     select(object, { find = true } = {}) { if (!same(object, chosen)) { chosen = object; sought = seeking = find && Boolean(object); paintState(); } },
     /** Marks links and cables that belong to what is selected, by the keys of `network.js`. */
