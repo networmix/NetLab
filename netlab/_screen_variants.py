@@ -1585,7 +1585,12 @@ def _other_run(
                 if first.get("seeds") != second.get("seeds")
                 else [],
                 "selection": selections_added(
-                    first.get("definition"), second.get("definition")
+                    first.get("definition"),
+                    second.get("definition"),
+                    names=(
+                        before.question_inventory.get("_selection_names", {}),
+                        after.question_inventory.get("_selection_names", {}),
+                    ),
                 ),
             }
             if (

@@ -479,8 +479,20 @@ export function networkDifferences(other, ownName, otherName, reading = false, s
     for (const [side, { state, message }] of Object.entries(entry.network.missing ?? {})) {
       lines.push(tip(element("span", {}, `${side === "own" ? text.thisRun : text.otherRun} · ${state}`), message));
     }
-    for (const item of entry.selection) {
-      lines.push(words.selection(item.addresses.join(", "), item.action, item.side === "own" ? text.thisRun : text.otherRun, item.count - item.addresses.length));
+    for (const [index, item] of entry.selection.entries()) {
+      const names = item.labels ?? item.addresses, first = names.slice(0, 3), rest = names.slice(3);
+      const scope = words.selection(item.count, kind(item.kind), item.action, item.side === "own" ? text.thisRun : text.otherRun);
+      const list = element("div", { class: "study-selection" }, scope, " · ", first.join(", "));
+      if (rest.length) {
+        const key = JSON.stringify([entry.own[0], entry.other[0], index]);
+        const more = element("details", { "data-selection": key }, element("summary", {}, words.moreElements(rest.length)));
+        more.addEventListener("toggle", () => {
+          if (more.open && !more.querySelector("ul"))
+            more.append(element("ul", {}, ...rest.map(name => element("li", {}, name))));
+        });
+        list.append(more);
+      }
+      lines.push(list);
     }
     if (entry.failures?.length) lines.push(tip(element("span", {}, words.failures), entry.failures.join(" / ")));
     if (entry.offered_differs) lines.push(words.offered);
@@ -520,6 +532,9 @@ export function updateNetworkDifferences(root, other, ownName, otherName, readin
   if (!oldDetails && details) root.append(details);
   else if (oldDetails && !details) oldDetails.remove();
   else if (details) {
+    const opened = new Set([...oldDetails.querySelectorAll("details[data-selection][open]")].map(node => node.dataset.selection));
+    for (const selection of details.querySelectorAll("details[data-selection]"))
+      selection.open = opened.has(selection.dataset.selection);
     const [, ...rows] = details.children;
     oldDetails.replaceChildren(oldDetails.children[0], ...rows);
   }

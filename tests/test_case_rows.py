@@ -114,9 +114,11 @@ def test_the_order_is_taken_before_the_pages(tmp_path):
 
 
 def test_an_escaped_link_address_gives_way_to_the_ends(tmp_path):
+    from netlab._screen_data import screen_summary
+
     source = tmp_path / "escaped.yaml"
     source.write_text(ESCAPED, encoding="utf-8")
-    explorer, _ = _explorer(tmp_path, source, "q")
+    explorer, path = _explorer(tmp_path, source, "q")
     names = [row["names"] for row in explorer.case_rows("q", order="case")["items"]]
     assert names == [
         [],
@@ -131,3 +133,6 @@ def test_an_escaped_link_address_gives_way_to_the_ends(tmp_path):
     assert labels["spine%/uplink-1"] == "spine%/uplink-1 (a/r ↔ b/r)"
     rows = explorer.record_links(query="w1 a/r ↔ b/r")["rows"]
     assert rows == [("link:a%2Fr:b%2Fr/w1", "a/r", "b/r", 1, 1, "w1 · a/r ↔ b/r")]
+    inventory = screen_summary(read_run(path))["question_inventory"]["_selection_names"]
+    assert inventory["links"]["link:a%2Fr:b%2Fr/w1 (a/r, b/r)"] == "w1 · a/r ↔ b/r"
+    assert inventory["demands"]["d"] == "a/r → b/r"

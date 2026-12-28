@@ -531,15 +531,16 @@ test("the network comparison names different seeds and joins matching row detail
   other.network_differences.push({
     own: ["a", "b"], other: ["c", "d"], different_seeds: [[1], [2]],
     network: { total: 1, fields: [{ kind: "links", status: "changed", field: "capacity", count: 1 }] },
-    selection: [{ addresses: ["w1", "w2", "w3"], count: 5, action: "fails", side: "other" }],
+    selection: [{ labels: ["West", "East", "South", "North", "Central"], kind: "links", count: 5, action: "fails", side: "other" }],
   });
   const [line, details] = networkDifferences(other, "First", "Second");
   assert.equal(line.textContent, "capacity of 1 link · 2 of 2 pairs · Selections differ");
   assert.match(comparisonExplanation(other), /Draws use seeds 1 and 2/);
   assert.match(details.textContent, /capacity of 1 link/);
   assert.equal(details.attributes.open, undefined);
-  assert.match(details.textContent, /Other run · Failures · w1, w2, w3 \+2/);
-  assert.equal(details.find("summary").length, 1);
+  assert.match(details.textContent, /Other run · 5 links fail · West, East, South2 more/);
+  assert.doesNotMatch(details.textContent, /Central/);
+  assert.equal(details.find("summary").length, 2);
 });
 
 test("the comparison line waits for the other run before stating differences", () => {

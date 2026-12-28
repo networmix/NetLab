@@ -4632,6 +4632,7 @@ def check_changed_and_missing(
         left = page.locator("section.left")
         reason = left.get_by_text("Different record", exact=True)
         expect(reason).to_be_visible()
+        reason.evaluate("node => node.scrollIntoView({block: 'center'})")
         reason.click()
         expect(page.get_by_role("tooltip")).to_contain_text(
             "The record is not the one that the study saved"
@@ -5166,6 +5167,7 @@ def check_study_comparison_scope(
             expect(comparison_status).to_contain_text("Failures differ")
             expect(comparison_status).to_contain_text("capex of 1 component")
             hint = compare.locator(".compare-with-label")
+            hint.evaluate("node => node.scrollIntoView({block: 'center'})")
             if width == 390:
                 hint.tap()
             else:
@@ -5262,8 +5264,8 @@ def check_study_comparison_explanations(
                 convergence_gap: { kind: 'not_recorded', state: 'Not recorded',
                   message: 'Routing changes are not recorded: set recovery: true under study.time_outputs.' } };
               const other = { basis: 'worst', complete: true, values: { delivered: amount(144) } };
-              const entry = (row, network, failures = []) =>
-                ({ own: [row], other: [row], network, failures, selection: [] });
+              const entry = (row, network, failures = [], selection = []) =>
+                ({ own: [row], other: [row], network, failures, selection });
               const host = document.createElement('section');
               host.id = 'study-explanation-check';
               host.append(
@@ -5277,7 +5279,10 @@ def check_study_comparison_explanations(
                     entry('row-1', { missing: { other: {
                       state: 'Record missing', message: 'Row exceeded its 0.0005 s limit'
                     } } },
-                      ['Unmatched links', 'Different failure weights']),
+                      ['Unmatched links', 'Different failure weights'], [{
+                        side: 'other', kind: 'links', action: 'fails', count: 5,
+                        labels: ['Atlanta ↔ Boston', 'Atlanta ↔ Miami', 'Miami ↔ Tampa', 'Denver ↔ Omaha', 'Topeka ↔ Omaha'],
+                      }]),
                     entry('row-2', { reading: { state: 'Not compared', message: 'Reading stopped' } }),
                   ],
                 }, 'First', 'Second')
@@ -5291,7 +5296,9 @@ def check_study_comparison_explanations(
         expect(host.get_by_role("status")).to_contain_text(
             "Not compared · 2 of 2 pairs"
         )
-        host.get_by_text("Differences by row", exact=True).tap()
+        rows = host.get_by_text("Differences by row", exact=True)
+        rows.evaluate("node => node.scrollIntoView({block: 'center'})")
+        rows.tap()
         for label, explanations in (
             ("· 2 of 5 cases", ["Only cases with an answer are included."]),
             (
@@ -5305,15 +5312,28 @@ def check_study_comparison_explanations(
             ("Other run · Record missing", ["Row exceeded its 0.0005 s limit"]),
             ("Not compared", ["Reading stopped"]),
         ):
-            host.get_by_text(label, exact=True).tap()
+            target = host.get_by_text(label, exact=True)
+            target.evaluate("node => node.scrollIntoView({block: 'center'})")
+            target.tap()
             tooltip = page.get_by_role("tooltip")
             for explanation in explanations:
                 expect(tooltip).to_contain_text(explanation)
             page.keyboard.press("Escape")
-        host.locator("details").get_by_text("Failures differ", exact=True).tap()
+        failures = host.locator("details").get_by_text("Failures differ", exact=True)
+        failures.evaluate("node => node.scrollIntoView({block: 'center'})")
+        failures.tap()
         tooltip = page.get_by_role("tooltip")
         expect(tooltip).to_contain_text("Unmatched links")
         expect(tooltip).to_contain_text("Different failure weights")
+        page.keyboard.press("Escape")
+        selection = host.locator(".study-selection")
+        expect(selection).to_contain_text("Other run · 5 links fail")
+        expect(selection).to_contain_text("Atlanta ↔ Boston")
+        expect(selection.get_by_text("Topeka ↔ Omaha")).to_have_count(0)
+        more = selection.get_by_text("2 more", exact=True)
+        more.evaluate("node => node.scrollIntoView({block: 'center'})")
+        more.tap()
+        expect(selection.get_by_text("Topeka ↔ Omaha")).to_be_visible()
     print(
         "PASS compact Study keeps bounds, counts, remedies and causes in reach",
         flush=True,

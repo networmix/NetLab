@@ -36,6 +36,8 @@
 .study-seed { margin-block: var(--space-2); }
 .study-versus .note { margin-block: 0; }
 .study-versus:has(> .picker:nth-child(2)) .note { flex-basis: 100%; }
+.study-network-differences, .study-selection { overflow-wrap: anywhere; }
+.study-selection > details { margin-inline-start: var(--space-3); }
 .study .study-list, .study .study-equipment { margin-top: 0; }
 .study .study-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-block: var(--space-3); }
 .study .study-toolbar input[type=search] { width: min(18rem, 72%); min-width: 0; }
