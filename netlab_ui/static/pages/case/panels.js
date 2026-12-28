@@ -49,8 +49,17 @@ const has = (words, ...texts) => { const all = texts.join(" ").toLowerCase(); re
 
 /** A limit in words, where the answer has the name of its field. */
 const limitName = ({ bound, text: said }) => said.replace(bound, text.limits.bounds[bound] ?? bound);
-/** Whether the case keeps the limits of its question, with the names of the broken ones. */
-export const verdictOf = ({ verdict, rows }) => verdict === "violated" ? `${text.limits.violated}: ${list(rows.filter(one => one.broken).map(limitName))}` : text.limits.held;
+/** What the case has beside a limit. A rounded share that would read as the limit itself keeps its digits. */
+function besideLimit({ bound, value, limit }) {
+  if (!value) return null;
+  const share = value.unit ? value.text : percent(value), said = share === percent(limit) ? value.text : share;
+  return bound === "max_delay" ? text.limits.inTime(said) : said;
+}
+/** Whether the case keeps the limits of its question, or a line for each broken one. */
+export const verdictOf = ({ verdict, rows }) => verdict === "violated" ? rows.filter(one => one.broken).map(one => {
+  const name = text.limits.bounds[one.bound] ?? one.bound;
+  return text.limits.exceeded(name[0].toUpperCase() + name.slice(1), besideLimit(one), one.text.replace(one.bound, "").trim());
+}) : [text.limits.held];
 
 /** What the case has instead of a broken limit, and the demands that are late. */
 export function limitsPanel({ limits, link, chosen, findLate, names = addresses }) {

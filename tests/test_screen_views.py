@@ -3749,3 +3749,17 @@ def test_node_holders_use_the_outermost_whole_node_across_models():
 def test_a_ratio_near_one_keeps_its_side():
     found = dict(ci_low=1.000141, ci_high=1.000269, p=0.0155, t_stat=41.0)
     assert _ratio_texts(1.000205, found, 0.05) == ["1.0002", "1.0001", "1.0003"]
+
+
+def test_failures_without_places_are_named_by_what_fails():
+    from netlab._screen_groups import caption, failed_elements
+
+    causes = [
+        {"failure": "f/modes/[0]/failures/[0]", "effect": "down", "element": element}
+        for element in ({"physical": "a"}, {"physical": "b"}, {"link": "c"})
+    ]
+    assert failed_elements(causes) == "1 link + 2 physical elements"
+    members = {
+        name: {"cause": cause} for name, cause in zip("ab", causes, strict=False)
+    }
+    assert caption({"places": [], "members": members}) == "2 physical elements"

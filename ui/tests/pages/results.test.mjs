@@ -572,8 +572,13 @@ test("a case starts with its limits, and names the demands that are late", () =>
     { bound: "max_delay", text: "max_delay 2 ms", limit: exact("2/1", "ms"), broken: true, value: { ...exact("7/19"), text: "36.8421%" }, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
   ];
   const said = shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows } }));
-  assert.equal(verdictOf({ verdict: "violated", rows }), "Over the limit: lost traffic 5 Gb/s, delay 2 ms");
-  assert.equal(verdictOf({ verdict: "held", rows: [rows[1]] }), "Limits held");
+  rows[2].value.approx = 7 / 19;
+  assert.deepEqual(verdictOf({ verdict: "violated", rows }), ["Lost traffic 9 Gb/s · Limit 5 Gb/s · Exceeded", "Delay 36.8% in time · Limit 2 ms · Exceeded"]);
+  assert.deepEqual(verdictOf({ verdict: "held", rows: [rows[1]] }), ["Limits held"]);
+  // A share is written as in the figures, but never as the limit that it exceeds.
+  const share = (approx, text) => [{ bound: "max_loss_ratio", text: "max_loss_ratio 10%", limit: { ...exact("1/10"), approx: 0.1 }, broken: true, value: { ...exact(`${approx}`), approx, text } }];
+  assert.deepEqual(verdictOf({ verdict: "violated", rows: share(0.249331, "24.9331%") }), ["Lost traffic 24.9% · Limit 10% · Exceeded"]);
+  assert.deepEqual(verdictOf({ verdict: "violated", rows: share(0.10004, "10.004%") }), ["Lost traffic 10.004% · Limit 10% · Exceeded"]);
   assert.match(said, /lost traffic 5 Gb\/sviolated9 Gb\/slink utilization 80%helddelay 2 msviolated14 of 38 Gb\/s in time, 36.8421%/);
   // Both demands go from A to B, so their names tell them apart.
   assert.match(said, /Late, delay 2 ms.*A → B \(first\)1010A → B \(second\)104/);
