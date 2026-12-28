@@ -231,7 +231,7 @@ planes
   drained  healthy 100 of 160 Gb/s
   plane    healthy 160 Gb/s · worst 100 (lost 38%), case 1 · BW@90 0.625 · BAC 0.625
            traffic lost with chance 100%, 37.5% of the offered volume · cases with positive demand deliver at least 62.5% of it with chance 90%
-  site     healthy 160 Gb/s · no case loses traffic (that of failed sites is excused) · BW@90 0.000 · BAC 0.000
+  site     healthy 160 Gb/s · no case loses traffic · most excused 160 Gb/s, case 1 · BW@90 0.000 · BAC 0.000
   build/patterns/planes.run.json
 plane 0 {'enter[65001][S]': 80, 'enter[65002][S]': 80}
 plane 1 {'enter[65001][S]': 0, 'enter[65002][S]': 160}
