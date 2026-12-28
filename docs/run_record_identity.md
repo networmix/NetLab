@@ -58,6 +58,12 @@ interpreter would not run is ignored: a cache with an old timestamp or the check
 of an older source, one of another interpreter or optimization level, a file in
 `__pycache__` while a prefix is set, and a `.pyc` beside the source of its module.
 
+Before running a model and again before publication, NetLab rechecks `RECORD` and the
+installed importable files. It checks which bytecode cache this interpreter would use for
+each source. It reuses a saved successful comparison in the same interpreter when the
+current source and eligible bytecode have the saved hashes. An audit hook or warnings
+filter can affect a fresh compilation. Reusing the comparison skips that compilation.
+
 A `.pyc` whose module has no source is what Python imports, so it needs a hash of its
 own in `RECORD`. An ordinary `pip install` keeps the key, although it lists the bytecode
 that it compiles without hashes. So does bytecode that Python writes again at import.

@@ -123,6 +123,9 @@ and with `random_failures` over time.
   to date, so a cancelled or killed study opens with the runs that it has. Before, only the
   records were left. In Python pass `plan_path` to `run_jobs`. See [finish an interrupted
   study](docs/study_plan.md#finish-an-interrupted-study).
+- **Many small rows**: before it publishes a row, NetLab reuses the comparison of installed
+  bytecode with its source if the files have not changed. A study of three tiny rows with
+  `--jobs 1` took 3.7 s of CPU time instead of 6.7 s.
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
 - **`BW@90` and `BAC`** are described as shares of the failures that a question asks
