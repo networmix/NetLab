@@ -497,9 +497,9 @@ export function mount(host, app) {
     return chosen < 0 ? null : { ...others[chosen], label: nameOther(others[chosen], source.name), about: `${others[chosen].model ?? others[chosen].name} · ${at[chosen]}` };
   }
 
-  /** The comparison that the page has already read for this address, or null. */
+  /** The comparison that the page has already read for this address, or null. Without a revision the address asks for a new one. */
   const comparedFor = ({ revision, versus: name, versus_revision: version }) => name && compared?.key === JSON.stringify([revision, name])
-    && (!version || version === compared.other.reply.other_revision) ? compared.other : null;
+    && version === compared.other.reply.other_revision ? compared.other : null;
 
   /** Reads the second record after this one is on the screen, because comparing them can take some seconds. */
   async function compare(view, tables, file, state, visit) {

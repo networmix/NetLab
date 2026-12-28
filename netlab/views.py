@@ -2608,8 +2608,8 @@ class RunExplorer:
         ``at`` chooses the part between two of its events. A number of the part that
         needs the route changes is not recorded. What the run did not record is ``None``.
         ``fullest`` in ``row`` is the fullest link of the placement, or of the run once its
-        routes are at rest, and ``utilization`` its share or the ``gap`` that says why there
-        is none. ``failure_group`` is the key of a
+        routes are at rest, and ``utilization`` its share or the ``gap`` that says why
+        there is none. ``failure_group`` is the key of a
         group of alike failures, as in a row of the table of demands. ``group`` then
         names its nodes and wires.
 

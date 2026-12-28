@@ -14,7 +14,9 @@ from netlab_model import build_model, read_model, view_digest, write_model
 
 import netlab_ui.workspace as workspace_module
 from netlab import ModelJob, read_run, run_jobs, write_plan
+from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
+from netlab.run_record import _content_digest
 from netlab.study_file import read_study_file
 from netlab_ui._changes import model_changes
 from netlab_ui._drawing import drawing
@@ -1070,6 +1072,31 @@ def test_a_compared_failure_over_time_keeps_what_the_second_run_knows(tmp_path):
         assert [gap["kind"] for gap in gaps] == ["not_reached"] * 2
 
 
+def test_a_compared_failure_says_why_the_second_run_has_no_fullest_link(tmp_path):
+    """The reading of the second run reaches the page with its reason."""
+    model = deepcopy(_MODEL)
+    model["demands"]["d"]["rate"] = 3
+    names = "one.run.json", "two.run.json"
+    run_jobs([ModelJob(name, model, tmp_path / name, workers=1) for name in names])
+    path = tmp_path / names[1]
+    record = json.loads(path.read_text(encoding="utf-8"))
+    (question,) = record["questions"]
+    document = question["observation"]["document"]
+    cases = document["answers"][0]["result"]["studies"][0]["cases"]
+    # A record can leave out the fullest link of a case.
+    del cases[1]["fullest"]
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    record["content_sha256"] = _content_digest(record)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with closing(open_workspace(tmp_path)) as workspace:
+        ids = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
+        body = {"id": ids[names[0]], "other": ids[names[1]]}
+        (listed,) = workspace.screen_compare(body)["lists"]
+    theirs = [row["their_fullest"] for row in listed["rows"] if row["case"]]
+    assert [one["value"] for one in theirs] == [None, 0.3]
+    assert theirs[0]["gap"]["kind"] == "not_recorded" and theirs[1]["gap"] is None
+
+
 def test_the_failures_of_two_records_are_compared_by_their_checked_versions(
     tmp_path, monkeypatch
 ):
@@ -1098,7 +1125,10 @@ def test_the_failures_of_two_records_are_compared_by_their_checked_versions(
         after = listed["metrics"]["after"]
         assert (after["before"]["exact"], after["after"]["exact"]) == ("7/12", "9/14")
         assert after["delta"] is None and "offered traffic" in after["reason"]
-        assert all(row.keys() <= {"case", "after", "fullest"} for row in listed["rows"])
+        assert all(
+            row.keys() <= {"case", "after", "fullest", "their_fullest"}
+            for row in listed["rows"]
+        )
         pinned = {**body, "other_revision": found["other_revision"]}
         assert workspace.screen_compare(pinned) == found
         assert asked.count("compare_failures") == 1

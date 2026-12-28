@@ -5,8 +5,8 @@ import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/pages/study/cases.js";
 import { stepAt, tickLabels } from "../../../netlab_ui/static/pages/study/curve.js";
-import { apart, comparison, least, leftOut, networkDifferences, pairedReadings } from "../../../netlab_ui/static/pages/study/compare.js";
-import { added, limits, noteOf } from "../../../netlab_ui/static/pages/study/growth.js";
+import { apart, comparison, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
+import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
@@ -234,7 +234,8 @@ test("the optics of each kind of link have their own row and price", () => {
   const value = approx => ({ exact: `${approx}/1`, approx }), part = (kind, link_kind, name, price) => ({ kind, link_kind, name, count: value(1), value: value(price) });
   const inventory = [part("optics", "metro", "wide", 11), part("optics", null, "optic", 6), part("optics", "fabric", "wide", 5), part("platforms", null, "box", 7), part("platforms", null, "small", 1)];
   const capex = { status: "ready", variants: [{ variant: "a", variant_key: "a", runs: { used: 1, planned: 1 }, bounds: [{ row: "r" }] }], runs: [{ row: "r", total: value(30), inventory }] };
-  const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a" }] }, { choose() {} });
+  const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a", rows: [{ row: "r", record: "r.run.json" }] }] }, { choose() {} });
+  assert.match(page.find("td").at(-1).attributes.title, /r\.run\.json/);
   const lines = page.find("tr").slice(1).map(row => [row.find("th")[0].textContent, row.find("td")[0].textContent]);
   assert.deepEqual(lines, [["box", "7"], ["small", "1"], ["Optics, optic", "6"], ["Optics, fabric links: wide", "5"], ["Optics, metro links: wide", "11"], ["Total", "30"]]);
 });
@@ -334,16 +335,43 @@ test("a reason that names a field of the file also names it as Model does", () =
   assert.equal(noteOf("median of 2 of 5 pairs"), "median of 2 of 5 pairs");
 });
 
+test("Tightest links adds one row for the whole corridor", () => {
+  const rate = value => ({ approx: value, exact: String(value), unit: "Gb/s" });
+  const row = { row: "many", coordinates: {}, scale: rate(1), status: "established" };
+  const links = ["a-b1", "a-b2"].map(address => ({
+    wire: [address], from: "b", to: "a", capacity: rate(6), load: rate(2),
+  }));
+  const boundary = { direction: "in", limit: rate(1), capacity: rate(12), load: rate(4), corridor_count: 1,
+    corridors: [{ ends: ["east", "west"], refs: [{ kind: "physical", id: 1 }, { kind: "physical", id: 2 }],
+      capacity: rate(12), load: rate(4), links }] };
+  const network = { places: [{ id: 1, label: "East" }, { id: 2, label: "West" }] };
+  const [lines] = tightest([row], row, boundary, network, () => {}, () => null).find("tbody");
+  assert.deepEqual(lines.find("tr").map(line => [line.find("th")[0].textContent, ...line.find("td").map(cell => cell.textContent)]),
+    [["West – East", "12", "4"], ["Total", "12", "4"]]);
+});
+
+test("descriptive readings use the variant and a typed seed and keep the case in the tooltip", () => {
+  const readings = [{ basis: "worst", case: 3, complete: true, values: { lost: { exact: "0", approx: 0 } } }];
+  const [variant] = readingTable([{ label: "thin", rows: [
+    { row: "thin-3", seed: { type: "int", value: "12" }, readings },
+    { row: "another-row", readings },
+  ] }]);
+  assert.match(variant.textContent, /thinSeed 12Worst/);
+  assert.doesNotMatch(variant.textContent, /thin-3|another-row|case 3/i);
+  assert.deepEqual(variant.find("p").map(line => line.find("span")[0].dataset), [{ tip: "" }, { tip: "" }]);
+});
+
 test("side-by-side readings keep each number under its own case and plan", () => {
   const reading = (index, amount) => ({ basis: "worst", case: index, values: { delivered: { exact: String(amount), approx: amount, unit: "kb/s" } } });
   const result = pairedReadings([{
     variant: "100", row: "thin-100", other_row: "wide-100",
+    seed: { type: "int", value: "12" }, other_seed: { type: "int", value: "12" },
     own: reading(3, 237), other: reading(49, 144), keys: ["delivered"],
     rounding: { quantum: [{ exact: "1/4", unit: "kb/s" }, { exact: "1/1", unit: "kb/s" }], moved: null },
   }], "First plan", "Second plan");
   const [first, second] = result.find("thead")[0].find("th");
-  assert.match(first.textContent, /First plan.*thin-100.*case 3$/);
-  assert.match(second.textContent, /Second plan.*wide-100.*case 49$/);
+  assert.equal(first.textContent, "First planSeed 12Worst");
+  assert.equal(second.textContent, "Second planSeed 12Worst");
   const values = result.find("tbody")[0].find("td");
   assert.deepEqual(values.map(one => one.textContent), ["237 kb/s", "144 kb/s"]);
   assert.equal(result.find("caption")[0].textContent, "100Amounts rounded by 1/4 and 1 kb/s");
@@ -444,12 +472,36 @@ test("a study opens with the bandwidth levels of 99% and more, and otherwise wit
 });
 
 test("a convergence time that needs recorded routes says how to have it", () => {
-  const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } };
+  const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0, record_revision: "rev" } };
   const needs = "Routing changes are not recorded: set recovery: true under study.time_outputs";
   const missing = { ...known, value: null, bound: null, known: 0, positive: 0, reasons: { "routes-not-recorded": 1 }, case_ref: undefined, needs };
-  const row = { variant_key: "a", metrics: { loss_after: known, loss_during: known, loss: known, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
-  const variant = { variant_key: "a", label: "a" };
-  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
+  const zero = { ...known, value: { exact: "0/1", approx: 0 }, positive: 0 };
+  const wholeRun = { ...known, several_events: true };
+  const row = { variant_key: "a", metrics: { loss_after: zero, loss_during: known, loss_simulated: zero, loss: wholeRun, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
+  const variant = { variant_key: "a", label: "a", rows: [{ revision: "rev", record: "r.run.json", seed: { type: "int", value: "13" } }] };
+  const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, (_, row) => row?.several_events ? "#/run" : "#/case", false);
+  const zeroLink = table.find("a").find(one => one.textContent === "0%");
+  assert.equal(zeroLink.attributes.href, "#/case");
+  const runLink = table.find("a").find(one => one.attributes.href === "#/run");
+  assert.equal(runLink.textContent, "up to 4 Gb");
+  assert.match(runLink.attributes.title, /Run 0$/);
+  assert.match(zeroLink.attributes.title, /Seed 13 · r\.run\.json · Case 0/);
+  assert.doesNotMatch(table.textContent, /up to 0%|r\.run\.json|case 0/i);
   const line = table.find("tr").find(one => one.textContent.startsWith("Convergence time"));
   assert.equal(line.textContent, `Convergence time–${needs}`);
+});
+
+test("a loss at the end of the simulation has its own name beside another one after convergence", () => {
+  const share = approx => ({ value: { exact: String(approx), approx, unit: null }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } });
+  const unsettled = { ...share(0), value: null, bound: null, known: 0, positive: 0, reasons: { "did-not-converge": 1 }, case_ref: undefined };
+  const names = simulated => {
+    const metrics = { loss_after: share(0.225), loss_during: share(0.3), loss_simulated: simulated, loss_at_end: share(0.248), loss: share(5), convergence: share(4) };
+    const row = { variant_key: "a", metrics, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null }, variant = { variant_key: "a", label: "a", rows: [] };
+    const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
+    return table.find("tr").slice(1).map(one => one.find("th")[0].textContent).slice(0, -2);
+  };
+  const both = ["Lost traffic after convergence", "Lost traffic during convergence"];
+  assert.deepEqual(names(share(0.225)), both);
+  assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
+  assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
 });

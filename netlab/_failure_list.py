@@ -772,6 +772,38 @@ def gather(run: Run) -> list[FailureList]:
     return [*(one for one, _ in static), *apart]
 
 
+def following(
+    lists: Sequence[FailureList], question: object, study: object
+) -> list[FailureList]:
+    """The lists, first those named as this study: several can have its runs."""
+    names = {
+        each.run.study
+        for listed in lists
+        for one in listed.failures
+        for each in one.runs
+        if (each.question, each.study) == (question, study)
+    }
+    return sorted(lists, key=lambda one: one.name not in names)
+
+
+def placed_losses(
+    lists: Sequence[FailureList], question: str, study: int
+) -> dict[int, Loss]:
+    """The loss after convergence that a placement gives for the runs of a time study.
+
+    It is by the position of the run, and only for those whose failure has a placement.
+    """
+    found: dict[int, Loss] = {}
+    for listed in following(lists, question, study):
+        for one in listed.failures:
+            if one.static is None:
+                continue
+            for each in one.runs:
+                if (each.question, each.study) == (question, study):
+                    found.setdefault(each.position, one.static)
+    return found
+
+
 def parallel_pairs(topology: Topology) -> frozenset[frozenset[str]]:
     """The pairs of nodes that several links join."""
     joined = Counter(frozenset(key[1:]) for key in topology.wires)

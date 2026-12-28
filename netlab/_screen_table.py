@@ -604,7 +604,12 @@ def _base_rows(
                     base["lost"] = Reading(None, reason=reason)
                 base.update(
                     (key, observation.readings[key])
-                    for key in ("loss_during", "loss_after", "loss_at_end")
+                    for key in (
+                        "loss_during",
+                        "loss_after",
+                        "loss_simulated",
+                        "loss_at_end",
+                    )
                     if key in observation.readings
                 )
                 if (stop := observation.time_stop) is not None:

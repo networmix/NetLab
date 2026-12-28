@@ -366,7 +366,18 @@ def study_table(
                 Column(
                     "loss_after", "Lost after convergence", "metric", display="percent"
                 ),
-                Column("loss_at_end", "Lost at the end", "metric", display="percent"),
+                Column(
+                    "loss_simulated",
+                    "Lost at the end of the simulation",
+                    "metric",
+                    display="percent",
+                ),
+                Column(
+                    "loss_at_end",
+                    "Lost at the end, converged or not",
+                    "metric",
+                    display="percent",
+                ),
                 Column("complete", "Complete"),
                 Column("loss_bound", "Loss bound"),
                 Column("time_status", "Reason"),

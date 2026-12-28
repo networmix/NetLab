@@ -10,10 +10,10 @@ let timer = null, resting = null, frame = null, openTopic = () => {};
 /** Help calls this to open its topics from tooltips. */
 export const onHelp = action => { openTopic = action; };
 
-/** Gives a node an explanation. `lines` are pairs of a name and a value below it, and `topic` is the page of Help that says more. */
-export function tip(node, said, { lines = [], topic } = {}) {
+/** Gives a node an explanation. `lines` are pairs of a name and a value below it, `topic` is the page of Help, and `scroll` allows a long list. */
+export function tip(node, said, { lines = [], topic, scroll = false } = {}) {
   if (!said && !lines.length) return node;
-  notes.set(node, { said, lines, topic });
+  notes.set(node, { said, lines, topic, scroll });
   node.dataset.tip = "";
   if (!node.matches(own)) node.tabIndex = 0;
   return node;
@@ -73,8 +73,8 @@ export function dropDetachedTips() {
 }
 
 function open(node, id) {
-  const { said, lines, topic } = notes.get(node), host = node.closest("dialog") ?? document.body;
-  const box = element("div", { class: "tip", role: "tooltip", id },
+  const { said, lines, topic, scroll } = notes.get(node), host = node.closest("dialog") ?? document.body;
+  const box = element("div", { class: scroll ? "tip tip-scroll" : "tip", role: "tooltip", id },
     said ? element("p", {}, ...rich(said)) : "",
     ...lines.map(([name, value]) => element("p", { class: "tip-line" }, element("span", {}, name), " ", ...rich(value))),
     topic ? button(text.help.more, () => { hideTip(); openTopic(topic, node); }, { class: "quiet" }) : "");
@@ -89,7 +89,8 @@ function place(node, box) {
   const at = node.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
   const above = at.bottom + h + 10 > innerHeight && at.top > h + 10;
   box.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, at.left))}px`;
-  box.style.top = `${above ? at.top - h - 6 : at.bottom + 6}px`;
+  const top = above ? at.top - h - 6 : at.bottom + 6;
+  box.style.top = `${notes.get(node).scroll ? Math.max(8, Math.min(top, innerHeight - h - 8)) : top}px`;
 }
 
 /** Whether a part of a node is in the window and in everything around it that scrolls. */
@@ -178,6 +179,13 @@ export function watchTips() {
     watch();
   });
   document.addEventListener("keydown", event => {
+    const step = { ArrowDown: 32, ArrowUp: -32 }[event.key];
+    if (step && focused?.node === event.target && !focused.closed && !pointed
+      && focused.box.scrollHeight > focused.box.clientHeight && notes.get(focused.node).scroll) {
+      focused.box.scrollTop += step;
+      event.preventDefault();
+      return;
+    }
     if (event.key !== "Escape" || !pointed && (!focused || focused.box.style.visibility === "hidden")) return;
     if (focused) focused.closed = true;
     leave();
@@ -186,7 +194,8 @@ export function watchTips() {
   }, true);
   // The mouse may rest over a name already when the last event of a scroll comes, also with its tooltip open, and it does
   // not move again. A name that the scroll has taken from under it stays closed.
-  document.addEventListener("scroll", () => {
+  document.addEventListener("scroll", event => {
+    if (inBox(event.target)) return;
     const node = resting ?? pointed?.node;
     leave();
     if (node) rest(node);

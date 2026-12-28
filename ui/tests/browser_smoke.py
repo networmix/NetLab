@@ -2920,6 +2920,17 @@ def before_inputs_of_the_second(page: Page, work: Callable[[], None]) -> None:
         route.continue_()
 
 
+def hold_comparisons(page: Page) -> list[Route]:
+    """Keeps the answers of comparisons back until the route is taken away and they go on."""
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)
+
+    page.route("**/api/v1/screens/compare", hold)
+    return held
+
+
 def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     """The first screen of the results, and the results of a folder after a restart."""
     project = root / "results"
@@ -3158,7 +3169,15 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             before_inputs_of_the_second(
                 page, lambda: publish("more", "more.run.json", 6, 1700)
             )
+            # The numbers of before go at once, however long the new ones take.
+            held = hold_comparisons(page)
             button(page, "Show current records").click()
+            expect(page.get_by_text("Comparing…", exact=True)).to_be_visible()
+            expect(column).to_have_count(0)
+            expect(lost.get_by_text(re.compile("^more: "))).to_have_count(0)
+            page.unroute("**/api/v1/screens/compare")
+            for route in held:
+                route.continue_()
             expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
             expect(column).not_to_have_text(shown)
             chooser.select_option("")
@@ -3808,7 +3827,9 @@ def check_study_comparison_scope(
                 value="after/study.plan.json"
             )
             other = page.locator(".other-study")
-            choices = other.get_by_role("combobox", name="Its question")
+            compare = page.locator(".study-versus")
+            choices = compare.get_by_role("combobox", name="Its question")
+            expect(compare.get_by_role("combobox", name="Its variant")).to_be_visible()
             headings = page.locator(".overview h2").first
             expect(headings).to_contain_text("west · gone")
             expect(other.locator("h2").first).to_contain_text("west · gone")
@@ -3955,9 +3976,9 @@ def check_study_price_scope(
             link(page, "east").click()
             expect(link(page, "east")).to_have_attribute("aria-current", "true")
             expect(total).to_have_text("330")
-            expect(total).to_have_attribute("title", "330")
+            expect(total).to_have_attribute("title", "330 · study-5.run.json")
             page.get_by_role("button", name="Power", exact=True).click()
-            expect(total).to_have_attribute("title", "39 W")
+            expect(total).to_have_attribute("title", "39 W · study-5.run.json")
             link(page, "Overview").click()
             expect(page.get_by_text("Total cost", exact=True)).to_be_visible()
             expect(page.get_by_text("Total power", exact=True)).to_be_visible()
@@ -5371,9 +5392,7 @@ def check_stopped_run(
             for seen in (False, True):
                 run.click()
                 if seen:
-                    expect(page.locator(".page.study:not([hidden])")).to_contain_text(
-                        "0 of 60 runs finished"
-                    )
+                    expect(page.locator(".page.study:not([hidden])")).to_be_visible()
                 stop.click()
                 expect(page).to_have_url(re.compile(r"#/results\?.*stopped="))
                 expect(none).to_be_visible(timeout=JOB_WAIT)
@@ -5383,17 +5402,26 @@ def check_stopped_run(
                 fits(page)
                 link(page, "Model").click()
 
-            # Run is still there, and what is ready at the next Stop stays.
+            # Stop can finish before the result listing lets Study find the published runs.
+            def keep_results(route: Route) -> None:
+                answer = route.fetch()
+                listing = answer.json()
+                route.fulfill(response=answer, json={**listing, "files": []})
+
+            page.route("**/api/v1/results", keep_results)
             run.click()
             expect(page).to_have_url(re.compile(r"#/study"))
             some = re.compile(r"\b[1-9]\d* of 60 runs finished")
             header = page.locator("header").get_by_role("status", name="Progress")
             expect(header).to_have_text(some, timeout=JOB_WAIT)
+            assert list(project.glob("results-*/*.run.json"))
             stop.click()
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
             study = page.get_by_role("status", name="Study progress")
+            expect(study).to_have_text("Reading…")
+            page.unroute("**/api/v1/results", keep_results)
             expect(study).to_have_text(some, timeout=JOB_WAIT)
             expect(study).not_to_contain_text("60 of 60")
-            expect(run).to_be_enabled(timeout=JOB_WAIT)
             expect(page.locator("div.notice")).to_be_hidden()
             fits(page)
 
@@ -5438,7 +5466,7 @@ def check_run_leads_to_results(
             study = page.get_by_role("status", name="Study progress")
             run = button(page, "Run 20")
 
-            # The records wait, so the page has nothing but the count for a while.
+            # While the records wait, the page opens before it can read their count.
             def none_yet(route) -> None:
                 answer = route.fetch()
                 found = answer.json()
@@ -5448,13 +5476,13 @@ def check_run_leads_to_results(
             page.route("**/api/v1/results", none_yet)
             model_file(page, name)
             run.click()
-            expect(study).to_have_text("0 of 20 runs finished", timeout=JOB_WAIT)
+            expect(study).to_have_text("Reading…", timeout=JOB_WAIT)
             expect(results).to_have_attribute("aria-current", "page")
             expect(page.locator("footer")).not_to_contain_text("Loading")
             link(page, "Model").click()
             expect(results).not_to_have_attribute("aria-current", "page")
             results.click()
-            expect(study).to_have_text("0 of 20 runs finished")
+            expect(study).to_have_text("Reading…")
             expect(button(page, name)).to_be_visible()
             fits(page)
             page.unroute("**/api/v1/results")

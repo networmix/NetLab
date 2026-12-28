@@ -47,10 +47,18 @@ function rankedLoss(series, width, comparison) {
         name ? `${name} · ${words.phase[phase]}` : words.phase[phase]))));
 }
 
-const caseLink = (ref, link) => {
-  const name = text.timed.case(ref.run_index), href = link(ref);
-  return href ? element("a", { href }, name) : name;
-};
+function caseLink({ case_ref: ref, several_events }, link, variant, label = null, exact = null) {
+  const words = text.timed;
+  const caption = label ?? (several_events ? words.run : words.case);
+  if (!ref) return element("span", { title: exact }, caption);
+  const run = variant?.rows.find(one => one.revision === ref.record_revision);
+  const seed = run?.seed && text.seedName(run.seed.value);
+  const href = link(ref, several_events ? { several_events } : null);
+  const index = (several_events ? words.runRecord : words.caseRecord)(ref.run_index);
+  const title = [exact, variant?.label, seed, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
+  const target = element(href ? "a" : "span", { href, title }, caption);
+  return exact && seed ? element("span", {}, target, element("small", {}, seed)) : target;
+}
 
 function stoppedRuns(rows, variants, link) {
   const words = text.timed;
@@ -61,21 +69,21 @@ function stoppedRuns(rows, variants, link) {
     const total = row.stopped.reduce((count, group) => count + group.count, 0);
     return [element("section", { class: "timed-stops", "aria-label": words.stopped(variant.label, total) },
       element("h3", {}, words.stopped(variant.label, total)),
-      element("ul", {}, ...row.stopped.map(({ count, reason, start, end, horizon, case_ref }) =>
-        element("li", {}, words.stopReason(count, reason),
-          start ? ` · ${words.covered(show(start), show(end), show(horizon))}` : "",
-          " · ", caseLink(case_ref, link)))))];
+      element("ul", {}, ...row.stopped.map(group =>
+        element("li", {}, words.stopReason(group.count, group.reason),
+          group.start ? ` · ${words.covered(show(group.start), show(group.end), show(group.horizon))}` : "",
+          " · ", caseLink(group, link, variant)))))];
   });
 }
 
-const isPhase = key => phases.includes(key) || key === "loss_at_end";
+const isPhase = key => key.startsWith("loss_");
 
 function maximumTexts(key, rows) {
   const phase = isPhase(key);
   return quantityReadingTexts(rows.map(row => row?.metrics[key]), { display: phase ? "percent" : "number", showUnit: !phase });
 }
 
-function reading(key, row, link, value) {
+function reading(key, row, link, value, variant) {
   const words = text.timed, measured = row?.metrics[key];
   if (!row) return ["–"];
   const { value: maximum, bound, known, failure_total: total, positive, reasons } = measured;
@@ -88,12 +96,12 @@ function reading(key, row, link, value) {
   if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
   if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
   if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
+  const shown = bound === "at_least" ? words.atLeast(value) : greatest(value, maximum.approx);
   return [element("span", { class: "timed-reading" },
-    element("strong", { title: exactText(maximum) }, bound === "at_least" ? words.atLeast(value) : greatest(value, maximum.approx)),
+    element("strong", {}, caseLink(measured, link, variant, shown, exactText(maximum))),
     bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
     phase ? element("small", {}, words.failures(positive, known)) : "",
-    ...notes,
-    element("small", {}, caseLink(measured.case_ref, link)))];
+    ...notes)];
 }
 
 function worstCases(rows, variants, link) {
@@ -107,11 +115,11 @@ function worstCases(rows, variants, link) {
       return !complete || ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
     });
     return [element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
-      element("p", {}, row.metrics.loss.complete ? words.worst : words.worstRecorded, " · ", caseLink(row.worst.case_ref, link)),
+      element("p", {}, row.metrics.loss.complete ? words.worst : words.worstRecorded, " · ", caseLink(row.worst, link, variant)),
       element("dl", { class: "facts" }, ...keys.flatMap(key => [
         element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ?? quantityText(row.worst.readings[key], "number", true)),
       ]), ...different.flatMap(key => [
-        element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link, maximumTexts(key, [row])[0])),
+        element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link, maximumTexts(key, [row])[0], variant)),
       ])))];
   });
 }
@@ -129,15 +137,19 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
     return element("th", { scope: "col", class: column(variant) },
       element("span", { class: "variant" }, swatch(i), pick), runs ? over(runs) : "");
   });
-  const untilEnd = rows.some(({ metrics }) => Object.keys(metrics.loss_after.reasons)
+  const untilEnd = rows.some(({ metrics }) => Object.keys(metrics.loss_simulated.reasons)
     .some(reason => reason === "did-not-converge" || reason === "no-time-after-convergence"));
-  const keys = untilEnd ? [...phases, "loss_at_end", ...metrics.slice(phases.length)] : metrics;
+  // A simulation is named apart where it ends with another loss than the placement has, as on Case.
+  const compared = variants.map(variant => byVariant.get(variant.variant_key));
+  const [placed, simulated] = ["loss_after", "loss_simulated"].map(key => maximumTexts(key, compared));
+  const apart = compared.some((row, i) => row?.metrics.loss_after.value && row.metrics.loss_simulated.value && placed[i] !== simulated[i]);
+  const keys = [...phases, ...apart ? ["loss_simulated"] : [], ...untilEnd ? ["loss_at_end"] : [], ...metrics.slice(phases.length)];
   table.append(element("thead", {}, element("tr", {},
     element("th", { scope: "col" }, axis ?? text.variant), ...headings)));
   const body = keys.map(key => {
-    const compared = variants.map(variant => byVariant.get(variant.variant_key)), values = maximumTexts(key, compared);
+    const values = maximumTexts(key, compared);
     const cells = variants.map((variant, i) =>
-      element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i])));
+      element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i], variant)));
     return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);
   });
   table.append(element("tbody", {}, ...body));

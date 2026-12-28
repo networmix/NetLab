@@ -109,7 +109,7 @@ function offeredOf(load) {
 }
 
 /** The comparison of `answer`. `choose` gets the variant whose name was pressed. */
-export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false, axisLabel = text.variant }) {
+export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false, compactGrowth = false, axisLabel = text.variant }) {
   const { variants } = answer, at = one => variants.findIndex(each => same(each.variant, one)), baseline = variants.find(one => one.baseline)?.label;
   const others = new Map((answer.other?.metrics ?? []).map(one => [one.metric, one]));
   const nameButton = (one, i) => element("span", { class: "variant" }, swatch(i),
@@ -166,7 +166,9 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     const groups = new Map();
     for (const row of [...ordered, ...extra.map(metricRow)]) {
       const question = overview && row.question !== answer.descriptive?.question ? row.question : null;
-      const label = question ? [text.groups[id], question].filter(Boolean).join(" · ") : text.groups[id];
+      const group = text.groups[id];
+      const separate = question && question.toLowerCase() !== group.toLowerCase();
+      const label = separate ? `${group} · ${question}` : compactGrowth && (id === "growth" || id === "price") ? null : group;
       if (!groups.has(label)) groups.set(label, []);
       groups.get(label).push(row);
     }
@@ -178,17 +180,22 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     const fields = variants.map(one => new Map(growth[one.variant_key]?.map(field => [field.key, field])));
     const rates = new Set(fields.flatMap(one => one.get("added_limit")?.value?.unit ?? []));
     const rate = rates.size === 1 ? [...rates][0] : null;
-    const finance = Object.keys(labels).flatMap(key => {
+    const gains = fields.some(one => {
+      const gain = one.get("added_limit")?.value?.approx;
+      return gain != null && gain !== 0;
+    });
+    const finance = (gains ? Object.keys(labels) : []).flatMap(key => {
       if (!fields.some(one => one.has(key))) return [];
       return [{ key, name: () => labels[key](rate), cells: variants.map((of, i) => {
         const field = fields[i].get(key), reading = field?.value;
         const unit = key === "capex_per_added_limit" && !rate ? fields[i].get("added_limit")?.value?.unit : null;
         const value = field?.text ?? quantityText(reading, "number", !rate);
-        return { of, i, value: element("strong", { title: reading ? exactText(reading) : null }, value,
-          unit && reading ? ` per ${unit}` : ""),
+        const exact = reading ? exactText(reading) : null;
+        const notes = field?.notes.map(noteOf) ?? [];
+        return { of, i, value: tip(element("strong", { title: notes.length ? null : exact }, value,
+          unit && reading ? ` per ${unit}` : ""), notes.length ? [exact, ...notes].filter(Boolean).join(" · ") : ""),
           partial: field ? over({ used: field.pairs.usable, planned: field.pairs.planned }, text.effect.few) : "",
-          effect: "", dots: "",
-          beside: field?.notes.length ? tip(element("span", { class: "note" }, text.growth.details), field.notes.map(noteOf).join(" · ")) : "" };
+          effect: "", dots: "", beside: "" };
       }) }];
     });
     if (finance.length) groups.push([null, finance]);
@@ -283,26 +290,29 @@ export function quantityName(key) {
 const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };
 const sentence = said => said ? said[0].toUpperCase() + said.slice(1) : text.cases.unknown;
 const measured = value => value == null ? text.cases.unknown : quantityText(value, "number", true);
-const subject = item => [
-  item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`), basis[item.basis],
-  item.case == null ? null : `case ${item.case}`,
-].filter(Boolean).join(" · ");
+const seedName = seed => seed && text.seedName(seed.value);
+function subject(item, row) {
+  const name = [item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`),
+    basis[item.basis]].filter(Boolean).join(" · ");
+  const exact = [row, item.case == null ? null : text.timed.caseRecord(item.case)].filter(Boolean).join(" · ");
+  return tip(element("span", {}, name || text.run), exact);
+}
 
 export function readingTable(variants) {
   return variants.map(variant =>
     element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
       ...variant.rows.map(row => element("div", {},
-        element("h4", {}, row.row),
+        row.seed ? element("h4", {}, seedName(row.seed)) : "",
         ...row.readings.length ? row.readings.map(reading =>
           element("div", {},
-            element("p", { class: "note" }, subject(reading),
+            element("p", { class: "note" }, subject(reading, row.row),
               reading.note ? ` · ${reading.note}` : reading.complete ? "" : reading.covered
                 ? ` · Covered ${measured(reading.covered[0])} to ${measured(reading.covered[1])} of ${measured(reading.horizon)}`
                 : " · Answered cases only"),
             element("dl", { class: "facts" }, ...Object.entries(reading.values).flatMap(([key, value]) => [
               element("dt", {}, quantityName(key)), element("dd", {}, key === "convergence" && value == null ? sentence(reading.convergence_reason) : measured(value)),
             ])),
-          )) : [element("p", { class: "note" }, row.reason ?? text.cases.unknown)],
+          )) : [element("p", { class: "note" }, tip(element("span", {}, row.reason ?? text.cases.unknown), row.row))],
       )),
     ));
 }
@@ -314,8 +324,10 @@ export function pairedReadings(paired, title, other) {
     ...paired.map(pair => element("table", { "aria-label": pair.variant },
       element("caption", {}, pair.variant, pair.rounding ? element("div", { class: "note" }, roundingText(pair.rounding)) : ""),
       element("thead", {}, element("tr", {}, element("td", {}),
-        element("th", { scope: "col" }, title, element("small", {}, pair.row), element("small", {}, subject(pair.own))),
-        element("th", { scope: "col" }, other, element("small", {}, pair.other_row), element("small", {}, subject(pair.other))))),
+        element("th", { scope: "col" }, title, pair.seed ? element("small", {}, seedName(pair.seed)) : "",
+          element("small", {}, subject(pair.own, pair.row))),
+        element("th", { scope: "col" }, other, pair.other_seed ? element("small", {}, seedName(pair.other_seed)) : "",
+          element("small", {}, subject(pair.other, pair.other_row))))),
       element("tbody", {}, ...pair.keys.map(key => element("tr", {},
         element("th", { scope: "row" }, quantityName(key)),
         element("td", {}, measured(pair.own.values[key])), element("td", {}, measured(pair.other.values[key])),
