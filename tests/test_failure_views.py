@@ -2749,9 +2749,11 @@ def test_an_answer_names_the_limits_that_it_breaks(tmp_path):
     assert line["name"] is None
     assert line["text"].startswith("violated in 2 of 5 cases: max_loss 0 ")
     assert _facts(line) == [
-        ("Violated cases", "2 of 5", None),
-        (None, "max_loss 0 Gb/s", None),
+        (None, "Violated", None),
+        ("max_loss", "0/1", None),
     ]
+    assert line["facts"][0]["count"] == {"count": 2, "total": 5, "kind": "cases"}
+    assert line["facts"][1]["value"]["unit"] == "Gb/s"
 
 
 def _facts(line):
@@ -2771,11 +2773,18 @@ def test_every_line_of_an_answer_has_its_values_with_names(small):
     (study,) = said["static"]["studies"]
     placed, chance = study["text"]
     assert _facts(placed) == [
+        ("Delivered without failures", "8/1", None),
         ("loss_healthy", "0/1", None),
-        ("Worst case lost", "1/4", "exact"),
+        ("Largest loss", "2/1", "exact"),
+        ("Delivered in this case", "6/1", None),
         ("BW@90", "3/4", None),
         ("BAC", "7/8", None),
     ]
+    lost, delivered = placed["facts"][2:4]
+    assert lost["share"]["exact"] == "1/4"
+    assert (delivered["of"]["exact"], delivered["of"]["unit"]) == ("8/1", "Gb/s")
+    assert "case 1" in placed["text"]
+    assert lost["case"] == {"number": 1, "study": 0, "case": 1, "run": None}
     # What nine of ten cases deliver is a lower bound, and it stays one without the line.
     assert "at least 75.0% of it with chance 90%" in chance["text"]
     assert _facts(chance) == [
@@ -2785,20 +2794,23 @@ def test_every_line_of_an_answer_has_its_values_with_names(small):
     ]
     lost, longest = said["timed"]["text"]
     assert _facts(lost) == [
-        ("lost_volume", "58/1", "exact"),
-        ("Stable from", "3/1", None),
+        ("Largest lost volume", "58/1", "exact"),
+        ("Stable in this case from", "3/1", None),
     ]
     assert _facts(longest) == [
         ("loss_time", "20/1", "exact"),
-        ("Highest loss", "8/1", "exact"),
+        ("Highest loss in this case", "8/1", "exact"),
     ]
     (scale,) = said["growth"]["text"]
     assert _facts(scale) == [
-        ("Largest scale", "1.25", None),
+        ("Largest scale", "5/4", None),
         ("Bottleneck", "Not established", None),
+        ("Nearest boundary", "A, out", None),
+        ("Capacity", "16/1", None),
+        ("Scale across the boundary", "2/1", "at_most"),
+        ("Needed at scale 1.25", "10/1", None),
+        ("Load at scale 1.25", "10/1", None),
     ]
-    # The tooltip has the whole line, with the nearest boundary.
-    assert "nearest: A, out" in scale["text"]
 
 
 def _outages(failures, outages):
