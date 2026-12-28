@@ -125,18 +125,17 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant }, zoo
     observer.observe(timeAxis);
     signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   }
-  const figure = element("figure", { class: `run-chart${saved ? "" : " no-traffic"}` },
+  return element("figure", { class: `run-chart${saved ? "" : " no-traffic"}` },
     saved ? element("span", { class: "run-axis-title", "aria-hidden": "true" }, text.share)
       : element("p", { class: "note", id: "run-no-traffic" }, text.noTraffic),
     element("div", { class: "run-plot" }, saved ? element("div", { class: "run-y-axis", "aria-hidden": "true" },
       ...marks.map(value => mark(axisPercent(value), 1 - value / ceiling, "top"))) : "", plot),
     element("div", { class: "run-time-unit" },
       element("span", { class: "run-axis-title" }, text.withUnit(text.time, axis.unit)), timeAxis));
-  return { figure, drawnCauses: causes.filter(({ cause }) => paths[cause].length) };
 }
 
 export function lossLegend(chart, showVolume, downtime = false) {
-  const { causes } = chart;
+  const causes = chart.causes.filter(({ volume }) => volume.approx > 0);
   if (!causes.length && !downtime) return "";
   return element("p", { class: "key run-loss-key" },
     ...causes.map(({ cause, volume }) => element("span", { title: tooltipQuantityText(volume) },

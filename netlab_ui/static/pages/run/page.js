@@ -491,7 +491,7 @@ export function mount(host, app) {
     const shareLabel = zoomed ? text.intervalShare : data.complete ? text.share : text.coveredShare;
     const listLink = toList(app, pinned, data.list);
     const lead = several || state.above ? listLink : "";
-    const { figure: chart, drawnCauses } = lossChart(data, zoom, choose, axis, visit.signal);
+    const chart = lossChart(data, zoom, choose, axis, visit.signal);
     const course = isSchedule ? schedule(data, choose, clock, showVolume) : null;
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
     const lossChoices = () => breakdownChoice(app, data.breakdown, data.traffic_saved ? exportLoss : null);
@@ -537,7 +537,7 @@ export function mount(host, app) {
           course?.legend ?? "",
           course?.omitted ?? "",
           !isSchedule && showBreakdown ? lossBreakdown(app, pinned, data.breakdown, showVolume) : "",
-          lossLegend({ causes: drawnCauses }, showVolume,
+          lossLegend(data.chart, showVolume,
             !isSchedule && data.breakdown?.by === "element" && data.breakdown.rows.some(row => row.bands.length)),
           data.traffic_saved ? disclosure(text.range, element("div", {},
             range(data, zoom),

@@ -5979,6 +5979,42 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         window.click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         expect(loss.get_by_role("status")).to_have_text("2 Gb")
+
+        def loss_below_the_peak(route: Route) -> None:
+            response = route.fetch()
+            if not response.ok or route.request.post_data_json.get("map_losses_only"):
+                route.fulfill(response=response)
+                return
+            data = response.json()
+            chart = data["chart"]
+            (original,) = chart["causes"]
+            assert original["cause"] == "capacity", original
+            assert chart["volume"]["exact"] in ("2", "2/1")
+            half = {**original["volume"], "approx": 1, "exact": "1/1"}
+            # A micro-loop contributes to the total without winning a bucket on the chart.
+            chart["causes"] = [
+                {**original, "volume": half},
+                {"cause": "loop", "volume": half},
+            ]
+            route.fulfill(response=response, json=data)
+
+        page.route("**/api/v1/screens/run", loss_below_the_peak)
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 844})
+            page.reload()
+            expect(chart).to_be_visible()
+            expect(chart.locator('path[data-cause="loop"]')).to_have_count(0)
+            legend = page.locator(".run-loss-key > span[title]")
+            expect(legend).to_have_count(2)
+            amounts = legend.evaluate_all(
+                "entries => entries.map(entry => entry.title)"
+            )
+            total = loss.get_by_role("status").inner_text()
+            assert all(amount.endswith(" Gb") for amount in amounts), amounts
+            assert (
+                f"{sum(int(amount.removesuffix(' Gb')) for amount in amounts)} Gb"
+                == total
+            )
     print(
         "PASS an outage study opens a timed run and its exact loss interval", flush=True
     )
