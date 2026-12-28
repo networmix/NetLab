@@ -81,7 +81,7 @@ const utilization = {
 };
 
 const path = {
-  id: "path", offered: (_, state) => Boolean(state?.path),
+  id: "path", offered: (_, state) => Boolean(state?.path), title: state => state.path.title,
   legend: (_, state) => ["now", "old", "blackhole", "loop"].filter(kind => state.path.steps.some(one => one.kind === kind)).map(kind => ({ label: text.ways[kind], look: `way-${kind}`, shape: "line" })),
   paint: () => ({ item: () => null, bundle: () => ({ look: "quiet" }) }),
 };
