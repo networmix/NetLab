@@ -19,7 +19,14 @@ from ._screen_data import (
     runs_view,
 )
 from ._screen_groups import failure_label_fields
-from ._screen_study import ScreenStudy, _key, only_variant, page_start
+from ._screen_study import (
+    ScreenStudy,
+    _key,
+    only_variant,
+    page_start,
+    point_labels,
+    points_word,
+)
 from ._screen_table import (
     _COORDINATE,
     Column,
@@ -34,6 +41,7 @@ from ._screen_table import (
     _predicate,
     _sort_value,
     _wire,
+    coordinate_names,
     table_runs,
 )
 
@@ -354,6 +362,7 @@ def _demand_view(
             "kind": worst["kind"],
             "failure_label": worst.get("failure_label"),
             "seed": worst["seed"],
+            "row": worst["row"],
             "offered": worst["offered"].view(),
         },
         "loss": mean(group.loss, unit, reason),
@@ -370,13 +379,7 @@ def _demand_view(
 def _csv_coordinates(
     study: ScreenStudy, selection: Object, axis: str | None
 ) -> tuple[tuple[Column, ...], dict[str, Object]]:
-    names = tuple(
-        dict.fromkeys(
-            name
-            for _, _, coordinates, _, _ in study.selected_rows({}, axis)
-            for name in coordinates
-        )
-    )
+    names = tuple(study.coordinate_names(axis))
     values: dict[str, dict[str, Object]] = defaultdict(lambda: defaultdict(dict))
     for _, _, coordinates, variant, _ in study.selected_rows(selection, axis):
         point = values[_key(variant)]
@@ -391,6 +394,11 @@ def _csv_coordinates(
         }
         for variant, point in values.items()
     }
+
+
+def _source_row(row: Object) -> str:
+    """The run that a row shows, or that its largest loss is of. Empty without one."""
+    return row["row"] if "row" in row else (row["most_case"] or {}).get("row", "")
 
 
 def _failed_elements(causes: Sequence[Object]) -> list[Object]:
@@ -465,6 +473,9 @@ def study_table(
             ("name", "asc"),
         )
     variants = study.variant_names(axis)
+    points = study.points(selection, axis)
+    point_names = point_labels(points)
+    planned_runs = study.planned_runs(selection, axis, baseline=False)
     columns = tuple(
         column for column in layout if column.key != "variant" or len(variants) > 1
     )
@@ -539,7 +550,13 @@ def study_table(
             failure_study = selection.get(
                 "study", next(iter(failures)) if len(failures) == 1 else None
             )
+            # The largest loss is of one run, where the variant has several.
+            largest = "most" if table == "demand_summary" else "loss_share"
+            if not timed:
+                columns += (Column(f"{largest} point", ""),)
             for row, item in zip(rows, exported, strict=True):
+                if not timed:
+                    item[f"{largest} point"] = point_names.get(_source_row(row)) or None
                 variant = _key(row["variant"])
                 item.update(
                     coordinates.get(variant, {}),
@@ -565,9 +582,24 @@ def study_table(
                     item["failed_elements"] = _failed_elements(causes)
         else:
             metric = "power" if selection.get("cost_metric") == "power" else "cost"
-            columns = (*layout[:-1], Column(metric, layout[-1].label, "metric"))
+            planned = {
+                name: entry for name, _, entry, _, _ in study.selected_rows({}, axis)
+            }
+            names = dict.fromkeys(name for entry in planned.values() for name in entry)
+            columns = (
+                *layout[:2],
+                *(Column(_COORDINATE + name, name) for name in names),
+                *layout[2:-1],
+                Column(metric, layout[-1].label, "metric"),
+            )
             for item in exported:
                 item[metric] = item["value"]
+                item.update(
+                    {
+                        _COORDINATE + name: value
+                        for name, value in planned[item["row"]].items()
+                    }
+                )
         return _csv(
             exported,
             columns,
@@ -575,6 +607,7 @@ def study_table(
             None,
             fixed_header=fixed_header,
             demand_metrics=table == "demand_summary",
+            coordinates=coordinate_names(study, axis),
             column_names={
                 "value": "power" if selection.get("cost_metric") == "power" else "cost"
             }
@@ -609,6 +642,10 @@ def study_table(
             **_wire(row, {"variant": variants}),
             "variant_key": _key(row["variant"]),
         }
+        if point := point_names.get(_source_row(row)):
+            result["point"] = point
+        if table == "case_summary":
+            result["runs_planned"] = planned_runs[_key(row["variant"])]
         if stop := row.get("time_stop"):
             result["time_status_detail"] = _stop_reason(stop["reason"])
         elif row.get("time_status") and (reading := row.get("lost")) and reading.reason:
@@ -620,6 +657,8 @@ def study_table(
         snapshot=study.snapshot,
         selection=selection,
         axis=axis,
+        # What the rows of one variant are, for a number that all of them give together.
+        point_label=points_word(points.values()),
         progress=study.progress,
         status="partial" if partial else "ready" if available else "unavailable",
         runs=runs,

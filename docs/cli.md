@@ -548,6 +548,14 @@ The `p99 complete` column is `false` when path stretch p99 is missing or incompl
 The `p99 reason` column explains why. A reading that does not apply, such as `scale`
 for this question, stays empty.
 
+The tables `case_summary` and `demand_summary` have one row for a failure or a demand of a
+variant, over all its runs. The largest loss is that of one run, which the last column
+names by the coordinates in which the runs differ: `loss_share point` or `most point`, with
+a text such as `load high · seed 2`. It is empty if the variant has one run. In
+`equipment_summary` each row is of one run, and the columns that begin with `coordinate:`
+have its coordinates. If a study has both the number `1` and the text `"1"` for a
+coordinate, these columns say which one it is: `1 (number)` or `1 (text)`.
+
 Names are written to CSV unchanged. A spreadsheet can take a name that starts with `=`
 for a formula, so import such columns as text.
 
@@ -595,8 +603,9 @@ names the field.
 | `table` | `selection` (required), `table`, `filters`, `sort`, `group_by`, `pivot`, `value`, `limit`, `cursor`, `format` | `tables` lists the tables and `available_columns` the columns for filters and grouping. `rows` has one page of up to `limit` rows, and `next` is the `cursor` of the next page. |
 | `case` | `ref` (required), `demand`, `map`, `loads` | `statement` says what was lost and `losses` by which demands. `cases` lists the other cases, `timeline` the intervals of a time run, and `map` and `loads` the drawing and the link loads. With `"loads": true` the case is solved again if the record has no loads. |
 
-A `selection` can have `question`, `study`, `state`, `variants`, `variant_keys` and
-`seeds`. A variant key is the `variant_key` of an answer, a text that keeps the types:
+A `selection` can have `question`, `study`, `state`, `variants`, `variant_keys`, `seeds`
+and `records`, the content digests of runs that a row gives as `record_revision` in its
+`case_ref`. A variant key is the `variant_key` of an answer, a text that keeps the types:
 `20`, `20.0` and `"20"` are three variants. If the selection is `{}`, a table covers all
 questions, and a study opens the first one. Each entry of `variants[].values` has a
 `table_query`, a complete table request for the rows behind the number. A number has

@@ -1897,6 +1897,14 @@ def _csv_number(value: Fraction | None) -> str | None:
     return f"{mantissa}e{int(exponent)}" if marker else mantissa.removesuffix(".0")
 
 
+def coordinate_names(study: ScreenStudy, axis: str | None) -> dict[str, dict[str, str]]:
+    """The names of the planned values in each column of a coordinate."""
+    return {
+        _COORDINATE + name: names
+        for name, names in study.coordinate_names(axis).items()
+    }
+
+
 def _csv(
     rows: list[Object],
     columns: Sequence[Column],
@@ -1908,7 +1916,12 @@ def _csv(
     column_names: Mapping[str, str] | None = None,
     demand_metrics: bool = False,
     row_coverage: Coverage | None = None,
+    coordinates: Mapping[str, Mapping[str, str]],
 ) -> str:
+    """Write the rows. ``coordinates`` names the planned values of each such column.
+
+    The rows have the values themselves, so every table tells a number from a text here.
+    """
     from .views import _unit_text
 
     file = StringIO(newline="")
@@ -1979,6 +1992,8 @@ def _csv(
                 if column.key == "failure_group"
                 else row.get(column.key)
             )
+            if column.key in coordinates:
+                value = coordinates[column.key].get(_key(value), value)
             if isinstance(value, Reading):
                 reading = value
                 value = (
@@ -2280,13 +2295,11 @@ def table_view(
             for row, entry in planned.items()
         }
         # The names do not depend on the selection, so a link keeps them.
-        whole = [entry for _, _, entry, _, _ in study.selected_rows({}, axis)]
         called.update(
             {
-                _COORDINATE + name: variant_names(
-                    entry[name] for entry in whole if name in entry
-                )
-                for name in names
+                key: values
+                for key, values in coordinate_names(study, axis).items()
+                if key.removeprefix(_COORDINATE) in names
             }
         )
         repeated = {"lost"}
@@ -2625,6 +2638,7 @@ def table_view(
             grouped=grouped,
             demand_metrics=table == "demands" and grouped,
             row_coverage=row_coverage,
+            coordinates=coordinate_names(study, axis),
         )
     tag = sha256(
         _key(
@@ -2698,8 +2712,12 @@ def table_view(
         )
     ]
 
+    points = study.point_names(selection, axis) if include_axes else {}
+
     def wire(row: Object) -> Object:
         result = _wire(row, called)
+        if point := points.get(row.get("row", "")):
+            result["point"] = point
         if cell_text:
             result["cell_text"] = {
                 column.key: _table_cell_text(row, field, called)
@@ -2751,6 +2769,7 @@ def table_view(
         missing=missing[:25] if include_axes else missing,
         **(
             dict(
+                axis=axis,
                 choices=choices,
                 missing_count=sum(entry.get("cases", 1) for entry in missing),
                 missing_omitted=sum(entry.get("cases", 1) for entry in missing[25:]),

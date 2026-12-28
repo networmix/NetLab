@@ -166,8 +166,19 @@ by seed. The other tabs depend on what the study asks. The last three are links 
 | **Loss** | The failed elements by the traffic that was lost with them | A question with failures |
 | **Growth** | How far the traffic can grow, and which links limit it | A question **Traffic growth limit** and its metric |
 
-Follow a number to the rows behind it. On **Cases**, the draw count names its seed scope,
-and timed loss shares name the run period. **Tables** beside **CSV** opens the source rows
+A study can vary more than the axis that **Compare** names. If it varies the design and
+the traffic, and you compare the designs, each design has a run for every traffic. A
+number of one run then has the traffic beside its variant, such as `design Small · load
+high`: the readings in **Overview**, the largest loss in **Cases**, **Demands** and
+**Loss**, the cost of a run in **Equipment**, and the page of a case or a run that you
+open from the study or from **Tables**. Only the axes in which the runs differ are named,
+and the seed is one of them: `design Small · load high · seed 2`.
+If you choose one value of the traffic beside **Compare**, all the runs have it, and it is
+not repeated.
+
+Follow a number to the rows behind it. On **Cases**, the draw count says whether it has
+all seeds of the variant or, while some runs have no answer, how many of its runs, and
+timed loss shares name the run period. **Tables** beside **CSV** opens the source rows
 for the selected question, variant and seed.
 **Tables** has all cases, demands, runs and link loads. You can filter and sort a column,
 group the rows, set one dimension as columns with **Pivot by**, and download the result as CSV. In the Shared duct example, group **Cases**

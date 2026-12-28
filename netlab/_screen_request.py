@@ -99,6 +99,7 @@ _SELECTION = _object(
         variant_keys=_list(_TEXT),
         seeds=_list(),
         seed_keys=_list(_TEXT),
+        records=_list(_TEXT),
         coordinates=_map_of(_list()),
         coordinate_values=_map_of(_COORDINATE),
         axis=_optional(_TEXT),

@@ -784,7 +784,7 @@ test("a simulated case from the list of a study begins with its lost volume", as
     const row = { ...lost("a-b", 0.225), after: loss(0.225), during: loss(0.324), simulated: loss(0.248), readings: { after: exact(0.225), during: exact(0.324), simulated: exact(0.248), peak: exact(1), convergence: { value: { approx: 12, unit: "s" }, bound: "exact", gap: null } }, traffic_changes: false };
     const course = !time ? null : { start: 0, end: 60, duration: 60, horizon: 60, complete: true, ...own.course, whole_run: null, volume: { value: number(4836), bound: "exact", gap: null }, works: [], last_updates: [], course: [], history: { total: 0, rows: [] }, events: [], instants: [] };
     Object.assign(visit, { signal: new AbortController().signal, record: { kind: "run", id: "a", revision: "one" }, request: async (path, body) => {
-      if (path === "/screens/table") return { runs: { used: 3, planned: 3 }, offset: 0, total: 1, next: null, previous: null, case_records: {}, rows: [{ case_ref: { record_revision: "one", question: "lost", study_index: 0, case_index: 1 }, variant_label: "50", runs: 1, occurrences: number(1), total_occurrences: number(22), ...listed }] };
+      if (path === "/screens/table") return { runs: { used: 3, planned: 3 }, point_label: "seeds", offset: 0, total: 1, next: null, previous: null, case_records: {}, rows: [{ case_ref: { record_revision: "one", question: "lost", study_index: 0, case_index: 1 }, variant_label: "50", runs: 1, occurrences: number(1), total_occurrences: number(22), ...listed }] };
       if (body.view === "record_status") return { notice: null };
       if (body.view === "failure") return { ...list("lost", "link", 1), units: { rate: "kb/s", time: "s" }, row, rank: 0, weight: { kind: "occurrences", amount: 11, total: 300, share: 11 / 300, study: null }, list: { question: "lost", study: 0 }, time: course, reference: { kind: "healthy", loss: loss(0.003), reading: exact(0.003), course: [], until: null } };
       if (body.view === "failure_moment") return { phase: "after", nodes: null, no_delivery_reason: notKept, node_list: { names: ["A", "B"], total: 2 } };
@@ -817,11 +817,11 @@ test("a simulated case from the list of a study begins with its lost volume", as
     const [, , , , host] = await shown(false, { ...walk, above, listed }), one = classed(host, "metric").find(one => one.attributes["aria-label"] === "Frequency");
     return [tagged(one, "output")[0].textContent, ...tipsIn(one)[0]];
   };
-  const all = { seed: 11, runs: 3, failure_kinds: ["one-cable", "one-link"], occurrences: number(26), total_occurrences: number(900) };
+  const all = { point: "seed 11", runs: 3, runs_planned: 3, failure_kinds: ["one-cable", "one-link"], occurrences: number(26), total_occurrences: number(900) };
   const together = ["26 of 900 draws · all seeds · 2 kinds of failure", "Frequency", "How often this case comes up in 3 runs of the variant together\nKind of failure: one-cable, one-link\nThis run: 11 of 300 draws"];
   assert.deepEqual(await frequency(above, all), together);
   assert.deepEqual(await frequency(`${above}&variant=Today`, all), together);
-  assert.deepEqual(await frequency(`${above}&variant=Today&seed=11`, { ...all, runs: 1, occurrences: number(11), total_occurrences: number(300) }),
+  assert.deepEqual(await frequency(`${above}&variant=Today&seed=11`, { ...all, runs: 1, runs_planned: 1, occurrences: number(11), total_occurrences: number(300) }),
     ["11 of 300 draws · 2 kinds of failure", "Frequency", "How often this case comes up in this run\nKind of failure: one-cable, one-link"]);
   // One text can name several kinds. One kind needs no word beside the number, and a chance covers its kinds as a count does.
   assert.equal((await frequency(above, { ...all, failure_label: "1 cable, 1 link" }))[0], together[0]);

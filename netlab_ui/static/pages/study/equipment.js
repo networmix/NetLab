@@ -41,7 +41,7 @@ export function equipment({ cost, progress, variants, axis }, { shows, choose, d
     filters: [{ any: runs.map(run => ({ key: "row", op: "eq", value: run.row })) }],
   };
   const heading = column => head(column.variantName,
-    column.source?.seed ? tip(element("small", {}, text.seedName(column.source.seed.value)),
+    column.source?.point ? tip(element("small", {}, column.source.point),
       words.billSeed(kind, column.runs.used, column.bounds.length > 1)) : "");
   const onePlatform = rows.filter(row => row.item.kind === "platforms").length === 1;
   const cell = item => {

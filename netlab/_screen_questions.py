@@ -621,11 +621,17 @@ def counted_states(states: Iterable[ScreenReason]) -> list[Object]:
     ]
 
 
+def point_field(points: Mapping[str, str], row: str) -> Object:
+    """The name of a row beside its variant, where the rows of the answer differ."""
+    return {"point": points[row]} if points.get(row) else {}
+
+
 def describe(
     study: ScreenStudy,
     ready: Mapping,
     scope: QuestionScope | None,
     variants: list[Object],
+    points: Mapping[str, str],
 ) -> list[Object]:
     """Retain the actual row and study of every reading, with no cross-run reduction."""
     if scope is None:
@@ -660,6 +666,7 @@ def describe(
                         if "seed" in coordinates
                         else {}
                     ),
+                    **point_field(points, name),
                     "readings": readings,
                     "reason": reason,
                     **({"reading_state": state} if state is not None else {}),
@@ -791,6 +798,7 @@ def pair_readings(
                                 "variant": variant["label"],
                                 "row": row["row"],
                                 "other_row": match["row"],
+                                **({"point": row["point"]} if "point" in row else {}),
                                 "seed": row.get("seed"),
                                 "other_seed": match.get("seed"),
                                 "own": left,

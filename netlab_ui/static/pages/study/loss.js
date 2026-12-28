@@ -59,7 +59,7 @@ export function profile(answer, variant, width) {
     ].map(([kind, label]) => element("span", {}, element("i", { class: kind }), label))),
     element("p", { class: "note" }, data.unanswered.approx
       ? tip(element("span", {}, labels.answered(share(data.total), share(data.answered))), labels.answeredTip)
-      : tip(element("span", {}, labels.area(share(data.total), found.runs.used)), labels.areaTip)), over(found.runs));
+      : tip(element("span", {}, labels.area(share(data.total), found.runs.used, found.runs.used === found.runs.planned)), labels.areaTip)), over(found.runs));
 }
 
 /** `caseLink` gives the address of a case from its reference, and `all` asks for every failed element. */
@@ -76,8 +76,10 @@ export function sources(answer, variant, caseLink, all) {
     found.path && some(found.lost_share) ? metric("lost_path", share(found.path)) : "", some(found.no_failure) ? figure(tip(element("span", {}, words.noFailure), words.noFailureTip), share(found.no_failure)) : "",
     some(found.unknown) ? figure(tip(element("span", {}, words.unknown), words.noCauseTip), share(found.unknown)) : "", some(found.unanswered) ? figure(tip(element("span", {}, words.unanswered), words.unansweredTip), share(found.unanswered)) : "");
   const worst = row => {
+    const point = variant.rows.find(run => run.revision === row.worst.ref?.record_revision)?.point;
     const href = caseLink(row.worst.ref), shown = share(row.worst.value);
-    return href ? element("a", { href, "aria-label": `${shown}, ${words.open(row.label)}` }, shown) : shown;
+    const value = href ? element("a", { href, "aria-label": `${shown}, ${words.open(row.label)}` }, shown) : shown;
+    return point ? element("span", {}, value, element("small", {}, ` ${point}`)) : value;
   };
   const names = [words.failed, metricName("cause_share"), metricName("sole"), tip(element("span", { class: "metric-label" }, words.cases), words.casesTip), words.worst];
   return element("section", { class: "sources" }, element("h2", {}, words.title), over(found.runs), head, found.rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.title },
