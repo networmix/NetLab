@@ -723,3 +723,34 @@ def test_a_flow_tells_how_many_cases_have_an_answer(
     assert (shown["exact"] if value else shown) == (value or "Not calculated")
     assert worst["bound"] == bound
     assert worst["count"] == {"count": count, "total": 3, "kind": "cases answered"}
+
+
+def test_the_summary_and_the_list_count_the_same_cases(tmp_path):
+    """Also if the healthy reference, which has no weight, has no answer itself."""
+    model = _unsettled()
+    model["network"]["links"]["e0"] |= {"capacity": 1, "via": {"first": 1}}
+    failed = ({"physical": "first"}, {"links": "e1"}, {"links": "s1"})
+    model["failures"]["some"]["modes"] = [
+        {"weight": 1, "failures": [one]} for one in (*failed, {"links": "short"})
+    ]
+    path = tmp_path / "reference.run.json"
+    run_jobs([ModelJob("reference", model, path, workers=1)])
+    record = read_run(path)
+    cases = record["fit"].static_studies[0].judged_cases
+    assert [(case.weight > 0, case.failure is None) for case in cases] == [
+        (False, False),
+        (True, True),
+        (True, True),
+        (True, False),
+        (True, False),
+    ]
+    view = RunExplorer(record).failures()
+    facts = view["questions"][0]["studies"][0]["text"][0]["facts"]
+    (largest,) = [fact for fact in facts if fact["label"] == "Largest loss"]
+    listed = view["lists"][0]["summary"]["after"]
+    assert (listed["known"], listed["total"]) == (2, 4)
+    assert (largest["count"]["count"], largest["count"]["total"]) == (2, 4)
+    assert largest["bound"] == listed["bound"] == "at_least"
+    # That the healthy reference has no answer stands in a line of its own.
+    (healthy,) = [fact for fact in facts if fact["metric"] == "loss_healthy"]
+    assert healthy["value"] == "Not calculated"

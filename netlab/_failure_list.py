@@ -439,7 +439,7 @@ class Failure:
             if self.static is not None:
                 return self.static.reading
             if (refusal := self.refusal) is not None:
-                return PartReading(None, ReadingGap("calculation_failed", refusal))
+                return _refused(refusal)
             if self.timed is None:
                 return PartReading(None, ReadingGap("not_recorded"))
             return self.timed.loss_after
@@ -485,13 +485,36 @@ def case_fullest(case: Case | None) -> Fullest | None:
     return None if case is None or not case.has_fullest else case.fullest
 
 
+def _refused(refusal: str) -> PartReading:
+    return PartReading(None, ReadingGap("calculation_failed", refusal))
+
+
+def case_reading(case: Case) -> PartReading:
+    """What a case answers: the share that it loses, or the least of its flows.
+
+    A summary counts the cases with an answer by it, as a list does by its rows.
+    """
+    if case.failure is not None:
+        return _refused(case.failure.message)
+    if case.kind == "max_flow":
+        flows = [pair.flow for pair in case.pairs]
+        if not flows:
+            return PartReading(None, ReadingGap("no_traffic"))
+        return PartReading(min(flows, key=lambda flow: flow.amount))
+    offered, delivered = (
+        sum((rate.amount for rate in rates.values()), Fraction(0))
+        for rates in (case.offered, case.delivered)
+    )
+    return Loss(offered, offered - delivered, Fraction(0)).reading
+
+
 def utilization(case: Case) -> PartReading | None:
     """The share of its capacity that the fullest link of a placement has in use.
 
     It is None if the case leaves no link any capacity.
     """
     if case.failure is not None:
-        return PartReading(None, ReadingGap("calculation_failed", case.failure.message))
+        return _refused(case.failure.message)
     if not case.has_fullest:
         return PartReading(None, ReadingGap("not_recorded"))
     return None if case.fullest is None else PartReading(case.fullest.share)

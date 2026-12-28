@@ -13,7 +13,7 @@ from fractions import Fraction
 from math import inf
 from typing import TYPE_CHECKING, Any
 
-from ._combined import CombinedReading, PartReading, combine_readings
+from ._combined import CombinedReading, PartReading, answered_cases, combine_readings
 from ._comparison import row_reason
 from ._limits import delay_percentile, limit_label, limit_unit
 from ._run_course import convergence_reason
@@ -444,19 +444,17 @@ def _count(count: int | None, total: int | None, kind: str) -> dict:
 
 
 def _answered(study: StaticStudy) -> dict | None:
-    """How many cases of a study have an answer, if some have none.
+    """How many cases have an answer, if some that have a weight have none.
 
-    A largest or least value over the others is only a bound then. The healthy
-    reference does not count if it has no weight, unless it is what has no answer.
+    A largest or least value over the others is only a bound then.
     """
-    answers = [
-        case.failure is None
-        for case in study.judged_cases
-        if case.weight > 0 or case.failure is not None
-    ]
-    if all(answers):
+    from ._failure_list import case_reading
+
+    judged = study.judged_cases
+    if all(case.failure is None for case in judged):
         return None
-    return _count(sum(answers), len(answers), "cases answered")
+    known, total = answered_cases((case.weight, case_reading(case)) for case in judged)
+    return None if known == total else _count(known, total, "cases answered")
 
 
 def _answered_text(some: Mapping) -> str:
