@@ -1192,8 +1192,10 @@ class Workspace:
         A model asks for the results of that file, the newest first, and no name for
         those of every file.
         """
-        request = _body(body, frozenset(), {"path", "model"})
+        request = _body(body, frozenset(), {"path", "model", "menu"})
         with self._changed:
+            if request.get("menu") is True:
+                return self._file_menu()
             if "path" in request:
                 return self._find_result(_text(request["path"]))
             if self._single is not None:
@@ -1208,6 +1210,42 @@ class Workspace:
                 ],
                 "truncated": truncated,
             }
+
+    def _file_menu(self) -> dict:
+        """List the model folder and one row per saved calculation for the file menu."""
+        folder = self._folder
+        if _RESULT_PATH.fullmatch("/".join((*folder, "1.run.json"))):
+            folder = folder[:-1]
+            listed, _ = self._project.entries(folder)
+            visible = [
+                self._entry_view(_Entry((*folder, name), kind)) for name, kind in listed
+            ]
+        else:
+            visible = self._visible
+        results = (
+            self._model_results(None, limit=MAX_INVENTORY)
+            if self._single is None
+            else {"files": [], "truncated": False}
+        )
+        output_folders = {
+            one["name"].split("/", 1)[0]
+            for one in results["files"]
+            if "/" in one["name"]
+        }
+        files = []
+        for one in visible:
+            if one["kind"] not in {"folder", "model", "recipe"}:
+                continue
+            entry = self._entries[one["id"]]
+            path = "/".join(entry.relative)
+            if (
+                one["kind"] == "folder"
+                and path in output_folders
+                and _RESULT_PATH.fullmatch(f"{path}/1.run.json")
+            ):
+                continue
+            files.append({**one, "path": path})
+        return {"models": files, **results}
 
     def _results(
         self, limit: float = inf
@@ -1258,12 +1296,12 @@ class Workspace:
                 break
         return found, truncated
 
-    def _model_results(self, model: str | None) -> dict:
+    def _model_results(self, model: str | None, *, limit: float = inf) -> dict:
         """The results of a model or study file, or of every file, the newest first.
 
         A record that cannot be read does not say what it is about, so it is left out.
         """
-        found, truncated = self._results()
+        found, truncated = self._results(limit)
         results = []
         for entry, record in found:
             result = self._saved_result(entry, record)
