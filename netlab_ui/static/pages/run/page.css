@@ -16,7 +16,7 @@
 .run-choices:empty { display: none; }
 .run-choices:not(:empty), .run-values, .run-range { margin: var(--space-4) 0; }
 .run .run-range-chip { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2);
-  margin-block-end: var(--space-2); border-radius: 1em; background: var(--focus-light); color: var(--ink);
+  margin-block-end: var(--space-2); border-radius: 999px; background: var(--accent-light); color: var(--accent);
   font-size: var(--text-small); text-decoration: none; }
 .run-range-chip:hover > :first-child { text-decoration: underline; }
 .run-values dt { color: var(--muted); font-size: var(--text-small); }
@@ -90,12 +90,15 @@
 .run-track:has(button[aria-expanded=true]) > .run-track-lanes { grid-column: 2; }
 .run-track .run-lane { margin: 0; height: .55rem; }
 .run-track .run-lane + .run-lane { margin-block-start: var(--space-1); }
-.run-tracks [data-reason=failed], .run-track-key [data-kind=failed] { color: var(--danger); }
-.run-tracks [data-reason=work], .run-track-key :is([data-kind=work], [data-kind=down]) { color: var(--work); }
+.run-track-legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); margin-block: var(--space-3); }
+.run-track-legend .key { margin: 0; }
+.run-tracks [data-reason=failed], .run-track-key [data-reason=failed] { color: var(--danger); }
+.run-tracks [data-reason=work], .run-track-key [data-reason=work] { color: var(--work); }
+.run-tracks [data-reason=health], .run-track-key [data-reason=health] { color: var(--automation); }
+.run-track-key [data-kind] { color: var(--muted); }
 .run-track .run-band, .run-track-key i { background: currentColor; }
-.run-track :is([data-kind=draining], [data-kind=drained]), .run-track-key [data-kind=drained] { color: var(--automation); opacity: .48; }
-.run-track :is([data-kind=work], [data-kind=service]), .run-track-key [data-kind=work] { opacity: .48; }
-.run-track :is([data-kind=wait], [data-kind=held]), .run-track-key [data-kind=wait] { color: var(--muted); height: 2px; top: 50%; }
+.run-track :is([data-kind=draining], [data-kind=drained]), .run-track-key [data-kind=drained] { opacity: .48; }
+.run-track :is([data-kind=wait], [data-kind=held]), .run-track-key [data-kind=wait] { height: 2px; top: 50%; }
 .run-track-key [data-kind=deadline] {
   width: 2px;
   height: 1em;

@@ -17,6 +17,14 @@ test("the Run map defaults to saved utilization when a direction has a share", (
   assert.equal(coloring(network, { loads }, "as", "utilization").id, "as");
 });
 
+test("the map has a missing traffic key when a destination lost traffic", () => {
+  const network = { units: { rate: "Gb/s" } };
+  const received = { node: "A", offered: 2, delivered: 2, loss_share: 0 };
+  assert.equal(readState(null, network).shows.missing, false);
+  assert.equal(readState({ nodes: [received] }, network).shows.missing, false);
+  assert.equal(readState({ nodes: [{ ...received, delivered: 1, loss_share: 0.5 }] }, network).shows.missing, true);
+});
+
 test("equal partial failures share a Run map label only at the same down leaves", () => {
   const link = (a, b) => ({ a, b, id: "wire", key: wireKey(["wire", a, b]) });
   const bundle = (end, leaf) => ({

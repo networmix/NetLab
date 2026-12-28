@@ -375,7 +375,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const action = layer && !locked ? edit?.legendAction?.(layer.id, part) : null;
     const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), ...action ?? []] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...gridHint ? [element("span", { class: "note" }, text.gridHint)] : [],
-      ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note omitted" }, text.omitted(network.omitted))] : []];
+      ...look.shows.missing && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note omitted" }, text.omitted(network.omitted))] : []];
     legend.classList.toggle("with-actions", Boolean(action));
     legend.hidden = !rows.length && !rooms?.[0];
     [legend, foot].forEach((node, i) => { node.style.minHeight = rooms?.[i] ? `${rooms[i]}px` : ""; });

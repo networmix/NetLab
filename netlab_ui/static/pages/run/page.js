@@ -198,15 +198,23 @@ function lossBreakdown(app, state, data, showVolume) {
 }
 
 const trackMarks = {
-  failed: { lane: "failed", key: "failed", label: text.failure },
-  unhealthy: { lane: "failed", key: "failed", label: text.failure },
-  work: { lane: "work", key: "work", label: text.plannedWork },
-  down: { lane: "work", key: "down", label: text.down },
-  service: { lane: "work", key: "work", label: text.plannedWork },
-  draining: { lane: "work", key: "drained", label: text.trafficMoved },
-  drained: { lane: "health", key: "drained", label: text.trafficMoved },
-  wait: { lane: "work", key: "wait", label: text.waiting },
-  held: { lane: "health", key: "wait", label: text.waiting },
+  failed: { cause: "failed" },
+  unhealthy: { cause: "failed" },
+  work: { cause: "work" },
+  service: { cause: "work" },
+  down: { cause: "work", state: "down" },
+  draining: { cause: "work", state: "drained" },
+  drained: { cause: "health", state: "drained" },
+  wait: { cause: "work", state: "wait" },
+  held: { cause: "health", state: "wait" },
+};
+const trackCauses = { failed: text.failure, work: text.plannedWork, health: text.automation };
+const trackStates = { down: text.down, drained: text.trafficMoved, wait: text.waiting, deadline: text.by };
+
+const trackKey = (labels, shown, attribute, title) => {
+  const keys = Object.entries(labels).filter(([kind]) => shown.has(kind));
+  return keys.length ? element("div", { class: "key run-track-key", role: "group", "aria-label": title }, ...keys.map(([kind, label]) =>
+    element("span", {}, element("i", { [attribute]: kind, "aria-hidden": "true" }), label))) : "";
 };
 
 function schedule(data, choose, clock) {
@@ -218,16 +226,18 @@ function schedule(data, choose, clock) {
   const move = (point, label, name) => button(label, () => choose(point.at.exact), {
     disabled: point ? null : "", "aria-label": name, "data-action": name,
   });
-  const kinds = new Set();
+  const causes = new Set(), states = new Set();
   const tracks = data.tracks.map(({ name, bars: source }) => {
     const lanes = source.map(bar => {
       const kind = bar.draining ? "draining" : bar.kind;
-      kinds.add(kind);
+      const { cause, state } = trackMarks[kind];
+      causes.add(cause);
+      if (state) states.add(state);
       return { ...bar, kind };
     });
     const readings = lanes.map(lane => element("li", {},
       button(`${span([lane.start, lane.stop], clock)} · ${lane.text}`, () => choose(lane.start.exact), { class: "quiet" })));
-    const lines = ["failed", "work", "health"].map(kind => [kind, lanes.filter(lane => trackMarks[lane.kind].lane === kind)]);
+    const lines = Object.keys(trackCauses).map(cause => [cause, lanes.filter(lane => trackMarks[lane.kind].cause === cause)]);
     return element("div", { class: "run-track" },
       disclosure(name, element("ul", { class: "run-items" }, ...readings)),
       element("div", { class: "run-track-lanes" }, ...lines.filter(([, items]) => items.length)
@@ -235,9 +245,7 @@ function schedule(data, choose, clock) {
   });
   const selection = instant?.span_positions;
   const loss = instant?.span_loss;
-  const keys = new Map(Object.entries(trackMarks).filter(([kind]) => kinds.has(kind))
-    .map(([, { key, label }]) => [key, label]));
-  if (deadline) keys.set("deadline", text.by);
+  if (deadline) states.add("deadline");
   const timeWithReading = bounds => {
     const shown = span(bounds, clock), source = span(bounds, tooltipQuantityText);
     return shown === source ? shown : `${shown} (${source})`;
@@ -260,8 +268,8 @@ function schedule(data, choose, clock) {
   return {
     band, finish,
     tracks: element("section", { class: "run-tracks", "aria-label": text.schedule }, ...tracks),
-    legend: keys.size ? element("p", { class: "key run-track-key" }, ...[...keys].map(([kind, label]) =>
-      element("span", {}, element("i", { "data-kind": kind, "aria-hidden": "true" }), label))) : "",
+    legend: causes.size || states.size ? element("div", { class: "run-track-legend" },
+      trackKey(trackCauses, causes, "data-reason", text.trackCauses), trackKey(trackStates, states, "data-kind", text.trackStates)) : "",
     omitted: data.tracks_omitted ? element("p", { class: "note" }, text.omitted(data.tracks_omitted)) : "",
     navigation: instant?.span ? element("div", { class: "run-moment-nav" },
       move(previous, "‹", text.previousTime),
