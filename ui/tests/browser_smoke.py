@@ -4739,6 +4739,68 @@ def check_failure_weights(
     )
 
 
+def check_run_return(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "run-return"
+    project.mkdir()
+    model = project / "model.yaml"
+    model.write_text(
+        MODEL.split("questions:")[0].replace(
+            "net: {nodes: '**', forwarding:",
+            "net: {nodes: '**', spf_delay: 1, forwarding:",
+        )
+        + """\
+rules:
+  - {nodes: '**', set: {detection_time: 1, fib_update_time: 1}}
+failures:
+  node: {nodes: B, any: 1}
+  link: {links: wire, any: 1}
+questions:
+  other: {type: placement, demands: trial, failures: node}
+  placed: {type: placement, demands: trial, failures: link}
+  timed: {type: loss_over_time, demands: trial, failures: link, horizon: 20}
+""",
+        encoding="utf-8",
+    )
+    record = project / "joined.run.json"
+    job = ModelJob(
+        "joined", model, record, workers=1, time_outputs=TimeSelection(delivery=True)
+    )
+    assert run_jobs([job])[job.row].status == "completed"
+    run = f"run?record={record.name}&question=timed&study=0&run=1"
+    list_address = re.compile(r"#/results\?[^#]*\bquestion=placed(?:&|$)")
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"run-return-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 870})
+            screen(page, run)
+            events = table(page, "Events over time")
+            expect(events).to_be_visible()
+            up = link(page, "‹ All runs")
+            failures = table(page, "Any one link (1)")
+            expect(up).to_have_attribute("href", list_address)
+            up.click()
+            expect(page).to_have_url(list_address)
+            expect(failures).to_be_visible()
+
+            screen(page, run)
+            expect(events).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(page).to_have_url(list_address)
+            expect(failures).to_be_visible()
+
+            screen(page, run)
+            events.locator('a[href^="#/case?"]').first.click()
+            case_up = page.locator(".case-way .up")
+            expect(case_up).to_have_attribute("href", list_address)
+            case_up.click()
+            expect(page).to_have_url(list_address)
+            expect(failures).to_be_visible()
+    print("PASS Run and Case return to the owning failure list", flush=True)
+
+
 def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     month = OUTAGE_STUDY.replace("horizon: 4", "horizon: 2592000").replace(
         "time_outputs: {delivery: true}",
@@ -7716,6 +7778,7 @@ SECTIONS = {
     "tables": check_tables_address,
     "tables-opening": check_tables_opening,
     "run-map": check_run_map,
+    "run-return": check_run_return,
     "record-status": check_record_status,
     "cables": check_record_with_cables,
     "studies": check_studies,

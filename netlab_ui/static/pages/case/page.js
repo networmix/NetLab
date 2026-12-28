@@ -45,7 +45,6 @@ const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_de
 
 /** The metric of what is lost without this failure, by what else there is then. */
 const references = { before: "loss_before_event", outages: "loss_outages", works: "loss_works", outages_works: "loss_outages_works" };
-const questionOf = ({ question, study }) => tupleKey([question ?? null, String(study ?? 0)]);
 const isWord = at => at === "before" || at === "after";
 /** Whether two exact times are equal, such as 12 and 12/1. */
 const isSame = (one, other) => exactNumber(one) === exactNumber(other);
@@ -59,7 +58,11 @@ const holds = state => object.some(name => state[name]);
 export const up = state => holds(state) ? { page: "case", state: without(state, ...object) }
   : back(state) ? back(state)
   : state.run !== undefined && (state.at || state.event) ? runOf(state)
-  : { page: "results", state: without(state, "case", "run", ...own) };
+  : recordResults(state);
+
+const recordResults = state => ({ page: "results", state: state.run === undefined
+  ? without(state, "case", ...own)
+  : { ...without(state, "case", "run", "question", "study", ...own), list: 1 } });
 
 /** The page that opened this case, when its address says so: a table or a study with all that is chosen there. */
 const back = state => state.above ? readAddress(state.above) : null;
@@ -300,7 +303,7 @@ export function mount(host, app) {
       element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", {}, one.address), element("td", { class: "number" }, quantityText(one.factor, "ratio")))))),
     total > rows.length ? element("p", { class: "note" }, text.factors.first(rows.length)) : "");
   /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
-  const results = () => questionOf(app.state) !== known.question ? up(without(app.state, "above", ...object)) : known.failure.scale ? { page: "results", state: { record: app.state.record, ...pick(app.state, compared) } } : several() ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null, ...pick(app.state, compared) } });
+  const results = () => failureKey(app.state) !== known.key ? up(without(app.state, "above", ...object)) : known.failure.scale ? { page: "results", state: { record: app.state.record, ...pick(app.state, compared) } } : several() ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null, ...pick(app.state, compared) } });
 
   /** The value of a figure. Words that stand where there is no number are small. */
   const figure = (reading, write, options) => numberOf(reading) === null ? element("small", {}, readingText(reading, write, options)) : readingText(reading, write, options);
@@ -625,7 +628,7 @@ export function mount(host, app) {
     clearTimeout(waiting);
     const empty = notice => {
       clear();
-      host.replaceChildren(upLink(app, { page: "results", state: without(state, "case", "run", ...own) }, text.scale.back),
+      host.replaceChildren(upLink(app, back(state) ?? recordResults(state), text.scale.back),
         notice ? recordNotice(app, notice) : element("p", { class: "empty" }, text.none));
     };
     if (!record) { empty(null); return; }
@@ -656,7 +659,7 @@ export function mount(host, app) {
       // An address without a case or a run means the largest scale of the question, or else its first failure.
       if (!Object.keys(one).length && !failure.scale) { app.move(place(failure), { replace: true }); return; }
       failure.time?.last_updates.forEach(update => { update.when = exactNumber(update.at); });
-      Object.assign(known, { key, late, failure, question: questionOf(state), moment: null, seen: null, update: null, ...known.walkKey !== walkKey ? { walk: null } : {} });
+      Object.assign(known, { key, late, failure, moment: null, seen: null, update: null, ...known.walkKey !== walkKey ? { walk: null } : {} });
       if (failure.time) known.run = runOfTimes(failure);
       known.axis = failure.time ? axis() : null;
       keepFocus(host, () => { build(); drawChoice(momentOf(state)); });

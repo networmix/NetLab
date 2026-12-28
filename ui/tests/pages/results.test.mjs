@@ -151,7 +151,7 @@ test("a moment of a run leads back to the run at that time", () => {
   // A word is no time of the run. The event that it belongs to is one.
   assert.deepEqual(up({ ...state, at: "before", event: "3600" }), { page: "run", state: { ...run, at: "3600" } });
   assert.deepEqual(up({ ...state, at: "after" }), { page: "run", state: run });
-  assert.deepEqual(up(run), { page: "results", state: { record: "a.run.json", question: "nights", study: "1" } });
+  assert.deepEqual(up(run), { page: "results", state: { record: "a.run.json", list: 1 } });
 });
 
 const parts = { without: "Without failures", units: { rate: "Gb/s", time: "s" }, network: { nodes: [{ address: "A" }, { address: "B" }] }, words: [], link: change => JSON.stringify(change), find: () => "", leaves: false, clock: at => `${at} s` };
