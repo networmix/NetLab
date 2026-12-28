@@ -594,7 +594,10 @@ export function mount(host, app) {
       const off = Math.max(...all.map(one => one.error));
       const support = beside.filter(one => one.runs.used < one.runs.planned)
         .map(one => [one.name, text.few(one.runs.used, one.runs.planned)]);
-      const reference = beside.length ? tip(element("span", {}, dashed(), other), null, { lines: support }) : "";
+      const uniform = support.length === beside.length && new Set(support.map(([, count]) => count)).size === 1;
+      const count = uniform ? support[0][1] : support.map(([name, count]) => `${name} · ${count}`).join(", ");
+      const reference = beside.length ? element("span", {}, dashed(), other,
+        count ? element("small", { class: "few" }, ` ${count}`) : "") : "";
       return element("section", { class: "availability" }, element("h2", {}, text.curve.title),
         element("p", { class: "keys" }, ...own.map(one => element("span", {}, swatch(one.at),
           button(one.name, () => choose(variants[one.at]), {
