@@ -6847,7 +6847,14 @@ questions:
             link(parts, "FIB").click()
             changes = table(page, "FIB updates")
             link(changes, "a").first.click()
-            expect(table(page, "Forwarding table")).to_contain_text("was b")
+            routes = table(page, "Forwarding table")
+            expect(routes).to_contain_text("was b")
+            # The node itself has a local route, and the path stays on the map.
+            expect(routes.locator("tbody tr").first).to_have_text("aLocal")
+            for name in ("FIB", "Nodes", "Loss", "Links"):
+                link(parts, name).click()
+                expect(link(parts, name)).to_have_attribute("aria-current", "true")
+                expect(case.locator(".map-room .way-now .head").first).to_be_visible()
             page.locator("body").press("ArrowRight")
             expect(title).to_have_text("a – b up")
             expect(events).to_contain_text("2 of 2")
