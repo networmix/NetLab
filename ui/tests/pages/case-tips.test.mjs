@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { tipsIn } from "./tips.mjs";
 import { writeAddress } from "../../../netlab_ui/static/frame/address.js";
 import { wireKey } from "../../../netlab_ui/static/map/network.js";
-import { demandsPanel, limitPanel, limitsPanel, linksPanel, nodesPanel, pathPanel } from "../../../netlab_ui/static/pages/case/panels.js";
+import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel } from "../../../netlab_ui/static/pages/case/panels.js";
 import { mount } from "../../../netlab_ui/static/pages/case/page.js";
 import { createTimeline } from "../../../netlab_ui/static/pages/case/timeline.js";
 // After the pages: the editor looks for a real browser when it is loaded.
@@ -12,6 +12,7 @@ import { Node } from "./document.mjs";
 
 const parts = { without: "Without failures", units: { rate: "Gb/s", time: "s" }, network: { nodes: [{ address: "A" }, { address: "B" }] }, words: [], link: change => JSON.stringify(change), find: () => "", chosen: () => false, clock: at => `${at} s` };
 const reason = (state, message) => ({ reason: "any", state, message });
+const notKept = reason("Not recorded", "The run did not keep it.");
 
 test("the page of the largest scale explains its bound and says why there is none", () => {
   const facts = [{ label: "Bottleneck", value: "Not established", message: "No boundary rules out the next step." }, { label: "Scale across the boundary", value: "up to 10", message: "Other links can allow less." }, { label: "Capacity", value: "20 Gb/s", message: null }];
@@ -29,11 +30,26 @@ test("a limit without a result names the reason", () => {
 test("missing loads name the reason, and loads of another answer name their source", () => {
   const why = reason("Not calculated", "This case has no placement."), down = { wires: [] };
   assert.deepEqual(tipsIn(...linksPanel({ ...parts, moment: { down, loads: null, no_loads_reason: why } })), [["Not calculated", "This case has no placement."]]);
-  const [[source, said], ...rest] = tipsIn(...linksPanel({ ...parts, moment: { down, loads: null, placement_loads: { question: "static", loads: null, no_loads_reason: why } } }));
+  const [own, [source, said], ...rest] = tipsIn(...linksPanel({ ...parts, moment: { down, loads: null, no_loads_reason: notKept, placement_loads: { question: "static", loads: null, no_loads_reason: why } } }));
+  assert.deepEqual(own, ["Not recorded", notKept.message]);
   assert.equal(source, "From static");
   assert.match(said, /placement answer/);
   assert.deepEqual(rest, [["Not calculated", "This case has no placement."]]);
-  assert.deepEqual(tipsIn(...linksPanel({ ...parts, moment: { down, loads: null }, detailError: ["Too large to draw", "The network has 9,000 links."] }))[0], ["Too large to draw", "The network has 9,000 links."]);
+  assert.deepEqual(tipsIn(...linksPanel({ ...parts, moment: { down, loads: null, no_loads_reason: notKept }, detailError: ["Too large to draw", "The network has 9,000 links."] }))[0], ["Too large to draw", "The network has 9,000 links."]);
+});
+
+test("whatever a record lacks says why, on every part of a case", () => {
+  const delivery = reason("Not recorded", "Delivery over time is not recorded."), routes = reason("Not recorded", "Routing changes are not recorded.");
+  const places = reason("Not recorded", "A placement does not say where."), loads = reason("Not recorded", "Link loads were not requested.");
+  const down = { wires: [] }, nodes = { nodes: null, no_delivery_reason: delivery, node_list: { names: ["A"], total: 1 } };
+  const lost = { leaf: ["d", 0], from: ["A"], to: ["B"], loss: {}, healthy: null, delivered: 0, lost: 1 };
+  assert.deepEqual(tipsIn(...lossPanel({ ...parts, moment: { demands: null, no_delivery_reason: delivery } })), [["Not recorded", delivery.message]]);
+  assert.deepEqual(tipsIn(...lossPanel({ ...parts, moment: { demands: { rows: [lost], found: 1, total: 1 }, places: null, no_places_reason: places } })).filter(([shown]) => shown === "Not recorded"), [["Not recorded", places.message]]);
+  assert.deepEqual(tipsIn(...linksPanel({ ...parts, moment: { down, loads: null, no_loads_reason: loads } })), [["Not recorded", loads.message]]);
+  assert.deepEqual(tipsIn(...demandsPanel({ ...parts, course: { flows: null, no_delivery_reason: delivery } })).at(-1), ["Not recorded", delivery.message]);
+  assert.deepEqual(tipsIn(...pathPanel({ ...parts, course: { routes: false }, moment: { path: null, no_routes_reason: routes } })), [["Not recorded", routes.message]]);
+  assert.deepEqual(tipsIn(...nodesPanel({ ...parts, moment: nodes }))[0], ["Not recorded", delivery.message]);
+  assert.deepEqual(tipsIn(...nodesPanel({ ...parts, node: "A", moment: { ...nodes, fib: null, no_routes_reason: routes } })), [["Not recorded", routes.message]]);
 });
 
 test("nodes without a demand of their own say why the table has no traffic", () => {
@@ -84,7 +100,7 @@ async function pageTips(more = {}, state = {}) {
   const visit = Object.assign(async work => work, { signal: new AbortController().signal, record: { kind: "run", id: "a", revision: "one" }, request: async (_path, body) => {
     if (body.view === "record_status") return { notice: null };
     if (body.view === "failure") return failure;
-    if (body.view === "failure_moment") return { phase: "after", nodes: null, loads: null, down: { wires: [], nodes: [], physical: [] }, node_list: { names: ["A", "B"], total: 2 } };
+    if (body.view === "failure_moment") return { phase: "after", nodes: null, no_delivery_reason: notKept, loads: null, no_loads_reason: notKept, down: { wires: [], nodes: [], physical: [] }, node_list: { names: ["A", "B"], total: 2 } };
     if (body.view === "record_links") return { rows: [], matched: 0, total: 0, offset: 0, next: null, previous: null };
     throw Object.assign(new Error("The network has 9,000 links."), { code: "too_large" });
   } });
@@ -109,9 +125,9 @@ test("a figure whose calculation failed, and a loss that has the moved traffic t
 
 test("the line without the failure says why it ends", async () => {
   globalThis.ResizeObserver = class { constructor(run) { this.run = run; } observe(node) { if (node.attributes.class === "timeline") { node.clientWidth = 900; this.run(); } } disconnect() {} };
-  const until = async kind => (await pageTips({ reference: { kind: "healthy", loss: loss(0), reading: exact(0), course: [{ start: 0, end: 5, share: 0.1 }], until: { kind, at: 5 } } })).filter(([shown]) => /known|recorded/.test(shown)).map(([, why]) => why);
+  const until = async kind => (await pageTips({ reference: { kind: "healthy", loss: loss(0), reading: exact(0), course: [{ start: 0, end: 5, share: 0.1 }], until: { kind, at: 5 } } })).filter(([shown]) => /: (known|not known|not recorded)/.test(shown)).map(([, why]) => why);
   assert.deepEqual([await until("changed"), await until("not_at_rest"), await until("not_reached"), await until("not_recorded")],
-    [["Something else changes then."], ["Routes were still changing."], ["That run stopped there."], []]);
+    [["Something else changes then."], ["Routes were still changing."], ["That run stopped there."], ["That run did not keep its delivery over time."]]);
 });
 
 test("a network too large to draw says so where the map would limit a list", async () => {

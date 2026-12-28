@@ -944,10 +944,43 @@ def test_a_run_without_its_delivery_does_not_say_what_was_lost(tmp_path, small):
         view = explorer.failure_moment("static", case=row["case"], at=at)
         assert (view["demands"], view["nodes"], view["places"]) == (None, None, None)
         assert view["down"]["wires"] == [["ab", "A", "B"]]
+        assert "delivery: true" in view["no_delivery_reason"]["message"]
+        assert "link loads over time" in view["no_places_reason"]["message"]
+        assert view["no_loads_reason"]["reason"] == "not_requested"
+        assert view["no_routes_reason"] is None
     (alone,) = [one for one in explorer.failures()["lists"]]
     assert alone["healthy"]["loss_recorded"] in (None, False)
     row = small.failures()["list"]["rows"][0]
     assert row["loss_recorded"] is True
+
+
+def test_a_moment_says_why_it_lacks_a_part(tmp_path, small):
+    def reasons(explorer, at="after", **which):
+        (row, *_) = explorer.failures()["list"]["rows"]
+        view = explorer.failure_moment("static", case=row["case"], at=at, **which)
+        found = {
+            name: view[f"no_{name}_reason"]
+            for name in ("delivery", "places", "loads", "routes")
+        }
+        for reason in found.values():
+            assert reason is None or reason["state"] and reason["message"][-1] == "."
+        return {name: one and one["reason"] for name, one in found.items()}
+
+    nothing = dict.fromkeys(("delivery", "places", "loads", "routes"))
+    assert reasons(small, node="A") == nothing
+    model = yaml.safe_load(_MODEL)
+    kept = _publish(tmp_path, model, time_outputs=TimeSelection(delivery=True))
+    missing = {"places": "loss-places-not-recorded", "loads": "not_requested"}
+    assert reasons(kept) == {**nothing, **missing, "routes": "routes-not-recorded"}
+    # A placement alone tells how much each demand loses, but not where.
+    del model["questions"]["timed"]
+    (tmp_path / "static").mkdir()
+    static = _publish(tmp_path / "static", model)
+    assert reasons(static, loads=True) == {
+        **nothing,
+        "places": "loss-places-of-placement",
+        "routes": "routes-not-simulated",
+    }
 
 
 def test_a_run_that_only_time_answers_has_no_loss_after_convergence(tmp_path):

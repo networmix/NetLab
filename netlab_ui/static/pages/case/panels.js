@@ -27,6 +27,8 @@ const pairKey = ({ from, to }) => tupleKey([from, to]);
 const demandLabel = ([name, part], sameName) => sameName || part !== 0 ? text.expansion(name, part) : name;
 /** A short state or a count, with the reason of the state in its tooltip. */
 export const note = (said, why = null) => element("p", { class: "note" }, why ? tip(element("span", {}, said), why) : said);
+/** What an answer does not have: the short state, and in its tooltip why, as NetLab says it. */
+export const missing = why => note(why.state, why.message);
 const heads = (...names) => element("thead", {}, element("tr", {}, ...names.map(one => typeof one === "string" ? element("th", {}, one) : one)));
 const number = (tag, ...inside) => element(tag, { class: "number" }, ...inside);
 const table = (label, head, rows) => element("table", { class: "facts", "aria-label": label }, head, element("tbody", {}, ...rows));
@@ -71,7 +73,7 @@ export function limitsPanel({ limits, link, chosen, findLate, names = addresses 
 export function lossPanel({ moment, network, units, course, link, chosen, find, without, names = addresses }) {
   const { places, demands, reasons } = moment, said = (one, by) => one.node ? by.node(one.node) : text.flow(by.node(one.from), by.node(one.to));
   const name = one => said(one, names), title = one => tipOf(said(one, addresses), name(one));
-  if (!demands) return [note(text.notRecorded)];
+  if (!demands) return [missing(moment.no_delivery_reason)];
   // The map can show the path of a demand that nobody has chosen.
   const own = chosen || demands.whole ? chosenDemand(moment, units, names) : [];
   if (!demands.total) return [...own, note(text.loss.none)];
@@ -86,7 +88,7 @@ export function lossPanel({ moment, network, units, course, link, chosen, find, 
   return [
     ...own, element("h3", {}, text.loss.places),
     ...reasons ? [element("p", {}, Object.entries(reasons).map(([why, rate]) => `${causeName(why)} ${amount(rate, units.rate)}`).join(", "))] : [],
-    places === null ? note(text.notRecorded) : table(text.loss.places, heads(text.loss.place, text.loss.cause, number("th", `${text.loss.lost}, ${units.rate ?? ""}`)), places.map(one =>
+    places === null ? missing(moment.no_places_reason) : table(text.loss.places, heads(text.loss.place, text.loss.cause, number("th", `${text.loss.lost}, ${units.rate ?? ""}`)), places.map(one =>
       opens(false, element("td", {}, placeLink(one)),
         element("td", {}, swatch(causeLook(one.cause)), causeName(one.cause)), number("td", amount(one.lost))))),
     element("h3", {}, text.loss.demands, units.rate ? `, ${units.rate}` : ""), find(demands.found, demands.total),
@@ -125,7 +127,7 @@ const shortTime = value => value >= 10 ? String(Math.round(value)) : String(Numb
 /** When each demand had its route again: a cell for each pair of nodes, or a row for each demand when some have several nodes. */
 export function demandsPanel({ course, units, link, chosen, find, words, names = addresses }) {
   if (!course) return [note(text.notSimulated)];
-  if (!course.flows) return [element("h3", {}, metricName("recovery")), note(text.notRecorded)];
+  if (!course.flows) return [element("h3", {}, metricName("recovery")), missing(course.no_delivery_reason)];
   const { rows, total, losing } = course.flows, late = Math.max(0, ...rows.map(one => one.recovery_time ?? 0));
   const said = one => stillLost(one) ?? (one.recovery_time === null ? one.volume > 0 ? text.demands.full : text.demands.none : time(one.recovery_time, units.time));
   const look = one => stillLost(one) ? "lasting" : one.recovery_time === null ? one.volume > 0 ? "full" : "" : `late-${Math.max(1, Math.ceil(one.recovery_time / late * shades))}`;
@@ -155,7 +157,7 @@ function way(nodes, outcome, names) {
 }
 
 export function pathPanel({ course, moment, units, link, now, clock, update, names = addresses }) {
-  if (!course?.routes) return [note(text.notRecorded)];
+  if (moment.no_routes_reason) return [missing(moment.no_routes_reason)];
   if (!moment.path) return [note(text.path.none)];
   const { path, paths } = moment;
   const flow = course.flows?.rows.find(one => sameDemand(one.leaf, path.leaf));
@@ -180,7 +182,7 @@ export function nodesPanel({ clock, when, fib: tables = false, moment, units, li
     // Every node is here for its forwarding table, also when no traffic ends at it.
     const received = new Map((moment.nodes ?? []).map(one => [one.node, one])), rank = one => received.get(one)?.loss_rank ?? received.size;
     const { names, total } = listedNodes(), nodes = [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "en", { numeric: true })), counted = received.size > 0;
-    return [...collection ? placeHead({ link, ...collection, names: called }) : [], element("h3", {}, text.nodes.title), counted ? "" : moment.nodes === null ? note(text.notRecorded) : note(text.nodes.several, text.nodes.severalTip), find(nodes.length, total),
+    return [...collection ? placeHead({ link, ...collection, names: called }) : [], element("h3", {}, text.nodes.title), counted ? "" : moment.nodes === null ? missing(moment.no_delivery_reason) : note(text.nodes.several, text.nodes.severalTip), find(nodes.length, total),
       table(text.tabs.nodes, heads(text.nodes.node, ...counted ? [number("th", `${text.nodes.received}, ${units.rate ?? ""}`), number("th", text.nodes.offered), number("th", text.loss.lost)] : []), nodes.slice(0, most).map(name => {
         const one = received.get(name);
         return opens(name === node, element("td", {}, element("a", { href: link({ tab: routes ? "fib" : "nodes", node: name }) }, called.show(name))),
@@ -197,7 +199,7 @@ export function nodesPanel({ clock, when, fib: tables = false, moment, units, li
   }
   const back = element("a", { class: "up", href: link({ node: null }) }, `‹ ${text.nodes.all}`);
   const own = loadsOf(moment).filter(one => one.from === node || one.to === node), links = own.length ? [element("h3", {}, text.nodes.of(called.node(node))), loadsTable(text.nodes.of(called.node(node)), own, units, link, called)] : [];
-  if (!fib) return [back, element("h3", {}, called.show(node)), element("h3", {}, text.fib.title), note(text.notRecorded), ...links];
+  if (!fib) return [back, element("h3", {}, called.show(node)), element("h3", {}, text.fib.title), missing(moment.no_routes_reason), ...links];
   const hop = one => element("a", { href: link({ node: one.to }) }, called.show(one.to));
   const plain = hops => hopsOf(hops, called);
   const ways = row => row.tunnels.length ? row.tunnels.map(one => element("div", {}, `${text.fib.tunnel} `, element("small", {}, list(one.links)))) : row.hops.length ? join(row.hops.map(hop)) : row.local ? [text.fib.local] : [element("strong", {}, text.fib.noRoute)];
@@ -222,9 +224,6 @@ export function nodesPanel({ clock, when, fib: tables = false, moment, units, li
     })),
     fib.total > fib.rows.length ? note(text.fib.first(fib.rows.length)) : "", ...updated(updates, link, clock, false, called), ...links];
 }
-
-/** Why the record has no loads, as NetLab says it, or only that it has none. */
-const unavailable = why => why ? note(why.state, why.message) : note(text.notRecorded);
 
 /** The next hops of a route in one line. */
 const hopsOf = ({ local, hops, tunnels }, names) => list([...hops.map(one => names.node(one.to)), ...tunnels.map(one => `${text.fib.tunnel} ${list(one.links)}`)]) || (local ? text.fib.local : text.fib.noRoute);
@@ -273,8 +272,8 @@ export function linksPanel({ moment, network, units, link, chosen, wire, wireGro
       return opens(chosen(wire), element("td", {}, element("a", { href: link({ tab: "links", ...wireAddress(chosen(wire) ? null : wire) }), title: title(wire) }, between(wire))), element("td", {}, name));
     })), failed.length > most ? note(text.links.others(failed.length - most)) : "", element("h3", {}, text.links.load)] : [],
     ...!moment ? [] : moment.loads ? loads(text.tabs.links)
-      : [...moment.can_compute_loads ? [button(text.links.compute, compute)] : [...failed.length ? [] : [element("h3", {}, text.links.load)], unavailable(moment.no_loads_reason)],
-        ...placed ? [element("h3", {}, text.links.settled), note(text.links.source(placed.question), text.links.sourceTip), ...placed.loads ? loads(text.links.settled) : [placed.no_loads_reason ? unavailable(placed.no_loads_reason) : button(text.links.show, compute)]] : []],
+      : [...moment.can_compute_loads ? [button(text.links.compute, compute)] : [...failed.length ? [] : [element("h3", {}, text.links.load)], missing(moment.no_loads_reason)],
+        ...placed ? [element("h3", {}, text.links.settled), note(text.links.source(placed.question), text.links.sourceTip), ...placed.loads ? loads(text.links.settled) : [placed.no_loads_reason ? missing(placed.no_loads_reason) : button(text.links.show, compute)]] : []],
     ...inventory ? [
       element("h3", {}, text.links.inventory(inventory.matched)),
       table(text.links.inventory(inventory.matched), heads(text.links.link, text.links.from, text.links.to,

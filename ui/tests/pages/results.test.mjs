@@ -159,11 +159,12 @@ test("a moment of a run leads back to the run at that time", () => {
 });
 
 const parts = { without: "Without failures", units: { rate: "Gb/s", time: "s" }, network: { nodes: [{ address: "A" }, { address: "B" }] }, words: [], link: change => JSON.stringify(change), find: () => "", leaves: false, clock: at => `${at} s` };
+const notKept = { reason: "delivery-not-recorded", state: "Not recorded", message: "Set delivery: true." };
 const shown = nodes => nodes.map(one => one.textContent ?? String(one)).join("|");
 
 test("a part of a case that the run did not record says so and claims no loss", () => {
-  const moment = { demands: null, nodes: null, places: null, loads: null, down: { wires: [], nodes: [], physical: [] },
-    node_list: { names: ["A", "B"], total: 2 } }, course = { flows: null, routes: true };
+  const moment = { demands: null, nodes: null, no_delivery_reason: notKept, places: null, loads: null, down: { wires: [], nodes: [], physical: [] },
+    node_list: { names: ["A", "B"], total: 2 } }, course = { flows: null, no_delivery_reason: notKept, routes: true };
   assert.equal(shown(lossPanel({ ...parts, moment, course })), "Not recorded");
   assert.match(shown(lossPanel({ ...parts, moment: { ...moment, demands: { rows: [], found: 0, total: 0 } }, course })), /^No loss$/);
   assert.equal(shown(demandsPanel({ ...parts, moment, course })), "Recovery time|Not recorded");
@@ -230,8 +231,8 @@ test("loads are computed on demand only where they can be, and otherwise the cas
   };
   assert.deepEqual(asks({ can_compute_loads: true, no_loads_reason: null }), [["Compute loads"], false, false]);
   assert.deepEqual(asks({ can_compute_loads: false, no_loads_reason: why }), [[], true, false]);
-  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: null } }), [["Show loads"], false, false]);
-  assert.deepEqual(asks({ can_compute_loads: false, placement_loads: { question: "static", loads: null, no_loads_reason: why } }), [[], true, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, no_loads_reason: notKept, placement_loads: { question: "static", loads: null, no_loads_reason: null } }), [["Show loads"], false, false]);
+  assert.deepEqual(asks({ can_compute_loads: false, no_loads_reason: notKept, placement_loads: { question: "static", loads: null, no_loads_reason: why } }), [[], true, false]);
 });
 
 test("the page of the largest scale starts with the links that limit it, and says when none is found", () => {
@@ -269,7 +270,7 @@ test("failures that leave the same network are alternatives, and those at once a
 
 test("a case without time names the reasons of its loss, also when only the whole demand has them", () => {
   const row = (name, loss) => ({ leaf: [name, 0], from: ["A"], to: [name], healthy: 8, delivered: 0, lost: 8, loss });
-  const moment = { places: null, reasons: { lost_capacity: 2, lost_path: 8 }, demands: { total: 2, found: 2, rows: [row("B", { lost_path: 8 }), row("D", { lost_path: null, lost_capacity: null })] } };
+  const moment = { places: null, no_places_reason: notKept, reasons: { lost_capacity: 2, lost_path: 8 }, demands: { total: 2, found: 2, rows: [row("B", { lost_path: 8 }), row("D", { lost_path: null, lost_capacity: null })] } };
   const said = shown(lossPanel({ ...parts, moment, course: null }));
   assert.match(said, /Not enough capacity 2 Gb\/s, No path 8 Gb\/s/);
   assert.match(said, /A → B808No path/);
@@ -753,7 +754,7 @@ test("Case opens a failed calculation without figures and keeps the next address
       next: { question: "fit", study: 0, case: 2 },
     };
     if (body.view === "failure_moment") return {
-      failure, phase: "after", nodes: null, node_list: { names: ["A", "B"], total: 2 },
+      failure, phase: "after", nodes: null, no_delivery_reason: notKept, node_list: { names: ["A", "B"], total: 2 },
     };
     throw new Error("No drawing in this test");
   };
@@ -781,7 +782,7 @@ test("a simulated case from the list of a study begins with its lost volume", as
       if (path === "/screens/table") return { offset: 0, total: 1, next: null, previous: null, case_records: {}, rows: [{ case_ref: { record_revision: "one", question: "lost", study_index: 0, case_index: 1 }, variant_label: "50", occurrences: number(1), total_occurrences: number(22) }] };
       if (body.view === "record_status") return { notice: null };
       if (body.view === "failure") return { ...list("lost", "link", 1), units: { rate: "kb/s", time: "s" }, row, rank: 0, list: { question: "lost", study: 0 }, time: course, reference: { kind: "healthy", loss: loss(0.003), reading: exact(0.003), course: [], until: null } };
-      if (body.view === "failure_moment") return { phase: "after", nodes: null, node_list: { names: ["A", "B"], total: 2 } };
+      if (body.view === "failure_moment") return { phase: "after", nodes: null, no_delivery_reason: notKept, node_list: { names: ["A", "B"], total: 2 } };
       throw new Error("No drawing in this test");
     } });
     await casePage(host, app).show(app.state, visit);
@@ -816,7 +817,7 @@ test("the losses of a case have one decimal place, and the one at the end stands
     Object.assign(visit, { signal: new AbortController().signal, record: { kind: "run", id: "a", revision: "one" }, request: async (_path, body) => {
       if (body.view === "record_status") return { notice: null };
       if (body.view === "failure") return { ...list("lost", "link", 1), row, rank: 0, list: { question: "lost", study: 0 }, time: null, reference: { kind: "healthy", loss: loss(without), reading: exact(without), course: [], until: null } };
-      if (body.view === "failure_moment") return { phase: "after", nodes: null, node_list: { names: ["A", "B"], total: 2 } };
+      if (body.view === "failure_moment") return { phase: "after", nodes: null, no_delivery_reason: notKept, node_list: { names: ["A", "B"], total: 2 } };
       throw new Error("No drawing in this test");
     } });
     await casePage(host, app).show(app.state, visit);

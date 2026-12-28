@@ -119,6 +119,20 @@ _READING_REASONS = {
         "The selected records do not contain this reading.",
     ),
     "routes-not-recorded": (_NOT_RECORDED, f"{NEEDS_RECOVERY}."),
+    "routes-not-simulated": (
+        "Not simulated",
+        "Forwarding tables come from a loss_over_time question with the same failure.",
+    ),
+    "loss-places-of-placement": (
+        _NOT_RECORDED,
+        "A placement does not say where traffic is lost. A loss_over_time question "
+        "that keeps its link loads does.",
+    ),
+    "loss-places-not-recorded": (
+        _NOT_RECORDED,
+        "Where traffic is lost is recorded with the link loads over time, which this "
+        "run did not keep.",
+    ),
     "closed-link": (
         "Not applicable",
         "Utilization is undefined at zero open capacity.",

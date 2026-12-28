@@ -300,8 +300,9 @@ export function mount(host, app) {
   function workReadings(works, unknown) {
     if (!works.length && !(unknown?.approx > 0)) return "";
     const format = volumes(), show = value => format([{ value }])[0];
+    const why = known.failure.time?.no_delivery_reason;
     const amount = item => element("td", { class: "number", title: item && exactText(item) },
-      item == null ? notRecorded : item.approx === 0 ? "0" : show(item));
+      item == null ? why ? tip(element("span", {}, why.state), why.message) : notRecorded : item.approx === 0 ? "0" : show(item));
     return element("section", { class: "event-works" },
       works.length ? element("h3", {}, text.workReadings) : "",
       works.length ? element("table", { class: "facts", "aria-label": text.workReadings },
@@ -565,7 +566,7 @@ export function mount(host, app) {
       },
     }) : null;
     scene = { top: element("div", { class: "case-top" }), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }), mapRoom: scene?.mapRoom ?? element("div", { class: "map-room" }) };
-    host.replaceChildren(scene.top, element("div", { class: failure.time ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? "", failure.time && !failure.time.loss_recorded ? element("p", { class: "note" }, text.chart.unknown) : ""), scene.mapRoom,
+    host.replaceChildren(scene.top, element("div", { class: failure.time ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? "", failure.time && !failure.time.loss_recorded ? note(text.chart.unknown, failure.time.no_delivery_reason?.message) : ""), scene.mapRoom,
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
 

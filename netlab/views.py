@@ -2676,7 +2676,9 @@ class RunExplorer:
         each node receives, the demands that lose traffic and the ``places`` where
         it is lost. ``loads`` solves a static case again if they are not recorded and
         ``can_compute_loads`` is true. Otherwise ``no_loads_reason`` says why not
-        as a ``ScreenReason``.
+        as a ``ScreenReason``. In the same way ``no_places_reason`` says why there are
+        no ``places``, ``no_delivery_reason`` no ``demands`` and ``nodes``, and
+        ``no_routes_reason`` no paths and FIB. Each is ``None`` if there are.
         A run that kept no loads has ``placement_loads`` after convergence: the
         ``question`` with the same failure and, with ``loads``, what it places.
         ``fullest`` is the link direction with the greatest share of its capacity in

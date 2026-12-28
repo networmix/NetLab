@@ -30,7 +30,7 @@ export const text = {
   rank: (at, all) => `${at} of ${all}`, previous: one => `Previous ${one}`, next: one => `Next ${one}`,
   studyList: "Study cases", seed: value => `seed ${value}`,
   when: { title: "Time", before: "Before failure", beforeEvent: "Before the event", mean: "Mean demand", draw: "This draw", during: "During convergence", now: time => `At ${time}`, after: "After convergence" },
-  earlier: "Earlier", later: "Later", notRecorded: "Not recorded", notSimulated: "Not simulated", notCalculated: "Not calculated", ofTime: (some, all) => `${some} of ${all}`, stopped: (at, all) => `Stopped at ${at} of ${all}`, span: (from, to) => `${from} to ${to}`,
+  earlier: "Earlier", later: "Later", notSimulated: "Not simulated", notCalculated: "Not calculated", ofTime: (some, all) => `${some} of ${all}`, stopped: (at, all) => `Stopped at ${at} of ${all}`, span: (from, to) => `${from} to ${to}`,
   times: value => `${Number(Number(value).toPrecision(3))}×`, at: (name, when) => `${name}, ${when}`,
   find: "Find", found: n => many(n, "row"), nothing: "Nothing found", all: "Show all",
   history: { title: n => `Events (${n})`, name: "Events", first: n => `First ${n}` },
@@ -41,7 +41,7 @@ export const text = {
   // What the network without this failure still has at that time.
   withoutUntil: {
     until: (name, at) => `${name}: known until ${at}`, unknown: name => `${name}: not known`, notRecorded: name => `${name}: not recorded`,
-    why: { changed: "Something else changes then.", at_once: "The traffic changes with the event.", not_at_rest: "Routes were still changing.", not_reached: "That run stopped there." },
+    why: { changed: "Something else changes then.", at_once: "The traffic changes with the event.", not_at_rest: "Routes were still changing.", not_reached: "That run stopped there.", not_recorded: "That run did not keep its delivery over time." },
   },
   without: { before: "Before the event", outages: "With outages only", works: "With works only", outages_works: "With outages and works only" },
   scaleTabs: { limit: "Limit", nodes: "Nodes", links: "Links" },
