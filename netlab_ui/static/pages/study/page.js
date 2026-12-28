@@ -20,7 +20,7 @@ import { often, profile, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
 import { drawing, growthRow, growthRows, mapTarget, readMap } from "./maps.js";
 import { over, readKey, same, written } from "./names.js";
-import { behind, fileOf, holds, isStudy, planOf, recorded } from "./running.js";
+import { behind, fileOf, finished, holds, isStudy, planOf } from "./running.js";
 import { axisAddress, axisSelection } from "./selection.js";
 import { designOf, isRowsTab, listOf, rowsPanel, rowsQuery } from "./rows.js";
 import { text } from "./text.js";
@@ -84,7 +84,7 @@ export function mount(host, app) {
       if (!isStudy(job)) return;
       const active = job.status === "running" || job.status === "cancelling";
       const said = (name, words) => element("p", { class: name, role: "status", "aria-label": text.progress }, words);
-      const progress = () => said("solving", text.finished(recorded(job), job.rows.length));
+      const progress = () => said("solving", text.finished(...finished(job)));
       // The job knows its runs, and the list of the records can take longer.
       if (active) { host.replaceChildren(progress()); visit.opened(); }
       const file = fileOf(job, (await visit.request("/results", {})).files);
@@ -357,8 +357,8 @@ export function mount(host, app) {
     const runs = variants.flatMap(one => one.rows);
     const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
     const solving = app.running && holds(app.job, state.record);
-    const said = solving ? text.finished(recorded(app.job), app.job.rows.length) : progress.running ? text.reading(progress.ready, progress.total)
-      : [text.finished(runStatus.completed, progress.total), ...counts].join(" · ");
+    const said = solving ? text.finished(...finished(app.job)) : progress.running ? text.reading(progress.ready, progress.total)
+      : [text.finished(...finished(null, answer)), ...counts].join(" · ");
     const questions = answer.study_questions ?? [];
     const scope = pending && state.question ? { question: state.question, study: state.failures } : answer;
     const currentQuestion = questions.find(one => state.unanswered ? one.question === state.unanswered : questionKey(one) === questionKey(scope));

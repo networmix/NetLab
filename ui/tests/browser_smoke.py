@@ -4290,7 +4290,7 @@ def check_held_run(
         page.get_by_text("Missing results (1)", exact=True).click()
         expect(page.locator(".tables-missing li")).to_have_count(1)
         screen(page, f"study?record={opened_record(page)}")
-        progress(page, "2 of 3 runs finished · 1 timed out")
+        progress(page, "3 of 3 runs finished · 1 timed out")
         expect(page.locator("section.left")).to_contain_text(
             "Row exceeded its 20 s limit"
         )

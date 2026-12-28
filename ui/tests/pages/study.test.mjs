@@ -11,7 +11,7 @@ import { described, effectText, medianOf, over, readKey, written } from "../../.
 import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
 import { often, profile } from "../../../netlab_ui/static/pages/study/loss.js";
-import { behind, fileOf, holds, isStudy, planOf, recorded } from "../../../netlab_ui/static/pages/study/running.js";
+import { behind, fileOf, finished, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
 import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
 import { timedComparison } from "../../../netlab_ui/static/pages/study/timed.js";
 import { up as upOfRun } from "../../../netlab_ui/static/pages/run/page.js";
@@ -326,7 +326,14 @@ test("a study leads to its first record until its plan stands for the records", 
 });
 
 test("a run counts as finished with its record, before the server has read it", () => {
-  assert.equal(recorded({ rows: [{ record: { path: "a/1.run.json" } }, { record: null }, {}] }), 1);
+  assert.deepEqual(finished({ rows: [{ record: { path: "a/1.run.json" } }, { record: null }, {}] }), [1, 3]);
+});
+
+test("a run that was refused is finished, while the study runs and after it", () => {
+  const record = { path: "a/1.run.json" }, answer = { progress: { ready: 3, total: 3, running: false }, run_status: { completed: 2, refused: 1, missing: 0 } };
+  assert.deepEqual(finished({ rows: [{ record }, { record }, { record }] }), [3, 3]);
+  assert.deepEqual(finished(null, answer), [3, 3]);
+  assert.deepEqual(finished(null, { progress: { total: 3 }, run_status: { completed: 1, timeout: 1, missing: 1 } }), [2, 3]);
 });
 
 test("the plan of a study does not take back the runs that the page shows", () => {
