@@ -11,7 +11,7 @@ import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf, theirVariant } from "../../../netlab_ui/static/pages/study/page.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
-import { often, profile } from "../../../netlab_ui/static/pages/study/loss.js";
+import { often, profile, sources } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, finished, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
 import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
 import { timedComparison } from "../../../netlab_ui/static/pages/study/timed.js";
@@ -295,16 +295,22 @@ test("a failure followed in time has its place in the list of the study, as a ca
   // What the row says of the case goes with it: its name, and how often the variant has it.
   const number = approx => ({ exact: `${approx}/1`, approx }), none = { exact: null, approx: null };
   Object.assign(table.rows[1], { name: "A – B + C – D", seed: 11, runs: 3, failure_kinds: ["cable", "line"], occurrences: number(2), total_occurrences: number(900), chance: none });
-  assert.deepEqual([(await walk()).name, (await walk()).often], ["A – B + C – D", { times: 2, total: 900, runs: 3, seeds: true, kinds: ["cable", "line"], kindCount: 2 }]);
+  assert.deepEqual([(await walk()).name, (await walk()).often], ["A – B + C – D", { times: 2, total: 900, runs: 3, together: "seeds", kinds: ["cable", "line"], kindCount: 2 }]);
+  // The runs of the variant can differ in more than the seed. The case names its own.
+  Object.assign(table.rows[1], { point: "load high" });
+  table.point_label = "points";
+  assert.deepEqual([(await walk()).variant, (await walk()).often.together], ["50 · load high", "points"]);
+  delete table.rows[1].point;
+  table.point_label = "seeds";
   // Not every seed counts while a run is missing, or if the list was limited to one.
   table.runs.used = 2;
-  assert.equal((await walk()).often.seeds, false);
+  assert.equal((await walk()).often.together, null);
   Object.assign(table, { runs: { used: 1, planned: 1 } });
   table.rows[1].runs = 1;
-  const { runs, seeds } = (await walk({ above: `${above}&seed=11` })).often;
-  assert.deepEqual([runs, seeds], [1, false]);
+  const { runs, together } = (await walk({ above: `${above}&seed=11` })).often;
+  assert.deepEqual([runs, together], [1, null]);
   Object.assign(table.rows[1], { occurrences: none, total_occurrences: none, chance: number(0.25) });
-  assert.deepEqual((await walk()).often, { share: 0.25, runs: 1, seeds: false, kinds: ["cable", "line"], kindCount: 2 });
+  assert.deepEqual((await walk()).often, { share: 0.25, runs: 1, together: null, kinds: ["cable", "line"], kindCount: 2 });
   assert.deepEqual([previous, next].map(({ page, state: one }) => [page, one.run, one.case, JSON.parse(one.case_walk)[3]]), [["case", 3, undefined, 0], ["case", 9, undefined, 2]]);
   assert.equal(await walk({ run: undefined, case: "12" }), null);
   // A neighbour with several events has the page of a run, and that leads back to the same list.
@@ -337,6 +343,9 @@ test("the optics of each kind of link have their own row and price", () => {
   assert.equal(page.find("td").at(-1).find("span")[0].dataset.tip, "");
   assert.equal(page.find("thead")[0].find("th")[1].textContent, "aSeed 13");
   assert.equal(page.find("thead")[0].find("small")[0].dataset.tip, "");
+  const rows = [{ row: "r", record: "r.run.json", point: "load high" }];
+  const two = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, axis: "cut", variants: [{ variant_key: "a", label: "a", rows }] }, { choose() {} });
+  assert.equal(two.find("thead")[0].find("th")[1].textContent, "cut aload high");
   const lines = page.find("tr").slice(1).map(row => [row.find("th")[0].textContent, row.find("td")[0].textContent]);
   assert.deepEqual(lines, [["box", "7"], ["small", "1"], ["Optics, optic", "6"], ["Optics, fabric links: wide", "5"], ["Optics, metro links: wide", "11"], ["Total", "30"]]);
 });
@@ -519,6 +528,57 @@ test("descriptive readings use the variant and a typed seed and keep the case in
   assert.match(variant.textContent, /thinSeed 12Worst/);
   assert.doesNotMatch(variant.textContent, /thin-3|another-row|case 3/i);
   assert.deepEqual(variant.find("p").map(line => line.find("span")[0].dataset), [{ tip: "" }, { tip: "" }]);
+});
+
+test("a number of one run names each coordinate in which the runs of its variant differ", () => {
+  const seed = value => ({ type: "int", value }), rate = value => ({ exact: `${value}/1`, approx: value, unit: "Gb/s" });
+  const readings = offered => [{ basis: "worst", complete: true, values: { offered: rate(offered) } }];
+  const label = "one", heads = rows => readingTable([{ label, rows }], "", null, "cut")[0].find("h4").map(one => one.textContent);
+  assert.deepEqual(heads([{ row: "a", point: "load normal", readings: readings(9) }, { row: "b", point: "load high", readings: readings(14) }]), ["load normal", "load high"]);
+  assert.deepEqual(heads([{ row: "a", point: "load high · width 20", seed: seed("1"), readings: [] }]), ["load high · width 20 · Seed 1"]);
+  // One run needs no name beside its variant.
+  assert.deepEqual(heads([{ row: "a", readings: readings(9) }]), []);
+
+  const own = { values: { offered: rate(14) } };
+  const pair = pairedReadings([{ variant: label, point: "load high", own, other: own, keys: ["offered"] }], "First", "Other", "cut");
+  assert.equal(pair.find("caption")[0].textContent, "cut one · load high");
+
+  const run = { row: "b", revision: "rev", record: "b.run.json", point: "load high" };
+  const variant = { variant_key: "1", variant: { type: "str", value: label }, label, rows: [run] };
+  const worst = { label: "a – b", share: rate(1), alone: rate(1), cases: rate(1), worst: { value: { exact: "2/7", approx: 2 / 7 }, ref: { record_revision: "rev" } } };
+  const loss = sources({ variants: [variant], sources: [{ variant: variant.variant, runs: { used: 2, planned: 2 }, lost_share: rate(1), lost: rate(1), offered: rate(1), rows: [worst], count: 1 }] }, variant, () => "#/case", () => {});
+  assert.equal(loss.find("tbody")[0].find("td").at(-1).textContent, "28.6% load high");
+
+  const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0, record_revision: "rev" } };
+  const none = { ...known, value: { exact: "0/1", approx: 0 }, case_ref: undefined };
+  const timed = { variant_key: "1", metrics: { loss_after: none, loss_during: none, loss_simulated: none, loss: known, convergence: none }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
+  const [table] = timedComparison([timed], [variant], variant, () => {}, "cut", 900, () => "#/case", false);
+  const volume = table.find("tr").find(one => one.textContent.startsWith("Lost volume"));
+  assert.match(volume.textContent, /4 Gbload high/);
+  assert.match(volume.find("a")[0].attributes.title, /cut one · load high · b\.run\.json/);
+});
+
+test("the lists of a study name the run of a largest loss and of each case", () => {
+  const amount = approx => ({ exact: `${approx}/1`, approx, unit: "Gb/s" }), ref = { record_revision: "r", case_index: 1 };
+  const cells = (found, state, more = {}) => rowsPanel({ sort: [], total: found.rows.length, offset: 0, runs: { used: 2, planned: 2 }, axis: "cut", ...found }, state,
+    { open: () => "#/case", href: () => "#", move() {}, find() {}, save: null, ...more })
+    .flatMap(one => one instanceof Node ? one.find("tbody") : []).flatMap(one => one.find("tr")).map(row => [...row.find("th"), ...row.find("td")].map(one => one.textContent));
+  const text = key => ({ key, label: key }), measure = key => ({ key, label: key, kind: "metric" });
+  const share = { exact: "2/7", approx: 2 / 7 };
+  const cases = { table: "case_summary", columns: [text("name"), measure("occurrences"), { ...measure("loss_share"), display: "percent" }],
+    rows: [{ name: "a – b", kind: "one", case_ref: ref, seed: 1, point: "load high", occurrences: amount(4), total_occurrences: amount(20), loss_share: share }] };
+  assert.deepEqual(cells({ ...cases, point_label: "points" }, { tab: "cases" }), [["a – b", "4 of 20 draws · all points", "28.6%load high"]]);
+  assert.deepEqual(cells({ ...cases, point_label: "points" }, { tab: "cases", seed: "1" })[0][1], "4 of 20 draws · Seed 1 · all points");
+  assert.deepEqual(cells({ ...cases, point_label: "seeds" }, { tab: "cases" })[0][1], "4 of 20 draws · all seeds");
+  const timed = { table: "case_summary", columns: [text("name"), text("row"), { ...measure("loss_share"), display: "percent" }], rows: [{ name: "a – b", kind: "one", case_ref: ref, row: "axes-3", point: "load high", loss_share: share }] };
+  assert.deepEqual(cells(timed, { tab: "cases" }, { timed: true }), [["a – b", "axes-3load high", "28.6%"]]);
+  const demands = { table: "demand_summary", columns: [text("demand"), measure("most")], rows: [{ demand: "d", point: "load high", most: amount(4), most_case_ref: ref, most_case: { affected: ["ab"], kind: "one", seed: 1, offered: amount(14) } }] };
+  assert.deepEqual(cells(demands, { tab: "demands" }), [["d", "4 Gb/sload high"]]);
+  // The cases of one demand stand for one run each. A seed that all of them share is not repeated.
+  const single = seeds => ({ table: "demands", columns: [text("case"), measure("loss")], rows: seeds.map((seed, i) => ({ case: 1, affected: ["ab"], kind: "one", case_ref: ref, seed, point: ["load normal", "load high"][i], loss: amount(4) })) });
+  const state = { tab: "demands", demand: "d" };
+  assert.deepEqual(cells(single([1, 1]), state).map(([name]) => name), ["abone · load normal", "abone · load high"]);
+  assert.deepEqual(cells(single([1, 2]), state).map(([name]) => name), ["abone · load normal · Seed 1", "abone · load high · Seed 2"]);
 });
 
 test("descriptive readings use enough precision to distinguish the variants", () => {

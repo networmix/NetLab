@@ -7853,6 +7853,125 @@ def check_study_equipment_scroll(
     )
 
 
+AXES_STUDY = """\
+units: {rate: Gb/s, time: s, resolution: 1}
+components:
+  Box: {capex: 50, power: 5, power_max: 10}
+  Port: {capex: 7, power: 4, power_max: 6}
+network:
+  nodes:
+    a: {hardware: {component: Box}}
+    b: {hardware: {component: Box}}
+    c: {hardware: {component: Box}}
+  links:
+    ab: {ends: [a, b], capacity: $width, hardware: {component: Port}}
+    ac: {ends: [a, c], capacity: 10, hardware: {component: Port}}
+    cb: {ends: [c, b], capacity: 10, hardware: {component: Port}}
+rules:
+  - {nodes: '**', set: {detection_time: 1, fib_update_time: 1, local_repair: false}}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 10
+    forwarding: {routing: shortest_paths, admission: none}
+demands: {d: {source: a, destination: b, rate: $rate}}
+vars: {n: 1, rate: 9, width: 10}
+failures: {fail: {any: $n, links: '**'}}
+questions:
+  q: {type: placement, demands: '**', failures: fail}
+  timed: {type: loss_over_time, demands: '**', failures: fail, horizon: 60}
+study:
+  vars:
+    cut: {one: {n: 1}, two: {n: 2}}
+    load: {normal: {rate: 9}, high: {rate: 14}}
+    width: WIDTHS
+  baseline: {cut: one}
+"""
+
+
+def check_study_run_names(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Compared along one axis, a number of one run names the others that differ."""
+    for name, widths, points, worst in (
+        ("two", "[10]", ["load normal", "load high"], "load high"),
+        (
+            "three",
+            "[10, 20]",
+            [
+                f"load {load} · width {w}"
+                for load in ("normal", "high")
+                for w in (10, 20)
+            ],
+            "load high · width 10",
+        ),
+    ):
+        source = AXES_STUDY.replace("WIDTHS", widths)
+        plan = publish_study(entrypoint, root / f"study-axes-{name}", source)
+        with workspace(
+            browser, entrypoint, root / f"study-axes-{name}-ui", plan.parent
+        ) as page:
+            for width in (1280, 390):
+                page.set_viewport_size({"width": width, "height": 844})
+                placed = f"study?record={plan.name}&question=q&failures=fail"
+                screen(page, placed)
+                progress(page, f"{2 * len(points)} of {2 * len(points)} runs finished")
+                for cut in ("one", "two"):
+                    variant = page.locator(".answer-variant").filter(
+                        has=page.get_by_role("heading", name=f"cut {cut}", exact=True)
+                    )
+                    expect(variant.locator("h4")).to_have_text(points)
+                    for point in points:
+                        expect(
+                            variant.locator("h4", has_text=point).locator("xpath=..")
+                        ).to_contain_text("14 Gb/s" if "high" in point else "9 Gb/s")
+                fits(page)
+
+                # A selected coordinate is the same for all rows and is not repeated.
+                page.get_by_role("combobox", name="Load", exact=True).select_option(
+                    label="high"
+                )
+                expect(
+                    page.locator(".answer-variant").first.locator("h4")
+                ).to_have_text(["width 10", "width 20"] if name == "three" else [])
+
+                screen(page, f"{placed}&tab=loss")
+                table_rows = table(page, "Lost traffic by failure").locator("tbody tr")
+                expect(table_rows.first.locator("td").last).to_contain_text(worst)
+                screen(page, f"{placed}&tab=equipment")
+                expect(page.locator(".equipment-totals thead th").nth(1)).to_have_text(
+                    re.compile("^cut oneload (normal|high)")
+                )
+                screen(page, f"{placed}&tab=demands&variant=all")
+                rows = page.locator(".study-rows tbody tr")
+                expect(rows).to_have_count(2)
+                expect(rows.first).to_contain_text("load high")
+                rows.first.get_by_role("link").first.click()
+                expect(
+                    page.locator(".study-rows th[data-numeric]").last
+                ).to_be_visible()
+                expect(rows.first).to_contain_text("fail · load high")
+                screen(page, f"{placed}&tab=cases&variant=all")
+                shown = rows.filter(has_text="cut one").first
+                expect(shown).to_contain_text(worst)
+                shown.get_by_role("link").first.click()
+                expect(page.locator(".case-top .variant")).to_have_text(
+                    f"cut one · {worst}"
+                )
+
+                over_time = f"study?record={plan.name}&question=timed&failures=fail"
+                screen(page, over_time)
+                volume = page.get_by_role("row", name=re.compile("^Lost volume"))
+                expect(volume.locator("td").first).to_contain_text(worst)
+                screen(page, f"{over_time}&tab=cases&variant=all")
+                expect(rows.first).to_contain_text("study-1")
+                expect(rows.first).to_contain_text(points[0])
+    print(
+        "PASS a study compared along one of two or three axes names the run of a number",
+        flush=True,
+    )
+
+
 def check_study_question_scope(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -12746,6 +12865,7 @@ SECTIONS = {
     "later-runs": check_later_runs,
     "changed-record": check_changed_and_missing,
     "held-run": check_held_run,
+    "study-run-names": check_study_run_names,
     "study-question-scope": check_study_question_scope,
     "study-tables-question": check_study_tables_question,
     "study-live-link": check_study_live_link,
