@@ -18,7 +18,7 @@ import { text as frameText } from "../../frame/text.js";
 import { Draft } from "../../editing/draft.js";
 import { opened } from "../../editing/levels.js";
 import { linksOver } from "../../editing/routes.js";
-import { emptyAnswer, modelView } from "../../editing/view.js";
+import { emptyAnswer, modelView, pathOfPlace } from "../../editing/view.js";
 import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
 import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
@@ -32,7 +32,7 @@ import { stepOf } from "../../editing/steps.js";
 import { sameDifference } from "../../quantity.js";
 import { createBuilding, unbuilt } from "./building.js";
 import { createCard } from "./card.js";
-import { showChanges, showEditTotals, showWarnings, warningLines } from "./changes.js";
+import { showChanges, showEditTotals, showWarnings, slipsOf, warningLines } from "./changes.js";
 import { createCheck, keyOf, subjectOf, variantsKey } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
@@ -159,7 +159,8 @@ export function createWork(host, app) {
   const checkClock = element("span", { role: "timer" });
   const hint = element("p", { class: "drawing-hint" }, text.start.drawTip);
   const middle = element("section", { class: "middle" }, issues, drawing, sheet, hint);
-  const leftColumn = element("div", { class: "left-column" }, tools, listHost, textHost);
+  const slipCard = element("div", { class: "slips", role: "status", hidden: "" });
+  const leftColumn = element("div", { class: "left-column" }, tools, listHost, textHost, slipCard);
   const page = element("div", { class: "work" }, leftColumn, bar, middle, side);
   host.append(page);
 
@@ -171,6 +172,7 @@ export function createWork(host, app) {
     app.refresh();
   }
   const onModel = () => modelPlace === app.place && !modelPlace?.aborted;
+  let slips = [], closedSlips = new Set();  // What the card of likely slips says, and what a person has closed there.
   const state = () => onModel() ? app.state : modelState, json = () => (draft.file ?? "").endsWith(".json");
   const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
   const readOnly = () => json() || recording();
@@ -863,6 +865,8 @@ export function createWork(host, app) {
       clearDeletion?.();
       clearDeletion = null;
       checkedMetrics = null;
+      closedSlips = new Set();
+      slipCard.hidden = true;
       roster = null;
       queuedRun = null;
       source.open(draft.text, json() ? "json" : "yaml", recording());
@@ -1011,6 +1015,41 @@ export function createWork(host, app) {
       ...bad.length > 1 ? [element("span", { class: "problem" }, text.more(bad.length - 1))] : [], progress];
   }
 
+  /** The settings that look like a slip, over all variants that are checked. */
+  function warningsNow() {
+    const { rows, warnings, row: shownRow } = desk.view;
+    const notes = rows.length > 1 ? [
+      ...warnings.map(one => ({ ...one, variant: rowName(shownRow) })),
+      ...[...notesByRow].flatMap(([at, all]) => at !== shownRow && rows[at] ? all.map(one => ({ ...one, variant: rowName(at) })) : []),
+    ] : warnings;
+    return valid ? warningLines(notes, desk.view.source) : [];
+  }
+
+  /** What opens the record that a slip is in, or its line where the outline has no such record. Null where neither is known. */
+  function wayToSlip({ path: keys, jump }) {
+    const path = pathOfPlace({ key_path: keys }), [section, name, field] = path;
+    const listed = !readOnly() && name !== undefined && section !== "physical" && (section === "recipe" || kindOf(section));
+    if (listed) return () => desk.open(`${section}/${name}`, section === "recipe" ? null : field);
+    const pair = jump || !path.length ? null : source.draft.pair(path), line = jump?.line ?? (pair && source.draft.lineOf((pair.key ?? pair.value).range[0]));
+    return line ? () => desk.reveal(line, jump?.column) : null;
+  }
+
+  /** Says each slip beside the model until a person closes it. The status line counts them all. */
+  function paintSlips(lines) {
+    slips = refusals.length ? [] : slipsOf(lines, desk.view.source).filter(one => !closedSlips.has(one.key));
+    slipCard.hidden = !slips.length;
+    const rows = slips.slice(0, 6).map(({ message, others, ...slip }, i) => element("p", {},
+      element("span", {}, message, others ? `, ${text.more(others)}` : ""),
+      wayToSlip(slip) ? button(text.warnings.show, () => wayToSlip(slips[i])()) : "",
+      button("×", () => {
+        closedSlips.add(slips[i].key);
+        app.refresh();
+        (slipCard.querySelector(".close") ?? tools.querySelector("[aria-pressed=true]"))?.focus();
+      }, { class: "quiet close", title: text.close, "aria-label": text.close })));
+    // A check can finish between pressing and releasing a button here.
+    if (rows.length !== slipCard.childElementCount || rows.some((one, i) => !one.isEqualNode(slipCard.children[i]))) keepFocus(slipCard, () => slipCard.replaceChildren(...rows));
+  }
+
   function syncClock(waiting) {
     const key = waiting ? keyOf(question()) : null;
     if (clock?.key === key) return;
@@ -1059,6 +1098,8 @@ export function createWork(host, app) {
       previous.hidden = !old;
       syncClock(waiting);
       if (waiting && !desk.checked) return [group(checkClock)];
+      const lines = warningsNow();
+      paintSlips(lines);
       const { totals } = reading ?? {}, counts = totals?.nodes ? [["nodes", text.status.nodes(totals.nodes)], ["links", text.status.links(totals.links)]] : [];
       const edits = valid && desk.checked ? changes : [];
       const scalar = ([name]) => ["nodes", "links", "traffic"].includes(name);
@@ -1073,12 +1114,7 @@ export function createWork(host, app) {
       const error = needsMap ? text.census.unbuilt : left() === "yaml" ? "" : text.status.errors(refusals.length);
       const said = valid ? [...readings] : [["before", counts.length ? before : ""]];
       if (error && refusals.length && (!valid || desk.checked)) said.unshift(["error", error]);
-      const besides = Object.values(chosenFiles(state())).flat(), { rows, warnings, row: shownRow } = desk.view;
-      const notes = rows.length > 1 ? [
-        ...warnings.map(one => ({ ...one, variant: rowName(shownRow) })),
-        ...[...notesByRow].flatMap(([at, all]) => at !== shownRow && rows[at] ? all.map(one => ({ ...one, variant: rowName(at) })) : []),
-      ] : warnings;
-      const lines = valid ? warningLines(notes, desk.view.source) : [];
+      const besides = Object.values(chosenFiles(state())).flat();
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
       const summary = element("div", { class: "model-edit-summary" },
         ...shown.map(([name, value, short]) => button(shown.length === 3 && short

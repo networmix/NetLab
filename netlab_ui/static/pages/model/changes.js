@@ -39,9 +39,19 @@ export function warningLines(warnings, own) {
       const path = keys?.map(key => typeof key === "string" && /^[\p{L}_][\p{L}\p{N}_/-]*$/u.test(key)
         ? key : JSON.stringify(key)).join(".");
       const location = split ? [severalSources && source, path, !jump && position].filter(Boolean).join(" · ") : "";
-      return { message, variants, jump, location };
+      return { message, variants, jump, location, code: group[0].code, place };
     });
   });
+}
+
+/**
+ * The same warnings for the card beside the model: [{ key, message, others, path, jump }], one for each kind of slip at one
+ * place, with the number of the others there. The key stays when the numbers in the message change. `path` is for the file
+ * `own` only, and has no line in a model with variants.
+ */
+export function slipsOf(lines, own) {
+  const keyOf = ({ code, message, place }) => JSON.stringify([code, place?.source ?? null, place?.key_path?.length ? place.key_path : message]);
+  return [...Map.groupBy(lines, keyOf)].map(([key, [{ message, jump, place }, ...others]]) => ({ key, message, others: others.length, path: place?.source === own ? place.key_path ?? [] : [], jump }));
 }
 
 /** Shows the settings that NetLab takes but that look like a slip. `reveal` leads to a line of the text. */
