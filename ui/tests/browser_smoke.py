@@ -4485,7 +4485,12 @@ LONG_LABELS: tuple[tuple[str, str, str], ...] = (
         "a column of the demands on a phone: the word is cut short, not a sentence",
     ),
 )
-LINES_ON_PAGE = r"""([skipped, places]) => {
+# Where the pages write the names of files and of the parts of a model: only there a name
+# is no word of the page.
+NAMED = (
+    "button.file, button.part, .study-selection, .page.case tr.opens td, .page.case h1"
+)
+LINES_ON_PAGE = r"""([skipped, places, named]) => {
   const lines = [], skip = `${skipped}, script, style, template, noscript, svg title, svg desc`;
   // A gap in a line up to this part of the size of its letters is a space between words, and a wider one parts two values.
   const space = 0.75, near = "span, b, strong, em, i, small, mark, code, time, abbr, sub, sup, bdi";
@@ -4506,12 +4511,19 @@ LINES_ON_PAGE = r"""([skipped, places]) => {
     const holder = node.closest("[class]");
     return [page, holder === page ? null : holder, holder === node ? null : node].filter(Boolean).map(named).join(" ");
   };
-  const add = (text, node, kind) => {
-    const held = places.flatMap((one, i) => node.closest(one) ? [i] : []);
+  // The elements that hold each line, for who looks at them next.
+  const holders = window.shortLabelHolders = [];
+  const add = (text, node, kind, pieces = []) => {
+    const held = places.flatMap((one, i) => node.closest(one) ? [i] : []), names = node.closest(named) !== null;
+    let at = 0;
     // Between two values that share a line the pages write " · ".
-    for (const line of text.split(/\n| · /)) {
-      const said = line.replace(/\s+/g, " ").trim();
-      if (said) lines.push({ text: said, where: place(node), kind, held });
+    for (const line of text.split(/(\n| · )/)) {
+      const said = line.replace(/\s+/g, " ").trim(), end = at + line.length;
+      if (said && said !== "·") {
+        lines.push({ text: said, where: place(node), kind, held, names, at: holders.length });
+        holders.push(pieces.filter(one => one.start < end && one.end > at).map(one => one.node.parentElement));
+      }
+      at = end;
     }
   };
   const blocks = new Map(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -4539,11 +4551,15 @@ LINES_ON_PAGE = r"""([skipped, places]) => {
   };
   for (const [block, nodes] of blocks) {
     let text = "", last = null;
+    const pieces = [];
     for (const node of nodes) {
-      text += (last ? between(last, node) : "") + node.data.replace(/\s+/g, " ");
+      text += last ? between(last, node) : "";
+      const start = text.length;
+      text += node.data.replace(/\s+/g, " ");
+      if (node.data.trim()) pieces.push({ node, start, end: text.length });
       last = node;
     }
-    add(text, block, "text");
+    add(text, block, "text", pieces);
   }
   for (const select of document.querySelectorAll("select")) {
     if (!select.closest(skip) && drawn(select)) for (const option of select.options) add(option.label, select, "choice");
@@ -4560,7 +4576,7 @@ UNITS_ON_PAGE = frozenset(
 
 
 def names_in(project: Path) -> tuple[str, ...]:
-    """The files of a project, and what the authors of its models named and wrote.
+    """The files of a project, and the names of the parts of its models.
 
     A name in lower-case letters without a space is one word at most and stays a word.
     """
@@ -4571,13 +4587,13 @@ def names_in(project: Path) -> tuple[str, ...]:
     def take(value: object) -> None:
         if isinstance(value, dict):
             names.update(str(key) for key in value)
+            if isinstance(value.get("name"), str):
+                names.add(value["name"])
             for below in value.values():
                 take(below)
         elif isinstance(value, list):
             for one in value:
                 take(one)
-        elif isinstance(value, str):
-            names.add(value)
 
     for file in project.rglob("*.yaml"):
         with suppress(yaml.YAMLError, UnicodeDecodeError):
@@ -4606,7 +4622,7 @@ def label_words(line: str, names: tuple[str, ...] = ()) -> list[str]:
 def is_long(line: dict, names: tuple[str, ...] = ()) -> bool:
     """Whether a line is a sentence and not a label, and is not one that stays in its place."""
     text = line["text"]
-    words = label_words(text, names)
+    words = label_words(text, names if line["names"] else ())
     sentence = words and re.search(r"[^\W\d_]{2,}[)\"'”]?[.!](?:\s|$)", text)
     return bool(sentence or len(words) > LONGEST_LABEL) and not any(
         re.fullmatch(LONG_LABELS[one][1], text) for one in line["held"]
@@ -4615,7 +4631,9 @@ def is_long(line: dict, names: tuple[str, ...] = ()) -> bool:
 
 def lines_on(page: Page) -> list[dict]:
     """Every line that a person can read now, with its place."""
-    return page.evaluate(LINES_ON_PAGE, [NOT_LABELS, [one for one, *_ in LONG_LABELS]])
+    return page.evaluate(
+        LINES_ON_PAGE, [NOT_LABELS, [one for one, *_ in LONG_LABELS], NAMED]
+    )
 
 
 def long_labels(page: Page, names: tuple[str, ...] = ()) -> list[dict]:
@@ -4623,42 +4641,61 @@ def long_labels(page: Page, names: tuple[str, ...] = ()) -> list[dict]:
     return [line for line in lines_on(page) if is_long(line, names)]
 
 
-STATES_ON_PAGE = r"""([skipped, words]) => {
-  const found = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  const named = node => node.tagName.toLowerCase() + [...node.classList].map(name => `.${name}`).join("");
-  // The arrows go from the Tab stop of a row to its other explanations.
-  const stops = node => node.tabIndex >= 0 || Boolean(node.closest("tr, li, dl, ul, .row")?.querySelector("[data-tip][tabindex='0'], a[data-tip], button[data-tip]"));
-  const explains = node => {
-    if (!node || !stops(node)) return false;
-    node.focus({ preventScroll: true });
-    const tip = document.getElementById(node.getAttribute("aria-describedby"));
-    return tip?.getAttribute("role") === "tooltip" && Boolean(tip.textContent.trim());
-  };
-  const headings = cell => {
-    const table = cell?.closest("table"), heads = table?.tHead?.rows ? [...table.tHead.rows].map(row => row.cells[cell.cellIndex]) : [];
-    return [...heads, cell?.parentElement.querySelector("th")].filter(Boolean).flatMap(one => [one, ...one.querySelectorAll("[data-tip]")]).filter(one => one.matches("[data-tip]"));
-  };
-  const nodes = [];
-  for (let node = walk.nextNode(); node; node = walk.nextNode()) nodes.push(node);
-  const had = document.activeElement;
-  for (const node of nodes) {
-    const parent = node.parentElement;
-    if (!parent || parent.closest(`${skipped}, select, script, style, template`) || !parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
-    for (const part of node.data.split(" · ").map(one => one.trim())) {
-      // A number can follow the word: Not recorded 3%.
-      const word = words.find(one => part === one || part.startsWith(`${one} `) && !/\p{L}/u.test(part.slice(one.length)));
-      if (!word) continue;
-      // A refusal says its reason beside the word.
-      const told = parent.parentElement.querySelector(":scope > [role=alert], :scope > .problem");
-      const own = explains(parent.closest("[data-tip]")), cell = parent.closest("td, th");
-      const where = [parent.closest("section.page, dialog"), cell?.closest("table"), parent.closest("[class]"), parent].filter((one, i, all) => one && all.indexOf(one) === i).map(named).join(" ");
-      found.push({ word, where, by: own ? "itself" : headings(cell).some(explains) ? "heading" : told ? "refusal" : "" });
-    }
-  }
-  document.activeElement?.blur();
-  had?.focus?.({ preventScroll: true });
-  return found;
+# What can explain a line: its own elements, else the heads of its column and its row.
+# A refusal says its reason beside the word. `window.explains` keeps the elements.
+EXPLAINS_LINE = r"""at => {
+  const held = window.shortLabelHolders[at], cell = held[0].closest("td, th"), table = cell?.closest("table");
+  const heads = cell ? [...[...table.tHead?.rows ?? []].map(row => row.cells[cell.cellIndex]), cell.parentElement.querySelector("th")] : [];
+  const own = held.map(one => one.closest("[data-tip]"));
+  const above = heads.filter(Boolean).flatMap(one => [one, ...one.querySelectorAll("[data-tip]")]).filter(one => one.matches("[data-tip]"));
+  window.explains = [...new Set([...own, ...above])].filter(Boolean);
+  const told = held[0].parentElement.querySelector(":scope > [role=alert], :scope > .problem") !== null;
+  return { by: window.explains.map(one => own.includes(one) ? "itself" : "heading"), told };
 }"""
+# A person comes with the keyboard from what stands before: a stop is put there, and the
+# keys do the rest. `row` puts it at the start of the row, where the arrows go on.
+STOP_BEFORE = """([i, row]) => {
+  const node = window.explains[i], line = node.closest("tr, [data-metric]"), stop = document.createElement("span");
+  if (row && !line) return false;
+  stop.tabIndex = 0;
+  stop.className = "stop-before";
+  if (row) (line.matches("tr") ? line.cells[0] : line).prepend(stop); else node.before(stop);
+  stop.focus({ preventScroll: true });
+  return true;
+}"""
+# "there" with a tooltip that says something, "silent" without one, else where the focus is.
+FOCUS_AT = """i => {
+  const node = window.explains[i], active = document.activeElement;
+  if (active !== node) return node.closest("tr, [data-metric]")?.contains(active) ? "in the row" : "elsewhere";
+  const tip = document.getElementById(node.getAttribute("aria-describedby"));
+  return tip?.matches("[role=tooltip]") && tip.textContent.trim() ? "there" : "silent";
+}"""
+
+
+def reached_by_keys(page: Page, which: int) -> bool:
+    """Whether Tab, or Tab and the arrows of a row, open the explanation."""
+    for row in (False, True):
+        if not page.evaluate(STOP_BEFORE, [which, row]):
+            return False
+        page.keyboard.press("Tab")
+        page.evaluate("document.querySelector('.stop-before').remove()")
+        at = page.evaluate(FOCUS_AT, which)
+        for key in ("Tab", "ArrowRight") if row else ():
+            for _ in range(40):
+                before = page.evaluate_handle("document.activeElement")
+                if at != "in the row":
+                    break
+                if key == "Tab" and page.evaluate(
+                    "document.activeElement.matches('[data-tip]')"
+                ):
+                    break
+                page.keyboard.press(key)
+                if page.evaluate("was => was === document.activeElement", before):
+                    break
+                at = page.evaluate(FOCUS_AT, which)
+        if at in ("there", "silent"):
+            return at == "there"
+    return False
 
 
 def state_words() -> list[str]:
@@ -4668,10 +4705,23 @@ def state_words() -> list[str]:
 
 
 def states_on(page: Page, words: list[str]) -> list[dict]:
-    """Every state word on the page, and whether it or its heading explains it to a person with a keyboard."""
-    # A tooltip opens for the focus of a keyboard, and not for that of a mouse.
-    page.keyboard.press("Tab")
-    return page.evaluate(STATES_ON_PAGE, [NOT_LABELS, words])
+    """Every state word on the page, and what explains it to a person with a keyboard."""
+    found = []
+    for line in lines_on(page):
+        text = line["text"]
+        # A number can follow the word: Not recorded 3%.
+        word = next(
+            (one for one in words if re.match(rf"{one}(?:$| [^a-zA-Z]*$)", text)), ""
+        )
+        if not word or line["kind"] != "text":
+            continue
+        explains = page.evaluate(EXPLAINS_LINE, line["at"])
+        by = next(
+            (how for i, how in enumerate(explains["by"]) if reached_by_keys(page, i)),
+            "refusal" if explains["told"] else "",
+        )
+        found.append({"word": word, "where": line["where"], "by": by})
+    return found
 
 
 def fits(page: Page) -> None:
@@ -5794,8 +5844,9 @@ def check_short_labels(
 
     It opens All answers in Results and the comparison of two studies, and shows a refusal.
     It does not see: a sentence of six words or fewer without a full stop, and a question;
-    a sentence that " · " or a wide gap parts into short pieces; the text of an image or a
-    canvas; what other presses, forms and records show. Texts in CSS and in the attribute
+    a sentence that " · " or a wide gap parts into short pieces; a text in a CSS variable or
+    in a title in single quotes; the text of an image or a canvas; what other presses,
+    forms and records show. Texts in CSS and in the attribute
     title are in ui/tests/pages/texts.test.mjs.
     """
     project = root / "short-labels"
@@ -5932,28 +5983,44 @@ def check_short_labels(
             planted = [line["text"] for line in long_labels(page, names)]
             assert "This note explains a value." in planted, planted
             assert "This tooltip explains a value." not in planted
-            # So does the rule for the states: without a reason, with its own, and under a heading.
+            # So does the rule for the states: without a reason, with its own, in two
+            # pieces, by an arrow in a row, where no key goes in a row, and under a head.
             page.evaluate(
                 """async word => {
-                  const { tip } = await import("/static/frame/tips.js");
+                  const { tip, tipRow } = await import("/static/frame/tips.js");
                   const make = (name, ...inner) => {
                     const one = document.createElement(name);
                     one.append(...inner);
                     return one;
                   };
-                  const head = tip(make("th", "Loss"), "What is lost.");
-                  const table = make("table");
-                  table.createTHead().append(make("tr", head));
-                  table.createTBody().append(make("tr", make("td", word)));
                   const own = tip(make("p", `${word} 3%`), "Why it is so.");
-                  const planted = make("div", make("p", word), own, table);
-                  planted.className = "planted";
-                  document.body.append(planted);
+                  const [first, ...rest] = word.split(" ");
+                  const parts = make("p", make("span", first), " ", make("span", rest.join(" ")));
+                  const barred = tip(make("span", word), "Nobody comes here.");
+                  barred.tabIndex = -1;
+                  const beside = tip(make("span", "Loss"), "What is lost.");
+                  const row = make("tr", make("td", beside), make("td", barred));
+                  const table = make("table", make("tbody", make("tr", make("td", word))));
+                  table.createTHead().append(make("tr", tip(make("th", "Loss"), "What is lost.")));
+                  const stops = [tip(make("span", "Loss"), "What is lost."), tip(make("span", word), "Why it is so.")];
+                  const arrows = tipRow(make("tr", ...stops.map(one => make("td", one))));
+                  document.body.append(make("div", make("p", word), own, parts, make("table", make("tbody", arrows)),
+                    make("table", make("tbody", row)), table));
                 }""",
                 words[0],
             )
-            found = [one["by"] for one in states_on(page, words)][-3:]
-            assert found == ["", "itself", "heading"], found
+            found = [one["by"] for one in states_on(page, words)][-6:]
+            assert found == ["", "itself", "", "itself", "", "heading"], found
+            # A name of the model is a word of the page where the page does not write names.
+            page.evaluate("""() => {
+              const said = document.createElement("p");
+              said.textContent = "One name of a file is North Campus.yaml";
+              document.body.append(said);
+            }""")
+            assert any(
+                line["text"].endswith("North Campus.yaml")
+                for line in long_labels(page, (*names, "North Campus.yaml"))
+            )
     faults = [
         f"{len(found)} {what}:\n"
         + "\n".join(
