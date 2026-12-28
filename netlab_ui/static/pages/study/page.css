@@ -19,14 +19,14 @@
 .study-questions a { padding: var(--space-1) var(--space-3); color: var(--muted); text-decoration: none; }
 .study-questions a[aria-current] { color: var(--accent); background: var(--accent-light); }
 .study-navigation > .study-design { margin-inline-start: auto; }
-.study-runs { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); min-width: 0; }
+.study-runs, .study-run-controls { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); min-width: 0; }
+.study-run-controls { align-items: end; }
 .study .study-runs select { inline-size: auto; max-inline-size: 15rem; min-inline-size: 0; }
 .study .study-runs:has(.picker + .picker) select { max-inline-size: 12.5rem; }
 .study .study-axes select { max-inline-size: 11rem; }
 .study-versus { align-items: baseline; column-gap: var(--space-3); }
 @media (min-width: 1200px) {
-  .study-navigation:has(> .study-runs:not(.study-axes, .study-versus)):has(.study-versus > .picker:nth-child(3)) { align-items: end; }
-  .study-navigation:has(> .study-runs:not(.study-axes, .study-versus)):has(.study-versus > .picker:nth-child(3)) > .study-runs > .picker {
+  .study-run-controls:has(.study-versus > .picker:nth-child(3)) > .study-runs:not(.study-versus) > .picker {
     display: grid;
     gap: var(--space-1);
   }
@@ -203,7 +203,7 @@
   .study .equipment-scale { display: none; }
   .study .screen-bar-scale { inline-size: 14px; margin-inline-start: var(--space-1); }
   .study .study-rows td:has(.screen-bar-scale) { white-space: normal; }
-  .study-runs { inline-size: 100%; }
+  .study-runs, .study-run-controls { inline-size: 100%; }
   .study-runs .picker { display: grid; grid-template-columns: 6rem minmax(0, 1fr); }
   .study .study-runs select, .study .study-runs:has(.picker + .picker) select { inline-size: 100%; max-inline-size: none; }
   .study .study-rows :is(th, td), .study .equipment-totals :is(th, td) { padding-inline: var(--space-1); }

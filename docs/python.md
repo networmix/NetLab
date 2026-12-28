@@ -1722,8 +1722,10 @@ exact cases can have different meanings. With different offered traffic, loss
 estimates keep their own values and `difference` is absent. `offered` and
 `roundings` describe the offered totals and rounding by row.
 
-The other question is picked by effective definition first, then by a unique match
-of name and type, then by a unique match of type. Pass `other_scope` with
+The other question is picked by effective definition across corresponding rows of
+the selected slice, then by a unique match of name and type, then by a unique match
+of type. With different coordinates, matching definitions must be invariant within
+each slice. Pass `other_scope` with
 `question` and `study` to choose it explicitly. `scopes` lists the choices and
 `matching_scopes` lists those with a matching definition. `availability` and
 `timed_series` give independent reference curves that can share the scale of the

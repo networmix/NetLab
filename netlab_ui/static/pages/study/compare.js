@@ -66,10 +66,10 @@ function effectOf(effect, metric, baseline, compact, cell, showSupport, format) 
     ...notes.map(note => element("small", { class: "compare-support" }, note))) : value;
 }
 
-function besideOf(metric, other, format, medians, compact) {
+function besideOf(metric, other, format, shown, compact) {
   if (!other || other.shown === false || !(other.beside ?? other.comparable) || !other.median) return "";
   const change = other.difference;
-  const value = medians.get(other.median) ?? medianOf(metric, other);
+  const value = shown ?? medianOf(metric, other);
   const points = metric.share && change?.normalization === "difference" ? 100 * change.estimate.approx : null;
   const difference = compact && points !== null && Math.abs(points) >= 0.1
     ? `${points < 0 ? "−" : "+"}${Math.abs(points).toFixed(1)} pp`
@@ -85,8 +85,10 @@ function besideOf(metric, other, format, medians, compact) {
 function cellOf(metric, cell, { baseline, other, range, overview, format, medians }) {
   const lines = cell.median?.exact ? [[text.median, tooltipQuantityText(cell.median)]] : [];
   lines.push(...cell.points.map(point => [placeOf(point), [format && point.value?.exact ? tooltipQuantityText(point.value) : point.text ?? "–", limitsText(point.limits), !point.included && point.reason].filter(Boolean).join(" · ")]));
-  const value = tip(element("strong", { class: "value" }, medians.get(cell.median) ?? medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
   const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
+  const shares = overview && metric.share && match?.shown !== false && (match?.beside ?? match?.comparable)
+    ? quantityReadingTexts([{ value: cell.median }, { value: match.median }], { display: "percent", digits: 1, compareExact: true }) : [];
+  const value = tip(element("strong", { class: "value" }, shares[0] ?? medians.get(cell.median) ?? medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
   const limit = !metric.limits?.length && limitsText(cell.limits);
   const incompleteMedian = metric.variants.length > 1 && cell.runs.used < cell.runs.planned;
   const pairs = cell.baseline_ratio_pairs ?? cell.effect?.pairs;
@@ -96,7 +98,7 @@ function cellOf(metric, cell, { baseline, other, range, overview, format, median
   const median = incompleteMedian ? element("span", {}, value,
     element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned))) : value;
   return { value: median, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect,
-    beside: besideOf(metric, beside, format, medians, overview), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
+    beside: besideOf(metric, beside, format, shares[1] ?? medians.get(match?.median), overview), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
     dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
 
@@ -127,12 +129,10 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     const range = rangeOf(metric), other = others.get(metric.metric);
     const timed = metric.question_type === "loss_over_time" && !metric.share && metric.units.length;
     const reference = (other?.variants ?? []).filter(cell => (cell.beside ?? cell.comparable) && cell.shown !== false);
-    const jointShares = overview && metric.share && reference.length;
-    const amounts = timed || jointShares ? [...metric.variants, ...reference].map(cell => cell.median) : [];
+    const amounts = timed ? [...metric.variants, ...reference].map(cell => cell.median) : [];
     const quantityFormat = timed ? readableReadingFormatter(amounts) : null;
     const readings = amounts.map(value => ({ value }));
-    const labels = jointShares ? quantityReadingTexts(readings, { display: "percent", digits: 1, compareExact: true })
-      : quantityFormat?.(readings) ?? [];
+    const labels = quantityFormat?.(readings) ?? [];
     const medians = new Map(amounts.map((one, i) => [one, labels[i]]));
     const format = quantityFormat && (value => quantityFormat([{ value }])[0]);
     const name = () => {
@@ -370,16 +370,18 @@ export function pairedReadings(paired, title, other) {
 }
 
 /** Summarize the two estimates once, with provenance and exclusions on demand. */
-export function networkDifferences(other, ownName, otherName) {
+export function networkDifferences(other, ownName, otherName, reading = false) {
   if (!other) return [];
-  const comparison = other.network_comparison ?? {};
   const words = text.networkDifferences, names = { own: ownName, other: otherName };
+  const statusOf = (lines, explanation = "") => element("p", { class: "note", role: "status", "aria-label": words.status,
+    "data-comparison": JSON.stringify([lines, explanation]) }, tip(element("span", {}, lines.join(" · ")), explanation || null));
+  if (reading) return [statusOf([text.readingOther])];
+  const comparison = other.network_comparison ?? {};
   const kind = name => words.kinds[name] ?? name;
   const count = values => values.map(value => value.join(", ") || "none");
   const entries = other.network_differences ?? [];
   const cells = (other.metrics ?? []).flatMap(metric => (metric.variants ?? []).filter(cell => cell.shown !== false));
-  const failures = entries.flatMap(entry => entry.failures?.length === 2 ? [entry.failures.join(" / ")] : []);
-  const offered = other.offered_differs || cells.some(cell => cell.offered?.length);
+  const failures = entries.flatMap(entry => entry.failures?.length === 2 ? [[...entry.failures].sort().reverse().join(" / ")] : []);
   function linesOf(entry) {
     const lines = (entry.network.fields ?? []).map(({ kind: section, status, field, count }) => status === "changed"
       ? words.changed(field, count, kind(section))
@@ -404,8 +406,8 @@ export function networkDifferences(other, ownName, otherName) {
     comparison.unavailable && (comparison.pending || entries.some(entry => entry.network.total)) ? words.unavailable : "",
     comparison.missing && comparison.missing < comparison.pairs ? words.partial : "",
     other.scope_reason,
-    entries.some(entry => entry.failures?.length) ? words.failures([...new Set(failures)].join(", ")) : "",
-    offered ? words.offered : "",
+    entries.some(entry => entry.failures?.length) ? words.failures([...new Set(failures)].sort().join(", ")) : "",
+    other.offered_differs ? words.offered : "",
   ].filter(Boolean);
   const notes = [
     comparison.pending && lines.includes(words.differ) ? words.pending : "",
@@ -425,10 +427,8 @@ export function networkDifferences(other, ownName, otherName) {
   if (!lines.length && notes.length) lines.push(words.readings);
   if (!lines.length) return [];
   const explanation = [...new Set(notes)].join("\n");
-  const status = tip(element("span", {}, lines.join(" · ")), explanation || null);
   return [
-    element("p", { class: "note", role: "status", "aria-label": words.status,
-      "data-comparison": JSON.stringify([lines, explanation]) }, status),
+    statusOf(lines, explanation),
     details.length ? element("details", {}, element("summary", {}, words.details),
       ...details.map(({ entry, lines }) => element("div", {},
         element("p", {}, words.summary(ownName, entry.own.join(", "), otherName, entry.other.join(", "))),
@@ -437,8 +437,8 @@ export function networkDifferences(other, ownName, otherName) {
 }
 
 /** Keep the live line and the disclosure in place while more pairs finish. */
-export function updateNetworkDifferences(root, other, ownName, otherName) {
-  const [line, details] = networkDifferences(other, ownName, otherName);
+export function updateNetworkDifferences(root, other, ownName, otherName, reading) {
+  const [line, details] = networkDifferences(other, ownName, otherName, reading);
   if (!line) { root.replaceChildren(); return; }
   const [oldLine, oldDetails] = root.children;
   if (!oldLine) { root.append(...details ? [line, details] : [line]); return; }

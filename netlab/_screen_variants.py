@@ -704,7 +704,7 @@ def _effect_text(
 
     ``direction`` is the sign of an effect whose interval leaves out no effect.
     """
-    from ._view_summary import _effect_texts, is_share
+    from ._view_summary import _effect_texts, _rounded, is_share
 
     ratio = normalization != "difference"
     points = not ratio and is_share(metric)
@@ -716,7 +716,10 @@ def _effect_text(
     if interval is not None:
         above, below = min(values[1:]) > center, max(values[1:]) < center
         direction = 1 if above else -1 if below else 0
-    shown, *ends = _effect_texts(values, center, direction)
+    if points and interval is None and 0 < abs(values[0]) < 0.005:
+        shown, ends = _rounded(Fraction(values[0]), 2), []
+    else:
+        shown, *ends = _effect_texts(values, center, direction)
     unit = " pp" if points else ""
     sign = "×" if ratio else "+" if shown[0] not in "-<>" and values[0] else ""
     return {
@@ -819,6 +822,32 @@ def _beside(
 
 def _cell_key(value: Mapping[str, Any]) -> tuple[str, Any]:
     return value["type"], value["value"]
+
+
+def _network_rows(
+    keys: Mapping, other_keys: Mapping, variants: Mapping, selected: set
+) -> Iterable[tuple[str, str]]:
+    """Cover both populations in each comparison without pairing cases."""
+
+    def by_variant(addresses: Mapping) -> dict:
+        from .views import _coordinate
+
+        found = defaultdict(list)
+        for name, ((_, value), point) in addresses.items():
+            found[_cell_key(_coordinate(value))].append((point, name))
+        return found
+
+    own, other = by_variant(keys), by_variant(other_keys)
+    for variant, reference in variants.items():
+        if reference not in selected:
+            continue
+        first, second = own[variant], other[reference]
+        own_points, their_points = dict(first), dict(second)
+        for point, name in first:
+            yield name, their_points.get(point, second[0][1])
+        for point, name in second:
+            if own_points.get(point) is None or their_points[point] != name:
+                yield own_points.get(point, first[0][1]), name
 
 
 def _incomparable(
@@ -1032,6 +1061,27 @@ def _other_run(
     others = {row.row: row for row in other.rows}
     report = other.report
     scope = QuestionScope.from_view(current)
+    own_variants = _question_variants(study, groups, axis)
+    all_variants = _question_variants(other, theirs, other_axis)
+    same_axis = axis == other_axis
+    if variant is None and not same_axis and "baseline" in report:
+        base = _typed(report["baseline"])
+        variant = next(
+            (
+                _variant_address(item)
+                for item in all_variants
+                if _cell_key(item["variant"]) == _cell_key(_coordinate(base[1]))
+            ),
+            None,
+        )
+    their_variants = [
+        item
+        for item in all_variants
+        if not variant or _variant_address(item) == variant
+    ]
+    chosen_keys = {
+        name: other_keys[name] for item in their_variants for name in item["names"]
+    }
     planned = next(
         (
             QuestionScope(name, report.get(_STUDY[kind]))
@@ -1070,7 +1120,9 @@ def _other_run(
     matching = [
         candidate
         for candidate in choices
-        if matching_question(ready, scope, others, candidate)
+        if matching_question(
+            ready, scope, keys, others, candidate, chosen_keys, same_axis=same_axis
+        )
     ]
     if requested is not None:
         chosen = requested if requested in choices else None
@@ -1124,26 +1176,8 @@ def _other_run(
         if own_type and their_types.get(chosen) and not compatible
         else None
     )
-    own_variants = _question_variants(study, groups, axis)
-    all_variants = _question_variants(other, theirs, other_axis)
-    if variant is None and axis != other_axis and "baseline" in report:
-        base = _typed(report["baseline"])
-        variant = next(
-            (
-                _variant_address(item)
-                for item in all_variants
-                if _cell_key(item["variant"]) == _cell_key(_coordinate(base[1]))
-            ),
-            None,
-        )
-    their_variants = [
-        item
-        for item in all_variants
-        if not variant or _variant_address(item) == variant
-    ]
     selected = {_cell_key(item["variant"]) for item in their_variants}
     their_addresses = {_cell_key(item["variant"]) for item in all_variants}
-    same_axis = axis == other_axis
     pairs = {
         key: key
         for _, value in groups
@@ -1192,6 +1226,8 @@ def _other_run(
             for addresses, cell in ((keys, left), (other_keys, right))
         )
         own_rows, their_rows = tuple(own_points.values()), tuple(their_points.values())
+        if not own_rows or not their_rows:
+            return None, [], []
         if metric == "draw_losses.violation_rate":
             first, second = (
                 {
@@ -1222,9 +1258,6 @@ def _other_run(
             "reliable_bw_level"
         ) != report.get("reliable_bw_level"):
             return "The readings use different reliable bandwidth levels.", [], []
-        if not own_rows or not their_rows:
-            return None, [], []
-
         # Matched coordinates locate offered traffic, not paired estimates. Where
         # coordinates differ, accept additional rows only at a common fixed offer.
         row_pairs = [
@@ -1237,7 +1270,8 @@ def _other_run(
             row_pairs.extend((own_rows[0], name) for name in their_rows)
         offers: list[Object] = []
         roundings: list[Object] = []
-        demand_reason = None
+        unknown_offer = None
+        different_offer = False
         for name, their_name in dict.fromkeys(row_pairs):
             first, second = (
                 scope_facts(ready[name], scope),
@@ -1247,8 +1281,10 @@ def _other_run(
             rows = {"row": name, "other_row": their_name}
             if found := demand_rounding(first, second):
                 roundings.append(rows | found)
-            if reason:
-                demand_reason = demand_reason or reason
+            if first.get("demand_reason") or second.get("demand_reason"):
+                unknown_offer = unknown_offer or reason
+            elif reason:
+                different_offer = True
                 own_demand, their_demand = first.get("demand"), second.get("demand")
                 if own_demand is not None and their_demand is not None:
                     offers.append(
@@ -1258,11 +1294,12 @@ def _other_run(
         depends_on_offered = metric.startswith(
             ("draw_losses.", "time_metrics.")
         ) or metric in {"alpha_star", "delivered"}
-        return (
-            (_OFFERED_DIFFERS if depends_on_offered and demand_reason else None),
-            offers,
-            roundings,
+        reason = (
+            (_OFFERED_DIFFERS if different_offer else unknown_offer)
+            if depends_on_offered
+            else None
         )
+        return reason, offers, roundings
 
     own = current["descriptions"] or describe(study, ready, scope, own_variants)
     own_selected = [item for item in own if _cell_key(item["variant"]) in selected]
@@ -1366,22 +1403,8 @@ def _other_run(
         grouped["own"].append(left)
         grouped["other"].append(right)
 
-    reference_rows = {
-        (_cell_key(_coordinate(value)), point): name
-        for name, ((_, value), point) in other_keys.items()
-    }
-    first_reference = {}
-    for (address, _), name in reference_rows.items():
-        first_reference.setdefault(address, name)
     if scope is not None and chosen is not None:
-        for name, key in keys.items():
-            address = _cell_key(_coordinate(key[0][1]))
-            reference = metric_pairs.get(address)
-            if reference not in selected:
-                continue
-            other_name = reference_rows.get(
-                (reference, key[1]), first_reference[reference]
-            )
+        for name, other_name in _network_rows(keys, other_keys, metric_pairs, selected):
             before, after = ready.get(name), others.get(other_name)
             if (
                 study.unavailable.get(name, {}).get("reason") == "record-reading"
@@ -1435,7 +1458,9 @@ def _other_run(
                 scope_facts(before, scope),
                 scope_facts(after, chosen),
             )
-            different_offer = bool(demand_difference(first, second))
+            different_offer = not (
+                first.get("demand_reason") or second.get("demand_reason")
+            ) and bool(demand_difference(first, second))
             offered_differs |= different_offer
             entry = {
                 "network": network or {},
@@ -1473,6 +1498,23 @@ def _other_run(
                 )
             ):
                 add_difference(entry, name, other_name)
+    beside = (
+        _beside(
+            [metric for metric in metrics if _measured_for(metric, scope)],
+            other_metrics,
+            metric_pairs,
+            compare,
+            selected,
+        )
+        if declared_here and scope_reason is None
+        else []
+    )
+    offered_differs |= any(
+        cell.get("shown")
+        and (cell.get("offered") or _OFFERED_DIFFERS in cell.get("reasons", ()))
+        for metric in beside
+        for cell in metric.get("variants", ())
+    )
     return {
         "snapshot": other.snapshot,
         "title": screen_title(
@@ -1502,15 +1544,7 @@ def _other_run(
             for item in own_variants
             if scope_reason is None and _cell_key(item["variant"]) in pairs
         ],
-        "metrics": _beside(
-            [metric for metric in metrics if _measured_for(metric, scope)],
-            other_metrics,
-            metric_pairs,
-            compare,
-            selected,
-        )
-        if declared_here and scope_reason is None
-        else [],
+        "metrics": beside,
         "declared_metrics": other_metrics if declared_here else [],
         "availability": overlaid,
         "separate_availability": separate,

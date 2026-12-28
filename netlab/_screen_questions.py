@@ -233,15 +233,52 @@ def scope_facts(row: ScreenRow, scope: QuestionScope) -> Object:
 
 
 def matching_question(
-    ready: Mapping, scope: QuestionScope | None, others: Mapping, chosen: QuestionScope
+    ready: Mapping,
+    scope: QuestionScope | None,
+    keys: Mapping,
+    others: Mapping,
+    chosen: QuestionScope,
+    other_keys: Mapping,
+    *,
+    same_axis: bool,
 ) -> bool:
-    if scope is None:
+    """Prove equality at corresponding coordinates or for two invariant slices."""
+    if scope is None or not keys or not other_keys:
         return False
 
-    return any(
-        same_question(a, scope, b, chosen)
-        for a in ready.values()
-        for b in others.values()
+    first = {point: name for name, point in keys.items()}
+    second = {point: name for name, point in other_keys.items()}
+    if (
+        same_axis
+        and len(first) == len(keys)
+        and len(second) == len(other_keys)
+        and first.keys() == second.keys()
+    ):
+        return all(
+            same_question(ready.get(name), scope, others.get(second[point]), chosen)
+            for point, name in first.items()
+        )
+
+    def invariant(
+        rows: Mapping, names: Mapping, selection: QuestionScope
+    ) -> ScreenRow | None:
+        reference = rows.get(next(iter(names)))
+        definition = (
+            scope_facts(reference, selection).get("definition") if reference else None
+        )
+        if definition is not None and all(
+            (row := rows.get(name)) is not None
+            and scope_facts(row, selection).get("definition") == definition
+            for name in names
+        ):
+            return reference
+        return None
+
+    return same_question(
+        invariant(ready, keys, scope),
+        scope,
+        invariant(others, other_keys, chosen),
+        chosen,
     )
 
 

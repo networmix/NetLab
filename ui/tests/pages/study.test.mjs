@@ -42,7 +42,7 @@ test("near medians are rounded, and a small effect does not read as none", () =>
   assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { exact: "10009/10000", approx: 1.0009, text: "1.0009" } }), "1.0009×");
   assert.equal(medianOf(share, { median: null, text: "none (0 of 5)" }), "none (0 of 5)");
   const effect = (normalization, approx) => ({ normalization, estimate: { approx }, text: "exact" });
-  assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10].map(one => effectText(effect("difference", one), true)), ["+8.95 pp", "−8.95 pp", "0.00 pp", "<0.01 pp"]);
+  assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10].map(one => effectText(effect("difference", one), true)), ["+8.95 pp", "−8.95 pp", "0.00 pp", "+0.000000053 pp"]);
   assert.equal(effectText(effect("log_ratio", 1.77812), false), "×1.778");
   assert.equal(effectText({ normalization: "ratio", estimate: null, text: "none" }, false), "none");
 });
@@ -442,6 +442,14 @@ test("the network comparison names different seeds and joins matching row detail
   assert.equal(details.find("summary").length, 1);
 });
 
+test("the comparison line waits for the other run before stating differences", () => {
+  const other = { offered_differs: true, network_comparison: { pairs: 2, pending: 1 } };
+  const [reading, details] = networkDifferences(other, "First", "Second", true);
+  assert.equal(reading.textContent, "Reading the other run");
+  assert.equal(details, undefined);
+  assert.match(networkDifferences(other, "First", "Second")[0].textContent, /Offered traffic differs/);
+});
+
 test("a missing network is named at its row and is not counted as matching", () => {
   const [line, details] = networkDifferences({
     network_comparison: { pairs: 2, pending: 0, unavailable: 0, missing: 1 },
@@ -499,6 +507,24 @@ test("timed medians display close values distinctly within and across studies", 
   assert.match(result.textContent, /4\.836 Mb.*vs 4\.841 Mb.*4\.844 Mb/);
 });
 
+test("another study increases share precision within each variant and keeps a small difference signed", () => {
+  const [a, b] = ["a", "b"].map(value => ({ type: "str", value }));
+  const runs = { used: 1, planned: 1 };
+  const cell = (variant, approx) => ({ variant, median: { approx }, points: [point("first", true)], runs });
+  const metric = { ...share, label: "Bandwidth at 99%" };
+  const result = comparison({
+    variants: [a, b].map(variant => ({ variant, label: variant.value })),
+    metrics: [{ ...metric, variants: [cell(a, 0.805507026), cell(b, 0.805507022)] }],
+    other: { metrics: [{ ...metric, variants: [
+      { ...cell(a, 0.726), beside: true },
+      { ...cell(b, 0.805515822), beside: true,
+        difference: { normalization: "difference", estimate: { approx: -0.0000088 } } },
+    ] }] },
+  }, { wide: true, overview: true, every: true, choose() {} });
+  assert.match(result.textContent, /80\.6%.*vs 72\.6%/);
+  assert.match(result.textContent, /−0\.00088 pp/);
+});
+
 test("a loss without a difference keeps its reference and moves the offers to the tooltip", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };
   const cell = { variant, median: { approx: 1 }, text: "1", points: [point("first", true)], runs };
@@ -506,7 +532,7 @@ test("a loss without a difference keeps its reference and moves the offers to th
   const answer = {
     variants: [{ variant, label: "a", baseline: false }],
     metrics: [{ metric: "delivered", label: "Delivered", units: ["Gb/s"], variants: [cell] }],
-    other: { metrics: [{ metric: "delivered", units: ["Gb/s"], variants: [{
+    other: { offered_differs: true, metrics: [{ metric: "delivered", units: ["Gb/s"], variants: [{
       variant, median: { approx: 999 }, beside: true, comparable: false, text: "999", runs,
       reason: "Offered traffic differs",
       offered: [{ row: "first", other_row: "second", own: offered("first", 10), other: offered("second", 8) }],

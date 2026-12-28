@@ -479,8 +479,10 @@ can change between versions.
 
 Use `variants` for the Study overview and `--other-runs` with the optional
 `--other-plan` to add a reference. An empty request chooses the reference question
-by definition, then by a unique match of name and type, then by a unique match of
-type. To choose it explicitly, set `other_scope` to an object with `question` and
+by definition across corresponding rows of the selected slice, then by a unique match
+of name and type, then by a unique match of type. With different coordinates, matching
+definitions must be invariant within each slice. To choose the question explicitly, set
+`other_scope` to an object with `question` and
 `study`.
 
 ```bash

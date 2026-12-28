@@ -14,6 +14,7 @@ from netlab import (
     ModelJob,
     Quantity,
     ReadingGap,
+    TimeSelection,
     compare,
     losses,
     read_run,
@@ -1248,6 +1249,14 @@ def test_a_study_in_time_names_its_question(tmp_path):
     recovered = variants_view(missing, **scope, seed_keys=["1"])
     assert recovered["missing_selection"] == 0
     assert recovered["timed_overview"]
+
+
+def test_study_snapshot_accepts_the_time_selection_of_a_published_plan():
+    time_outputs = TimeSelection(delivery=True, loads=True)
+    report = {"time_outputs": time_outputs}
+    typed = ScreenStudy.from_runs([], report=report)
+    plain = ScreenStudy.from_runs([], report={"time_outputs": dict(time_outputs)})
+    assert typed.snapshot == plain.snapshot
 
 
 def test_another_run_differs_only_where_its_numbers_compare(solved, tmp_path):

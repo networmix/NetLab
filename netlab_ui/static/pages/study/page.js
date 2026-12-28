@@ -272,7 +272,7 @@ export function mount(host, app) {
           const line = host.querySelector(".study-network-differences");
           if (line && JSON.stringify([network_comparison, network_differences]) !==
               JSON.stringify([previous?.network_comparison, previous?.network_differences])) {
-            updateNetworkDifferences(line, other, ...[state.record, state.versus].map(name => drawn.runNames?.get(name) ?? drawn.savedNames?.get(name) ?? name));
+            updateNetworkDifferences(line, other, ...[state.record, state.versus].map(name => drawn.runNames?.get(name) ?? drawn.savedNames?.get(name) ?? name), waiting);
           }
         } else {
           shown = current;
@@ -373,9 +373,10 @@ export function mount(host, app) {
     const grown = currentQuestion?.scaled_by && currentQuestion.panel !== "growth"
       ? tip(element("small", { class: "note study-grown" }, text.grown), text.grownTip(currentQuestion.scaled_by)) : "";
     return [element("div", { class: "study-navigation" }, questionTabs(), nav, grown,
-        axisPickers(), isRowsTab(tab) ? designPicker() : tab === "overview" ? runPicker() : "", compareControl()),
+      axisPickers(), isRowsTab(tab) ? designPicker() : "",
+      element("div", { class: "study-run-controls" }, tab === "overview" ? runPicker() : "", compareControl())),
       progress.running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
-        waiting && tab === "overview" ? ` · ${text.readingOther}` : "") : "",
+        waiting && tab === "overview" && (pending || reading || !answer.other) ? ` · ${text.readingOther}` : "") : "",
       !pending && !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
       recordNotices(app, answer.record_notices),
       tab !== "overview" || state.seed ? seedPicker() : "",
@@ -557,7 +558,7 @@ export function mount(host, app) {
       const parts = element("div", { class: "overview" }, element("div", {}, ...body), plot);
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       const differences = element("div", { class: "study-network-differences" });
-      if (other) updateNetworkDifferences(differences, other, named(state.record), named(state.versus));
+      if (other) updateNetworkDifferences(differences, other, named(state.record), named(state.versus), waiting);
       return [other ? differences : "", parts, ...growing ? growthOverview() : timed ? [] : [profile(answer, chosen, room), mapRoom(false)], other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
         text.studyQuestion(named(state.record), current), text.studyQuestion(named(state.versus), other))] : [],
         ...answer.progress.running ? [] : [leftOut(answer)]];
@@ -591,12 +592,15 @@ export function mount(host, app) {
       const all = [...own, ...beside];
       if (!all.some(one => one.steps.length)) return "";
       const off = Math.max(...all.map(one => one.error));
+      const support = beside.filter(one => one.runs.used < one.runs.planned)
+        .map(one => [one.name, text.few(one.runs.used, one.runs.planned)]);
+      const reference = beside.length ? tip(element("span", {}, dashed(), other), null, { lines: support }) : "";
       return element("section", { class: "availability" }, element("h2", {}, text.curve.title),
         element("p", { class: "keys" }, ...own.map(one => element("span", {}, swatch(one.at),
           button(one.name, () => choose(variants[one.at]), {
             class: "quiet", "aria-pressed": String(one.chosen), "data-action": `curve-${dashedOnly ? "other-" : ""}${written(one.variant)}`,
           }), over(one.runs))),
-          ...beside.map(one => element("span", {}, dashed(), `${other} · ${one.name}`, over(one.runs)))),
+          reference),
         curves(all, levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(`${Number((100 * off).toPrecision(2))}%`)) : "");
     }
 
