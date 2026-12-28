@@ -162,7 +162,7 @@ export function mix(path, { modes }, { put, desk, names, own }) {
     // The numbers are those of the variant on the page.
     const each = desk.compare.varied(failures, (now, set, option) => orNothing(now, set, { ...more, own: own(`${i}/${option}`), ...desk.compare.shows(failures, option) ? {} : { here: false, count: undefined } }, option)), items = desk.compare.items(what, failures, words.what);
     return element("div", { class: "mode-fields" }, ...each ? [each] : choices(failures, next => put(what, next), more),
-      element("div", { class: "buttons" }, items.length ? button(items[0][0], items[0][1]) : "",
+      element("div", { class: "buttons" }, items.length ? button(items[0][0], event => { if (!held(event.currentTarget)) items[0][1](); }) : "",
         modes.length > 1 ? button(words.remove, event => {
           const gone = event.currentTarget.closest(".mode");
           if (held(gone, gone)) return;
