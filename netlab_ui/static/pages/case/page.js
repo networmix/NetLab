@@ -390,9 +390,9 @@ export function mount(host, app) {
     element("output", { class: "metric-value" }, oftenText(often))) : "";
   const oftenText = often => often.total ? text.often.of(often.times, often.total, often.seeds) : percent(often.share);
   /** Its name says in the tooltip which kinds of failure are counted together, and how often this run alone has the case. */
-  const oftenName = ({ kinds, seeds }, options = {}) => {
+  const oftenName = ({ kinds, runs }, options = {}) => {
     const { weight } = known.failure;
-    return tip(element("span", options, text.often.title), text.often.tip, { lines: [...kinds.length ? [[text.often.kind, kinds.join(", ")]] : [], ...seeds && weight?.kind === "occurrences" ? [[text.often.run, text.weight.draws(weight.amount, weight.total)]] : []] });
+    return tip(element("span", options, text.often.title), text.often.tip(runs), { lines: [...kinds.length ? [[text.often.kind, kinds.join(", ")]] : [], ...runs > 1 && weight?.kind === "occurrences" ? [[text.often.run, text.weight.draws(weight.amount, weight.total)]] : []] });
   };
   /** Whether the simulation ended with another loss than the placement has, as far as a page writes that. */
   const differs = ({ simulated, after, readings }) => Boolean(simulated) && (!after || apart(readings.simulated, readings.after));

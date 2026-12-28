@@ -779,21 +779,21 @@ test("Case opens a failed calculation without figures and keeps the next address
 
 test("a simulated case from the list of a study begins with its lost volume", async () => {
   const above = "#/study?record=plan.json&revision=p&snapshot=s&tab=cases", loss = share => ({ share, lost: share, offered: 1, excused: 0, interval: null }), number = approx => ({ exact: `${approx}/1`, approx });
-  const shown = async (time, own) => {
+  const shown = async (time, { listed, ...own }) => {
     const host = new Node("section"), app = { state: { record: "a.run.json", revision: "one", question: "lost", case: "1", ...own }, href: writeAddress, files: { find: async () => ({ kind: "plan", id: "p" }) }, say() {} }, visit = async work => work;
     const row = { ...lost("a-b", 0.225), after: loss(0.225), during: loss(0.324), simulated: loss(0.248), readings: { after: exact(0.225), during: exact(0.324), simulated: exact(0.248), peak: exact(1), convergence: { value: { approx: 12, unit: "s" }, bound: "exact", gap: null } }, traffic_changes: false };
     const course = !time ? null : { start: 0, end: 60, duration: 60, horizon: 60, complete: true, ...own.course, whole_run: null, volume: { value: number(4836), bound: "exact", gap: null }, works: [], last_updates: [], course: [], history: { total: 0, rows: [] }, events: [], instants: [] };
     Object.assign(visit, { signal: new AbortController().signal, record: { kind: "run", id: "a", revision: "one" }, request: async (path, body) => {
-      if (path === "/screens/table") return { offset: 0, total: 1, next: null, previous: null, case_records: {}, rows: [{ case_ref: { record_revision: "one", question: "lost", study_index: 0, case_index: 1 }, variant_label: "50", occurrences: number(1), total_occurrences: number(22) }] };
+      if (path === "/screens/table") return { runs: { used: 3, planned: 3 }, offset: 0, total: 1, next: null, previous: null, case_records: {}, rows: [{ case_ref: { record_revision: "one", question: "lost", study_index: 0, case_index: 1 }, variant_label: "50", runs: 1, occurrences: number(1), total_occurrences: number(22), ...listed }] };
       if (body.view === "record_status") return { notice: null };
-      if (body.view === "failure") return { ...list("lost", "link", 1), units: { rate: "kb/s", time: "s" }, row, rank: 0, list: { question: "lost", study: 0 }, time: course, reference: { kind: "healthy", loss: loss(0.003), reading: exact(0.003), course: [], until: null } };
+      if (body.view === "failure") return { ...list("lost", "link", 1), units: { rate: "kb/s", time: "s" }, row, rank: 0, weight: { kind: "occurrences", amount: 11, total: 300, share: 11 / 300, study: null }, list: { question: "lost", study: 0 }, time: course, reference: { kind: "healthy", loss: loss(0.003), reading: exact(0.003), course: [], until: null } };
       if (body.view === "failure_moment") return { phase: "after", nodes: null, no_delivery_reason: notKept, node_list: { names: ["A", "B"], total: 2 } };
       throw new Error("No drawing in this test");
     } });
     await casePage(host, app).show(app.state, visit);
     const more = classed(host, "more")[0];
     const figures = classed(host, "metric"), named = figures.map(one => one.attributes["data-metric"] ?? one.attributes["aria-label"]);
-    return [named, more ? tagged(more, "dt").map(one => one.textContent) : [], figures[0].textContent, tagged(host, "a").find(one => one.attributes.title?.includes("ended the convergence"))];
+    return [named, more ? tagged(more, "dt").map(one => one.textContent) : [], figures[0].textContent, tagged(host, "a").find(one => one.attributes.title?.includes("ended the convergence")), host];
   };
   const walk = { above, case_walk: JSON.stringify(["lost", null, null, 0]) };
   const [first, below, volume] = await shown(true, walk);
@@ -812,6 +812,17 @@ test("a simulated case from the list of a study begins with its lost volume", as
   assert.equal((await shown(true, {}))[3], undefined);
   // A case without a simulation keeps how often it comes up.
   assert.ok((await shown(false, walk))[0].includes("Frequency"));
+  // Its tooltip tells of the runs that the number covers: in a list of all variants, of one variant, and of one seed.
+  const frequency = async (above, listed) => {
+    const [, , , , host] = await shown(false, { ...walk, above, listed }), one = classed(host, "metric").find(one => one.attributes["aria-label"] === "Frequency");
+    return [tagged(one, "output")[0].textContent, ...tipsIn(one)[0]];
+  };
+  const all = { seed: 11, runs: 3, failure_kinds: ["one-cable", "one-link"], occurrences: number(26), total_occurrences: number(900) };
+  const together = ["26 of 900 draws · all seeds", "Frequency", "How often this case comes up in 3 runs of the variant together\nKind of failure: one-cable, one-link\nThis run: 11 of 300 draws"];
+  assert.deepEqual(await frequency(above, all), together);
+  assert.deepEqual(await frequency(`${above}&variant=Today`, all), together);
+  assert.deepEqual(await frequency(`${above}&variant=Today&seed=11`, { ...all, runs: 1, occurrences: number(11), total_occurrences: number(300) }),
+    ["11 of 300 draws", "Frequency", "How often this case comes up in this run\nKind of failure: one-cable, one-link"]);
 });
 
 test("the losses of a case have one decimal place, and the one at the end stands apart from 0.05 percentage points on", async () => {
