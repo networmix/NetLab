@@ -4555,9 +4555,15 @@ def check_busy_server(
             ),
         ) as first:
             held: re.Pattern[str] | None = None
+            released: Page | None = None
 
             def answer(route: Route) -> None:
-                if held is None or not held.search(route.request.url):
+                blocked = (
+                    readers
+                    if released is not None and route.request.frame.page != released
+                    else held
+                )
+                if blocked is None or not blocked.search(route.request.url):
                     route.fallback()
                     return
                 reason = (
@@ -4596,24 +4602,26 @@ def check_busy_server(
                 assert not refused.search(page.locator("body").inner_text()), name
                 fits(page)
 
-            # The label of a run is asked for last, so the comparison does not wait for it.
+            # Let Results read its comparison while the other tabs still get refusals.
+            # Its own input labels must still wait.
+            results = released = pages["results"]
             held = last
-            results = pages["results"]
-            expect(results.locator(".losses td.other")).to_have_count(3)
+            expect(results.locator(".losses td.other")).to_have_count(3, timeout=WAIT)
             label = results.get_by_label("Saved results", exact=True).locator(
                 "option:checked"
             )
             expect(label).to_have_text(re.compile("· completed$"))
             expect(results.locator("footer.status")).to_contain_text(waiting)
-            expect(
-                pages["case"].locator(".map-room .wire.failed").first
-            ).to_be_visible()
+            released = None
+            expect(pages["case"].locator(".map-room .wire.failed").first).to_be_visible(
+                timeout=WAIT
+            )
             for name in ("study", "tables"):
                 expect(pages[name].locator("footer.status")).to_contain_text(
                     "Reading the saved results"
                 )
             held = None
-            expect(pages["study"].locator("table.compare")).to_be_visible()
+            expect(pages["study"].locator("table.compare")).to_be_visible(timeout=WAIT)
             expect(pages["tables"].locator("tbody tr").first).to_be_visible()
             expect(label).to_have_text(re.compile(": as the model is now$"))
 

@@ -478,10 +478,15 @@ def _check_followed(cases: list[Object], sides: list[Answered | None]) -> None:
     """A comparison has each run over time that its failure names, on its own side."""
     repeated = set[Any]().union(*(x.repeated for x in sides if x))
     names = set[Any]().union(*(x.followed for x in sides if x)) - repeated
-    expected = {name: [bool(x) and name in x.followed for x in sides] for name in names}
+    expected = {
+        name: [x.network.rate() if x and name in x.followed else None for x in sides]
+        for name in names
+    }
+    # Even a complete run with no route changes has traffic offered at its end.
     found = {
         _identity(case["causes"]): [
-            case["metrics"]["convergence"][x] is not None for x in ("before", "after")
+            _amount(case["metrics"].get("end.offered", {}).get(side))
+            for side in ("before", "after")
         ]
         for case in cases
     }

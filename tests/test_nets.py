@@ -489,22 +489,35 @@ def test_no_change_that_shortens_a_case_blames_a_right_answer(part, seed):
 
 def test_a_loss_that_shares_round_is_not_blamed_on_netlab(monkeypatch, tmp_path):
     """One unit less, only at the full rate. A smaller rate would be split unevenly."""
+    rate = 2
+    document = deepcopy(OVERLAP)
+    document["demands"]["d"]["rate"] = rate
+    main = document["network"]["links"]["main"]
+    document["network"]["links"]["parallel"] = deepcopy(main)
+    monkeypatch.setitem(networks.PARTS, "failures", lambda _: {"document": document})
     delivered = results.Case.delivered.fget
 
     def less(case):
         found = delivered(case)
-        if case.weight and case.offered["d"].amount == networks.RATE:
+        if case.weight and case.offered["d"].amount == rate:
             if amount := found["d"].amount:
                 return {"d": replace(found["d"], amount=amount - 1)}
         return found
 
     monkeypatch.setattr(results.Case, "delivered", property(less))
     monkeypatch.setattr(nets, "Worker", _Here)
+    rounded = deepcopy(document)
+    rounded["demands"]["d"]["rate"] = 1
+    assert _result("failures", {"document": rounded}) == {
+        "status": "refused",
+        "check": "a share that is rounded",
+    }
     found = explore("failures", 2, 1, 100, tmp_path, shorten=True).failure
 
     assert found["check"] == found["shortened"]["check"] == "placed loss"
     case = json.loads(Path(found["case"]).read_text())
     assert case["document"]["units"]["resolution"] == 1
+    assert case["document"] != document
     monkeypatch.undo()
     assert _result("failures", case)["status"] == "ok"
 
