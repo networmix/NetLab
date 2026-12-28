@@ -564,6 +564,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 ### Fixed
 
+- NetLab saves large placement runs faster. NetLab-Model now indexes addresses
+  when it checks the answer before the run is saved.
 - **Maximum scale**: an unbounded case explains why it has no finite factor.
   It sets no numeric growth limit, and the CSV scale cell stays empty. Case
   opens that failure by its study and case number.
