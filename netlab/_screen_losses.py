@@ -117,9 +117,6 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
                     # Records can judge their draws by other limits, or for other demands.
                     "key": _limit_key(limit),
                     "text": limit_text(limit),
-                    "traffic_share_limit": limit["limit"]
-                    if limit["bound"] == "max_loss_ratio" and not limit["demands"]
-                    else None,
                     "broken": _count(item.violation_rate),
                     # A limit of the utilization belongs to the links of all traffic.
                     "priorities": [
@@ -311,7 +308,6 @@ def losses_block(
                     {
                         "key": name,
                         "text": item["text"],
-                        "traffic_share_limit": item.get("traffic_share_limit"),
                         "priorities": [],
                         "over": "together",
                     },

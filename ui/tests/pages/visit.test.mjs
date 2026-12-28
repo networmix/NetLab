@@ -479,12 +479,12 @@ async function studyProgress(run_status, total) {
 
 test("Study names every kind of result in its progress line", async () => {
   assert.equal(await studyProgress({ completed: 3, refused: 2, timeout: 1, failed: 1, not_answered: 2, missing: 1 }, 10),
-    "3 of 10 runs finished · 2 refused · 1 timed out · 1 failed · 2 not answered · 1 without a checked record");
+    "9 of 10 runs finished · 2 refused · 1 timed out · 1 failed · 2 not answered · 1 without a checked record");
 });
 
 test("Study distinguishes a timed out run from a failed run", async () => {
-  assert.equal(await studyProgress({ completed: 1, timeout: 2, failed: 3 }, 6),
-    "1 of 6 runs finished · 2 timed out · 3 failed");
+  assert.equal(await studyProgress({ completed: 1, timeout: 2, failed: 3, missing: 0 }, 6),
+    "6 of 6 runs finished · 2 timed out · 3 failed");
 });
 
 test("Tables groups only missing rows that have the same reason", async () => {

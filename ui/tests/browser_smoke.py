@@ -4434,7 +4434,7 @@ def check_held_run(
         page.get_by_text("Missing results (1)", exact=True).click()
         expect(page.locator(".tables-missing li")).to_have_count(1)
         screen(page, f"study?record={opened_record(page)}")
-        progress(page, "2 of 3 runs finished · 1 timed out")
+        progress(page, "3 of 3 runs finished · 1 timed out")
         expect(page.locator("section.left")).to_contain_text(
             "Row exceeded its 20 s limit"
         )
@@ -4710,9 +4710,7 @@ def check_study_question_scope(
             != west
         )
         assert answer["descriptive"]["question"] == "east"
-        assert (
-            answer["draw_losses"]["limits"][0]["traffic_share_limit"]["exact"] == "1/5"
-        )
+        assert answer["sources"][0]["profile"]["limit"]["value"]["exact"] == "1/5"
     incomplete = re.sub(
         r"^  east: .*",
         "  east: {type: max_scale, resolution: 0.01}",
@@ -6355,8 +6353,10 @@ def check_stopped_run(
             stop.click()
             expect(run).to_be_enabled(timeout=JOB_WAIT)
             study = page.get_by_role("status", name="Study progress")
-            expect(study).to_have_text("Reading…")
+            expect(study).to_have_text(some)
+            expect(page).not_to_have_url(re.compile(r"[?&]record="))
             page.unroute("**/api/v1/results", keep_results)
+            expect(page).to_have_url(re.compile(r"[?&]record="), timeout=JOB_WAIT)
             expect(study).to_have_text(some, timeout=JOB_WAIT)
             expect(study).not_to_contain_text("60 of 60")
             expect(page.locator("div.notice")).to_be_hidden()
@@ -6413,13 +6413,14 @@ def check_run_leads_to_results(
             page.route("**/api/v1/results", none_yet)
             model_file(page, name)
             run.click()
-            expect(study).to_have_text("Reading…", timeout=JOB_WAIT)
+            some = re.compile(r"^\d+ of 20 runs finished$")
+            expect(study).to_have_text(some, timeout=JOB_WAIT)
             expect(results).to_have_attribute("aria-current", "page")
             expect(page.locator("footer")).not_to_contain_text("Loading")
             link(page, "Model").click()
             expect(results).not_to_have_attribute("aria-current", "page")
             results.click()
-            expect(study).to_have_text("Reading…")
+            expect(study).to_have_text(some)
             expect(button(page, name)).to_be_visible()
             fits(page)
             page.unroute("**/api/v1/results")

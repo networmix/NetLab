@@ -676,6 +676,27 @@ def test_places_with_one_address_stay_apart():
     assert back["corridors"][0]["ends"] == ["A (physical)", "A (node)"]
 
 
+def test_a_drawing_gets_all_nodes_and_links_of_a_boundary():
+    # The tables name 64 corridors. A leaves by 70, and "in" stands in its place.
+    links = {("A", f"b{at}"): 1 for at in range(70)}
+    links |= {(f"b{at}", f"b{at + 1}"): 1000 for at in range(69)}
+    links[("A", "in")] = 1000
+    demand = {"source": "A", "destination": "b0", "rate": 40}
+    document = _document(links, {"d": demand}, routing="centralized_te")
+    document["physical"] = {"west": {}}
+    for name in ("A", "in"):
+        document["network"]["nodes"][name] = {"location": "/west"}
+    case = _solve(document).cases[0]
+    wires = topology(case.model).wires
+    held = bottleneck(case)["boundary"]
+    drawn = bottleneck(case, wires)["boundary"]
+    assert (held["places"], held["corridor_count"]) == (["west"], 70)
+    assert len(drawn["corridors"]) == 64
+    assert sorted(drawn.pop("nodes")) == ["A", "in"]
+    assert {link for link, *_ in drawn.pop("wires")} == {f"A-b{at}" for at in range(70)}
+    assert drawn == held
+
+
 def test_one_boundary_has_one_identity_whichever_half_the_search_joined():
     ids = set()
     for joined in (("A", "B"), ("C", "D")):

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Container, Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from json import dumps
 from typing import TYPE_CHECKING
 
@@ -32,7 +33,7 @@ def question_facts(
     run: Run, report: Mapping, measured: Object | None
 ) -> tuple[Object, Object]:
     """Keep question definitions independently of the plan's choice of metrics."""
-    from netlab_model import question_dependencies
+    from netlab_model import question_dependencies, question_limits
 
     from ._comparison import curve_facts
     from ._failure_laws import _digest
@@ -53,6 +54,16 @@ def question_facts(
         return {}, {}
     questions: Object = {}
     inventories: Object = {}
+
+    def traffic_share_limits(name: str) -> list[Object]:
+        """The limits of the lost share of all traffic, which every case can break."""
+        views = [
+            limit_view(limit, None, Fraction(100))
+            for limit in question_limits(model, name)
+            if limit.bound == "max_loss_ratio" and limit.demands is None
+        ]
+        return [{"value": view["limit"], "text": limit_text(view)} for view in views]
+
     dependencies = question_dependencies(model)
     link_roster = _digest(
         sorted(model.links.identity(row) for row in range(len(model.links)))
@@ -180,6 +191,9 @@ def question_facts(
             "availability_by_study": availability_by_study,
             "measured_subject": subject,
             "measured_limits": limits,
+            "traffic_share_limits": traffic_share_limits(name)
+            if kind == "placement"
+            else [],
             # The growth question whose answer multiplies the traffic of this one.
             **({"scaled_by": scale} if isinstance(scale, str) else {}),
         }
