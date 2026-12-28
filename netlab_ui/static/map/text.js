@@ -27,4 +27,5 @@ export const text = {
   received: (got, want, unit) => `Received ${number(got)} of ${measured(want, unit)}`,
   zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Show the whole network", drawAnyway: "Draw anyway",
   credit: "Cities: GeoNames, CC BY 4.0", sources: "GeoNames, CC BY 4.0, shortened; airport codes: OurAirports; outlines: Natural Earth",
+  source: name => `Source: ${name}`,
 };

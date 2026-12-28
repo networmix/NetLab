@@ -26,3 +26,4 @@ A model describes a network and the questions about it. It is one YAML file, and
 - Cities: GeoNames, https://www.geonames.org, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/. The list was shortened, and names, coordinates and populations were simplified.
 - Airport codes: OurAirports, public domain.
 - Outlines of land and states: Natural Earth, public domain.
+- Cities and highways of a map from Census data. Source: U.S. Census Bureau, TIGER/Line, public domain in the United States. The map keeps the chosen cities and the highways between them, and road points are simplified.

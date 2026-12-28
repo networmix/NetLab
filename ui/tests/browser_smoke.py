@@ -6956,6 +6956,8 @@ def check_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> N
         text = text.replace(
             f"  {name}: {{}}", f"  {name}: {{attrs: {{lat: {lat}, lon: {lon}}}}}"
         )
+    credit = "Example Survey, Road Atlas"
+    text = text.replace("lon: -122.3}", f'lon: -122.3, data_source: "{credit}"}}')
     source.write_text(text, encoding="utf-8")
     for width in WIDTHS:
         with workspace(
@@ -6964,6 +6966,8 @@ def check_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> N
             page.set_viewport_size({"width": width, "height": 844})
             network = page.get_by_role("group", name="Network", exact=True)
             expect(network.locator(".wire").first).to_be_visible()
+            stated = page.get_by_text(f"Source: {credit}", exact=True)
+            expect(stated).to_be_in_viewport(ratio=1)
             button(page, "Layers").click()
             cables = page.get_by_role("checkbox", name="Cables", exact=True)
             expect(cables).to_be_checked()
@@ -6982,6 +6986,7 @@ def check_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> N
                 expect(add).to_have_count(0)
             button(page, "Diagram").click()
             expect(network.locator(".wire")).to_have_count(4)
+            expect(stated).to_be_hidden()
             fits(page)
     print(
         "PASS the draft map shows cables, toggles layers and opens its diagram",
@@ -7130,6 +7135,7 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 expect(case.locator("svg.drawing .chosen")).to_have_count(0)
             credit = case.get_by_role("link", name="Cities: GeoNames, CC BY 4.0")
             expect(credit).to_be_visible()
+            expect(case.get_by_text("Source: ")).to_have_count(0)
             fits(page)
             page.goto(
                 f"{address}#/case?record=lost.run.json&question=timed&run=0&at=1.05"

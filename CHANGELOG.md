@@ -491,8 +491,10 @@ and with `random_failures` over time.
   selects the links with only some circuits over a cable, and
   `netlab.views.short_elements` the cables that are shorter than the distance between
   their ends.
-- **Drawings**: `topology_view` also takes a model or a case, and adds domains, units and
-  source places. `netlab.views.world_outline` gives the land and the states that NetLab draws
+- **Drawings**: `topology_view` also takes a model or a case, and adds domains, units,
+  source places and `data_sources`, the credits that the map of the model states in
+  `attrs.data_source`. The maps of `netlab ui` show them. See [Role, tier and geographic
+  location](docs/python.md#role-tier-and-geographic-location). `netlab.views.world_outline` gives the land and the states that NetLab draws
   under a network. See [The network by
   site](docs/python.md#the-network-by-site).
 

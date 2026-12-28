@@ -48,5 +48,5 @@ export const emptyAnswer = () => ({
   totals: { nodes: 0, links: 0, capacity: 0, traffic: 0 },
   fabric_optics: { pairs: {}, components: {} },
   units: { rate: { effective: "Gb/s", stated: null }, time: { effective: "s", stated: null }, length: { effective: "km", stated: null } },
-  omitted: { nodes: 0, wires: 0, physical: 0, demands: 0, domains: 0 },
+  omitted: { nodes: 0, wires: 0, physical: 0, demands: 0, domains: 0 }, data_sources: [],
 });

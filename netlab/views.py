@@ -2460,6 +2460,7 @@ class RunExplorer:
         and ordered segments. ``node_names`` and ``place_names`` give an address, its
         city, which is the nearest place with an ``attrs.name`` that holds it, and the
         text that a screen calls it by, or ``None`` where only the address is clear.
+        ``data_sources`` lists the sources that the map states.
         """
         from ._view_topology import record_drawing
 

@@ -71,7 +71,7 @@ export function whatFails(value, set, { names, desk, count, here = true, own }) 
   const what = choice(kind, next => { own.open = null; return put({ [next]: "**", any: now.any ?? 1 }); }, kinds.map(one => [one, words.kinds[one]]));
   // A link between sites holds its wires. `*` takes such a link whole, and `**` takes each wire by itself.
   const split = kind === "links" && (value.links === "*" || desk.view.links.some(one => one.id.includes("/"))), whole = () => now[kindOf(now)] === "*" ? "*" : "**";
-  const useful = Object.entries(known).filter(([name, values]) => name !== "name" && (values.length > 1 || kind === "physical")).map(([name]) => name);
+  const useful = Object.entries(known).filter(([name, values]) => !["name", "data_source"].includes(name) && (values.length > 1 || kind === "physical")).map(([name]) => name);
   function pick(next) {
     const chosen = kindOf(now);
     own.byHand = own.first = own.open = null;

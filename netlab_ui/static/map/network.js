@@ -25,7 +25,7 @@ export function readWireKey(key) {
 }
 
 /** A checked record's drawing carries no editor provenance. Its references index one table of addresses. */
-export function recordNetworkOf({ names, nodes, wires, places, cables, units, map_group_chord, node_names: nodeNames, place_names: placeNames }) {
+export function recordNetworkOf({ names, nodes, wires, places, cables, units, map_group_chord, data_sources: dataSources, node_names: nodeNames, place_names: placeNames }) {
   const name = index => names[index];
   const called = rows => rows.map(([id, city, text]) => ({ id: name(id), city: name(city), text }));
   const point = coords => ({ lat: coords?.[0] ?? null, lon: coords?.[1] ?? null });
@@ -42,7 +42,7 @@ export function recordNetworkOf({ names, nodes, wires, places, cables, units, ma
       return { key: wireKey(wire), id: wire[0], a: wire[1], b: wire[2], wire, capacity, delay };
     }),
     nodeNames: called(nodeNames), placeNames: called(placeNames),
-    units, mapGroupChord: map_group_chord,
+    units, mapGroupChord: map_group_chord, dataSources,
   };
 }
 
@@ -69,5 +69,5 @@ export function networkOf(view) {
     };
   });
   const units = Object.fromEntries(["rate", "time", "length"].map(name => [name, view.units[name].effective]));
-  return { places, cables, nodes, holders, links, units, omitted: view.omitted, mapGroupChord: view.map_group_chord };
+  return { places, cables, nodes, holders, links, units, omitted: view.omitted, mapGroupChord: view.map_group_chord, dataSources: view.data_sources };
 }

@@ -705,6 +705,9 @@ of its objects and relations without the limits of a frame:
   of them have coordinates and lie within one kilometre of each other. `map_group_chord`
   is this distance as a chord of the unit sphere, for a program that groups nodes
   itself.
+- `data_sources` lists each source that the map of the model
+  [states](#role-tier-and-geographic-location), once and in alphabetical order, also
+  for a part of the network. A program that shows the map gives them as its credits.
 - `domains[].nodes` lists the nodes of each domain.
 
 `within=(west, south, east, north)` selects a part of the map, also across the
@@ -718,7 +721,7 @@ that are shorter than the distance between their ends, which often shows a wrong
 
 #### Role, tier and geographic location
 
-NetLab reads three conventions from the `attrs` of a model to draw it. They do not
+NetLab reads four conventions from the `attrs` of a model to draw it. They do not
 change any answer, and for NetLab-Model they are attributes like any other.
 
 | Key | Where | Accepted value | View field |
@@ -726,6 +729,7 @@ change any answer, and for NetLab-Model they are attributes like any other.
 | `attrs.role` | Node | Any string, passed as written. NetLab does not interpret it. | `role` |
 | `attrs.tier` | Node | An integer of at least 1. Tier 1 is the top. | `tier` |
 | `attrs.lat`, `attrs.lon` | Node or physical object | Both numbers, WGS 84 decimal degrees, latitude from −90 to 90 and longitude from −180 to 180 inclusive | `geo_location` |
+| `attrs.data_source` | Physical object | A nonempty string with the holder and the name of the data that the map comes from | `data_sources` of the view |
 
 A boolean is not a number here, and neither text such as `core` or `"1"` nor a fraction
 or zero sets a tier. A missing or refused value gives `null`. NetLab never guesses a

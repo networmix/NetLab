@@ -38,10 +38,10 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const root = svg("svg", { class: "drawing", role: "group", "aria-label": text.title }, svg("clipPath", { id: "map-plane" }, edge), ground, marks);
   const legend = element("div", { class: "legend", role: "group", "aria-label": text.layers.color });
   const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
-  const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit);
+  const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit), credits = element("div", { class: "credits" });
   const viewport = element("div", { class: "viewport" }, root), fallback = element("div", { class: "map-unavailable", hidden: true });
   const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback, ...(overlay ? [overlay] : []));
-  const foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
+  const foot = element("div", { class: "map-foot" }, credits, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
   tools.addEventListener("click", () => edit?.onLook?.());
   host.append(node);
 
@@ -123,17 +123,17 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     clamp();
     draw();
   }
-  /** Whether the credit and the buttons stand below the drawing, because over it they would cover what fits in it. */
+  /** Whether the credits and the buttons stand below the drawing, because over it they would cover what fits in it. */
   const isLow = () => node.classList.contains("low");
   /** The place that they take over the drawing. */
   function covered() {
-    const controls = isLow() ? [] : [credit, tools];
+    const controls = isLow() ? [] : [credits, tools];
     if (overlay && !overlay.hidden) controls.push(overlay);
     if (!controls.length) return [];
     const { left, top } = viewport.getBoundingClientRect();
     return controls.map(one => one.getBoundingClientRect()).map(box => [box.left - left, box.top - top, box.right - left, box.bottom - top]);
   }
-  /** Zooms in on the middle. The map then moves if that brought a mark or a cross under the credit or the buttons. */
+  /** Zooms in on the middle. The map then moves if that brought a mark or a cross under the credits or the buttons. */
   function zoomIn() {
     zoomBy(1.6);
     const crosses = [...marks.querySelectorAll(".broken circle")].map(one => ({ x: Number(one.getAttribute("cx")), y: Number(one.getAttribute("cy")), reach: 10 }));
@@ -444,7 +444,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     canvas.classList.toggle("stacked", isStacked());
     canvas.classList.toggle("pale", locked);
     ground.toggleAttribute("hidden", !map);
-    credit.hidden = !map;
+    credits.hidden = !map;
     drawLegend(layer);
     drawTools(map);
     drawCrumbs();
@@ -591,6 +591,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     network = read;
     if (edit) keepLooks(network, whole ? null : before);
     look = readState(state, network, shortFailureCounts);
+    credits.replaceChildren(...network.dataSources.map(one => element("span", { class: "credit" }, text.source(one))), credit);
     enter();
     while (at.length && !now.items.length) { at = at.slice(0, -1); enter(); }
     if (whole && width) fit();

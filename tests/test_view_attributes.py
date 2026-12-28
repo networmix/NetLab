@@ -372,6 +372,31 @@ def test_tier_does_not_follow_demands():
     assert readings[0] == readings[1] == _CASE_READINGS["nodes"]
 
 
+def test_a_drawing_names_each_source_of_the_map_once(tmp_path):
+    model = _placement(("edge", "core[1]"))
+    places = model["physical"]
+    places["north"] = {"attrs": {"data_source": "Example Survey, Road Atlas"}}
+    places["south"] = {"attrs": {"data_source": "Example Survey, Road Atlas"}}
+    places["trunk"]["attrs.data_source"] = "Cable Office, Routes"
+    places["blank"] = {"attrs": {"data_source": " "}}
+    places["number"] = {"attrs": {"data_source": 7}}
+    named = ["Cable Office, Routes", "Example Survey, Road Atlas"]
+    built = build_model(model)
+    assert topology_view(built)["data_sources"] == named
+    near = topology_view(built, focus={"kind": "node", "id": "edge"})
+    assert near["data_sources"] == named
+    preview = preview_topology_view(built)
+    assert preview["topology"]["data_sources"] == named
+    assert preview["navigation"]["attributes"]["rejected"][-2:] == [
+        _reject("physical", name, "attrs.data_source", "must be a nonempty string")
+        for name in ("blank", "number")
+    ]
+    job = ModelJob("probe", model, tmp_path / "probe.run.json", workers=1)
+    run_jobs([job])
+    assert RunExplorer(read_run(job.output)).record_map()["data_sources"] == named
+    assert topology_view(build_model(_declarations()))["data_sources"] == []
+
+
 def test_the_explicit_full_form_keeps_its_contract():
     model = build_model(_declarations())
     full = topology_view(topology(model))
@@ -385,6 +410,7 @@ def test_the_explicit_full_form_keeps_its_contract():
         "units",
         "omitted",
         "map_group_chord",
+        "data_sources",
     }
     assert full["map_group_chord"] == pytest.approx(2 * math.sin(1 / (2 * 6371.0088)))
     for node in full["nodes"]:

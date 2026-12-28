@@ -75,6 +75,11 @@ test("only the click after a choice of the attribute replaces its value, and onl
   assert.deepEqual(value("any").match, { "attrs.kind": ["metro", "fibre"] });
 });
 
+test("the source of the map is no choice of what fails", async () => {
+  const { open } = await page(places.replace("volts: 12", "volts: 12, data_source: Example Survey"));
+  assert.deepEqual(open("any").offers("Which of them"), ["Any", "By kind", "Names", "Condition"]);
+});
+
 test("another change of the file ends the first click", async () => {
   const { open, value, desk } = await page(places);
   open("any").pick("Which of them", "By kind");

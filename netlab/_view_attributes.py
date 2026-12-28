@@ -16,8 +16,10 @@ if TYPE_CHECKING:
 # Latitude, longitude and the place that declares them, or None for an own pair.
 Location = tuple[Any, Any, str | None]
 LATITUDE, LONGITUDE = "attrs.lat", "attrs.lon"
+DATA_SOURCE = "attrs.data_source"
 _ROLE = "must be a string"
 _TIER = "must be an integer of at least 1"
+_DATA_SOURCE = "must be a nonempty string"
 _LATITUDE = "must be a number from -90 to 90"
 _LONGITUDE = "must be a number from -180 to 180"
 
@@ -28,6 +30,10 @@ def _role(value: object) -> bool:
 
 def _tier(value: object) -> bool:
     return type(value) is int and value >= 1
+
+
+def _data_source(value: object) -> bool:
+    return isinstance(value, str) and value.strip() != ""
 
 
 def _degrees(limit: int) -> Callable[[object], bool]:
@@ -54,6 +60,7 @@ _FIELDS = {
     "attrs.tier": (_tier, _TIER),
     LATITUDE: (_degrees(90), _LATITUDE),
     LONGITUDE: (_degrees(180), _LONGITUDE),
+    DATA_SOURCE: (_data_source, _DATA_SOURCE),
 }
 
 
@@ -63,17 +70,23 @@ def checked(field: str, value: object) -> bool:
 
 
 class Attributes:
-    """Role, tier and location of every node and physical object, read once."""
+    """Role, tier, location and data source of the objects of a model, read once."""
 
     def __init__(self, base: Topology) -> None:
         model = cast("_WireTable", base.wires).model
         self.rejected: list[dict] = []
         nodes, physical = model.nodes, model.physical
         node_names, place_names = tuple(base.nodes), tuple(base.physical)
-        self.role = cast("dict[str, str]", self._valid(nodes, node_names, "attrs.role"))
-        self.tier = cast("dict[str, int]", self._valid(nodes, node_names, "attrs.tier"))
+        self.role = cast(
+            "dict[str, str]", self._valid(nodes, "node", node_names, "attrs.role")
+        )
+        self.tier = cast(
+            "dict[str, int]", self._valid(nodes, "node", node_names, "attrs.tier")
+        )
         node_pairs = self._pairs(nodes, "node", node_names)
         place_pairs = self._pairs(physical, "physical", place_names)
+        named = self._valid(physical, "physical", place_names, DATA_SOURCE)
+        self.data_sources = sorted(cast("set[str]", set(named.values())))
 
         # A place without its own pair takes its nearest enclosing declaration.
         # An invalid declaration ends the search with no location.
@@ -121,9 +134,9 @@ class Attributes:
         )
 
     def _valid(
-        self, table: Table, names: tuple[str, ...], field: str
+        self, table: Table, kind: str, names: tuple[str, ...], field: str
     ) -> dict[str, object]:
-        read = self._column(table, "node", names, field)
+        read = self._column(table, kind, names, field)
         return {address: value for address, (ok, value) in read.items() if ok}
 
     def _pairs(

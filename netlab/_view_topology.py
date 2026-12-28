@@ -130,6 +130,7 @@ def record_drawing(
         "node_names": node_names,
         "place_names": place_names,
         "map_group_chord": MAP_GROUP_CHORD,
+        "data_sources": attributes.data_sources,
         "units": {
             "rate": model.units.effective_rate,
             "time": model.units.effective_time,
@@ -369,6 +370,7 @@ def describe_drawing(view: dict, topology: Topology, attributes: Attributes) -> 
     wires = cast("_WireTable", topology.wires)
     model = wires.model
     view["map_group_chord"] = MAP_GROUP_CHORD
+    view["data_sources"] = attributes.data_sources
     view["omitted"] = {
         kind: len(table) - len(view[kind])
         for kind, table in (

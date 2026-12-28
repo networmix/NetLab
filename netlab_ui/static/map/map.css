@@ -13,7 +13,7 @@
 .drawing { display: block; width: 100%; height: 100%; user-select: none; }
 .map .drawing { background: var(--track); touch-action: none; }
 .drawing.moving { cursor: grabbing; }
-.drawing-blocked :is(.drawing, .legend, .tray, .credit) { display: none; }
+.drawing-blocked :is(.drawing, .legend, .tray, .credits) { display: none; }
 .drawing-blocked .canvas { min-height: 5rem; overflow: auto; border: 0; background: transparent; }
 .drawing-blocked .viewport { position: absolute; inset: 0; visibility: hidden; }
 .drawing text { font-size: var(--text-body); text-anchor: middle; fill: var(--ink); pointer-events: none; }
@@ -147,7 +147,7 @@
   .network .canvas:has(> .crumbs:not([hidden])) > :is(.viewport, .map-unavailable) { grid-row: 3; height: auto; }
   .network:not(.drawing-blocked) .canvas:not(.map):has(> .crumbs:not([hidden])) > [data-map-overlay] { grid-row: 2; }
 }
-/* The credit and the buttons lie over the drawing. Under a low one they have a row of their own. */
+/* The credits and the buttons lie over the drawing. Under a low one they have a row of their own. */
 .map-foot { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: var(--space-half); align-items: flex-end; pointer-events: none; }
 .map-foot > * { pointer-events: auto; }
 .network:is(.low, .drawing-blocked) { grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -164,8 +164,10 @@
 .tools .layers-button { width: auto; padding: 0 var(--space-3); font-size: var(--text-body); }
 .layers-menu { gap: var(--space-1); padding: var(--space-3); }
 .layers-menu label { display: flex; gap: var(--space-2); align-items: center; min-height: var(--control-least); }
+.credits { display: flex; flex-direction: column; gap: var(--space-half); align-items: flex-end; max-height: 8rem; overflow-y: auto; }
+.network:is(.low, .drawing-blocked) .credits { align-items: flex-start; }
 .credit { padding: var(--space-half) var(--space-1); border-radius: var(--round); background: var(--glass); color: var(--muted); font-size: var(--text-mark); text-decoration: none; }
-.credit:hover { text-decoration: underline; }
+a.credit:hover { text-decoration: underline; }
 
 /* A drawing counts with these sizes when it places its names. */
 @media (pointer: coarse) {
