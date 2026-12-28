@@ -68,7 +68,7 @@ function stoppedRuns(rows, variants, link) {
   });
 }
 
-const isPhase = key => phases.includes(key) || key === "loss_at_end";
+const isPhase = key => key.startsWith("loss_");
 
 function maximumTexts(key, rows) {
   const phase = isPhase(key);
@@ -129,13 +129,17 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
     return element("th", { scope: "col", class: column(variant) },
       element("span", { class: "variant" }, swatch(i), pick), runs ? over(runs) : "");
   });
-  const untilEnd = rows.some(({ metrics }) => Object.keys(metrics.loss_after.reasons)
+  const untilEnd = rows.some(({ metrics }) => Object.keys(metrics.loss_simulated.reasons)
     .some(reason => reason === "did-not-converge" || reason === "no-time-after-convergence"));
-  const keys = untilEnd ? [...phases, "loss_at_end", ...metrics.slice(phases.length)] : metrics;
+  // A simulation is named apart where it ends with another loss than the placement has, as on Case.
+  const compared = variants.map(variant => byVariant.get(variant.variant_key));
+  const [placed, simulated] = ["loss_after", "loss_simulated"].map(key => maximumTexts(key, compared));
+  const apart = compared.some((row, i) => row?.metrics.loss_after.value && row.metrics.loss_simulated.value && placed[i] !== simulated[i]);
+  const keys = [...phases, ...apart ? ["loss_simulated"] : [], ...untilEnd ? ["loss_at_end"] : [], ...metrics.slice(phases.length)];
   table.append(element("thead", {}, element("tr", {},
     element("th", { scope: "col" }, axis ?? text.variant), ...headings)));
   const body = keys.map(key => {
-    const compared = variants.map(variant => byVariant.get(variant.variant_key)), values = maximumTexts(key, compared);
+    const values = maximumTexts(key, compared);
     const cells = variants.map((variant, i) =>
       element("td", { class: column(variant) }, ...reading(key, compared[i], link, values[i])));
     return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);

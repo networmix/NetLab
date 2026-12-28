@@ -29,6 +29,7 @@ from .results import Quantity, Run, _cause_weights, _causes_known, _takes_nothin
 if TYPE_CHECKING:
     from netlab_model import FlagColumn, Model
 
+    from ._failure_list import Loss
     from .results import TimeRun
 
 Object = dict[str, Any]
@@ -540,6 +541,7 @@ def _timed(
     model: Model,
     timed: TimeRun,
     maintenance_plan: str | None,
+    placed: Loss | None,
 ) -> Observation:
     from netlab_model import read_fraction
 
@@ -598,6 +600,7 @@ def _timed(
                     (
                         "loss_during",
                         "loss_after",
+                        "loss_simulated",
                         "loss_at_end",
                         "convergence",
                         "peak_loss",
@@ -610,7 +613,7 @@ def _timed(
             course = Followed(ref.question, ref.study_index, ref.index, timed)
             missing = Reading(None, reason="not-recorded")
             unsettled = Reading(None, reason="did-not-converge")
-            after = (
+            simulated = (
                 unsettled
                 if course.settled is None
                 else Reading(None, reason="no-time-after-convergence")
@@ -619,7 +622,7 @@ def _timed(
             )
             observed.update(
                 loss_during=missing,
-                loss_after=after,
+                loss_simulated=simulated,
                 loss_at_end=missing,
                 convergence=_convergence(course.convergence),
                 peak_loss=missing,
@@ -643,7 +646,7 @@ def _timed(
                         None, reason=_CONVERGENCE_GAPS[still]
                     )
                 if (after := course.after) is not None and after.start != after.end:
-                    observed["loss_after"] = (
+                    observed["loss_simulated"] = (
                         Reading(after.share)
                         if after.offered
                         else Reading(None, reason="no-offered-traffic")
@@ -682,6 +685,14 @@ def _timed(
                     observed["time_with_loss"] = Reading(
                         read_fraction(measured["time"]["exact"]), run["time_unit"]
                     )
+            # A placement of the same failure answers for the network after convergence.
+            observed["loss_after"] = (
+                observed["loss_simulated"]
+                if placed is None
+                else Reading(placed.share)
+                if placed.offered
+                else Reading(None, reason="no-offered-traffic")
+            )
     groups = ((tuple(range(len(causes))), weight),) if weight else ()
     control = context.get("control", False)
     return Observation(
@@ -703,6 +714,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     """Take the readings of the screens from a run, with the address of each case."""
     from ._added_capacity import capacity_facts
     from ._bottleneck import healthy_bottleneck
+    from ._failure_list import gather, placed_losses
     from ._question_choice import written_questions
     from ._screen_claims import measured_readings, plan_readings
     from ._screen_cost import summarize_cost
@@ -719,6 +731,8 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     demands = {}
     bottlenecks = []
     measured, unread = measured_readings(run, report or {})
+    kinds = {run[name].type for name in run if run[name].status == "answered"}
+    lists = gather(run) if {"placement", "loss_over_time"} <= kinds else []
     issues = issues_view(run.issues)
     for question in doc["questions"]:
         outcome = run.get(question["name"])
@@ -744,6 +758,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
             timed = "runs" in study
             time_runs = run[question["name"]].time_studies[index].runs if timed else ()
             several = any(len(steps(each)) > 1 for each in time_runs)
+            placed = placed_losses(lists, question["name"], index) if timed else {}
             for i in range(len(study["runs" if timed else "cases"])):
                 ref = CaseRef(revision, question["name"], index, i, timed)
                 if timed:
@@ -754,6 +769,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
                         model,
                         time_runs[i],
                         (report or {}).get("maintenance_plan"),
+                        placed.get(i),
                     )
                 else:
                     entry = _static(answer, observation, ref, study)

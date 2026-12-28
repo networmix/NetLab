@@ -30,6 +30,7 @@ from ._failure_list import (
     cause_view,
     combined,
     direction_view,
+    following,
     fullest_view,
     gather,
     instant,
@@ -951,7 +952,7 @@ class Failures:
         if case is not None:
             listed = self._list(question, study)
             return listed, listed.at(cast(int, case))
-        for listed in self._following(question, study):
+        for listed in following(self.lists, question, study):
             for one in listed.failures:
                 for each in one.runs:
                     if (each.question, each.study, each.position) == (
@@ -963,7 +964,7 @@ class Failures:
         raise ValueError(f"{question}: study {study} has no run {run}")
 
     def _first(self, question: object, study: object) -> tuple[FailureList, Failure]:
-        for listed in self._following(question, study):
+        for listed in following(self.lists, question, study):
             self._named(listed)
             for one in listed.rows:
                 if (listed.question, listed.study) == (question, study):
@@ -986,17 +987,6 @@ class Failures:
             return other
         named = one.timed.question, one.timed.study
         return self._in_question(other, *named) or other
-
-    def _following(self, question: object, study: object) -> list[FailureList]:
-        """The lists, first those named as this study: several can have its runs."""
-        names = {
-            each.run.study
-            for listed in self.lists
-            for one in listed.failures
-            for each in one.runs
-            if (each.question, each.study) == (question, study)
-        }
-        return sorted(self.lists, key=lambda one: one.name not in names)
 
     def _course(
         self, failure: Failure | None, at: str | None = None, *, whole: bool = False

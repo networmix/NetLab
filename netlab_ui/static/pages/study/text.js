@@ -4,7 +4,8 @@ const questionScope = ({ question, study } = {}) => [question, study].filter(val
 export const text = {
   timed: {
     title: "Comparison over time", loss_after: "Lost traffic after convergence", loss_during: "Lost traffic during convergence",
-    convergence: "Convergence time", loss: "Lost volume", loss_at_end: "Lost traffic at the end",
+    convergence: "Convergence time", loss: "Lost volume", loss_simulated: "Lost traffic at the end of the simulation",
+    loss_at_end: "Lost traffic at the end, converged or not",
     peak_loss: "Peak loss rate", time_with_loss: "Time with loss", worst: "Worst case by lost volume",
     worstRecorded: "Largest lost volume among complete cases",
     reasons: { "not-recorded": "Not recorded", "did-not-converge": "Did not converge", "no-time-after-convergence": "No interval after convergence", "no-route-changed": "No route changed", "no-time-elapsed": "No time elapsed", "no-offered-traffic": "No traffic offered", "mixed-units": "Mixed units" },

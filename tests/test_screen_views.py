@@ -1581,6 +1581,58 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
 
 
+def test_study_calls_a_loss_after_convergence_what_the_case_does(tmp_path):
+    """A placement answers for it, and the end of the run has a name of its own."""
+    declared = yaml.safe_load(MODEL.read_text())
+    declared["demands"]["d"] |= {"rate": 12, "scale": {"values": [1, 2], "every": 60}}
+    declared["questions"]["static"] |= {"failures": ["cut"], "at": 0}
+    both = tmp_path / "both.yaml"
+    both.write_text(yaml.safe_dump(declared))
+    del declared["questions"]["static"]
+    alone = tmp_path / "alone.yaml"
+    alone.write_text(yaml.safe_dump(declared))
+    found = {}
+    for source in (both, alone):
+        job = ModelJob(
+            source.stem,
+            source,
+            tmp_path / f"{source.stem}.run.json",
+            workers=1,
+            time_outputs=TimeSelection(delivery=True),
+        )
+        run = run_jobs([job])[job.row]
+        study = ScreenStudy.from_summaries(
+            [json.loads(json.dumps(screen_summary(run)))]
+        )
+        (failed,) = [
+            row
+            for row in study.rows[0].observations
+            if row.ref.timed and not row.healthy
+        ]
+        overview = variants_view(
+            study, question="timed", failures=failed.study, use_study_question=True
+        )
+        metrics = overview["timed_overview"][0]["metrics"]
+        keys = "loss_after", "loss_simulated", "loss_at_end"
+        shown = [metrics[key]["value"]["approx"] for key in keys]
+        text = table_view(
+            study, selection={"question": "timed"}, table="case_summary", format="csv"
+        )
+        row = next(
+            row for row in csv.DictReader(StringIO(text)) if row["failed_elements"]
+        )
+        assert [float(Fraction(row[key])) for key in keys] == shown
+        ref = metrics["loss_after"]["case_ref"]
+        case = RunExplorer(run).failure("timed", run=ref["run_index"])["row"]
+        assert case["readings"]["after"]["value"] == shown[0]
+        if case["simulated"]:
+            assert case["readings"]["simulated"]["value"] == shown[1]
+        found[source.stem] = shown
+    # B-D fails: C has room for 11 of the 12 at first, and of the 24 after 60 ms.
+    late = pytest.approx(13 / 24)
+    assert found == {"both": [pytest.approx(1 / 12), late, late], "alone": [late] * 3}
+
+
 def test_a_timed_case_without_traffic_has_no_share_of_loss(tmp_path):
     source = tmp_path / "empty.yaml"
     text = MODEL.read_text()
@@ -1598,7 +1650,13 @@ def test_a_timed_case_without_traffic_has_no_share_of_loss(tmp_path):
         study, selection={"question": "timed"}, table="case_summary", format="csv"
     )
     (row,) = csv.DictReader(StringIO(text))
-    for name in ("loss_share", "loss_during", "loss_after", "loss_at_end"):
+    for name in (
+        "loss_share",
+        "loss_during",
+        "loss_after",
+        "loss_simulated",
+        "loss_at_end",
+    ):
         assert (row[name], row[f"{name} reason"]) == ("", "No traffic was offered.")
 
 

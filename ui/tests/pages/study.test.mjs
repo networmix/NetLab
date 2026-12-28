@@ -447,9 +447,24 @@ test("a convergence time that needs recorded routes says how to have it", () => 
   const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } };
   const needs = "Routing changes are not recorded: set recovery: true under study.time_outputs";
   const missing = { ...known, value: null, bound: null, known: 0, positive: 0, reasons: { "routes-not-recorded": 1 }, case_ref: undefined, needs };
-  const row = { variant_key: "a", metrics: { loss_after: known, loss_during: known, loss: known, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
+  const row = { variant_key: "a", metrics: { loss_after: known, loss_during: known, loss_simulated: known, loss: known, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
   const variant = { variant_key: "a", label: "a" };
   const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
   const line = table.find("tr").find(one => one.textContent.startsWith("Convergence time"));
   assert.equal(line.textContent, `Convergence time–${needs}`);
+});
+
+test("a loss at the end of the simulation has its own name beside another one after convergence", () => {
+  const share = approx => ({ value: { exact: String(approx), approx, unit: null }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } });
+  const unsettled = { ...share(0), value: null, bound: null, known: 0, positive: 0, reasons: { "did-not-converge": 1 }, case_ref: undefined };
+  const names = simulated => {
+    const metrics = { loss_after: share(0.225), loss_during: share(0.3), loss_simulated: simulated, loss_at_end: share(0.248), loss: share(5), convergence: share(4) };
+    const row = { variant_key: "a", metrics, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null }, variant = { variant_key: "a", label: "a" };
+    const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
+    return table.find("tr").slice(1).map(one => one.find("th")[0].textContent).slice(0, -2);
+  };
+  const both = ["Lost traffic after convergence", "Lost traffic during convergence"];
+  assert.deepEqual(names(share(0.225)), both);
+  assert.deepEqual(names(share(0.248)), [...both, "Lost traffic at the end of the simulation"]);
+  assert.deepEqual(names(unsettled), [...both, "Lost traffic at the end, converged or not"]);
 });

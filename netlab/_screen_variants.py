@@ -323,6 +323,7 @@ def _sources(
 _TIME_METRICS = (
     "loss_after",
     "loss_during",
+    "loss_simulated",
     "loss_at_end",
     "convergence",
     "loss",
