@@ -87,6 +87,17 @@ _COMPARE_INPUT_LINES = 4000
 _RESULT_PATH = compile_pattern(r"(results-[0-9a-f]{16})/([1-9][0-9]*)\.run\.json")
 
 
+_ReportDraft = tuple[
+    ProjectFiles,
+    Path,
+    str,
+    tuple[Path, ...],
+    tuple[Path, ...],
+    tuple[tuple[Path, str], ...],
+]
+_ReportSelection = tuple[str, dict, dict]
+
+
 def _unknown(what: str) -> WorkspaceError:
     return WorkspaceError(f"Unknown {what}.", code="not_found", status=404)
 
@@ -620,6 +631,9 @@ class Workspace:
             max_workers=_SCREEN_READERS
         )
         self._screen_population_pending: dict[tuple[str, str], Future[dict]] = {}
+        self._draft_reports: OrderedDict[_ReportDraft, dict[int, _ReportSelection]] = (
+            OrderedDict()
+        )
         self._inspection: _Inspection | None = None
         self._cancelled_inspections: dict[str, None] = {}
         self._job: _Job | None = None
@@ -3650,7 +3664,42 @@ class Workspace:
             ),
             results=tuple(project.path.joinpath(*item.relative) for item, _ in results),
         )
-        return job, (primary, *granted)
+        return job, granted
+
+    def _compare_draft_reports(
+        self, key: _ReportDraft, data: bytes, row: int, result: dict
+    ) -> None:
+        """Compare full report checks of the same draft and granted inputs."""
+        from netlab import compare_report_selections
+
+        selection = result.pop("_report_selection", None)
+        if selection is None:
+            return
+        known = self._draft_reports.setdefault(key, {})
+        known[row] = selection
+        self._draft_reports.move_to_end(key)
+        if len(self._draft_reports) > 8:
+            self._draft_reports.popitem(last=False)
+        if len(known) > 64:
+            del known[max(index for index in known if index != row)]
+
+        order = sorted(known)
+        _, _, reference = known[order[0]]
+        for number in order[1:]:
+            name, coordinates, selected = known[number]
+            issue = compare_report_selections(
+                selected,
+                reference,
+                row=name,
+                coordinates=coordinates,
+                source=data,
+                source_name=str(key[1]),
+            )
+            if issue is not None:
+                result["report_mismatch"] = {"row": number, "issue": issue}
+                if number == row:
+                    result.setdefault("report_issues", []).append(issue)
+                break
 
     def _read_draft(
         self,
@@ -3665,9 +3714,7 @@ class Workspace:
         named = isinstance(body, dict) and "id" in body
         needed = (_DRAFT if named else {"text"}) | required
         request = _body(body, needed, _AUXILIARY | options)
-        choices: dict[str, str | bool] = {
-            name: _text(request[name]) for name in required
-        }
+        choices: dict[str, object] = {name: _text(request[name]) for name in required}
         data = _source_bytes(request["text"])
         row, upto = request.get("row", 0), request.get("upto")
         _index(row)
@@ -3694,9 +3741,15 @@ class Workspace:
         with self._reading(inspection, background=background) as stop:
             with self._changed:
                 project, folder = self._project, self._folder
-            job, inputs = self._draft_job(request, project, folder, stop)
+            job, grants = self._draft_job(request, project, folder, stop)
+            revision = digest(data)
+            # An unnamed draft has no primary file version. Expanded rows carry
+            # that inline source and can pin every file selected as an input.
+            inputs = grants if named else (job.model, *grants)
+            if not named:
+                choices["expanded_inputs"] = {job.model: revision, **grants}
             # The reader itself has a deadline, so the build needs no process of its own.
-            answer = inspect(
+            result = inspect(
                 operation,
                 data,
                 job,
@@ -3717,10 +3770,13 @@ class Workspace:
             if comparison is not None:
                 from ._drawing import capacity_changes
 
-                current = answer.pop("_capacities")
-                unit = answer["units"]["rate"]
+                current = result.pop("_capacities")
+                unit = result["units"]["rate"]
                 before = comparison.get("before")
                 with self._changed:
+                    _check_cancelled(stop)
+                    if project is not self._project:
+                        raise _unknown("project")
                     prior = (
                         self._draft_capacities.get(before)
                         if before is not None
@@ -3730,15 +3786,37 @@ class Workspace:
                     self._draft_capacities[token] = (project, unit, current)
                     while len(self._draft_capacities) > 4:
                         self._draft_capacities.popitem(last=False)
-                answer["capacity_snapshot"] = token
+                result["capacity_snapshot"] = token
                 if prior is not None and prior[0] is project:
-                    answer["capacity_changes"] = {
+                    result["capacity_changes"] = {
                         "before": before,
                         "count": capacity_changes(
                             prior[2], current, prior[1] == unit, renamed
                         ),
                     }
-            return answer
+
+            # Only a completed check in this project contributes report evidence.
+            if "_report_selection" in result:
+                with self._changed:
+                    _check_cancelled(stop)
+                    if project is not self._project:
+                        raise _unknown("project")
+                    key = (
+                        project,
+                        job.model,
+                        revision,
+                        job.libraries,
+                        job.results,
+                        tuple(
+                            sorted(
+                                (path, value)
+                                for path, value in grants.items()
+                                if path != job.model
+                            )
+                        ),
+                    )
+                    self._compare_draft_reports(key, data, row, result)
+            return result
 
     def build_steps(self, body: object) -> dict:
         """Start the build of all steps of a draft, whose Census step no check begins."""
@@ -3755,7 +3833,8 @@ class Workspace:
         with self._changed:
             _check_cancelled(self._closing)
             project, folder = self._project, self._folder
-        job, inputs = self._draft_job(request, project, folder, None)
+        job, grants = self._draft_job(request, project, folder, None)
+        inputs = grants if named else (job.model, *grants)
 
         def build(progress: str, stop: Event) -> None:
             options = {"row": row, "build_timeout": limit, "progress": progress}

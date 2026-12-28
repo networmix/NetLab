@@ -67,8 +67,9 @@ export function createSend({ request, draft, files, start }) {
     /** Runs the saved file of an answer that has a `proof`. `settings` is the rest of the request, and `then` says what opens with the results. */
     async run(mine, { study, settings }, then) {
       if (renewing) await renewing;
-      proven(mine.answer);
-      const { text: checked, read } = agreed(mine, text.left), { id, revision } = draft;
+      const answer = agreed(mine, text.left);
+      proven(answer);
+      const { text: checked, read } = answer, { id, revision } = draft;
       if (!id || draft.changed || draft.text !== checked) throw changed();
       await start({ [study ? "study" : "model"]: { id, revision, ...read, ...settings } }, then);
     },

@@ -27,7 +27,8 @@
 .model .text { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; overflow: hidden; }
 .model .middle { display: grid; grid-area: 2 / 1 / auto / 3; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; padding: 0 var(--space-3) var(--space-3); background: var(--paper); }
 .model :is(.with-text, .with-outline) > .middle { grid-column: 2; }
-.model .bar { grid-area: 1 / 2; padding: var(--space-3); background: var(--paper); }
+/* The left tools can occupy the same grid row or extend down the page. */
+.model .bar { grid-area: 1 / 2; padding: var(--space-3); border-bottom: 1px solid transparent; background: var(--paper); }
 .model :is(.bar, .views) { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
 .model .drawing-host { grid-row: 2; min-height: 0; }
 .model .drawing-host.previous { opacity: .6; }
@@ -126,7 +127,7 @@
   .model .left-tools, .model .bar { padding: var(--space-2); }
   .model .work:not(.with-text, .with-outline) > .left-column { display: none; }
   .model :is(.with-text, .with-outline) > .left-column { border-inline-end: 0; }
-  .model .bar { grid-area: 1 / 1; }
+  .model .bar { grid-area: 1 / 1; border-bottom: 0; }
   .model .work > .middle { grid-area: 2 / 1; padding: 0 var(--space-2) var(--space-2); }
   .model .work:is(.with-text, .with-outline) { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   .model :is(.with-text, .with-outline) > :is(.bar, .middle, .side) { display: none; }

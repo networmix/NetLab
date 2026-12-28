@@ -76,8 +76,13 @@ panel of the selected object, the page **Settings** and the text show the same f
 change in one of them appears in the others, and your comments and the order of the file
 stay. NetLab checks the model after every change and shows a problem at the field that
 caused it. During the check, the status shows elapsed time and the previous drawing
-stays available in muted colors. Press **Run** to start after the check. Press it again
+stays available in muted colors. Outline counts and object lists wait for the drawing
+of the current draft. Press **Run** to start after the check. Press it again
 to cancel. An edit, a change of variant or a check error also cancels the request.
+The **Run** button waits for the selected variant. As the other variants are checked,
+the status shows how many have answered. A known difference in the question or failure
+study names disables **Run**. Starting a study checks those names as each variant is
+prepared.
 
 The sample in **Paste a list** makes a good first model:
 

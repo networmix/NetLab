@@ -133,7 +133,7 @@ export async function openFrame(root, { transport, files, pages }) {
         go("results", { file: draft.file, stopped: job.id });
         return;
       }
-      if (location.hash === ahead) {
+      if (location.hash === ahead && (job.status !== "failed" || !found)) {
         if (cancelled && !found) go("results", { file: draft.file, stopped: job.id }, { replace: true });
         return;
       }

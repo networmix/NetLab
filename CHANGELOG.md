@@ -157,7 +157,9 @@ and with `random_failures` over time.
   phones, the card scrolls below the map. The equipment
   step shows the optics installed by the site design and can copy their definitions
   for editing. Record edits and their cards appear while study metric bindings are
-  checked in the background. Save writes the visible draft during the check. Undo
+  checked in the background. Run waits for the selected variant and stops on a known
+  difference in report names. Other variants continue their checks in the background.
+  Save writes the visible draft during the check. Undo
   takes back the edit and its resulting bindings together. Returning to a draft
   through Undo or Redo resumes any pending check for that text.
 - **Run and edit status**: **Run** and **Stop** share a place in the header across the
@@ -328,10 +330,13 @@ and with `random_failures` over time.
   demands and failures affected by the selected scope. Beside a selection stands the
   number of elements that it takes.
   The editor lists study variants before building them. While it checks a draft it
-  shows elapsed time and dims the previous drawing. Run can be queued during the check
+  shows elapsed time and dims the previous drawing. The outline counts and object lists
+  use the drawing of the current draft. Run can be queued during the check
   and canceled by pressing again, editing, or a check error. NetLab builds the first 40
-  rows of a study and the one that you look at, and marks those that it refuses. Metrics
-  offers readings and bindings from the full check of the displayed variant. Apply them
+  rows of a study and the one that you look at, and marks those that it refuses.
+  When report bindings are inferred, the editor compares the selections from checked
+  rows and shows the variant that differs. The status shows how many variants are still
+  unchecked. Metrics offers readings and bindings from the full check of the displayed variant. Apply them
   individually or together. Study compares its default readings when no metrics are set.
   See [Make a model of your own](ui/README.md#make-a-model-of-your-own).
 - **Map from Census data**: the step `geography_from_census` has all its settings on the
@@ -448,7 +453,8 @@ and with `random_failures` over time.
   another format, a damaged one or no record. See [saved
   records](docs/python.md#run-model-jobs-in-python).
 - **Report of a running study**: the `published` event of `run_jobs` has the `report` of
-  the study with the questions that its metrics read.
+  the study with the questions that its metrics read. `compare_report_selections` checks
+  two resolved selections and locates a mismatch in the study source.
 - **Selections**: `netlab.views.selection_counts` gives the number of elements that the
   selections of domains, demands, failures, questions and health policies take, and
   `attribute_value_counts` the texts and flags in the attributes of a network with their
