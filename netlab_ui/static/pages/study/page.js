@@ -245,7 +245,6 @@ export function mount(host, app) {
           // An answer takes the place of a record that could be read, so a long one is asked for less often.
           if (answer) {
             waited = true;
-            if (app.running && holds(app.job, state.record)) visit.waits();
             await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
           }
           const began = performance.now();
@@ -258,6 +257,7 @@ export function mount(host, app) {
             draw({ ...answer === drawn?.answer ? drawn : {}, key, state, title, files, answer, saveCsv,
               rows: keptRows ? drawn.rows : null, saveRows: keptRows ? drawn.saveRows : null });
             await visit(showRows(answer));
+            if (answer.progress.running && app.running && holds(app.job, state.record)) visit.waits();
           }
         }
         return true;

@@ -30,6 +30,7 @@ export async function whileReading(visit, work, finish) {
   } catch (error) {
     if (signal.aborted || !isFinalRefusal(error)) throw error;
     refusal = error;
+    visit.refused = true;
     return null;
   } finally {
     signal.removeEventListener("abort", leave);

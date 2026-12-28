@@ -224,7 +224,7 @@ export async function openFrame(root, { transport, files, pages }) {
   /** What the page shows has changed: another file is being read, has been read, or could not be. */
   function staged() {
     const { shown, opening } = stage;
-    if (shown && !opening) remember(shown);
+    if (shown && !opening && known.get(shown.page).section !== "results") remember(shown);
     host.classList.toggle("opening", opening);
     blockCovered();
     refresh();
@@ -267,6 +267,7 @@ export async function openFrame(root, { transport, files, pages }) {
     loading = true;
     replacement.hidden = true;
     if (!showsVersions.has(next.id) || !sameRecords(shown?.state ?? {}, said.state)) inputVersions.clear();
+    let read = false;
     try {
       const done = await stage.show(target, async visit => {
         const made = await visit(open.get(next.id));
@@ -278,10 +279,11 @@ export async function openFrame(root, { transport, files, pages }) {
           Object.assign(state, change);
           followed = target.address = writeAddress(next.id, state);
           history.replaceState(pageEntry, "", target.address);
-          if (stage.shown === target) remember(target);
+          if (stage.shown === target && next.section !== "results") remember(target);
         };
         visit.waits = () => {
           visit.signal.throwIfAborted();
+          if (visit.record && stage.shown === target && !visit.refused) remember(target);
           if (loading) { loading = false; refresh(); }
         };
         const showOnly = page => { for (const node of host.children) node.hidden = node !== page; };
@@ -304,7 +306,6 @@ export async function openFrame(root, { transport, files, pages }) {
               button(text.file.menu, () => fileMenu())); return; }
             target.record = record;
             if (!state.revision) visit.pin({ revision: record.revision });
-            else if (stage.shown === target) remember(target);
           }
           showPage();
           if (showsVersions.has(next.id)) inputVersions.offer(visit);
@@ -322,6 +323,7 @@ export async function openFrame(root, { transport, files, pages }) {
           if (numbers.length) settle(made.node);
           if (showsVersions.has(next.id)) await visit(inputVersions.read(visit));
           else if (visit.record) inputVersions.offer(visit);
+          read = !refused && !visit.refused;
         } catch (error) {
           if (!isRecordChange(error)) throw error;
           const current = currentRecord(next.id, state, error.code === "comparison_changed");
@@ -345,6 +347,11 @@ export async function openFrame(root, { transport, files, pages }) {
     loading = false;
     settleFocus();
     if (stage.shown === target) {
+      // Reading the record lets its name show early. The tab returns only once the page has read its answer.
+      if (next.section === "results") {
+        if (read) remember(target);
+        else if (last.results?.address === target.address) delete last.results;
+      }
       if (draftRun(target)) model.watchRun(stage.place);
       else recordRun.check(sourceOf(target.record), stage.place);
     }
