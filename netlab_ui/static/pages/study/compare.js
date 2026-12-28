@@ -75,7 +75,7 @@ function besideOf(metric, other, format, shown, compact) {
     ? `${points < 0 ? "−" : "+"}${Math.abs(points).toFixed(1)} pp`
     : change && changeText(change, metric, format, other.median.unit);
   const exact = format && other.median.exact ? tooltipQuantityText(other.median) : other.text;
-  const lines = [[text.otherRun, exact], ...change ? [[text.difference, change.text]] : []];
+  const lines = [[text.otherRun, exact], ...change ? [[text.difference, change.exact_text ?? change.text]] : []];
   return tip(element("span", { class: "beside" }, text.vs(value),
     ...change ? [" ", element("span", { class: "effect" }, `(${difference})`)] : [],
     over(other.runs)), null, { lines });

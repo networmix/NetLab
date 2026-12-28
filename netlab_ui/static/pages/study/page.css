@@ -118,6 +118,8 @@
 .compare .better { color: var(--accent); font-weight: 600; }
 .compare .worse { color: var(--danger); font-weight: 600; }
 .compare .beside, .compare .few, .compare .effect small { display: block; font-weight: 400; }
+.compare .beside { overflow-wrap: anywhere; }
+.compare .beside .effect { white-space: normal; }
 .compare.columns thead th:first-child { width: 41%; }
 .compare :is(.metric-label small, .metric-limit) { display: block; color: var(--muted); }
 .compare.stacked th { width: 28%; }

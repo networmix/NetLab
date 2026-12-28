@@ -724,6 +724,8 @@ def _effect_text(
 
     ``direction`` is the sign of an effect whose interval leaves out no effect.
     """
+    from netlab_model import fraction_text
+
     from ._view_summary import _effect_texts, _rounded, is_share
 
     ratio = normalization != "difference"
@@ -742,11 +744,16 @@ def _effect_text(
         shown, *ends = _effect_texts(values, center, direction)
     unit = " pp" if points else ""
     sign = "×" if ratio else "+" if shown[0] not in "-<>" and values[0] else ""
-    return {
+    result: Object = {
         "text": f"{sign}{shown}{unit}",
         "interval_text": f"{' to '.join(ends)}{unit}" if ends else None,
         "direction": direction,
     }
+    value = values[0]
+    if points and interval is None and isinstance(value, Fraction):
+        if 0 < abs(value) < Fraction(1, 10_000):
+            result["exact_text"] = f"{sign}{fraction_text(value)}{unit}"
+    return result
 
 
 # Another run
@@ -1190,11 +1197,10 @@ def _other_run(
             chosen = named[0]
         elif len(typed) == 1:
             chosen = typed[0]
-    compatible = bool(own_type) and own_type == their_types.get(chosen)
+    their_type = their_types.get(chosen) if chosen is not None else None
+    compatible = bool(own_type) and own_type == their_type
     scope_reason = (
-        _DIFFERENT_QUESTIONS
-        if own_type and their_types.get(chosen) and not compatible
-        else None
+        _DIFFERENT_QUESTIONS if own_type and their_type and not compatible else None
     )
     selected = {_cell_key(item["variant"]) for item in their_variants}
     their_addresses = {_cell_key(item["variant"]) for item in all_variants}
@@ -1211,13 +1217,14 @@ def _other_run(
         metric_pairs = {_cell_key(_coordinate(value)): reference for _, value in groups}
     levels = report.get("bw_levels", ())
     reference_study = other
-    derived = (
-        not report.get("metrics")
+    derived = False
+    if (
+        chosen is not None
+        and not report.get("metrics")
         and compatible
         and own_type == "placement"
-        and chosen is not None
-    )
-    if derived:
+    ):
+        derived = True
         levels = study.report.get("bw_levels", ())
         reference_study = _placement_reference(other, chosen, metrics, levels)
     other_metrics = [

@@ -51,7 +51,9 @@ export function effectText({ normalization, estimate, text }, share) {
   if (estimate?.approx == null) return text ?? "–";
   if (normalization !== "difference") return `×${Number(estimate.approx.toPrecision(4))}`;
   const value = share ? 100 * estimate.approx : estimate.approx, size = Math.abs(value), unit = share ? " pp" : "";
-  const amount = size && size < 0.005 ? number(size, 2) : share ? size.toFixed(2) : Number(size.toPrecision(3));
+  const tiny = share && size > 0 && Math.abs(estimate.approx) < 0.000001;
+  const amount = tiny ? size.toExponential(1).replace("-", "−")
+    : size && size < 0.005 ? number(size, 2) : share ? size.toFixed(2) : Number(size.toPrecision(3));
   return `${signed(value)}${amount}${unit}`;
 }
 
