@@ -232,7 +232,6 @@ export function mount(host, app) {
     }
     if (kept && beside) {
       draw({ ...drawn, saveCsv });
-      visit.answered();
       await visit(showRows(drawn.answer));
     }
     const before = drawn?.state.record === state.record ? null : drawn?.answer;  // The same study, before its plan stood.
@@ -257,7 +256,6 @@ export function mount(host, app) {
             const keptRows = drawn?.key === key && drawn.answer.question === answer.question && drawn.answer.study === answer.study;
             draw({ ...answer === drawn?.answer ? drawn : {}, key, state, title, files, answer, saveCsv,
               rows: keptRows ? drawn.rows : null, saveRows: keptRows ? drawn.saveRows : null });
-            visit.answered();
             await visit(showRows(answer));
             if (answer.progress.running && app.running && holds(app.job, state.record)) visit.waits();
           }

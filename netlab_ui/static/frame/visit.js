@@ -30,7 +30,7 @@ export async function whileReading(visit, work, finish) {
   } catch (error) {
     if (signal.aborted || !isFinalRefusal(error)) throw error;
     refusal = error;
-    visit.refused = true;
+    visit.refuse();
     return null;
   } finally {
     signal.removeEventListener("abort", leave);
@@ -67,7 +67,7 @@ export const patient = (request, { pause = 400, moment = 1500, onWait = () => ()
  * `await visit(work)` gives the result of some work, or stops the caller with an AbortError when the visit is over.
  * `visit.request` asks the server in the same way, and the server drops a question that nobody waits for.
  * `visit.opened()` says that the file of the address has been read, so that its name can stand over the page.
- * `visit.answered()` says that the page has drawn an answer, so that Results can come back to this address.
+ * `visit.refuse()` reports that this address was refused, so the frame can restore the previous address.
  * `visit.waits()` says that everything there is has been drawn, and that the page now waits for more of a run.
  */
 export function createVisit(request, opened = () => {}) {
@@ -82,5 +82,5 @@ export function createVisit(request, opened = () => {}) {
       throw error;
     }
   }
-  return Object.assign(visit, { signal, opened, answered() {}, request: (path, body) => visit(request(path, body, { signal })), end: () => leave.abort() });
+  return Object.assign(visit, { signal, opened, refuse() {}, request: (path, body) => visit(request(path, body, { signal })), end: () => leave.abort() });
 }

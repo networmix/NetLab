@@ -630,7 +630,7 @@ async function results(answer, { state = {}, files = [], truncated = false, runn
     const lists = answer.lists.filter(one => one.question === name);
     return lists.length ? lists.map(({ study }) => ({ question: name, study })) : [{ question: name, study: null }];
   }), ...answer };
-  Object.assign(visit, { signal: new AbortController().signal, pin: change => pins.push(change), record: app.state.record ? { id: "a", kind: "run", revision: "one" } : undefined,
+  Object.assign(visit, { signal: new AbortController().signal, pin: change => pins.push(change), refuse() {}, record: app.state.record ? { id: "a", kind: "run", revision: "one" } : undefined,
     request: async (path, body) => { asked.push([path, body]); if (path === "/screens/compare") return compared(host); return path === "/results" ? { files, truncated } : path === "/project" ? project : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer, ...read?.(body) }; } });
   const page = mount(host, app);
   await page.show(app.state, visit);

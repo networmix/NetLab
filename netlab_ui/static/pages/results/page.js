@@ -584,7 +584,7 @@ export function mount(host, app) {
         ...state.versus_revision ? { other_revision: state.versus_revision } : {} });
     } catch (error) {
       if (error.name === "AbortError" || isRecordChange(error)) throw error;
-      visit.refused = true;
+      visit.refuse();
       show({ ...about, problem: error.message });
       return;
     }
