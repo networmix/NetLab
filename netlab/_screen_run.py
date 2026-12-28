@@ -23,7 +23,7 @@ from ._run_course import (
     explained,
     spans_without_recovery,
 )
-from ._screen_data import Object
+from ._screen_data import Object, _gap_reason
 from ._screen_study import ScreenConflict
 from ._screen_table import _csv_number
 from ._screen_time import (
@@ -219,7 +219,7 @@ def _chart(
         "volume": Quantity(volume, unit),
         "has_loss": bool(volume),
         "share": volume / offered if offered else None,
-        "share_status": "no_traffic" if not offered else None,
+        "share_reason": None if offered else _gap_reason("no_traffic", None),
         "time_with_loss": Quantity(time_with_loss, run.time_unit),
         "cuts": [
             fraction_text(unproject(places[-1] * index / pixels))
@@ -433,6 +433,7 @@ def _span_loss(
             peak, moment = share, begin
     return {
         "status": None if offered else "no_traffic",
+        "reason": None if offered else _gap_reason("no_traffic", None),
         "lost": Quantity(lost, (run.rate_unit, run.time_unit)),
         "offered": Quantity(offered, (run.rate_unit, run.time_unit)),
         "share": lost / offered if offered else None,
@@ -1168,7 +1169,7 @@ def time_run_view(
         network_traffic=measurement if where else None,
     )
     if not traffic_saved:
-        chart["share_status"] = "not_recorded"
+        chart["share_reason"] = _gap_reason("not_recorded", None)
     project = chart.pop("position")
     if at is None and schedule_view:
         losing = [

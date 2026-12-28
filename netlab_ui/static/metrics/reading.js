@@ -1,27 +1,11 @@
-// The words of a reading of which a part can be unknown. NetLab decides what is known: `value`, whether it is a `bound`,
-// and the `gaps`. A page only writes that, with the same words everywhere.
+// The text of a reading of which a part can be unknown. NetLab decides what is known: `value`, whether it is a `bound`,
+// and the `gaps`, each with its short `state` and the `message` that explains it. A page only writes that.
 import { pointsText, quantityReadingTexts, quantityText, shareDifference, tooltipPointsText, tooltipShareText } from "../quantity.js";
 import { metricText } from "./text.js";
 
-const many = (n, one) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
-const words = {
-  stopped: "Not reached", not_reached: "Not reached", not_recorded: "Not recorded", not_run: "Not simulated", calculation_failed: "Not calculated",
-  no_traffic: "No traffic", no_change: "No route changed", no_delay: "No time elapsed", no_time: "No interval", not_in_interval: "Outside interval", interrupted: "Interrupted",
-};
-const tips = {
-  stopped: "Not reached before the end of the run.", not_reached: "Not reached before the end of the run.", calculation_failed: "The calculation gave no result.", no_traffic: "No traffic was offered.",
-  no_time: "There is no time before the next event.", not_in_interval: "This is not in the interval that is shown.", interrupted: "Interrupted by the next event.",
-};
-/** Why a reading has no value, as a short state, and what `gapTip` adds to it in a tooltip, or null. */
-export const gapText = kind => words[kind];
-export const gapTip = kind => tips[kind] ?? null;
 const nothing = new Set(["no_traffic", "no_change", "no_delay", "no_time", "not_in_interval", "interrupted"]);  // There is nothing to measure, so nothing is unknown.
-const short = {
-  after: { stopped: n => `${n} not reached`, not_reached: n => `${n} not reached` },
-  during: { stopped: n => `${many(n, "run")} ended earlier`, not_reached: n => `${many(n, "run")} ended earlier` },
-};
-const absent = { no_traffic: n => `${n} without traffic`, no_change: n => `${n} without a route change`, no_delay: n => `${n} without delay`, no_time: n => `${n} without interval`, not_in_interval: n => `${n} outside interval`, interrupted: n => `${n} interrupted` };
-const counted = { not_recorded: n => `${n} not recorded`, not_run: n => `${n} not simulated`, calculation_failed: n => `${n} not calculated` };
+/** How many readings have a state. */
+const counted = (count, state) => `${count.toLocaleString("en-US")} ${state[0].toLowerCase()}${state.slice(1)}`;
 
 /** The reading as a number, or null where there is none. */
 export const numberOf = reading => reading?.value?.approx ?? null;
@@ -48,30 +32,28 @@ const gapsOf = reading => reading.gaps ?? (reading.gap ? [reading.gap] : []);
 /** What a run has to record so that the reading is known, as NetLab says it, or null. */
 export const needed = reading => gapsOf(reading).find(one => one.kind === "not_recorded" && one.reason)?.reason ?? null;
 
-/** Why a reading has no value. Of several reasons no one stands for all, and `leftOut` tells them. */
+/** Why a reading has no value. Of several states no one stands for all, and `leftOut` tells them. */
 export function lacking(reading) {
-  const gaps = gapsOf(reading), unknown = gaps.filter(one => !nothing.has(one.kind)), said = new Set((unknown.length ? unknown : gaps).map(one => words[one.kind]));
-  return said.size === 1 && !reading.known ? [...said][0] : said.size ? "–" : words.not_run;
+  const gaps = gapsOf(reading), unknown = gaps.filter(one => !nothing.has(one.kind)), said = new Set((unknown.length ? unknown : gaps).map(one => one.state));
+  return said.size === 1 && !reading.known ? [...said][0] : "–";
 }
-/** What a gap says beyond its state: the reason that NetLab gives, or what the state means. A stopped run gives a code. */
-function whyLacking({ kind, reason }) {
-  if (!reason) return gapTip(kind) ?? "";
-  if (kind === "stopped") return `${gapTip(kind).slice(0, -1)}: ${reason.replaceAll("_", " ")}.`;
-  return `${reason[0].toUpperCase()}${reason.slice(1)}${/[.!?]$/.test(reason) ? "" : "."}`;
+/** The gaps with the same `key`, each once with its number of readings. */
+function together(gaps, key) {
+  const found = new Map();
+  for (const gap of gaps) {
+    const id = key(gap), count = (found.get(id)?.count ?? 0) + (gap.count ?? 1);
+    found.set(id, { ...gap, count });
+  }
+  return [...found.values()];
 }
 /**
  * The explanation of a reading with gaps, for `tip(node, ...lackingTip(reading))`: every cause with the number of
  * readings that lack for it. A cause that stands for the whole reading needs no number, because its state is on the page.
  */
 export function lackingTip(reading) {
-  const causes = new Map();
-  for (const gap of reading ? gapsOf(reading) : []) {
-    const kind = gap.kind === "stopped" ? "not_reached" : gap.kind, why = whyLacking(gap), key = `${kind} ${why}`, was = causes.get(key);
-    causes.set(key, { kind, why, count: (was?.count ?? 0) + (gap.count ?? 1) });
-  }
-  const all = [...causes.values()];
-  if (all.length === 1 && !reading.known && (numberOf(reading) === null || all[0].count === 1)) return [all[0].why, {}];
-  return [null, { lines: all.map(({ kind, why, count }) => [(short.after[kind] ?? counted[kind] ?? absent[kind])(count), why]), scroll: all.length > 1 }];
+  const causes = together(reading ? gapsOf(reading) : [], ({ state, message }) => `${state} ${message}`);
+  if (causes.length === 1 && !reading.known && (numberOf(reading) === null || causes[0].count === 1)) return [causes[0].message, {}];
+  return [null, { lines: causes.map(({ state, message, count }) => [counted(count, state), message]), scroll: causes.length > 1 }];
 }
 
 /**
@@ -104,14 +86,10 @@ export function readingTexts(readings, { largest = false, write, format, unit } 
   });
 }
 
-/** How many of the readings are unknown, for each reason. `phase` is what they measure: `after` or `during` convergence. */
-export function leftOut(reading, phase) {
-  const counts = new Map(), gaps = gapsOf(reading), unknown = gaps.filter(one => !nothing.has(one.kind));
+/** How many of the readings are unknown, for each state. */
+export function leftOut(reading) {
+  const gaps = gapsOf(reading), unknown = gaps.filter(one => !nothing.has(one.kind));
   // Where there was nothing to measure, for different reasons, the dash needs all of them.
-  if (!unknown.length) return numberOf(reading) === null && gaps.length > 1 ? gaps.map(one => absent[one.kind](one.count)) : [];
-  for (const { kind, count } of unknown) {
-    const name = kind === "stopped" ? "not_reached" : kind;
-    counts.set(name, (counts.get(name) ?? 0) + count);
-  }
-  return [...counts].map(([kind, count]) => (short[phase][kind] ?? counted[kind])(count));
+  const told = unknown.length ? unknown : numberOf(reading) === null && gaps.length > 1 ? gaps : [];
+  return together(told, one => one.state).map(({ state, count }) => counted(count, state));
 }
