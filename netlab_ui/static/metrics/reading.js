@@ -48,17 +48,30 @@ const gapsOf = reading => reading.gaps ?? (reading.gap ? [reading.gap] : []);
 /** What a run has to record so that the reading is known, as NetLab says it, or null. */
 export const needed = reading => gapsOf(reading).find(one => one.kind === "not_recorded" && one.reason)?.reason ?? null;
 
-const telling = reading => { const gaps = gapsOf(reading), unknown = gaps.filter(one => !nothing.has(one.kind)); return unknown.length ? unknown : gaps; };
 /** Why a reading has no value. Of several reasons no one stands for all, and `leftOut` tells them. */
 export function lacking(reading) {
-  const said = new Set(telling(reading).map(one => words[one.kind]));
+  const gaps = gapsOf(reading), unknown = gaps.filter(one => !nothing.has(one.kind)), said = new Set((unknown.length ? unknown : gaps).map(one => words[one.kind]));
   return said.size === 1 && !reading.known ? [...said][0] : said.size ? "–" : words.not_run;
 }
-/** What the tooltip of a reading without a value adds to `lacking`: what the run has to record, or what the state means. */
+/** What a gap says beyond its state: the reason that NetLab gives, or what the state means. A stopped run gives a code. */
+function whyLacking({ kind, reason }) {
+  if (!reason) return gapTip(kind) ?? "";
+  if (kind === "stopped") return `${gapTip(kind).slice(0, -1)}: ${reason.replaceAll("_", " ")}.`;
+  return `${reason[0].toUpperCase()}${reason.slice(1)}${/[.!?]$/.test(reason) ? "" : "."}`;
+}
+/**
+ * The explanation of a reading with gaps, for `tip(node, ...lackingTip(reading))`: every cause with the number of
+ * readings that lack for it. A cause that stands for the whole reading needs no number, because its state is on the page.
+ */
 export function lackingTip(reading) {
-  if (!reading || numberOf(reading) !== null) return null;
-  const kinds = new Set(telling(reading).map(one => words[one.kind]));
-  return needed(reading) ?? (kinds.size === 1 && !reading.known ? gapTip(telling(reading)[0].kind) : null);
+  const causes = new Map();
+  for (const gap of reading ? gapsOf(reading) : []) {
+    const kind = gap.kind === "stopped" ? "not_reached" : gap.kind, why = whyLacking(gap), key = `${kind} ${why}`, was = causes.get(key);
+    causes.set(key, { kind, why, count: (was?.count ?? 0) + (gap.count ?? 1) });
+  }
+  const all = [...causes.values()];
+  if (all.length === 1 && !reading.known && (numberOf(reading) === null || all[0].count === 1)) return [all[0].why, {}];
+  return [null, { lines: all.map(({ kind, why, count }) => [(short.after[kind] ?? counted[kind] ?? absent[kind])(count), why]), scroll: all.length > 1 }];
 }
 
 /**

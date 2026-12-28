@@ -900,12 +900,35 @@ test("a loss of which a part is unknown is a lower bound, and no loss in a part 
   const none = kind => read(null, 0, { total: kind.startsWith("no_") ? 0 : 5, gaps: [{ kind, count: 5 }] });
   const words = await Promise.all(["stopped", "not_recorded", "no_traffic", "no_change"].map(async kind => (await figures({ during: none(kind) })).loss_before));
   assert.deepEqual(words, [["Not reached"], ["Not recorded"], ["No traffic"], ["No route changed"]]);
-  assert.deepEqual(["stopped", "not_recorded", "no_traffic", "no_change"].map(kind => lackingTip(none(kind))), ["Not reached before the end of the run.", null, "No traffic was offered.", null]);
-  assert.equal(lackingTip({ ...none("not_recorded"), gaps: [{ kind: "not_recorded", reason, count: 5 }] }), reason);
+  assert.deepEqual(["stopped", "not_recorded", "no_traffic", "no_change"].map(kind => lackingTip(none(kind))), ["Not reached before the end of the run.", "", "No traffic was offered.", ""].map(said => [said, {}]));
+  assert.deepEqual(lackingTip({ ...none("not_recorded"), gaps: [{ kind: "not_recorded", reason, count: 5 }] }), [`${reason}.`, {}]);
   const both = read(null, 0, { gaps: [{ kind: "no_traffic", count: 4 }, { kind: "no_change", count: 1 }] });
   assert.deepEqual((await figures({ during: both })).loss_before, ["–", "4 without traffic · 1 without a route change"]);
-  // Of several reasons, and beside a number, no one explains the reading.
-  assert.deepEqual([both, part(0.455), null].map(lackingTip), [null, null, null]);
+});
+
+test("the tooltip of a reading names every cause that it lacks something for, with its number and its own reason", () => {
+  const recovery = "Routing changes are not recorded: set recovery: true under study.time_outputs", gap = (kind, count, reason = null) => ({ kind, count, reason }), several = lines => [null, { lines, scroll: true }];
+  const lacks = (approx, known, total, ...gaps) => lackingTip(read(approx, known, { total, gaps }));
+  // One cause for all of it stands behind the state alone, with the reason that NetLab gave.
+  assert.deepEqual(lacks(null, 0, 1, gap("calculation_failed", 1, "The iteration budget was exceeded.")), ["The iteration budget was exceeded.", {}]);
+  assert.deepEqual(lacks(null, 0, 1, gap("stopped", 1, "budget_exceeded")), ["Not reached before the end of the run: budget exceeded.", {}]);
+  // Two causes of one kind stay two.
+  assert.deepEqual(lacks(null, 0, 3, gap("calculation_failed", 2, "The iteration budget was exceeded."), gap("calculation_failed", 1, "The solver refused this case.")),
+    several([["2 not calculated", "The iteration budget was exceeded."], ["1 not calculated", "The solver refused this case."]]));
+  // The way to record a reading stands beside its own cause and hides no other.
+  assert.deepEqual(lacks(null, 0, 4, gap("not_recorded", 1, recovery), gap("not_recorded", 1, "mixed units"), gap("calculation_failed", 1, "The solver refused this case."), gap("not_run", 1)),
+    several([["1 not recorded", `${recovery}.`], ["1 not recorded", "Mixed units."], ["1 not calculated", "The solver refused this case."], ["1 not simulated", ""]]));
+  assert.deepEqual(lacks(null, 0, 0, gap("interrupted", 2), gap("no_time", 1), gap("no_change", 1)),
+    several([["2 interrupted", "Interrupted by the next event."], ["1 without interval", "There is no time before the next event."], ["1 without a route change", ""]]));
+  // Beside a measured value, and where a part is known, one cause has its number too.
+  assert.deepEqual(lacks(0.25, 2, 6, gap("not_recorded", 4, recovery)), [null, { lines: [["4 not recorded", `${recovery}.`]], scroll: false }]);
+  assert.deepEqual(lacks(null, 1, 5, gap("not_reached", 4)), [null, { lines: [["4 not reached", "Not reached before the end of the run."]], scroll: false }]);
+  assert.deepEqual(lacks(0.25, 0, 1, gap("stopped", 1)), ["Not reached before the end of the run.", {}]);
+  assert.deepEqual(lacks(0.25, 1, 1, gap("no_change", 4))[1].lines, [["4 without a route change", ""]]);
+  // Runs that stopped at different times lack for one cause.
+  const at = end => ({ ...gap("stopped", 1, "budget_exceeded"), end });
+  assert.deepEqual(lacks(0.25, 0, 2, at(3), at(4))[1].lines, [["2 not reached", "Not reached before the end of the run: budget exceeded."]]);
+  assert.deepEqual([read(0.25, 3), null].map(lackingTip), [[null, { lines: [], scroll: false }], [null, { lines: [], scroll: false }]]);
 });
 
 test("the failures that are not shown say what is known of them", async () => {
