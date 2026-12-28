@@ -160,10 +160,15 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     }
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
     const amount = key === "excused_volume" && value.bound === "at_least" ? lowerBoundText(value, column) : number(value.approx) + units;
-    if (key === "excused" && row.excused_case_ref) return {
-      text: amount, href: open(row.excused_case_ref), title: tooltipQuantityText(value),
-      note: text.timed.caseRecord(row.excused_case_ref.case_index),
-    };
+    if (key === "excused" && row.excused_case_ref) {
+      const ref = row.excused_case_ref;
+      const record = ref.record_revision !== row.case_ref?.record_revision
+        ? found.case_records?.[ref.record_revision] : null;
+      return {
+        text: amount, href: open(ref), title: [tooltipQuantityText(value), record].filter(Boolean).join(" · "),
+        note: text.timed.caseRecord(ref.case_index),
+      };
+    }
     if (key === "most" && row.most_case_ref && row.most_case) {
       const { affected, kind, failure_label, seed, offered } = row.most_case;
       const href = value.approx > 0 ? open(row.most_case_ref, row) : null;
