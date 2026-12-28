@@ -1,5 +1,5 @@
 import { element, exactText, svgElement as svg } from "../../dom.js";
-import { boundPercentTexts, numberFormat, quantityText, unitText } from "../../quantity.js";
+import { numberFormat, quantityReadingTexts, quantityText, unitText } from "../../quantity.js";
 import { tickLabels } from "./curve.js";
 import { hue } from "./names.js";
 import { text } from "./text.js";
@@ -79,9 +79,9 @@ function lossCurve(pooled, seeds, volumes, width, limit) {
     ruler.setAttribute("x2", position);
     ruler.setAttribute("visibility", "visible");
     const { lower, upper } = atVolume(pooled.points, volume);
-    const share = lower.exact === upper.exact ? quantityText(lower, "percent") : words.range(...boundPercentTexts([
+    const share = lower.exact === upper.exact ? quantityText(lower, "percent") : words.range(...quantityReadingTexts([
       { value: lower, bound: "at_least" }, { value: upper, bound: "at_most" },
-    ]));
+    ], { display: "percent" }));
     box.replaceChildren(element("strong", {}, words.at(exactText(volume))), element("span", {}, `${pooled.name} ${share}`));
     box.hidden = false;
     box.style.left = `${Math.max(0, Math.min(position + 10, width - box.offsetWidth))}px`;

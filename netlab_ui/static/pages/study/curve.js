@@ -2,7 +2,7 @@
 // keeps them: a value holds up to the share where the next one begins.
 import { svgElement as svg } from "../../dom.js";
 import { element } from "../../frame/controls.js";
-import { boundText } from "../../quantity.js";
+import { quantityReadingText } from "../../quantity.js";
 import { hue } from "./names.js";
 import { text } from "./text.js";
 
@@ -85,7 +85,7 @@ export function curves(lines, levels, width, { title = text.curve.title, number 
   const show = event => {
     const at = Math.max(left, Math.min(width - right, event.clientX - root.getBoundingClientRect().left)), share = 1 - 10 ** -(nines(start) + (at - left) / inner * (nines(end) - nines(start)));
     for (const [name, value] of [["x1", at], ["x2", at], ["visibility", "visible"]]) cross.setAttribute(name, value);
-    box.replaceChildren(element("strong", {}, words.at(boundText(share, "at_least", { display: "percent" }))), ...known.map(line => element("span", {}, `${line.other ? words.other(line.name) : line.name} `, element("b", {}, number(Number(stepAt(line.steps, share)[2].toPrecision(4)))))));
+    box.replaceChildren(element("strong", {}, words.at(quantityReadingText({ value: share, bound: "at_least" }, { display: "percent" }))), ...known.map(line => element("span", {}, `${line.other ? words.other(line.name) : line.name} `, element("b", {}, number(Number(stepAt(line.steps, share)[2].toPrecision(4)))))));
     box.hidden = false;
     box.style.left = `${at > width / 2 ? Math.max(0, at - box.offsetWidth - 12) : at + 12}px`;
   };

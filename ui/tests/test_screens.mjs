@@ -1,27 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boundPercentTexts, boundText, isLong, nameText, quantityText, readableQuantities, readableQuantityFormatter, timeText, timeTexts } from "../../netlab_ui/static/quantity.js";
+import { isLong, nameText, quantityReadingText, quantityReadingTexts, quantityText, readableQuantities, readableReadingFormatter, scaleReading, timeText, timeTexts } from "../../netlab_ui/static/quantity.js";
 
 const quantity = (exact, approx, unit = null) => ({ exact, approx, unit });
 
 test("bounds round outwards from the exact value and keep a tiny positive bound", () => {
-  const share = (exact, approx, bound) => boundText(quantity(exact, approx), bound, { display: "percent" });
+  const share = (exact, approx, bound) => quantityReadingText({ value: quantity(exact, approx), bound }, { display: "percent" });
   assert.equal(share("49999/100000", 0.5, "at_least"), "49.999%");
   assert.equal(share("50001/100000", 0.5, "at_most"), "50.001%");
   assert.equal(share("1/100000", 0.00001, "at_least"), "0.001%");
   assert.equal(share("5/6", 5 / 6, "at_most"), "83.34%");
   assert.equal(share("1/6", 1 / 6, "at_least"), "16.66%");
   assert.equal(share("1/30000000", null, "at_least"), "0.000003%");
-  const volume = quantity("906549/1", 906549, ["Gb/s", "ms"]), write = readableQuantityFormatter([volume]);
-  assert.equal(write(volume, "at_least"), "906 Gb");
-  assert.equal(write(volume, "at_most"), "907 Gb");
+  assert.equal(share("328061/655361", 328061 / 655361, "at_least"), "50.05%");
+  assert.equal(share("328061/655361", 328061 / 655361, "exact"), "50.06%");
+  const volume = quantity("906549/1", 906549, ["Gb/s", "ms"]), write = readableReadingFormatter([volume]);
+  assert.deepEqual(write([{ value: volume, bound: "at_least" }, { value: volume, bound: "at_most" }]), ["906 Gb", "907 Gb"]);
+  const duration = { value: quantity("29551/1000000", 0.029551, "s"), bound: "at_least" };
+  assert.equal(quantityReadingText(scaleReading(duration, 3, "ms")), "29.55");
 });
 
-test("different bounds that round to the same percentage gain precision in either order", () => {
-  const lower = { value: quantity("500011/1000000", 0.500011), bound: "at_least" };
-  const higher = { value: quantity("500012/1000000", 0.500012), bound: "at_least" };
-  assert.deepEqual(boundPercentTexts([lower, higher]), ["50.00110%", "50.00120%"]);
-  assert.deepEqual(boundPercentTexts([higher, lower]), ["50.00120%", "50.00110%"]);
+test("bounds share just enough precision to keep numerical order, including different directions", () => {
+  const lower = { value: quantity("500010/1000000", 0.50001), bound: "at_least" };
+  const higher = { value: quantity("500011/1000000", 0.500011), bound: "at_least" };
+  const write = readings => quantityReadingTexts(readings, { display: "percent" });
+  assert.deepEqual(write([lower, higher]), ["50.001%", "50.0011%"]);
+  assert.deepEqual(write([higher, { ...higher, bound: "exact" }, lower]), ["50.0011%", "50.00%", "50.001%"]);
+  assert.deepEqual(write([{ ...lower, bound: "at_most" }, higher]), ["50.001%", "50.0011%"]);
+  const values = [491515 / 16384, 122875 / 4096, 25.00019, 21].map(value => ({ value, bound: "at_least" }));
+  assert.deepEqual(quantityReadingTexts(values), ["29.999", "29.998", "25", "21"]);
+  assert.deepEqual(quantityReadingTexts(values.toReversed()), ["21", "25", "29.998", "29.999"]);
 });
 
 test("readable quantities use one display unit without changing the original amounts", () => {

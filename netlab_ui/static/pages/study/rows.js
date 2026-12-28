@@ -4,7 +4,7 @@ import { exactText } from "../../dom.js";
 import { button, element, input } from "../../frame/controls.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { percent } from "../../metrics/values.js";
-import { absent, boundText, unitText } from "../../quantity.js";
+import { absent, quantityReadingTexts, unitText } from "../../quantity.js";
 import { number, over } from "./names.js";
 import { axisSelection } from "./selection.js";
 import { text } from "./text.js";
@@ -80,6 +80,9 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
   const line = found.rows.length ? words.page(found.offset + 1, found.offset + found.rows.length, found.total) : words.noRows;
 
   const labels = cases ? words.caseColumns : direct ? {} : words.demandColumns;
+  const bounded = found.rows.filter(row => row.loss_bound === "at_least" && !absent(row.lost));
+  const losses = new Map(quantityReadingTexts(bounded.map(row => ({ value: row.lost, bound: row.loss_bound })))
+    .map((label, index) => [bounded[index], label]));
   function cell(row, column) {
     const key = column.key, value = row[key];
     if (cases && key === "name") return { href: open(row.case_ref, row), note: narrow && row.kind !== row.name ? row.kind : null, title: row.affected?.join(", ") };
@@ -101,7 +104,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       title: words.occurrences(exactText(value), exactText(row.total_occurrences)),
     };
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
-    const amount = key === "lost" && row.loss_bound === "at_least" ? text.timed.atLeast(boundText(value, row.loss_bound) + units) : number(value.approx) + units;
+    const amount = key === "lost" && losses.has(row) ? text.timed.atLeast(losses.get(row) + units) : number(value.approx) + units;
     return {
       text: column.kind === "metric" ? column.display === "percent" ? percent(value.approx) : amount : undefined,
       title: key === "path_share" && !absent(row.path) ? `${exactText(value)} · ${exactText(row.path)}` : value.exact ? exactText(value) : undefined,
