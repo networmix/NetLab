@@ -645,6 +645,21 @@ def test_without_loss_the_fullest_link_orders_the_list(tmp_path):
     assert shares == [0.5, 0.5, 0.3, 0.3]
 
 
+def test_the_list_names_the_fullest_of_two_parallel_links(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    del model["questions"]["timed"]
+    model["demands"]["big"]["rate"] = 3
+    links = model["network"]["links"]
+    links["ab2"] = dict(links["ab"])
+    shown = _publish(tmp_path, model).failures()
+    found = [row["fullest"] for row in shown["list"]["rows"]]
+    for one in (*found, shown["lists"][0]["summary"]["fullest"]):
+        several = {one["from"], one["to"]} == {"A", "B"}
+        assert one["label"] == (one["link"] if several else None)
+    # Without one of the two, the other carries its traffic.
+    assert {"ab", "ab2"} <= {one["label"] for one in found}
+
+
 def test_a_link_beside_another_is_told_by_its_own_name(tmp_path):
     model = yaml.safe_load(_MODEL)
     del model["questions"]["timed"]
