@@ -5986,7 +5986,7 @@ questions:
             request.continue_(post_data=body)
             page.unroute(jobs_url, hold_job)
             banner = page.locator("div.notice")
-            expect(banner).to_contain_text("Run refused.", timeout=JOB_WAIT)
+            expect(banner).to_contain_text("solve · Refused", timeout=JOB_WAIT)
             banner.get_by_role("button", name="Open the results").click()
             refusal = results.locator(".run-status-notice")
             expect(refusal.get_by_role("status")).to_have_text(
@@ -7647,13 +7647,31 @@ def check_run_event_words(
             expect(popup).to_contain_text(
                 "The same loss can appear under both a failure and maintenance."
             )
+            screen(page, f"run?{rollout}&from=1200&to=3000&at=1800&by=operation")
+            expect(page.locator(".run-moment-reading")).to_contain_text(
+                "Interval · 2,880 Gb"
+            )
+            expect(page.locator(".run-loss-key")).to_contain_text(
+                "Time range · 3,600 Gb · Dropped"
+            )
+            expect(page.locator(".run-track-legend")).to_contain_text(
+                "Planned maintenance"
+            )
 
             screen(page, f"run?{rollout}&tab=work")
             detail = page.locator(".run-details > details")
             if not detail.evaluate("node => node.open"):
                 detail.locator(":scope > summary").click()
+            work = page.locator(".run-work")
+            expect(
+                work.get_by_role("columnheader", name="Maintenance", exact=True)
+            ).to_be_visible()
+            work.get_by_text("Most at once", exact=True).hover()
+            expect(popup).to_contain_text(
+                "The largest number of maintenance tasks under way at the same time during the run."
+            )
             wait = (
-                page.locator(".run-work [data-tip]:visible")
+                work.locator("[data-tip]:visible")
                 .filter(has_text=f"{limit} · 1 of 1 used")
                 .first
             )
@@ -7661,11 +7679,15 @@ def check_run_event_words(
             expect(popup).to_contain_text(f"{limit}, 1 of 1 used")
             screen(page, f"run?{rollout}&tab=events")
             events = open_events(page)
-            for label in (
-                "os on S[1] · Maintenance started",
-                "silent on S[3] · Drain ended",
+            for target, label in (
+                ("os on S[1]", "Maintenance started"),
+                ("silent on S[3]", "Drain ended"),
             ):
-                expect(open_event(events, label)).to_have_text(label)
+                line = f"{target} · {label}"
+                event = open_event(events, line)
+                expect(event).to_have_text(line)
+                event.hover()
+                expect(popup).to_contain_text(f"{label} for {target}")
             for kind, name, target in examples:
                 event = open_event(events, f"{name} on {target} · {kind} · {limit}")
                 expect(event.locator(".event-fields > span")).to_have_text(
@@ -7859,6 +7881,7 @@ def check_project_notices(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
     held: list[Route] = []
+    pending: list[Route] = []
     holding = False
 
     def hold_events(route: Route) -> None:
@@ -7866,6 +7889,19 @@ def check_project_notices(
             held.append(route)
         else:
             route.continue_()
+
+    def hold_job(route: Route) -> None:
+        pending.append(route)
+
+    def held_start(page: Page) -> Route:
+        action = button(page, "Run")
+        expect(action).to_be_enabled()
+        action.click()
+        for _ in range(WAIT // 50):
+            if pending:
+                return pending.pop()
+            page.wait_for_timeout(50)
+        raise AssertionError("No run request")
 
     for width in WIDTHS:
         with workspace(browser, entrypoint, root / f"project-notices-{width}") as page:
@@ -7886,6 +7922,7 @@ def check_project_notices(
             ) as opened:
                 page.get_by_role("menuitem", name="Timed outage", exact=True).click()
             job = opened.value.json()["job"]
+            assert job["source"] == "timed_outage.yaml"
             record = job["rows"][0]["id"]
             expect(page.locator("button[data-action=file]")).to_have_attribute(
                 "title", "timed_outage.yaml", timeout=JOB_WAIT
@@ -7908,6 +7945,44 @@ def check_project_notices(
             expect(table(page, "Runs (1)")).to_contain_text("Run 0")
             fits(page)
         print(f"PASS example run notices and results at {width} px", flush=True)
+
+        project = root / f"notice-files-{width}"
+        for folder in ("north", "south"):
+            model = project / folder / "gate.yaml"
+            model.parent.mkdir(parents=True)
+            model.write_text(MODEL, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"run-notices-{width}",
+            project,
+            address="/#/model?file=north/gate.yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            banner = page.locator("div.notice")
+            page.route("**/api/v1/jobs", hold_job)
+
+            first = held_start(page)
+            screen(page, "model?file=south/gate.yaml")
+            first.continue_()
+            expect(banner).to_contain_text("north/gate · Finished", timeout=JOB_WAIT)
+
+            second = held_start(page)
+            expect(banner).to_contain_text("north/gate · Finished")
+            screen(page, "model?file=north/gate.yaml")
+            second.continue_()
+            expect(banner).to_contain_text("south/gate · Finished", timeout=JOB_WAIT)
+
+            screen(page, "model?file=south/gate.yaml")
+            repeated = held_start(page)
+            expect(banner).to_be_hidden()
+            repeated.continue_()
+            expect(page).to_have_url(
+                re.compile(r"#/results\?record="), timeout=JOB_WAIT
+            )
+        print(
+            f"PASS same-file and different-file run notices at {width} px", flush=True
+        )
 
 
 def check_study_files(

@@ -145,7 +145,7 @@ export async function openFrame(root, { transport, files, pages }) {
         if (job.status !== "completed") clearNotice();
         results(job, target);
       })] : []);
-      if (job.status === "completed" && found) finishedJob = job;
+      finishedJob = job;
     },
     onLost: again => say(text.run.lost, button(text.start.again, () => { clearNotice(); again(); })),
   });
@@ -156,6 +156,7 @@ export async function openFrame(root, { transport, files, pages }) {
     next = then;
     const id = (body.model ?? body.study)?.id, recordSource = sourceOf(stage.shown?.record);
     const source = id === draft.id ? draft.file : recordSource?.id === id ? recordSource?.name : files.project.inventory.find(one => one.id === id)?.name;
+    if (source && source === (finishedJob?.source ?? finishedJob?.model)) clearNotice();
     ahead = null;
     await jobs.start(body, then?.row, source);
     if (then || !jobs.running || shownBy(jobs.job) !== "study" || here !== location.hash || draft.changed) return;
@@ -313,7 +314,7 @@ export async function openFrame(root, { transport, files, pages }) {
           if (visit.record || !state.record && !state.file) visit.opened();
           const refused = await visit(showing);
           if (refused && shown && !back) throw new Error(refused);
-          if (finishedJob && target.record && (finishedJob.rows.some(({ record }) =>
+          if (finishedJob?.status === "completed" && target.record && (finishedJob.rows.some(({ record }) =>
             record?.path === state.record && record.content_sha256 === target.record.revision)
             || target.record.kind === "plan" && tellsHowMuch(finishedJob, { page: "study", state }))) {
             clearNotice();

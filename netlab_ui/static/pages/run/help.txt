@@ -1,21 +1,21 @@
 # A run over time {run}
-A run follows failures, repairs and planned work as they come one after another.
+A run follows failures, repairs and planned maintenance as they come one after another.
 - The graph shows the lost traffic, with a color for each cause. Drag over it, or open Time range and enter one, to limit the page to an interval. Show whole run goes back.
 - Each line below the graph is an element that failed. Its bars show on the same time axis when it was down.
 - The table of events has the loss during and after convergence, the convergence time and the lost volume of each event. An event that comes before the routes have stopped changing belongs to the convergence period of the event before it, and both share one line if the run recorded the recovery. Click the head of a column to sort by it.
 - An event opens the network at that moment. Its time limits the page to the interval that begins with it. When you come back from an event, the interval is still selected and the moment is marked.
-- The graph has one value for each column of the screen, the highest loss within it. The volumes include every change of the loss. Point at one for its exact value.
+- The graph has one value for each column of the screen, the highest loss within it. The volumes include every change of the loss. Time range under the graph gives the volume for the selected range. Interval in the moment reading gives the volume between the two times shown there. Point at a volume for its exact value.
 ## Lost volume by
 - Lost volume by divides the loss by failed element, maintenance, AS, node or demand. Lost during includes the same loss under each participant. Sole cause is the part in which nothing else took part. After convergence, maintenance in force also takes part in the loss of a failure.
-- Maintenance has a line for each work, drain, undrain and action of a health policy that lost traffic. The work on one element can therefore have several lines, for example one for its drain.
+- Maintenance has a line for each maintenance task, drain, undrain and action of a health policy that lost traffic. Maintenance on one element can therefore have several lines, for example one for its drain.
 - By node, the same loss counts at the source and at the destination.
 - Choose a line, or a mark on the map, to limit the page to its loss. Lost volume by then divides this loss, so the others that took part in it stay in the list. All traffic goes back.
 - Download CSV saves every line of the list for the interval on the page.
 - On the map, a wider line lost more traffic while it was down, and a larger circle stands for a larger lost volume. A mark for several objects has the largest volume among them.
 - If the network is too large to draw, the list of losses has the same numbers.
-## Planned work
-- A run with planned work or automation opens as Network over time. Each element has bars for its failures, its work, what automation did, and the time for which it waited. Click its name to list these periods.
+## Planned maintenance
+- A run with planned maintenance or automation opens as Network over time. Each element has bars for its failures, planned maintenance, what automation did, and the time for which it waited. Click its name to list these periods.
 - Click the graph, or press the left and right arrow keys on it, to choose a moment. The map and the table Traffic to each node belong to it.
 - `//` on the time axis marks a long time in which nothing happened. It is drawn shorter than it was.
-- Maintenance under Run details lists the planned work of the whole run, with its phases and what it waited for. Each work has one line there, with the lost volume and Sole cause of all its phases together.
-- On the page of an event, Works in this period under Loss lists the works that began, changed, ended or lost traffic in its convergence period.
+- Maintenance under Run details lists the planned maintenance of the whole run, with its phases and what it waited for. Each task has one line there, with the lost volume and Sole cause of all its phases together. Most at once gives the largest number of maintenance tasks under way at the same time during the run.
+- On the page of an event, Loss lists maintenance that began, changed, ended or lost traffic in its convergence period.

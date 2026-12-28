@@ -545,7 +545,7 @@ def test_case_screen_shows_the_maintenance_gate_without_delivery_series(tmp_path
     ends = [event for event in events if event["kind"] == "task_end"]
     assert [event["instant"]["exact"] for event in ends] == ["60/1", "120/1", "180/1"]
     assert [event["text"] for event in ends] == [
-        f"Maintenance ends for upgrade on {node}" for node in ("B", "C", "E")
+        f"Maintenance ended for upgrade on {node}" for node in ("B", "C", "E")
     ]
     assert any(
         event["text"] == "Maintenance waits for upgrade on C: gate operating/one-more, "

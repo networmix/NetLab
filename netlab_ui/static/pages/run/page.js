@@ -32,8 +32,8 @@ const combinedText = (combined, shown, { largest = false } = {}) => {
   return explanation || options.lines?.length ? tip(element("span", {}, number), explanation, options) : number;
 };
 const precise = (label, ...args) => value(label, reading(...args));
-const value = (label, amount) => element("div", { role: "group", "aria-label": label },
-  element("dt", {}, label), element("dd", { role: "status" }, amount));
+const value = (label, amount, explanation) => element("div", { role: "group", "aria-label": label },
+  element("dt", {}, stateNote(label, explanation)), element("dd", { role: "status" }, amount));
 const span = (bounds, clock) => bounds.map(one => clock(one, bounds)).join(" – ");
 const exactly = bounds => bounds.map(momentText).join(" – ");
 /** Moments as the clock of the run has them, with the exact ones in a tooltip. */
@@ -319,7 +319,7 @@ function maintenance(app, state, work, showVolume, clock) {
   };
   return element("section", { class: "run-work" },
     element("h2", {}, text.maintenanceForRun),
-    element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent),
+    element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent, text.concurrentHelp),
       finish ? value(text.by, moments([finish.deadline], clock, ` · ${finish.status}`)) : "",
       finish?.end ? value(text.ended, moments([finish.end], clock)) : "",
       finish?.late?.approx > 0 ? value(text.late, timeText(finish.late)) : ""),
@@ -574,7 +574,7 @@ export function mount(host, app) {
           course?.legend ?? "",
           course?.omitted ?? "",
           !isSchedule && showBreakdown ? lossBreakdown(app, pinned, data.breakdown, showVolume) : "",
-          lossLegend(data.chart, showVolume, zoomed ? text.momentInterval : text.whole,
+          lossLegend(data.chart, showVolume, zoomed ? text.range : text.whole,
             !isSchedule && data.breakdown?.by === "element" && data.breakdown.rows.some(row => row.bands.length)),
           data.traffic_saved ? disclosure("run-time-range", text.range, element("div", {},
             range(data, zoom),

@@ -53,11 +53,11 @@ _SECONDS = {"d": 86400, "h": 3600, "min": 60, "s": 1, "ms": Fraction(1, 1000)}
 _ROWS = 200
 """The most elements with a track of their own."""
 _TASK_EVENTS = {
-    "task_start": "Maintenance starts",
+    "task_start": "Maintenance started",
     "task_phase": "Maintenance phase",
     "task_wait": "Maintenance waits",
     "task_return": "Maintenance returns to the queue",
-    "task_end": "Maintenance ends",
+    "task_end": "Maintenance ended",
     "task_interrupt": "A failure interrupts maintenance",
     "task_withdrawn": "Maintenance is no longer needed",
     "task_never_started": "Maintenance did not start",
@@ -68,15 +68,9 @@ _HEALTH_EVENTS = {
     "health_restored": "Health returns",
     "health_wait": "Drain waits",
     "health_phase": "Drain phase",
-    "health_end": "Drain ends",
-}
-_WORK_LABELS = {
-    **_TASK_EVENTS,
-    **_HEALTH_EVENTS,
-    "task_start": "Maintenance started",
-    "task_end": "Maintenance ended",
     "health_end": "Drain ended",
 }
+_WORK_LABELS = _TASK_EVENTS | _HEALTH_EVENTS
 _FAILURE_EVENTS = {
     "outage_notice": "Outage announced",
     "outage_start": "Outage starts",
@@ -202,7 +196,7 @@ def _work_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str:
     kind = event["kind"]
     is_task = kind in _TASK_EVENTS
     member = event["element"]["task" if is_task else "group"]
-    text = f"{(_TASK_EVENTS | _HEALTH_EVENTS)[kind]} for {member_text(member)}"
+    text = f"{_WORK_LABELS[kind]} for {member_text(member)}"
     if "reason" in event:
         return f"{text}: {_reason_text(event['reason'], run)}"
     if "set" in event:
