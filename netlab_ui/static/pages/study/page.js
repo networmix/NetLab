@@ -617,7 +617,7 @@ export function mount(host, app) {
       const axisLabel = axes.length > 1 ? axes.find(one => one.key === answer.axis)?.label : undefined;
       const compactGrowth = growing && !every && !other && !unanswered;
       const compared = comparison(answer, { wide: true, chosen, every, overview: true, equipmentOnly: unanswered, compactGrowth, choose: selectDesign, axisLabel });
-      const minimum = 118 + 112 * variants.length;
+      const minimum = 118 + 120 * variants.length;
       if (compared) compared.style.minInlineSize = `${minimum}px`;
       const comparisonRoom = compared ? element("div", { class: "scroll study-overview-table",
         tabindex: minimum > table ? 0 : null, role: "region", "aria-label": text.comparison,
