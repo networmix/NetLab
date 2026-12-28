@@ -8,7 +8,7 @@ import { exactText, svgElement as svg } from "../../dom.js";
 import { quantityReadingText, quantityText, readableQuantities, readableReadingFormatter } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
-import { tip } from "../../frame/tips.js";
+import { opensRow, tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
 import { placedTraffic } from "../../metrics/text.js";
 import { greatest, leftOut, lacking, needed, numberOf, readingText, readingTexts } from "../../metrics/reading.js";
@@ -377,8 +377,8 @@ export function mount(host, app) {
 
   const span = (loss, unit) => loss?.interval ? text.span(time(loss.interval.start, unit), time(loss.interval.end, unit)) : null;
   /** The cell of a loss, and below it the loss at the `end` of the run where that is another. The time at which a loss of a simulation held is in its tooltip, and a placement has no time. */
-  /** A value of the placement. It says which traffic it has, if the simulation of the failure ends with other traffic. */
-  const ofPlacement = (row, value) => row.traffic_changes ? tip(element("span", {}, value), placedTraffic) : value;
+  /** A value of the placement. It says which traffic it has, unless the simulation of the failure ends with the same. */
+  const ofPlacement = (row, value) => row.traffic_changes === false ? value : tip(element("span", {}, value), placedTraffic(row.traffic_changes));
   const cell = (row, name, unit, labels, { strong = false, sets = null, end = null, calm = null } = {}) => {
     const reading = row.readings[name], part = sets && sets.timed > 0 && sets.timed < sets.total;
     // Some sets of causes of this case have no run, and one of them may lose more.
@@ -412,8 +412,7 @@ export function mount(host, app) {
         ...full ? [element("td", {}, row.fullest ? fullestLink(row.fullest) : ""), element("td", { class: "number strong" }, row.fullest ? ofPlacement(row, percent(row.fullest.share)) : "–"), ...theirs(row),
           element("td", { class: "bars" }, svg("svg", { class: "bar room", "aria-hidden": "true" }, svg("rect", { class: row.fullest?.over_limit ? "full over" : "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
           : [...timed ? [cell(row, "during", view.units.time, labels, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, labels, { strong: row.after?.share > row.base, end: row.simulated, calm: apiece ? calmName(view) : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base, end))] : []]);
-      node.addEventListener("click", event => { if (event.target !== link) link.click(); });
-      return node;
+      return opensRow(node);
     };
     const scale = svg("svg", { class: "scale", "aria-hidden": "true" }, ...marks.map((one, i) => svg("text", { x: `${one / end * 100}%`, y: 12, "text-anchor": i ? i === marks.length - 1 ? "end" : "middle" : "start" }, `${Number((one * 100).toPrecision(3))}%`)));
     const heads = full ? [element("th", {}, text.fullest), element("th", { class: "number" }, metricName("utilization")), ...theirName, element("th", { class: "bars" })]

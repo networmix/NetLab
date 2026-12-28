@@ -1319,7 +1319,7 @@ class Failures:
 
     def _row(self, listed: FailureList, one: Failure, named: dict) -> dict:
         after, during, simulated = one.after, one.during, one.simulated
-        timed = one.timed
+        timed, alike = one.timed, self._offers_as_placed(one)
         fullest = named["fullest"]
         return {
             "case": one.position,
@@ -1339,8 +1339,11 @@ class Failures:
             "base": _number(self._base(listed, one, "after")),
             "held": self._held_without(one) if one.healthy else None,
             "loss_recorded": one.loss_recorded,
-            # The loss of a placement stands beside a run that ends with other traffic.
-            "traffic_changes": self._offers_as_placed(one) is False,
+            # Whether the loss of a placement stands beside a run that ends with other
+            # traffic. None if the run did not record what the demands offer.
+            "traffic_changes": None
+            if alike is None and one.case is not None and timed is not None
+            else alike is False,
             "stretch": None if one.stretch is None else _number(one.stretch),
             # Each of its `cause_sets` is a run of its own, and all have to be there.
             "timed": one.simulated_whole,

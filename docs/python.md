@@ -995,11 +995,11 @@ change the spelling of a name. `broken` has the lines about limits that the answ
 
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the
 end of the run, which differs if the demand changes with time. `differs` in the summary
-of a list counts the cases for which it does, and `traffic_changes` of a row tells that
-the run ends with other traffic than the placement has. A loss that a run answers
-has the `interval` in which it held. If nobody simulated the failure and a question over
-time can follow it, `failure()` has `ask`. `failure_over_time()` can still name a time
-that the model has to state first.
+of a list counts the cases for which it does, and `traffic_changes` of a row tells
+whether the run ends with other traffic than the placement has. It is `None` if the run
+did not record `delivery`. A loss that a run answers has the `interval` in which it held.
+If nobody simulated the failure and a question over time can follow it, `failure()` has
+`ask`. `failure_over_time()` can still name a time that the model has to state first.
 
 What a run did not record is `None` and never taken from another answer. Without
 `delivery`, `row["during"]` and `view["demands"]` are `None` and `row["loss_recorded"]`

@@ -923,21 +923,13 @@ def test_a_moment_begins_when_only_the_links_change(tmp_path, recorded, size, th
             assert used == {"CD": 4, "EF": 4, "Z": 4} | {quiet: 0}
 
 
-@pytest.mark.parametrize("recorded", [{}, _ALL, _LOADS], ids=["usual", "all", "loads"])
-@pytest.mark.parametrize(
-    ("rates", "placed", "last"),
-    [([16, 4], (6 / 17, 1), (0, 0.4)), ([4, 16], (0, 0.4), (6 / 17, 1))],
-    ids=["fall", "rise"],
-)
-def test_after_convergence_every_number_of_the_state_is_of_its_last_moment(
-    tmp_path, recorded, rates, placed, last
-):
-    """The placement has the traffic at the failure, and the demand changes later."""
+def _changing(rates):
+    """A placement and a run of one failure, with a demand that changes after 50 ms."""
     link = {"capacity": 10, "metric": 1}
     late = {"detection_time": 0, "fib_update_time": 5, "local_repair": False}
     forwarding = {"routing": "shortest_paths", "admission": "none"}
     asked = {"demands": "**", "failures": ["cut"]}
-    model = {
+    return {
         "units": {"resolution": 1, "time": "ms"},
         "network": {
             "nodes": dict.fromkeys("ABC", late),
@@ -963,7 +955,19 @@ def test_after_convergence_every_number_of_the_state_is_of_its_last_moment(
             "time": {"type": "loss_over_time", "horizon": 100, **asked},
         },
     }
-    explorer = _publish(tmp_path, model, **recorded)
+
+
+@pytest.mark.parametrize("recorded", [{}, _ALL, _LOADS], ids=["usual", "all", "loads"])
+@pytest.mark.parametrize(
+    ("rates", "placed", "last"),
+    [([16, 4], (6 / 17, 1), (0, 0.4)), ([4, 16], (0, 0.4), (6 / 17, 1))],
+    ids=["fall", "rise"],
+)
+def test_after_convergence_every_number_of_the_state_is_of_its_last_moment(
+    tmp_path, recorded, rates, placed, last
+):
+    """The placement has the traffic at the failure, and the demand changes later."""
+    explorer = _publish(tmp_path, _changing(rates), **recorded)
     row = explorer.failure("time", run=1)["row"]
     # The loss and the link of the case come from its placement.
     assert (row["after"]["share"], row["fullest"]["share"]) == placed
@@ -988,6 +992,21 @@ def test_after_convergence_every_number_of_the_state_is_of_its_last_moment(
     assert shares == dict.fromkeys(("10", "49"), placed[1]) | dict.fromkeys(
         ("50", "after"), last[1]
     )
+
+
+@pytest.mark.parametrize(
+    ("rates", "recorded", "changes"),
+    [([16, 4], False, None), ([16, 4], True, True), ([16, 16], True, False)],
+)
+def test_a_row_tells_whether_its_run_ends_with_other_traffic_than_its_placement(
+    tmp_path, rates, recorded, changes
+):
+    outputs = TimeSelection(fullest=True, recovery=True, delivery=recorded)
+    explorer = _publish(tmp_path, _changing(rates), time_outputs=outputs)
+    assert explorer.failure("time", run=1)["row"]["traffic_changes"] is changes
+    assert [row["traffic_changes"] for row in explorer.failures()["list"]["rows"]] == [
+        changes
+    ]
 
 
 def test_the_fullest_of_several_links_between_two_nodes_has_its_name(tmp_path):

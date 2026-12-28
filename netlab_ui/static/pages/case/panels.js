@@ -2,7 +2,7 @@
 import { exactText } from "../../dom.js";
 import { tupleKey } from "../../identity.js";
 import { button, element } from "../../frame/controls.js";
-import { tip } from "../../frame/tips.js";
+import { opensRow, tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
 import { gapText, greatest } from "../../metrics/reading.js";
 import { quantityText } from "../../quantity.js";
@@ -29,11 +29,7 @@ const heads = (...names) => element("thead", {}, element("tr", {}, ...names.map(
 const number = (tag, ...inside) => element(tag, { class: "number" }, ...inside);
 const table = (label, head, rows) => element("table", { class: "facts", "aria-label": label }, head, element("tbody", {}, ...rows));
 /** A row that does the same as the link or the button in it. */
-function opens(on, ...cells) {
-  const node = element("tr", { class: on ? "opens chosen" : "opens" }, ...cells);
-  node.addEventListener("click", event => { if (!event.target.closest("a, button")) node.querySelector("a, button")?.click(); });
-  return node;
-}
+const opens = (on, ...cells) => opensRow(element("tr", { class: on ? "opens chosen" : "opens" }, ...cells));
 
 /** Why a demand loses traffic. A reason without an amount is one of those that its record gives for all its parts. */
 const whyOf = loss => Object.keys(loss).map(causeName).join(Object.values(loss).includes(null) ? text.loss.or : ", ");

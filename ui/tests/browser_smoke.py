@@ -7348,6 +7348,69 @@ questions:
     print("PASS a case names the city where a node stands", flush=True)
 
 
+def check_row_explanations(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """A touch on an explained number explains it. The mouse and the name open the row."""
+    project = root / "row-explanations"
+    project.mkdir()
+    source = project / "falls.yaml"
+    source.write_text(
+        """\
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes: {a: {}, b: {}, c: {}}
+  links:
+    ab1: {ends: [a, b], capacity: 10}
+    ab2: {ends: [a, b], capacity: 10}
+    bc: {ends: [b, c], capacity: 10}
+rules: [{nodes: '**', set: {detection_time: 0, fib_update_time: 5, local_repair: false}}]
+domains:
+  all: {nodes: '**', spf_delay: 0, forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  falls: {source: a, destination: b, rate: 1, scale: {every: 50, values: [16, 4]}}
+  steady: {source: b, destination: c, rate: 1}
+failures: {cut: {links: ab1}}
+questions:
+  placed: {type: placement, demands: '**', failures: [cut], at: 0}
+  timed: {type: loss_over_time, demands: '**', failures: [cut], horizon: 100}
+""",
+        encoding="utf-8",
+    )
+    job = ModelJob("falls", source, project / "falls.run.json", workers=1)
+    result = run_jobs((job,))
+    assert result["falls"].status == "completed", result["falls"].reason
+    for touch in (True, False):
+        with workspace(
+            browser, entrypoint, root / f"rows-{touch}", project, touch=touch
+        ) as page:
+            page.set_viewport_size({"width": 390 if touch else 1280, "height": 844})
+            screen(page, "results?record=falls.run.json&question=placed")
+            row = page.locator("table.losses tbody tr")
+            number = row.locator("[data-tip]", has_text="35.3%")
+            if touch:
+                number.tap()
+                expect(page.get_by_role("tooltip")).to_contain_text(
+                    "the traffic changes later"
+                )
+                expect(page).to_have_url(re.compile(r"#/results\?"))
+                row.get_by_role("link").tap()
+            else:
+                number.click()
+            expect(page).to_have_url(re.compile(r"#/case\?"))
+            # A row of Case follows the same rule.
+            screen(
+                page, "case?record=falls.run.json&question=timed&run=1&at=10&tab=loss"
+            )
+            row = page.locator(
+                "tr.opens:visible", has=page.locator("[href*='demand=']")
+            ).first
+            cell = row.locator("td").last
+            cell.tap() if touch else cell.click()
+            expect(page).to_have_url(re.compile("demand="))
+    print("PASS a touch explains a number in a row that opens", flush=True)
+
+
 def check_case_arrangement(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -7692,6 +7755,7 @@ SECTIONS = {
     "return-to-case": check_return_to_case,
     "case-names": check_case_names,
     "case-arrangement": check_case_arrangement,
+    "row-explanations": check_row_explanations,
     "refresh": check_refresh,
 }
 

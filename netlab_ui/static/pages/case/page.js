@@ -312,7 +312,7 @@ export function mount(host, app) {
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) },
       readingText(course.volume, one => volume(one, units.rate, units.time), { display: "number", unit: [units.rate, units.time] }))) : "";
-    const settled = metric("loss_after", row.traffic_changes ? tip(element("span", {}, figure(readings.after, percent)), placedTraffic) : figure(readings.after, percent)), during = stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : figure(readings.during, percent));
+    const settled = metric("loss_after", row.traffic_changes === false ? figure(readings.after, percent) : tip(element("span", {}, figure(readings.after, percent)), placedTraffic(row.traffic_changes))), during = stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : figure(readings.during, percent));
     // An event of a run is told in the order of time, and a failure by what it leaves.
     return element("div", { class: "figures" }, ...course?.whole_run ? [lost, during, settled] : [settled, during],
       differs(row) ? metric("loss_simulated", figure(readings.simulated, percent)) : "",
