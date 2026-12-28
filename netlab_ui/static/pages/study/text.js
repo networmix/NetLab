@@ -87,6 +87,8 @@ export const text = {
     range: (lower, upper) => `${lower} to ${upper}` },
   cases: { metric: "Metric", limit: "Limit", noLimit: "none", number: "Write a plain number", failed: "Failed", all: "All", none: "No case has a value", unknown: "Not recorded", inside: "Failed elements", nobody: "No case of this kind is over the limit", intact: "Nothing failed in these cases", own: "Of its cases", ownTip: "The share of the cases in which this failed that are over the limit.", missing: (name, share) => `${name}: no value in ${share} of cases`,
     measuredRuns: (used, all) => `${used} of ${all} runs with measured values`,
+    scaleMean: (value, used, total, share, kind) => `${value ? `Mean scale ${value}` : "No finite mean scale"} · ${used} of ${total} cases · ${share} of ${kind === "chance" ? "probability" : "draw weight"}`,
+    scaleMeans: name => name ? `${name}: mean scale at each point` : "Mean scale at each point",
     undecided: "Threshold undecided", undecidedShare: (name, share) => `${name}: threshold undecided in ${share} of cases`,
     noTraffic: "No traffic offered", noTrafficShare: (name, share) => `${name}: no traffic offered in ${share} of cases`,
     kinds: { occurrences: "By draws", chance: "By probability" } },

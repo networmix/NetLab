@@ -49,6 +49,7 @@ from ._place_names import PlaceNames
 from ._question_traffic import stated, traffic_of, traffic_share
 from ._recovery import _Walks
 from ._run_course import ConvergencePeriod, ConvergenceSpan
+from ._scale_stop import scale_stop_text
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import _FAILURE_EVENTS, operation_label, phase_reader, timeline_facts
 from ._time_losses import operation_events
@@ -2048,7 +2049,7 @@ class Failures:
             return None
         if case.scale is None:
             return dict(
-                factor=None, fit=_fit(case), text=_scale_text(case), bottleneck=None
+                factor=None, fit=_fit(case), text=scale_stop_text(case), bottleneck=None
             )
         held = None if case.state else bottleneck(case, self.topology.wires)
         boundary = None if held is None else held["boundary"]

@@ -256,7 +256,13 @@ export function mount(host, app) {
       : app.href("case", { record: app.state.record, ...place(one.state ?? one), ...pick(app.state, kept), ...one.state });
     const go = (href, sign, label) => href ? element("a", { class: "go", href, "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
     const walk = (label, before, said, after) => element("nav", { class: "walk", "aria-label": label }, go(...before), element("span", {}, said), go(...after));
-    const said = names => course?.part ? inDraw(row, eventsOf(course, names)) : several() ? told(course) || text.runName(course.run) : healthy && scale?.factor ? resultsText.scale(quantityText(scale.factor, "ratio"), scale.fit) : healthy || !row.causes.length ? caseName(withNames(row, names)) : text.title(caseName(withNames(row, names)), row.cause_sets ? 1 : row.causes.length);
+    const said = names => {
+      if (course?.part) return inDraw(row, eventsOf(course, names));
+      if (several()) return told(course) || text.runName(course.run);
+      const name = caseName(withNames(row, names));
+      const title = healthy || !row.causes.length ? name : text.title(name, row.cause_sets ? 1 : row.causes.length);
+      return scale?.factor ? resultsText.scale(quantityText(scale.factor, "ratio"), scale.fit, healthy ? undefined : title) : title;
+    };
     // The list of a study names what failed, a cable by its ends, and the page that it opens says the same.
     const listed = app.state.case_walk && known.walk?.name && row.causes.length && !(healthy || scale || several() || course?.part || row.draw);
     const shown = listed ? text.title(known.walk.name, row.cause_sets ? 1 : row.causes.length) : said(names);

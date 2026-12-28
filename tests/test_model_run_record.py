@@ -483,6 +483,49 @@ def _open_scale(tmp_path, **report):
     return record
 
 
+def _mixed_scale_model():
+    model = _open_scale_model()
+    model["network"]["links"]["ad"].update(capacity=2, metric=3)
+    model["network"]["links"]["ab"]["metric"] = 1
+    model["network"]["links"]["bd"] = {
+        "ends": ["B", "D"],
+        "capacity": 4,
+        "metric": 1,
+    }
+    model["failures"] = {"either": {"nodes": ["B", "D"], "any": 1}}
+    model["questions"]["most"]["failures"] = "either"
+    return model
+
+
+def test_unbounded_failure_leaves_the_worst_finite_loads_and_names_its_case(tmp_path):
+    from netlab.views import ScreenStudy, study_view
+
+    job = ModelJob(
+        "mixed", _mixed_scale_model(), tmp_path / "mixed.run.json", workers=1
+    )
+    run_jobs([job])
+    record = read_run(job.output)
+    healthy, limited, unbounded = record["most"].cases
+    assert (healthy.scale, limited.scale, unbounded.scale) == (1, Fraction(1, 2), None)
+    assert limited.has_loads
+    assert unbounded.stop_reason == "unbounded"
+    assert (
+        "case 2, node D down: every scale is feasible, no demand is left under it"
+        in answer_text(record, "most")
+    )
+    study = ScreenStudy.from_runs([record])
+    result = study_view(study, selection={"question": "most", "study": "either"})
+    (variant,) = result["variants"]
+    scale = variant["values"]["scale"]
+    assert scale["value"]["exact"] == "1/2"
+    (point,) = scale["case_coverage"]
+    assert (point["used"], point["total"], point["weight_share"]["exact"]) == (
+        1,
+        2,
+        "1/2",
+    )
+
+
 def test_a_case_where_every_multiple_fits_sets_no_limit(tmp_path):
     record = _open_scale(tmp_path)
     answer = _answer(json.loads((tmp_path / "open.json").read_text()), "most")
@@ -506,8 +549,8 @@ def test_a_case_where_every_multiple_fits_sets_no_limit(tmp_path):
         "bottleneck: D, in, 1 corridor",
         "6 Gb/s of capacity, 6.04004 needed at 1.51",
         "under lose-d: scale 1.5",
+        "case 1 under lose-d, node D down: every scale is feasible, no demand is left under it",
         "under lose-ab: scale 1.5",
-        "Every scale is feasible for this case: no demand is left under it",
     ]
 
 
@@ -533,7 +576,10 @@ def test_unbounded_scale_has_a_reason_and_opens_its_case(tmp_path):
     sdk_scale = case_view(record["most"], 1)["scale"]["value"]
     assert (sdk_scale["factor"], sdk_scale["text"]) == (None, reason)
     (reading,) = netlab.answer_readings(record["most"], studies={"lose-d"})
-    assert reason in reading["note"]
+    assert (
+        "case 1, node D down: every scale is feasible, no demand is left under it"
+        in reading["note"]
+    )
     explorer = RunExplorer(record)
     failure = explorer.failure("most", study=0, case=1)
     assert failure["case"] == 1
@@ -575,7 +621,14 @@ def test_unbounded_scales_do_not_supply_a_point_to_the_median(tmp_path):
         model = _open_scale_model()
         model["network"]["links"]["ad"]["capacity"] = capacity
         model["failures"]["lose-d"] = (
-            {"nodes": ["B", "D"], "any": 1} if seed < 2 else {"nodes": "D"}
+            {
+                "modes": [
+                    {"weight": 1, "failures": [{"nodes": "B"}]},
+                    {"weight": 3, "failures": [{"nodes": "D"}]},
+                ]
+            }
+            if seed < 2
+            else {"nodes": "D"}
         )
         jobs.append(
             ModelJob(
@@ -596,6 +649,10 @@ def test_unbounded_scales_do_not_supply_a_point_to_the_median(tmp_path):
     scale = variant["values"]["scale"]
     assert scale["value"]["exact"] == "7/4"
     assert (scale["points"]["used"], scale["points"]["total"]) == (2, 3)
+    assert [
+        (point["used"], point["total"], point["weight_share"]["exact"])
+        for point in scale["case_coverage"]
+    ] == [(1, 2, "1/4"), (1, 2, "1/4"), (0, 1, "0/1")]
 
     without_d = study_view(study, selection={**selection, "seeds": [2]})
     (variant,) = without_d["variants"]
@@ -718,9 +775,9 @@ def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
     offset = len([c for c in record["most"].cases if c.study == "lose-d"])
     assert answer_text(record, "most") == [
         f"scale 1.5 (worst: case {offset} under lose-ab, no failure)",
-        "under lose-d: The search found no upper limit",
+        "case 0 under lose-d, no failure: the search found no upper limit",
+        "case 1 under lose-d, node D down: every scale is feasible, no demand is left under it",
         "under lose-ab: scale 1.5",
-        "Every scale is feasible for this case: no demand is left under it",
     ]
 
 

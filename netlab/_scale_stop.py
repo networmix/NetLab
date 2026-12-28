@@ -27,8 +27,11 @@ def scale_stop(case: Case) -> str:
     return "scale-offer-range" if stop == "offer_range" else "no-feasible-scale"
 
 
-def scale_stop_text(case: Case) -> str:
-    return _MESSAGES[scale_stop(case)]
+def scale_stop_text(case: Case, *, local: bool = True) -> str:
+    reason = scale_stop(case)
+    if not local and reason == "scale-no-demand":
+        return "Every scale is feasible, no demand is left under it"
+    return _MESSAGES[reason]
 
 
 def _nothing_to_offer(case: Case) -> bool:

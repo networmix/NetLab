@@ -869,7 +869,7 @@ def _scale_text(worst: Case | None) -> str:
     if worst is None:
         return "every multiple fits"
     if worst.scale is None:
-        return scale_stop_text(worst)
+        return scale_stop_text(worst, local=False)
     limit = f" ({worst.stop_reason})" if worst.stop_reason in _SEARCH_LIMITS else ""
     least = "at least " if fit == "at_least" else ""
     from ._bottleneck import case_scale_digits
@@ -980,22 +980,33 @@ def held_rows_text(group: Mapping) -> str:
     return f"{text}, established in {established}"
 
 
-def _unbounded_cases(studies: Iterable[StaticStudy]) -> dict[str, Case]:
-    """One case for each unbounded diagnosis, with the less specific one first."""
-    found = {
-        scale_stop(case): case
-        for study in studies
-        for case in study.judged_cases
-        if case.failure is None and case.stop_reason == "unbounded"
-    }
-    return dict(sorted(found.items(), reverse=True))
+def _unbounded_cases(study: StaticStudy) -> dict[str, tuple[Case, int]]:
+    """One example and a count for each reason a case has no upper limit."""
+    found: dict[str, tuple[Case, int]] = {}
+    for case in study.judged_cases:
+        if case.failure is None and case.stop_reason == "unbounded":
+            reason = scale_stop(case)
+            first, count = found.get(reason, (case, 0))
+            found[reason] = first, count + 1
+    return found
 
 
-def _study_scale_text(study: StaticStudy) -> str:
-    case = study.worst_scale_case
-    if case is None:
-        case = next(iter(_unbounded_cases((study,)).values()), None)
-    return _scale_text(case)
+def _unbounded_notes(
+    cases: Mapping[str, tuple[Case, int]],
+    offsets: Mapping[int, int],
+    label: str = "",
+) -> list[str]:
+    notes = []
+    for _, (case, count) in sorted(cases.items(), reverse=True):
+        if count == 1:
+            causes, omitted = _cause_preview(case.causes)
+            named = _case_causes(case, {"causes": causes, "causes_omitted": omitted})
+            subject = f"case {offsets[id(case)]}{label}, {named}"
+        else:
+            subject = f"{count} cases{label}"
+        reason = scale_stop_text(case, local=False)
+        notes.append(f"{subject}: {reason[0].lower()}{reason[1:]}")
+    return notes
 
 
 def _scale(outcome: Outcome) -> dict:
@@ -1006,8 +1017,8 @@ def _scale(outcome: Outcome) -> dict:
     studies = outcome.static_studies
     worst = worst_scale_case(studies)
     several = len(studies) > 1
-    unbounded = _unbounded_cases(studies)
-    line = _scale_text(worst or next(iter(unbounded.values()), None))
+    unbounded = [_unbounded_cases(study) for study in studies]
+    line = _scale_text(worst)
     drawn = drawn_text(outcome.drawn_scales)
     if drawn is not None:
         line += " of the mean demand"
@@ -1019,7 +1030,7 @@ def _scale(outcome: Outcome) -> dict:
         if several:
             line += _study_label(worst.study, worst.state)
         line += f", {_case_causes(worst, view['worst'])})"
-    text = [line]
+    text = [line] if worst is not None or not any(unbounded) else []
     held = None
     if (found := healthy_bottleneck(outcome)) is not None:
         healthy, held = found
@@ -1028,17 +1039,12 @@ def _scale(outcome: Outcome) -> dict:
         if healthy is worst:
             text = [f"{line} · {first}", *others]
         else:
-            text = [line, f"healthy {_scale_text(healthy)} · {first}", *others]
-    if several:
-        text.extend(
-            f"{_study_label(study.name, study.state).strip()}: "
-            f"{_study_scale_text(study)}"
-            for study in studies
-        )
-    for case in unbounded.values():
-        note = scale_stop_text(case)
-        if not any(note in said for said in text):
-            text.append(note)
+            text.extend([f"healthy {_scale_text(healthy)} · {first}", *others])
+    for study, cases in zip(studies, unbounded, strict=True):
+        label = _study_label(study.name, study.state) if several else ""
+        if several and (study.worst_scale_case is not None or not cases):
+            text.append(f"{label.strip()}: {_scale_text(study.worst_scale_case)}")
+        text.extend(_unbounded_notes(cases, offsets, label))
     if drawn is not None:
         text.append(f"uncertain demand, taken at its mean: {drawn}")
     return {
@@ -1469,14 +1475,15 @@ def answer_readings(
         ]
     if outcome.type == "max_scale":
         answers = []
+        offsets = {id(case): offset for offset, case in enumerate(outcome.cases)}
         for study in outcome.static_studies:
             if studies is not None and study.name not in studies:
                 continue
             case = study.worst_scale_case
-            unbounded = _unbounded_cases((study,)).values()
+            unbounded = _unbounded_cases(study)
             notes = [_scale_text(case)] if case is not None or not unbounded else []
-            notes.extend(map(scale_stop_text, unbounded))
-            fit = _fit(case or next(iter(unbounded), None))
+            notes.extend(_unbounded_notes(unbounded, offsets))
+            fit = _fit(case or next(iter(unbounded.values()), (None, 0))[0])
             answers.append(
                 {
                     "study": study.name,

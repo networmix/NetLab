@@ -54,9 +54,11 @@ export function tableOf(state) {
 
 /** While records are read, keep the tab named by the address available. */
 export function parts(answer, requested) {
-  const panel = answer.study_questions?.find(one => questionKey(one) === questionKey(answer))?.panel;
+  const question = answer.study_questions?.find(one => questionKey(one) === questionKey(answer));
+  const panel = question?.panel;
   const available = { overview: true, cases: answer.question && panel !== "growth",
-    demands: answer.question && (!panel || panel === "placement"), distribution: answer.question && panel !== "growth",
+    demands: answer.question && (!panel || panel === "placement"),
+    distribution: answer.question && (panel !== "growth" || question.has_failures_or_works),
     loss: answer.sources.length || answer.draw_losses || answer.timed_overview?.length || (answer.missing_selection && panel === "time") || answer.questions.length > 1,
     growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost };
   return Object.entries(text.tabs).flatMap(([id, label]) => {
@@ -498,7 +500,8 @@ export function mount(host, app) {
       baseline.addEventListener("change", () => app.move({ baseline: baseline.value }));
       const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
       const compares = tab === "overview" && state.metrics === "all" && variants.length;
-      const choices = questions.filter(one => one.status === "answered" && one.panel !== "growth");
+      const choices = questions.filter(one => one.status === "answered" &&
+        (one.panel !== "growth" || tab === "distribution" && one.has_failures_or_works));
       const several = one => choices.filter(each => each.question === one.question).length > 1;
       const question = select(choices.map(one => [questionKey(one), several(one) ? text.questionScope(one) : one.question]), questionKey(scope));
       question.addEventListener("change", () => app.move({ ...resetQuestion, ...questionAddress(readQuestionKey(question.value)), unanswered: null }));

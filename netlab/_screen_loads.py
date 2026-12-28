@@ -69,7 +69,13 @@ def _selection(kind: str, cases: list[Object]) -> list[int]:
     if kind == "max_scale":
         if reference.get("scale") is None:
             return []
-        eligible = [case for case in cases[1:] if _weight(case) and "scale" in case]
+        eligible = [
+            case
+            for case in cases[1:]
+            if _weight(case)
+            and "scale" in case
+            and case.get("stop_reason") != "unbounded"
+        ]
         if any(case["scale"] is None for case in eligible):
             return [0]
         worst = min(
