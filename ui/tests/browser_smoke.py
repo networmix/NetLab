@@ -5109,12 +5109,15 @@ def different_limits_study() -> str:
     )
 
 
-def publish_comparison_studies(entrypoint: Path, root: Path) -> Path:
+def publish_comparison_studies(
+    entrypoint: Path, root: Path, *, reliable_level: str = "0.99"
+) -> Path:
     root.mkdir()
     source = (
         different_limits_study()
         .replace("failures: mix,", "failures: [gone, mix],")
         .replace("  placement: west\n", "  placement: west\n  failure_study: mix\n")
+        .replace("reliable_bw_level: 0.99", f"reliable_bw_level: {reliable_level}")
     )
     before = publish_study(entrypoint, root / "before", source)
     publish_study(entrypoint, root / "after", source.replace("price: 30", "price: 40"))
@@ -5190,7 +5193,7 @@ def check_study_comparison_labels(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
     project = root / "comparison-labels"
-    before = publish_comparison_studies(entrypoint, project)
+    before = publish_comparison_studies(entrypoint, project, reliable_level="0.635")
     with workspace(browser, entrypoint, root / "labels-390", project) as page:
         page.set_viewport_size({"width": 390, "height": 844})
         screen(page, f"study?record={before}&question=west&failures=mix&seed=12")
@@ -5228,6 +5231,18 @@ def check_study_comparison_labels(
             route.continue_()
         expect(drawing).to_be_visible()
         page.unroute(records, hold_map)
+        button(page, "More metrics").click()
+        for label, explanation in (
+            ("Worst loss share", "The greatest share of its offered traffic"),
+            ("Delivery in 90% of draws", "Draws that offer nothing do not count."),
+            ("Cost per BW@63.5%", "at least 63.5% of cases still deliver"),
+            ("Power per BW@63.5%", "at least 63.5% of cases still deliver"),
+        ):
+            name = table.get_by_text(label, exact=True)
+            name.evaluate("node => node.scrollIntoView({block: 'center'})")
+            name.click()
+            expect(page.get_by_role("tooltip")).to_contain_text(explanation)
+            page.keyboard.press("Escape")
     print(
         "PASS each design in compact Compare with keeps names, units and tooltips",
         flush=True,
@@ -5246,6 +5261,42 @@ def check_study_comparison_explanations(
     ) as page:
         page.set_viewport_size({"width": 390, "height": 844})
         screen(page, f"study?record={before.relative_to(project)}")
+        variants_url = "**/api/v1/screens/variants"
+
+        def explain_comparison(route: Route) -> None:
+            response = route.fetch()
+            answer = response.json()
+            if other := answer.get("other"):
+                rounding = {
+                    "quantum": [
+                        {"exact": "1/4", "unit": "Gb/s"},
+                        {"exact": "1/2", "unit": "Gb/s"},
+                    ],
+                }
+                other["metrics"][0]["variants"][0].update(
+                    reasons=["Different units"],
+                    roundings=[rounding, rounding],
+                    offered=[
+                        {
+                            "row": "first",
+                            "own": {"exact": "10", "approx": 10, "unit": "Gb/s"},
+                            "other_row": "second",
+                            "other": {"exact": "8", "approx": 8, "unit": "Gb/s"},
+                        }
+                    ],
+                )
+                other.setdefault("network_differences", []).append(
+                    {
+                        "own": ["first"],
+                        "other": ["second"],
+                        "network": {},
+                        "selection": [],
+                        "different_seeds": [[1], [2]],
+                    }
+                )
+            route.fulfill(response=response, json=answer)
+
+        page.route(variants_url, explain_comparison)
         page.get_by_role("combobox", name="Compare with").select_option(
             value="after/study.plan.json"
         )
@@ -5253,6 +5304,20 @@ def check_study_comparison_explanations(
         expect(compare).to_be_visible()
         expect(compare.get_by_role("combobox", name="Its question")).to_have_count(0)
         expect(compare.get_by_role("combobox", name="Its variant")).to_be_visible()
+        hint = compare.locator(".compare-with-label")
+        hint.evaluate("node => node.scrollIntoView({block: 'center'})")
+        hint.tap()
+        explanation = page.get_by_role("tooltip")
+        rounding_note = "Amounts rounded by 1/4 and 1/2 Gb/s"
+        for fact in (
+            "Different units",
+            "Draws use seeds 1 and 2",
+            rounding_note,
+            "Offered traffic in first: 10 Gb/s and in second: 8 Gb/s",
+        ):
+            expect(explanation).to_contain_text(fact)
+        assert explanation.inner_text().count(rounding_note) == 1
+        page.keyboard.press("Escape")
 
         # Draw representative API readings with the installed Study renderers.
         page.evaluate(
@@ -5288,7 +5353,7 @@ def check_study_comparison_explanations(
                   ],
                 }, 'First', 'Second')
               );
-              document.querySelector('main').append(host);
+              document.querySelector('.page.study').append(host);
             }"""
         )
         host = page.locator("#study-explanation-check")
@@ -5523,9 +5588,14 @@ def check_study_question_scope(
         progress(page, "3 of 3 runs finished")
         link(page, "east").click()
         expect(link(page, "east")).to_have_attribute("aria-current", "true")
-        expect(
-            page.get_by_text("question 'east' must state demands", exact=False)
-        ).to_be_visible()
+        unanswered = page.locator(".page.study p.note[role=status]").get_by_text(
+            "Unanswered", exact=True
+        )
+        unanswered.hover()
+        tooltip = page.get_by_role("tooltip")
+        expect(tooltip).to_contain_text("question 'east' must state demands")
+        expect(tooltip).to_contain_text("Write demands: '**' to select every demand")
+        page.keyboard.press("Escape")
         expect(page.get_by_text("Total cost", exact=True)).to_be_visible()
         expect(page.get_by_text("Total power", exact=True)).to_be_visible()
         expect(

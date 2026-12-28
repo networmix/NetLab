@@ -114,7 +114,7 @@ def test_the_order_is_taken_before_the_pages(tmp_path):
 
 
 def test_an_escaped_link_address_gives_way_to_the_ends(tmp_path):
-    from netlab._screen_data import screen_summary
+    from netlab.views import screen_summary
 
     source = tmp_path / "escaped.yaml"
     source.write_text(ESCAPED, encoding="utf-8")
