@@ -3699,7 +3699,7 @@ def delivery_limit(page: Page, limit: str = "50") -> None:
 
 # The page shows names, values, units and short labels. Explanations are in tooltips and Help.
 LONGEST_LABEL = 6
-# Text that is not a label of the page: explanations, errors and what a person writes.
+# Text that is not a label of the page: explanations, errors and the YAML of a model.
 NOT_LABELS = (
     "[role=tooltip]",
     ".help",
@@ -3707,10 +3707,18 @@ NOT_LABELS = (
     ".problem",
     ".problems",
     ".cm-editor",
+    ".yaml-changes",
     "textarea",
 )
 # Every text that stays although it is longer, with the reason.
-LONG_LABELS: tuple[tuple[str, str], ...] = ()
+LONG_LABELS: tuple[tuple[str, str], ...] = (
+    (
+        r"(?:(?:Available bandwidth|Loss probability and lost traffic|Loss over time|"
+        r"Traffic growth limit|Cost and power|Path stretch|Delivered traffic|"
+        r"Software campaigns|Planned work|Health of groups|Work done in time)(?:, |$))+",
+        "Settings lists the metrics that the study computes by their names",
+    ),
+)
 LINES_ON_PAGE = r"""skipped => {
   const lines = [], skip = `${skipped}, script, style, template, noscript, svg title, svg desc`;
   const inline = node => /^(inline|contents|ruby)$/.test(getComputedStyle(node).display) && !node.matches("svg *, svg");
@@ -3749,7 +3757,9 @@ LINES_ON_PAGE = r"""skipped => {
     for (const node of nodes) {
       const between = document.createRange();
       if (last) { between.setStartAfter(last); between.setEndBefore(node); }
-      const parted = last && [...between.cloneContents().querySelectorAll("br, div, p, ul, ol, table, svg, button, select, input")].length;
+      // So do two pieces of text that only the style keeps apart.
+      const apart = last && last.parentElement !== node.parentElement && /[\p{L}\p{N})%]$/u.test(last.data) && /^[\p{L}\p{N}(]/u.test(node.data);
+      const parted = apart || last && [...between.cloneContents().querySelectorAll("br, div, p, ul, ol, table, svg, button, select, input")].length;
       text += (parted ? "\n" : "") + node.data.replace(/\s+/g, " ");
       last = node;
     }
@@ -3771,6 +3781,8 @@ UNITS_ON_PAGE = frozenset(
 
 def label_words(line: str, names: tuple[str, ...] = ()) -> list[str]:
     """The words of a line without its numbers, units and names from the model."""
+    # A bound belongs to its number.
+    line = re.sub(r"\b(?:up to|at least|about) (?=[\d.]*\d)", " ", line)
     for name in sorted(names, key=len, reverse=True):
         if len(name) > 1:  # "A" can be a node and the article.
             line = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", " ", line)
@@ -4635,7 +4647,11 @@ def check_short_labels(
         (f"{study}&tab=distribution", "Limit"),
         (f"{study}&tab=loss", "Loss"),
         ("tables?record=study.plan.json&table=cases", "Cases"),
+        ("tables?record=study.plan.json&table=demands", "Demands"),
         ("tables?record=answers.run.json", "Runs"),
+        ("results?record=answers.run.json&versus=events.run.json", "Broken limits"),
+        ("run", "timed run"),
+        ("tables", "Open a run record"),
     )
     names = ("study.yaml", "answers.yaml", "events.yaml", "Denver", "Omaha", "Topeka")
     sentences: dict[str, set[str]] = {}
@@ -4645,11 +4661,20 @@ def check_short_labels(
         return (path, status, error_code(body)) == ("/api/v1/open", 409, "cancelled")
 
     def look(page: Page, name: str) -> None:
-        shown = page.locator("section.page:not([hidden])")
-        # What is still read or checked is said with an ellipsis.
-        expect(shown.get_by_text(re.compile("(Reading|Loading|Checking).*…"))).to_have_count(
-            0
+        # The names of the tabs come first, so the screen is ready when it says
+        # nothing about reading and its text no longer changes.
+        page.wait_for_function(
+            """() => {
+              const text = document.body.innerText, now = performance.now();
+              const busy = /(Reading|Loading|Checking|Building|Comparing)\\b[^\\n]*…/.test(text)
+                || document.querySelector("[aria-busy=true]");
+              const kept = window.shortLabels;
+              if (busy || kept?.text !== text) { window.shortLabels = { text, at: now }; return false; }
+              return now - kept.at > 500;
+            }""",
+            polling=100,
         )
+        page.evaluate("delete window.shortLabels")
         for line in long_labels(page, names):
             sentences.setdefault(f"{line['text']} [{line['where']}]", set()).add(name)
 
@@ -4674,8 +4699,24 @@ def check_short_labels(
                 for view in ("Diagram", "Settings"):
                     button(page, view).click()
                     look(page, f"{file}, {view}")
-    assert not sentences, f"{len(sentences)} texts of the pages are not labels:\n" + "\n".join(
-        f"{line}: {', '.join(sorted(at)[:3])}" for line, at in sorted(sentences.items())
+            # The check sees a sentence on the page and leaves one in a tooltip.
+            page.evaluate("""() => {
+              for (const role of ["note", "tooltip"]) {
+                const said = document.createElement("p");
+                said.setAttribute("role", role);
+                said.textContent = `This ${role} explains a value.`;
+                document.body.append(said);
+              }
+            }""")
+            planted = [line["text"] for line in long_labels(page, names)]
+            assert "This note explains a value." in planted, planted
+            assert "This tooltip explains a value." not in planted
+    assert not sentences, (
+        f"{len(sentences)} texts of the pages are not labels:\n"
+        + "\n".join(
+            f"{line}: {', '.join(sorted(at)[:3])}"
+            for line, at in sorted(sentences.items())
+        )
     )
     print("PASS the pages show labels and keep sentences in tooltips", flush=True)
 
