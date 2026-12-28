@@ -63,7 +63,8 @@ ui_node_tests() {
      ! -name '.DS_Store' -print0 | while IFS= read -r -d '' path; do
     case "$path" in
       */test_*.mjs|*.test.mjs) printf '%s\0' "$path" ;;
-      */test_*.py|*_test.py|*/conftest.py|ui/tests/browser_smoke.py) ;;
+      */test_*.py|*_test.py|*/conftest.py) ;;
+      ui/tests/browser_smoke.py|ui/tests/study-mixed.yaml) ;;
       ui/tests/pages/network_view.py|ui/tests/pages/study_view.py) ;;
       ui/tests/pages/dialog.mjs|ui/tests/pages/document.mjs|\
       ui/tests/pages/netlab.mjs|ui/tests/pages/only.mjs) ;;
