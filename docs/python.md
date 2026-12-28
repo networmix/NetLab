@@ -1010,13 +1010,15 @@ has these fields, and `None` in those that do not apply:
 - `metric` or `label`: the metric that the value belongs to, or else its name.
 - `bound`: `exact`, `at_least` or `at_most`, or `None` if the line does not say.
 - `of`: the whole that the value is a part of, such as the offered traffic.
+- `share`: that part of the whole, beside the amount in `value`.
 - `count`: the cases, draws or runs behind the value, as `count` of a `total` and their
   `kind`. One of the two numbers can be `None`. An exact chance has no `count`.
 - `interval`: `low` and `high` of a probability from draws and the `level`, or the range
   of a value that is not known exactly, without a `level`.
 - `at`: a number that the label names, such as the scale of `Needed at scale 1.25`.
-- `case`: the `number` of the case or run that has the value, with the place of its
-  `study` and of the `case` or `run` in it. `study` can be `None`.
+- `case`: the `number` of the case or run that has the value, with its `study` and its
+  `case` or `run` as `failure()` takes them. They are `None` if nothing opens the case.
+  The facts after it that name `this case` are of the same one.
 - `message`: the reason for a value that is missing, or what the value means.
 
 `broken` has the lines about limits that the answer breaks.

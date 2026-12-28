@@ -2775,12 +2775,13 @@ def test_every_line_of_an_answer_has_its_values_with_names(small):
     assert _facts(placed) == [
         ("Delivered without failures", "8/1", None),
         ("loss_healthy", "0/1", None),
-        ("Worst case delivered", "6/1", "exact"),
-        ("Worst case lost", "1/4", "exact"),
+        ("Largest loss", "2/1", "exact"),
+        ("Delivered in this case", "6/1", None),
         ("BW@90", "3/4", None),
         ("BAC", "7/8", None),
     ]
-    delivered, lost = placed["facts"][2:4]
+    lost, delivered = placed["facts"][2:4]
+    assert lost["share"]["exact"] == "1/4"
     assert (delivered["of"]["exact"], delivered["of"]["unit"]) == ("8/1", "Gb/s")
     assert "case 1" in placed["text"]
     assert lost["case"] == {"number": 1, "study": 0, "case": 1, "run": None}
@@ -2793,12 +2794,12 @@ def test_every_line_of_an_answer_has_its_values_with_names(small):
     ]
     lost, longest = said["timed"]["text"]
     assert _facts(lost) == [
-        ("lost_volume", "58/1", "exact"),
-        ("Stable from", "3/1", None),
+        ("Largest lost volume", "58/1", "exact"),
+        ("Stable in this case from", "3/1", None),
     ]
     assert _facts(longest) == [
         ("loss_time", "20/1", "exact"),
-        ("Highest loss", "8/1", "exact"),
+        ("Highest loss in this case", "8/1", "exact"),
     ]
     (scale,) = said["growth"]["text"]
     assert _facts(scale) == [

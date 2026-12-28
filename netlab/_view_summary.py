@@ -407,6 +407,7 @@ def _fact(
     metric: str | None = None,
     bound: str | None = None,
     of: Mapping | None = None,
+    share: Mapping | None = None,
     count: Mapping | None = None,
     interval: Mapping | None = None,
     at: Mapping | None = None,
@@ -417,7 +418,7 @@ def _fact(
 
     ``metric`` is the metric that the value belongs to, whose name then is the label.
     ``value`` is a number with its unit, or the state that stands for it. ``of`` is the
-    whole that it is a part of, ``count`` the cases or draws behind it, and ``interval``
+    whole that it is a part of, ``share`` that part of the whole, ``count`` the cases or draws behind it, and ``interval``
     the interval of its probability with the level. ``at`` is a number that the label
     names, ``case`` the case or run that has the value, and ``message`` explains it.
     """
@@ -427,6 +428,7 @@ def _fact(
         "value": value,
         "bound": bound,
         "of": of,
+        "share": share,
         "count": count,
         "interval": interval,
         "at": at,
@@ -446,8 +448,20 @@ def _written(value: Fraction, text: str, unit: str | None = None) -> dict:
 
 
 def _case_place(case: Case, offset: int, study: int | None) -> dict:
-    """The number of a case in the answer, and where a page finds it."""
-    return {"number": offset, "study": study, "case": case.index, "run": None}
+    """The number of a case in the answer, and where a page finds it.
+
+    Without a ``study`` nothing opens the case, as those of a ``max_flow`` question.
+    """
+    position = None if study is None else case.index
+    return {"number": offset, "study": study, "case": position, "run": None}
+
+
+def _study_of(case: Case, studies: Sequence[StaticStudy]) -> int:
+    return next(
+        place
+        for place, study in enumerate(studies)
+        if any(one is case for one in study.judged_cases)
+    )
 
 
 @dataclass(frozen=True)
@@ -606,9 +620,11 @@ def _bandwidth_facts(view: Mapping, count: Mapping | None) -> list[dict]:
 def _placement_facts(
     outcome: Outcome, study: StaticStudy, view: Mapping, place: int
 ) -> list[dict]:
-    """The limits, what arrives without failures and in the worst case, and the curve.
+    """The limits, what arrives without failures, the largest loss, and the curve.
 
-    ``place`` is the place of the study in the answer.
+    ``place`` is the place of the study in the answer. The case with the largest loss
+    need not deliver the least, since the demand can vary, nor have the least in time.
+    So each such case has a name of its own, and its other numbers follow it.
     """
 
     def case(ref: Mapping) -> dict:
@@ -632,15 +648,17 @@ def _placement_facts(
             "bound": "max_delay",
             "delay_percentile": _exact(_needed_in_time(study), "%"),
         }
-        facts.append(
-            _fact(
-                "Delivered in time",
-                delay["within"],
-                of=delay["offered"],
-                case=case(delay["ref"]) if len(study.judged_cases) > 1 else None,
-            )
-        )
         facts += [one for one in _limit_facts(named) if one not in facts]
+        chosen = f" for {delay['demands']}" if delay["demands"] else ""
+        within, offered = delay["within"], delay["offered"]
+        if len(study.judged_cases) > 1:
+            share = _exact(_amount(within) / _amount(offered))
+            facts += [
+                _fact(f"Least in time{chosen}", share, case=case(delay["ref"])),
+                _fact("In time in this case", within, of=offered),
+            ]
+        else:
+            facts.append(_fact(f"Delivered in time{chosen}", within, of=offered))
     if "healthy_reason" in view:
         facts.append(_fact(None, "Not calculated", metric="loss_healthy"))
     elif (healthy := view["healthy"]) is not None:
@@ -651,25 +669,23 @@ def _placement_facts(
             _fact(None, lost(healthy), metric="loss_healthy"),
         ]
     if (worst := view["worst"]) is not None:
-        # A case without an answer can lose more, and deliver less.
-        known, ref = view["complete"], case(worst["ref"])
+        # A case without an answer can lose more.
+        known, largest = view["complete"], "Largest loss"
         if view["loses_traffic"]:
             facts += [
                 _fact(
-                    "Worst case delivered",
-                    worst["delivered"],
-                    of=worst["offered"],
-                    bound="exact" if known else "at_most",
+                    largest,
+                    worst["lost"],
+                    share=worst["lost_share"],
+                    bound="exact" if known else "at_least",
+                    case=case(worst["ref"]),
                 ),
                 _fact(
-                    "Worst case lost",
-                    worst["lost_share"],
-                    bound="exact" if known else "at_least",
-                    case=ref,
+                    "Delivered in this case", worst["delivered"], of=worst["offered"]
                 ),
             ]
         else:
-            facts.append(_fact("Worst case", "No loss" if known else "Not calculated"))
+            facts.append(_fact(largest, worst["lost"] if known else "Not calculated"))
     draws = study.iterations
     return [
         *facts,
@@ -1115,15 +1131,17 @@ def _plan_facts(short: Mapping, several: bool, place: int) -> list[dict]:
         return [_fact("LSP plans", "Not recorded")]
     plan, ref = short["largest"][0], short["ref"]
     found = {"number": ref["offset"], "study": place, "case": ref["index"], "run": None}
+    here = " in this case" if several else ""
     return [
-        _fact("LSP plans below demand", short["count"]),
         _fact(
-            f"Planned for {plan['demand']}",
+            "LSP plans below demand", short["count"], case=found if several else None
+        ),
+        _fact(
+            f"Planned{here} for {plan['demand']}",
             plan["pair_planned"],
             of=plan["pair_requested"],
-            case=found if several else None,
         ),
-        _fact("Up", count=_count(plan["lsps_up"], plan["lsps"], "LSPs")),
+        _fact(f"Up{here}", count=_count(plan["lsps_up"], plan["lsps"], "LSPs")),
     ]
 
 
@@ -1385,6 +1403,7 @@ def _unbounded_cases(study: StaticStudy) -> dict[str, tuple[Case, int]]:
 def _unbounded_notes(
     cases: Mapping[str, tuple[Case, int]],
     offsets: Mapping[int, int],
+    study: int,
     label: str = "",
 ) -> list[_AnswerLine]:
     from ._screen_data import _reading_reason
@@ -1395,7 +1414,7 @@ def _unbounded_notes(
             causes, omitted = _cause_preview(case.causes)
             named = _case_causes(case, {"causes": causes, "causes_omitted": omitted})
             subject = f"case {offsets[id(case)]}{label}, {named}"
-            counted: dict = {"case": _case_place(case, offsets[id(case)], None)}
+            counted: dict = {"case": _case_place(case, offsets[id(case)], study)}
         else:
             subject = f"{count} cases{label}"
             counted = {"count": _count(count, None, "cases")}
@@ -1410,14 +1429,11 @@ def _unbounded_notes(
     return notes
 
 
-def _scale_fact(label: str, case: Case | None, number: int | None = None) -> dict:
-    """The scale of a case. ``number`` is that of the case if it is one of several."""
+def _scale_fact(label: str, case: Case | None, place: Mapping | None = None) -> dict:
+    """The scale of a case. ``place`` names the case if it is one of several."""
     from ._bottleneck import case_scale_digits
     from ._screen_data import _reading_reason
 
-    place = None
-    if case is not None and number is not None:
-        place = _case_place(case, number, None)
     if case is None or case.scale is None:
         reason = "scale-unbounded" if case is None else scale_stop(case)
         return _fact(label, _reading_reason(reason)["state"], case=place)
@@ -1447,16 +1463,16 @@ def _scale_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
     if drawn is not None:
         line += " of the mean demand"
     view = _scale_view(worst, offsets)
-    number = None
+    place = None
     if worst is not None and (
         several or any(len(study.judged_cases) > 1 for study in studies)
     ):
-        number = offsets[id(worst)]
+        place = _case_place(worst, offsets[id(worst)], _study_of(worst, studies))
         line += f" (worst: case {offsets[id(worst)]}"
         if several:
             line += _study_label(worst.study, worst.state)
         line += f", {_case_causes(worst, view['worst'])})"
-    fact = _scale_fact("Largest scale", worst, number)
+    fact = _scale_fact("Largest scale", worst, place)
     text = (
         [_AnswerLine(line, facts=[fact])]
         if worst is not None or not any(unbounded)
@@ -1477,14 +1493,14 @@ def _scale_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
             ]
             said = f"healthy {_scale_text(healthy)} · {first}"
             text.append(_AnswerLine(said, facts=facts, more=others))
-    for study, cases in zip(studies, unbounded, strict=True):
+    for index, (study, cases) in enumerate(zip(studies, unbounded, strict=True)):
         label = _study_label(study.name, study.state) if several else ""
         if several and (study.worst_scale_case is not None or not cases):
             name, found_case = label.strip(), study.worst_scale_case
             facts = [_scale_fact("Largest scale", found_case)]
             said = _scale_text(found_case)
             text.append(_AnswerLine(said, name=name, capitalize=False, facts=facts))
-        text.extend(_unbounded_notes(cases, offsets, label))
+        text.extend(_unbounded_notes(cases, offsets, index, label))
     if drawn is not None:
         said = f"uncertain demand, taken at its mean: {drawn}"
         text.append(_AnswerLine(said, facts=_drawn_facts(outcome.drawn_scales)))
@@ -1629,14 +1645,18 @@ def loss_text(run: TimeRun) -> str:
 def _loss_facts(run: TimeRun, place: Mapping | None) -> list[dict]:
     """The lost volume of a run, and since when it was stable or where it stopped.
 
-    ``place`` names the run if it is one of several.
+    ``place`` names the run if it is one of several, and the loss is the largest one if
+    all of them are complete.
     """
+    here = "" if place is None else " in this case"
     state, end = _loss_state(run), json_value(run.covered[1])
     if run.lost is None or not state["covers_time"]:
         return [_fact(None, "Not calculated", metric="lost_volume", case=place)]
     if state["loses_traffic"]:
         bound = "exact" if run.complete else "at_least"
         lost = _fact(None, json_value(run.lost), metric="lost_volume", bound=bound)
+        if place is not None and run.complete:
+            lost |= {"label": "Largest lost volume", "metric": None}
     elif not run.complete:
         # What the run would have lost later is not known.
         lost = _fact(None, "Not reached", metric="lost_volume")
@@ -1646,24 +1666,31 @@ def _loss_facts(run: TimeRun, place: Mapping | None) -> list[dict]:
         lost = _fact(None, said, metric="lost_volume")
     facts = [{**lost, "case": place}]
     if not run.complete:
-        facts.append(_fact("Stopped at", end, of=json_value(run.horizon)))
+        facts.append(_fact(f"Stopped{here} at", end, of=json_value(run.horizon)))
     elif run.stable_from is None:
-        facts += [_fact("Simulated until", end), _fact("Stable from", "Not reached")]
+        facts += [
+            _fact(f"Simulated{here} until", end),
+            _fact(f"Stable{here} from", "Not reached"),
+        ]
     elif state["loses_traffic"]:
-        facts.append(_fact("Stable from", json_value(run.stable_from)))
+        facts.append(_fact(f"Stable{here} from", json_value(run.stable_from)))
     return facts
 
 
-def _loss_time_facts(view: Mapping, complete: bool) -> list[dict]:
+def _loss_time_facts(
+    view: Mapping, complete: bool, place: Mapping | None
+) -> list[dict]:
+    """How long one run lost traffic. ``place`` names it if it is one of several."""
+    here = "" if place is None else " in this case"
     bound = "exact" if complete else "at_least"
     if view["kind"] != "all":
         return [
-            _fact("Demands with loss", view["demand_count"]),
-            _fact(f"Longest loss, {view['demand']}", view["time"], bound=bound),
+            _fact("Demands with loss", view["demand_count"], case=place),
+            _fact(f"Longest loss{here}, {view['demand']}", view["time"], bound=bound),
         ]
-    facts = [_fact(None, view["time"], metric="loss_time", bound=bound)]
+    facts = [_fact(None, view["time"], metric="loss_time", bound=bound, case=place)]
     if view["most"] is not None:
-        facts.append(_fact("Highest loss", view["most"], bound=bound))
+        facts.append(_fact(f"Highest loss{here}", view["most"], bound=bound))
     return facts
 
 
@@ -1981,13 +2008,14 @@ def answer_readings(
     if outcome.type == "max_scale":
         answers = []
         offsets = {id(case): offset for offset, case in enumerate(outcome.cases)}
-        for study in outcome.static_studies:
+        for place, study in enumerate(outcome.static_studies):
             if studies is not None and study.name not in studies:
                 continue
             case = study.worst_scale_case
             unbounded = _unbounded_cases(study)
             notes = [_scale_text(case)] if case is not None or not unbounded else []
-            notes.extend(line.text for line in _unbounded_notes(unbounded, offsets))
+            lines = _unbounded_notes(unbounded, offsets, place)
+            notes.extend(line.text for line in lines)
             fit = _fit(case or next(iter(unbounded.values()), (None, 0))[0])
             answers.append(
                 {
@@ -2133,7 +2161,7 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
         assert worst.lost is not None
         amount = f"{_exact_bound_text(worst.lost.amount)} {_unit_text(worst.lost.unit)}"
         fact = _fact(
-            "Worst run lost",
+            "Largest lost volume",
             json_value(worst.lost),
             bound="at_least",
             case=place(worst),
@@ -2192,7 +2220,10 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
         *(
             [
                 _AnswerLine(
-                    lost_for["text"], facts=_loss_time_facts(lost_for, run.complete)
+                    lost_for["text"],
+                    facts=_loss_time_facts(
+                        lost_for, run.complete, place(run) if count > 1 else None
+                    ),
                 )
             ]
             if lost_for

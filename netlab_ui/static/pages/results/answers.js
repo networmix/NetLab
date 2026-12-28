@@ -34,13 +34,13 @@ function intervalText({ low, high, level }) {
   return level ? text.interval(level.text, range) : range;
 }
 
-/** The parts of a line. `caseLink` gives the address of a case that has a value, or null. */
+/** The parts of a line. A fact that names a case has the numbers of this case after it. `caseLink` gives the address of a case, or null if nothing opens it. */
 function parts(facts, caseLink) {
   const told = new Set();
   return facts.flatMap((fact, i) => {
     // The number of all draws stands once in a line.
-    const { count, interval, case: place } = fact, counted = count && countText(count), all = count && `${count.total ?? count.count} ${count.kind}`;
-    const behind = [counted && !(count.count === null && told.has(all)) ? counted : "", interval ? intervalText(interval) : ""].filter(Boolean).join(", ");
+    const { share, count, interval, case: place } = fact, counted = count && countText(count), all = count && `${count.total ?? count.count} ${count.kind}`;
+    const behind = [share ? readingText({ value: share }) : "", counted && !(count.count === null && told.has(all)) ? counted : "", interval ? intervalText(interval) : ""].filter(Boolean).join(", ");
     if (all) told.add(all);
     // A name that ends in a number stands apart from the value.
     const amount = amountText(fact), name = (fact.metric ? metricText(fact.metric).name : fact.label)?.replace(/ [\d.]+$/, "$&:");

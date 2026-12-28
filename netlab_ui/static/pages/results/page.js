@@ -176,12 +176,12 @@ export function mount(host, app) {
     return element("div", { class: "run-comparison" }, ...lines, element("p", {}, element("a", { href: cases }, text.runs.cases)));
   }
 
-  /** The address of the case or run that an answer names, if the page has a list with it. */
+  /** The address of the case or run that an answer names, if something opens it. A run that joins the list of a placement opens by its own question. */
   const placeOf = (question, lists) => ({ study, case: position, run }) => {
-    const list = lists.find(one => one.question === question.name && one.study === study);
-    if (!list) return null;
-    const at = { record: app.state.record, question: list.question, study: list.study || null };
-    return run === null ? app.href("case", { ...at, case: position, ...withVersus() }) : app.href(list.several_events ? "run" : "case", { ...at, run });
+    if (position === null && run === null) return null;
+    const at = { record: app.state.record, question: question.name, study: study || null };
+    if (run === null) return app.href("case", { ...at, case: position, ...withVersus() });
+    return lists.some(one => one.question === question.name && one.study === study && one.several_events) ? app.href("run", { ...at, run }) : app.href("case", { ...at, run, ...withVersus() });
   };
   /** Why a question has no answer, or its answer in words. Below each study of a question with failures is the link to their list. */
   function answer(question, lists, chosen) {

@@ -3836,7 +3836,7 @@ def check_results_words(
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             timed = answers(page).get_by_role("row").filter(has_text="nights")
-            lost = timed.get_by_text(re.compile("^Lost volume 14\\.4 Tb"))
+            lost = timed.get_by_text(re.compile("^Largest lost volume 14\\.4 Tb"))
             expect(lost).to_be_visible()
             for name in ("cuts", "dark"):
                 (line,) = [

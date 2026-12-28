@@ -600,7 +600,7 @@ test("a demand is told from the others between its ends wherever it is named", (
 const all = (node, wanted) => [...wanted(node) ? [node] : [], ...(node.children ?? []).flatMap(one => all(one, wanted))];
 const tagged = (node, tag) => all(node, one => one.tag === tag);
 const classed = (node, name) => all(node, one => one.attributes?.class?.split(" ").includes(name));
-const fact = (label, value, more) => ({ label, metric: null, value, bound: null, of: null, count: null, interval: null, at: null, case: null, message: null, ...more });
+const fact = (label, value, more) => ({ label, metric: null, value, bound: null, of: null, share: null, count: null, interval: null, at: null, case: null, message: null, ...more });
 const line = (text, name = null, capitalize = true, facts = []) => ({ text, name, capitalize, facts });
 const question = (name, more) => ({ name, type: "placement", status: "answered", messages: [], text: [], studies: [], scales: [], broken: [], ...more });
 /** A reading of several failures as the server says it, and that of a single row. */
@@ -673,9 +673,9 @@ test("a value of an answer stands with its whole, the draws behind it, its inter
   "Loss probability 45.9% (17 of 37 draws, 95% interval 29.5% to 63.1%) · Lost traffic 11.5% · Delivered in 90% of draws at least 75.0% (31 draws with demand)");
   // An exact chance has no number of draws.
   assert.equal(shown([fact(null, share(0.5), { metric: "loss_probability" })])[0], "Loss probability 50.0%");
-  const place = { number: 3, study: 1, case: 2, run: null }, worst = [fact("Worst case delivered", rate(6), { of: rate(8) }), fact("Worst case lost", share(0.25), { case: place }), fact("BAC", share(0.875))];
-  assert.deepEqual(shown(worst, one => `#${one.study}/${one.case}`), ["Worst case delivered 6 of 8 Gb/s · Worst case lost 25.0%, case 3 · BAC 87.5%", [["case 3", "#1/2"]]]);
-  assert.deepEqual(shown(worst), ["Worst case delivered 6 of 8 Gb/s · Worst case lost 25.0%, case 3 · BAC 87.5%", []]);
+  const place = { number: 3, study: 1, case: 2, run: null }, worst = [fact("Largest loss", rate(2), { share: share(0.25), case: place }), fact("Delivered in this case", rate(6), { of: rate(8) }), fact("BAC", share(0.875))];
+  assert.deepEqual(shown(worst, one => `#${one.study}/${one.case}`), ["Largest loss 2 Gb/s (25.0%), case 3 · Delivered in this case 6 of 8 Gb/s · BAC 87.5%", [["case 3", "#1/2"]]]);
+  assert.deepEqual(shown(worst), ["Largest loss 2 Gb/s (25.0%), case 3 · Delivered in this case 6 of 8 Gb/s · BAC 87.5%", []]);
   assert.equal(shown([fact("Delivered in time", rate(14), { of: rate(38) }), fact("max_delay", { exact: "2/1", approx: 2, unit: "ms", text: "2 ms" }), fact("Needed in time", { ...share(0.3), text: "30%" }, { bound: "at_least" })])[0],
     "Delivered in time 14 of 38 Gb/s · max_delay 2 ms · Needed in time at least 30%");
   assert.equal(shown([fact("Capacity", { ...rate(16), text: "16 Gb/s" }), fact("Scale across the boundary", { exact: "2/1", approx: 2, unit: null, text: "2" }, { bound: "at_most" }), fact("Needed at scale 1.25", { ...rate(10), text: "10 Gb/s" })])[0], "Capacity 16 Gb/s · Scale across the boundary up to 2 · Needed at scale 1.25: 10 Gb/s");
@@ -997,6 +997,16 @@ test("All answers say a time as words", async () => {
   const { host } = await results({ questions: [question("static"), question("timed", { type: "loss_over_time" })], lists: [shown, nodes], list: { ...shown, rows: [], found: 0, rest: null } });
   const said = classed(host, "questions")[0].children[1].children[1].children[1].textContent;
   assert.equal(said, "Any one node (4) up to 50.0% lost during convergence, 50 ms");
+});
+
+test("the number of a case opens it wherever the API knows it, with a list of its own or without", async () => {
+  const place = more => ({ number: 7, study: 0, case: null, run: null, ...more }), named = (name, more, one = {}) => question(name, { text: [line("said", null, true, [fact("Largest", "1", { case: place(more) })])], ...one });
+  const placed = list("placed", "link", 2, { time_questions: ["joined"] }), events = list("events", "link", 2, { several_events: true });
+  const { host } = await results({ questions: [question("placed"), named("joined", { run: 1 }), named("events", { run: 2 }), named("grown", { study: 1, case: 3 }), named("flow", { study: null })],
+    lists: [placed, events], list: { ...placed, rows: [], found: 0, rest: null } });
+  const links = tagged(classed(host, "questions")[0], "a").filter(one => one.textContent === "case 7").map(one => readAddress(one.attributes.href));
+  assert.deepEqual(links.map(({ page, state }) => [page, state.question, state.study, state.case, state.run]),
+    [["case", "joined", undefined, undefined, "1"], ["run", "events", undefined, undefined, "2"], ["case", "grown", "1", "3", undefined]]);
 });
 
 test("the tabs stand in the order that NetLab gives", async () => {
