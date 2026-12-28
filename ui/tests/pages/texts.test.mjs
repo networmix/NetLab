@@ -51,7 +51,7 @@ test("CSS and the attribute title hold no explanation, because it belongs in a t
     });
   }));
   assert.deepEqual(titles, []);
-  assert.ok(long("The path starts here.") && long("one two three four five six seven") && !long("St. 5 of 9 · 3 km"));
+  assert.ok(long("The path starts here.") && long("one two three four five six seven") && !long("Median · 3 of 5 runs"));
 });
 
 test("a text about a share takes the share that the report has chosen", () => {

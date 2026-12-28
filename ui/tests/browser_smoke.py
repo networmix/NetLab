@@ -4632,7 +4632,7 @@ STATES_ON_PAGE = r"""([skipped, words]) => {
     if (!node || !stops(node)) return false;
     node.focus({ preventScroll: true });
     const tip = document.getElementById(node.getAttribute("aria-describedby"));
-    return tip?.getAttribute("role") === "tooltip" && Boolean(tip.innerText.trim());
+    return tip?.getAttribute("role") === "tooltip" && Boolean(tip.textContent.trim());
   };
   const headings = cell => {
     const table = cell?.closest("table"), heads = table?.tHead?.rows ? [...table.tHead.rows].map(row => row.cells[cell.cellIndex]) : [];
