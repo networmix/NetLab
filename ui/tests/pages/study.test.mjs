@@ -516,3 +516,23 @@ test("a stopped run keeps its loss after convergence with the mark of the stop",
   assert.equal(line("Lost traffic after convergence"), "Lost traffic after convergenceup to 8.33%2 of 2 failures2 stopped");
   assert.equal(line("Lost traffic during convergence"), "Lost traffic during convergence–2 stopped");
 });
+
+test("timed comparisons share the quantity unit and use the longest run's clock", () => {
+  const amount = (approx, unit) => ({ approx, exact: `${approx}/1`, unit });
+  const own = { values: { lost_volume: amount(2318772, ["Gb/s", "ms"]), stable_from: amount(928, "ms") }, horizon: amount(10000, "ms") };
+  const other = { values: { lost_volume: amount(906550, "Mb"), stable_from: amount(2568801348, "ms") }, horizon: amount(31536000000, "ms") };
+  const result = pairedReadings([{ variant: "one", own, other, keys: Object.keys(own.values) }], "First", "Other");
+  assert.deepEqual(result.find("td").slice(1).map(one => one.textContent), ["2.32 Tb", "0.907 Tb", "0 min 0.928 s", "29 d 17 h 33 min 21.348 s"]);
+  assert.ok(result.find("td").slice(1).every(one => one.find("span")[0].dataset.tip === ""));
+});
+
+test("Study Cases shares the display unit down the lost volume column", () => {
+  const lost = approx => ({ approx, exact: `${approx}/1`, unit: ["Gb/s", "ms"] });
+  const found = { table: "case_summary", columns: [{ key: "lost", label: "Lost", kind: "metric", unit: ["Gb/s", "ms"] }],
+    sort: [], total: 2, offset: 0, runs: { used: 1, planned: 1 },
+    rows: [{ lost: lost(2318772), loss_bound: "exact" }, { lost: lost(906550), loss_bound: "at_least" }] };
+  const parts = rowsPanel(found, { tab: "cases" }, { timed: true, find() {}, move() {} });
+  const table = parts.flatMap(one => one instanceof Node ? one.find("table") : [])[0];
+  assert.deepEqual(table.find("td").map(one => one.textContent), ["2.32 Tb", "at least 0.906 Tb"]);
+  assert.ok(table.find("td").every(one => one.find("span")[0].dataset.tip === ""));
+});

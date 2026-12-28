@@ -614,6 +614,7 @@ def _base_rows(
                 )
                 if (stop := observation.time_stop) is not None:
                     base["time_status"] = stop["reason"]
+                    base["time_stop"] = stop
                     base["time_coverage"] = " / ".join(
                         f"{fraction_text(read_fraction(stop[key]['exact']))} {stop[key]['unit']}"
                         for key in ("start", "end", "horizon")

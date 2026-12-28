@@ -138,10 +138,10 @@ export function readableQuantityFormatter(quantities) {
   return value => format([{ value }])[0];
 }
 
-/** Format groups of readings in the unit chosen from comparable quantities. */
+/** Format groups of readings in the unit chosen from comparable quantities. `convert` uses that unit without rounding. */
 export function readableReadingFormatter(quantities) {
   const amounts = quantities.filter(quantity => !absent(quantity));
-  const original = readings => quantityReadingTexts(readings, { showUnit: true });
+  const original = Object.assign(readings => quantityReadingTexts(readings, { showUnit: true }), { convert: reading => reading });
   if (!amounts.length || amounts.some(({ approx }) => !Number.isFinite(approx))) return original;
 
   const unit = unitText(amounts[0].unit) ?? "";
@@ -170,15 +170,13 @@ export function readableReadingFormatter(quantities) {
     if (amount.unit !== family[index] || !Number.isFinite(amount.approx)) return quantityText(amount, "number", true);
     return `${(Math.abs(amount.approx) >= 1000 ? whole : readable)(amount.approx)} ${amount.unit}`;
   };
-  return readings => {
-    const converted = readings.map(reading => {
-      const amount = reading?.value;
-      if (absent(amount) || !Number.isFinite(amount.approx)) return reading;
-      const source = family.indexOf(unitText(amount.unit));
-      return source < 0 ? reading : scaleReading(reading, 3 * (source - index), family[index]);
-    });
-    return quantityReadingTexts(converted, { showUnit: true, digits: 3, minPlaces: 0, writeExact });
+  const convert = reading => {
+    const amount = reading?.value;
+    if (absent(amount) || !Number.isFinite(amount.approx)) return reading;
+    const source = family.indexOf(unitText(amount.unit));
+    return source < 0 ? reading : scaleReading(reading, 3 * (source - index), family[index]);
   };
+  return Object.assign(readings => quantityReadingTexts(readings.map(convert), { showUnit: true, digits: 3, minPlaces: 0, writeExact }), { convert });
 }
 
 /** A decimal unit conversion applies to the estimate and the exact reading alike. */
