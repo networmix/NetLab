@@ -13,6 +13,7 @@ from .results import Quantity
 _NOTHING_TO_MEASURE = (
     "no_traffic",
     "no_change",
+    "no_delay",
     "no_time",
     "not_in_interval",
     "interrupted",
@@ -24,6 +25,7 @@ _WORDS = {
     "not_run": "not run",
     "no_traffic": "no traffic offered",
     "no_change": "no route changed",
+    "no_delay": "no time elapsed",
     "no_time": "no time to measure",
     "not_in_interval": "not in this interval",
     "interrupted": "interrupted by the next event",
@@ -34,7 +36,7 @@ _WORDS = {
 class ReadingGap:
     """Why one run, case or period has no complete reading.
 
-    No traffic, no change, zero duration, interrupted periods and phases outside
+    No traffic, no change, a change without delay, zero duration, interrupted periods and phases outside
     the interval leave nothing to measure. The other kinds describe an unknown value.
     """
 
@@ -45,6 +47,7 @@ class ReadingGap:
         "not_run",
         "no_traffic",
         "no_change",
+        "no_delay",
         "no_time",
         "not_in_interval",
         "interrupted",

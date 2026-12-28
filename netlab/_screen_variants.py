@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from ._combined import PartReading, ReadingGap, combine_readings
 from ._comparison import ScalarReading, _effect, compared_metrics
 from ._losses import Participation, WeightedLoss
+from ._run_course import NEEDS_RECOVERY
 from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view, time_part
 from ._screen_groups import (
     caption,
@@ -24,7 +25,6 @@ from ._screen_groups import (
 )
 from ._screen_questions import QuestionScope, scope_facts
 from .metrics.distributions import common_points, middle_value
-from .metrics.time import NEEDS_RECOVERY
 from .results import Quantity
 from .run_record import STATUSES
 

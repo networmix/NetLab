@@ -142,6 +142,12 @@ unknown or only a lower bound. If something happens after the start of the run, 
 an outage, a repair or planned work, it is known only with `recovery` in the record. A
 failure that lasts through the run does not need it.
 
+Convergence takes time, so the time is never 0. If routes changed as soon as the event
+came, as in a model without detection, SPF and FIB delays, the reading has no value and
+its gap `no_delay` says that no time elapsed. If no route changed, the gap is
+`no_change`. Neither counts for `largest_convergence`, which is `None` if every run is
+like that.
+
 `TimeRun.stable_from` is a moment: the start of the final stable interval, measured from
 time zero. The loss line prints it as `stable from`. If link A fails at the start, link B
 fails at 150 ms and routes settle 50 ms after each, the convergence time is 50 ms and the

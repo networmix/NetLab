@@ -14,10 +14,6 @@ if TYPE_CHECKING:
     from netlab_model import Model
 
 TIME_METRICS_VERSION = "2"
-NEEDS_RECOVERY = (
-    "Routing changes are not recorded: set recovery: true under study.time_outputs"
-)
-"""Why a study does not know a convergence time, and how to have it."""
 Exact = int | Fraction
 
 

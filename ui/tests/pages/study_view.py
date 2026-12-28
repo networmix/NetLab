@@ -3,14 +3,23 @@
 Prints the answers to the page as JSON: ``whole`` with all four runs, and ``part`` while
 the second run of each variant is still being computed. In both, another run stands
 beside the study. ``cases`` has the distribution over the cases, with the failed
-elements of one kind of failure.
+elements of one kind of failure. ``timed`` has two studies of one time question without
+metrics side by side, the second one without its route changes, and ``quantities`` the
+readings of each type of question.
 """
 
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from netlab import ModelJob, read_run, readings, run_jobs
+from netlab import (
+    ModelJob,
+    TimeSelection,
+    answer_readings,
+    read_run,
+    readings,
+    run_jobs,
+)
 from netlab._screen_study import ScreenStudy, study_view
 from netlab.views import screen_report, screen_summary, table_view, variants_view
 
@@ -80,6 +89,44 @@ def model(rate, capacity):
     }
 
 
+def over_time(folder):
+    """Compare a question over time that names no metric with a run that kept less."""
+    asked = model(10, 6)
+    asked["domains"]["net"]["forwarding"] = {
+        "routing": "shortest_paths",
+        "admission": "none",
+    }
+    for node in asked["network"]["nodes"].values():
+        node |= {"detection_time": 0, "fib_update_time": 1, "local_repair": False}
+    asked["domains"]["net"]["spf_delay"] = 0
+    asked["failures"]["second"] = {"links": "y"}
+    asked["questions"] = {
+        "timed": {
+            "type": "loss_over_time",
+            "demands": "**",
+            "failures": "cut",
+            "horizon": 8,
+            "outages": [{"failures": "second", "start": 4, "end": 6}],
+        },
+        "flow": {"type": "max_flow", "source": "A", "destination": "Z"},
+    }
+    studies, quantities = [], []
+    for recovery in (True, False):
+        kept = TimeSelection(delivery=True, recovery=recovery)
+        path = folder / f"timed-{recovery}.run.json"
+        run_jobs([ModelJob("one", asked, path, workers=1, time_outputs=kept)])
+        run = read_run(path)
+        studies.append(ScreenStudy.from_runs([run]))
+        quantities += [one for name in run for one in answer_readings(run[name])]
+    pairs = {
+        name: variants_view(
+            studies[0], answer_question="timed", other=other, other_question="timed"
+        )
+        for name, other in zip(("same", "missing"), studies, strict=False)
+    }
+    return {"timed": pairs, "quantities": quantities}
+
+
 def main(folder):
     jobs = [
         ModelJob(
@@ -122,7 +169,7 @@ def main(folder):
                 for table in ("case_summary", "demand_summary")
             },
         }
-    print(json.dumps(answers))
+    print(json.dumps(answers | over_time(folder)))
 
 
 if __name__ == "__main__":

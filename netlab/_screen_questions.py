@@ -432,7 +432,10 @@ def pair_readings(
                         for key, value in beside["values"].items()
                         if value is not None
                     }
-                    if first_values != second_values or not first_values:
+                    if (first_values ^ second_values) == {"convergence"}:
+                        lacking = beside if "convergence" in first_values else left
+                        reasons[lacking["convergence_reason"]] = None
+                    elif first_values != second_values or not first_values:
                         reasons[missing] = None
                     measured = first_values & second_values
                     shared = [

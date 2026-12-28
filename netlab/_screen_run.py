@@ -17,7 +17,7 @@ from netlab_model import Model, Number, fraction_text, read_fraction
 from ._combined import PartReading, ReadingGap, combine_readings
 from ._failure_list import messages
 from ._losses import LossKey, _identity, losses
-from ._run_course import TrafficPeriod, _loss_integral
+from ._run_course import TrafficPeriod, _loss_integral, explained, without_time
 from ._screen_data import Object
 from ._screen_study import ScreenConflict
 from ._screen_table import _csv_number
@@ -503,7 +503,9 @@ def _period_readings(
                 "during",
                 start,
                 middle,
-                "no_change" if period.get("no_change") else "no_time",
+                without_time(run, start, end).kind
+                if period.get("no_change")
+                else "no_time",
             ),
             ("after", middle, end, "no_time"),
         )
@@ -1307,7 +1309,9 @@ def time_run_view(
     else:
         parts = [PartReading(None, ReadingGap("not_recorded"))]
     convergence = combine_readings(
-        "largest", parts or [PartReading(None, ReadingGap("no_time"))]
+        "largest",
+        [explained(part, chosen, left, right) for part in parts]
+        or [PartReading(None, ReadingGap("no_time"))],
     )
     duration = convergence.value
     lost = (

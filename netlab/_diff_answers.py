@@ -32,6 +32,7 @@ from ._failure_laws import (
 )
 from ._failure_list import Failure, Followed, Loss, _time_lists
 from ._planned import _UnavailableDemand
+from ._run_course import convergence_reason
 from ._screen_data import _p99 as path_stretch
 from ._traffic import (
     Offer,
@@ -70,8 +71,17 @@ def _digest(value: object) -> str:
 def reading(
     before: Object | None, after: Object | None, reason: str | None = None
 ) -> Object:
-    """Pair two readings, with their difference or the reason why there is none."""
+    """Pair two readings, with their difference or the reason why there is none.
+
+    A reading can be ``{"unknown": reason}`` in place of a quantity.
+    """
     delta = None
+    for one in (before, after):
+        if one is not None and "unknown" in one:
+            reason = one["unknown"]
+    before, after = (
+        None if one is not None and "unknown" in one else one for one in (before, after)
+    )
     if before is None or after is None:
         reason = reason or "reading unavailable"
     elif before["unit"] != after["unit"]:
@@ -343,10 +353,13 @@ def timed_largest(rows: Iterable[Failure]) -> Object:
 def _convergence(name: str, runs: Iterable[Followed]) -> Object:
     """The longest time from an event until the routes were at rest.
 
-    It is null if no run knows it, and left out if no route changed in any of them.
+    It has the reason if no run knows it, and is left out if no run took any time.
     """
     found = combine_readings("largest", (one.convergence for one in runs))
-    return {name: bounded(found)} if found.total else {}
+    if not found.total:
+        return {}
+    reason = convergence_reason(gap for gap, _ in found.gaps)
+    return {name: bounded(found) or {"unknown": reason}}
 
 
 def _timed_cases(
