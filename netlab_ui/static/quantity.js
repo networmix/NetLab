@@ -272,6 +272,49 @@ export function timeText(quantity, digits, composite = false) {
   return parts.join(" ") || "0 s";
 }
 
+const minuteSteps = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400];  // The round steps of an axis from a minute to a day, in seconds.
+const roundStep = least => { const power = 10 ** Math.floor(Math.log10(least)); return [1, 2, 5, 10].map(one => one * power).find(one => one >= least * (1 - 1e-9)); };
+
+/**
+ * How the times of one run are written wherever they stand: on its axis, at its events and as its duration.
+ * The unit is chosen once, from the time `length` that the run covers: ms below 10 s, s below 10 min, and from then on the
+ * form "1 h 30 min 0.123 s", for which `unit` is null. Every text has up to as many decimal places as it takes to tell
+ * the different `moments` apart, and at least three. The time since an event is not written here.
+ */
+export function runClock(length, moments = []) {
+  const timed = length.unit === "s" || length.unit === "ms", total = length.approx * (length.unit === "s" ? 1000 : 1);
+  const long = timed && total >= displayUnits.longTime.ms, unit = !timed ? length.unit : long ? null : total < 10000 ? "ms" : "s";
+  const [times, over] = !timed || (unit ?? "s") === length.unit ? [1n, 1n] : unit === "ms" ? [1000n, 1n] : [1n, 1000n];
+  const inUnit = at => { const [top, bottom] = amountFraction(at); return { top: top * times, bottom: bottom * over }; };
+  const known = [{ top: 0n, bottom: 1n }, ...moments.map(inUnit)].sort(compareBounds);
+  let places = Math.max(3, 3 - Math.floor(Math.log10(length.approx * Number(times) / Number(over) || 1)));
+  const alike = () => {
+    const shown = known.map(one => roundAtPlaces(one.top, one.bottom, places).number);
+    return shown.some((one, i) => i && one === shown[i - 1] && compareBounds(known[i - 1], known[i]) !== 0);
+  };
+  while (alike()) places += 1;
+  function write(at, digits, named = true) {
+    const { top, bottom } = inUnit(at), rounded = roundAtPlaces(top, bottom, digits);
+    if (!long) return [decimalText(rounded), named && unit].filter(Boolean).join(" ");
+    const minute = 60n * rounded.scale, minutes = rounded.number / minute, rest = rounded.number % minute;
+    const parts = [[minutes / 1440n, "d"], [minutes / 60n % 24n, "h"], [minutes % 60n, "min"]].flatMap(([count, name]) => count ? [`${whole(count)} ${name}`] : []);
+    return [...parts.length ? parts : ["0 min"], ...rest ? [`${decimalText({ ...rounded, number: rest })} s`] : []].join(" ");
+  }
+  /** The marks of an axis, at most `most` round steps apart, between two numbers in the unit of the answer. The axis names the unit. */
+  function ticks(start, end, most) {
+    if (!(end > start)) return [];
+    const size = Number(over) / Number(times), least = (end - start) / size / most;
+    const step = !long || least <= 30 ? roundStep(least) : least <= 86400 ? minuteSteps.find(one => one >= least * (1 - 1e-9)) : 86400 * roundStep(least / 86400);
+    const digits = Math.max(places, -Math.floor(Math.log10(step))), found = [];
+    for (let i = Math.ceil(start / size / step - 1e-9); i * step * size <= end * (1 + 1e-12); i += 1) {
+      const at = Number((i * step * size).toPrecision(12));
+      found.push({ at, text: write({ approx: at }, digits, false) });
+    }
+    return found;
+  }
+  return { unit, text: at => absent(at) ? "–" : write(at, places), ticks };
+}
+
 export const atLeastMinute = ({ approx, unit }) => approx >= (unit === "ms" ? 60000 : 60);
 
 // A dimension is a name, a number or the parts of a compound variant.

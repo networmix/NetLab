@@ -198,12 +198,13 @@ test("the map shows the ends of a demand whose path is not recorded", () => {
     chosen: { leaf: ["bulk", 0], from: ["nyc"], to: ["den"] },
     rows: [{ leaf: ["bulk:0", 0], from: ["bwi"], to: ["den"] }],
   };
-  assert.deepEqual(drawn({ down, demands }, ["bulk", 0], true), { down, path: { steps: [], ends: ["nyc", "den"] } });
-  assert.deepEqual(drawn({ down, demands }, ["bulk:0", 0], true), { down, path: { steps: [], ends: ["bwi", "den"] } });
-  assert.deepEqual(drawn({ down, demands }, ["bulk", 1], true), { down });
+  assert.deepEqual(drawn({ down, demands }, ["bulk", 0]), { down, path: { steps: [], ends: ["nyc", "den"], title: "nyc → den" } });
+  assert.deepEqual(drawn({ down, demands }, ["bulk:0", 0]), { down, path: { steps: [], ends: ["bwi", "den"], title: "bwi → den" } });
+  assert.deepEqual(drawn({ down, demands }, ["bulk", 1]), { down });
   const path = { from: "nyc", to: "den", steps: [["nyc", "chi", 1]] };
-  assert.deepEqual(drawn({ down, demands, path }, ["bulk", 0], true).path, { steps: path.steps, ends: ["nyc", "den"] });
-  assert.deepEqual(drawn({ down, demands, path }, undefined, false), { down });
+  assert.deepEqual(drawn({ down, demands, path }, ["bulk", 0]).path, { steps: path.steps, ends: ["nyc", "den"], title: "nyc → den" });
+  // Without a choice it is the path of the demand that waited longest.
+  assert.deepEqual(drawn({ down, demands, path }, undefined).path, { steps: path.steps, ends: ["nyc", "den"], title: "nyc → den" });
 });
 
 test("the links of a case start with all that failed", () => {
@@ -322,6 +323,11 @@ test("a case calls nodes and places as the answer does and keeps the addresses i
   assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den", "metro-1/pop[1] → den"]);
   const fib = { changed: 0, total: 1, demands: {}, rows: [{ to: "metro-1/pop[1]", hops: [{ to: "metro-1/pop[2]" }], tunnels: [], was: null, protocol: "igp", next: null }] };
   assert.match(shown(nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib, updates: { rows: [], total: 0 }, loads: [], path: null } })), /\|Atlanta, GA: pop\[3\]\|.*Atlanta, GA: pop\[1\]Atlanta, GA: pop\[2\]IGP/);
+  // The node itself has a local route and is not counted among the destinations.
+  const own = { ...fib, rows: [...fib.rows, { to: "metro-1/pop[3]", local: true, hops: [], tunnels: [], was: null, protocol: "local", next: null }] };
+  const table = shown(nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib: own, updates: { rows: [], total: 0 }, loads: [], path: null } }));
+  assert.match(table, /1 destination.*Atlanta, GA: pop\[3\]Local/);
+  assert.doesNotMatch(table, /No route|First|Locallocal/);
   const updates = { total: 1, rows: [{ at: "3", node: "metro-1/pop[1]", routes: 2, changes: [{ was: { hops: [{ to: "metro-2/pop[1]", link: "x" }], tunnels: [] }, now: { hops: [], tunnels: [] }, routes: 2, to: ["metro-1/pop[2]", "metro-2/pop[1]"] }] }] };
   const updated = nodesPanel({ ...all, fib: true, course, moment: { fib: null, updates, nodes: [], node_list: { names: [], total: 0 } } });
   assert.match(shown(updated), /3 sAtlanta, GA: pop\[1\]Atlanta, GA: metro-2\/pop\[1\] → No routeAtlanta, GA: pop\[2\], Atlanta, GA: metro-2\/pop\[1\]\|\|/);
@@ -530,15 +536,15 @@ test("the end of a proposal stops its check", async () => {
 test("a case starts with its limits, and names the demands that are late", () => {
   const exact = (exact, unit = null) => ({ exact, unit }), rate = approx => ({ approx, unit: "Gb/s" }), flow = (name, late) => ({ leaf: [name, 0], from: ["A"], to: ["B"], offered: rate(10), late: rate(late) });
   const rows = [
-    { text: "max_loss 5 Gb/s", limit: exact("5/1", "Gb/s"), broken: true, value: { ...exact("9/1", "Gb/s"), text: "9 Gb/s" } }, { text: "max_utilization 80%", limit: exact("4/5"), broken: false, value: null },
-    { text: "max_delay 2 ms", limit: exact("2/1", "ms"), broken: true, value: { ...exact("7/19"), text: "36.8421%" }, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
+    { bound: "max_loss", text: "max_loss 5 Gb/s", limit: exact("5/1", "Gb/s"), broken: true, value: { ...exact("9/1", "Gb/s"), text: "9 Gb/s" } }, { bound: "max_utilization", text: "max_utilization 80%", limit: exact("4/5"), broken: false, value: null },
+    { bound: "max_delay", text: "max_delay 2 ms", limit: exact("2/1", "ms"), broken: true, value: { ...exact("7/19"), text: "36.8421%" }, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
   ];
   const said = shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows } }));
-  assert.equal(verdictOf({ verdict: "violated", rows }), "Limits violated: max_loss 5 Gb/s, max_delay 2 ms");
+  assert.equal(verdictOf({ verdict: "violated", rows }), "Over the limit: lost traffic 5 Gb/s, delay 2 ms");
   assert.equal(verdictOf({ verdict: "held", rows: [rows[1]] }), "Limits held");
-  assert.match(said, /max_loss 5 Gb\/sviolated9 Gb\/smax_utilization 80%heldmax_delay 2 msviolated14 of 38 Gb\/s in time, 36.8421%/);
+  assert.match(said, /lost traffic 5 Gb\/sviolated9 Gb\/slink utilization 80%helddelay 2 msviolated14 of 38 Gb\/s in time, 36.8421%/);
   // Both demands go from A to B, so their names tell them apart.
-  assert.match(said, /Late, max_delay 2 ms.*A → B · first1010A → B · second104/);
+  assert.match(said, /Late, delay 2 ms.*A → B · first1010A → B · second104/);
   const unknown = { ...rows[2], late: null, can_find_late: true };
   assert.match(shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows: [unknown] } })), /Find late demands$/);
   assert.deepEqual(limitsPanel({ ...parts, limits: null }), []);

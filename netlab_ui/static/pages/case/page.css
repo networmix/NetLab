@@ -7,6 +7,8 @@
 .case .head { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); align-items: center; }
 .case h1 { margin: 0; overflow-wrap: anywhere; }
 .case .variant { margin: 0; color: var(--muted); font-size: var(--text-small); overflow-wrap: anywhere; }
+/* The way back, and the way to the failures or events beside this one. */
+.case-way { display: flex; gap: var(--space-4); align-items: center; justify-content: space-between; }
 .walk { display: flex; gap: var(--space-2); align-items: center; font-variant-numeric: tabular-nums; }
 .go { display: grid; place-items: center; width: var(--control); height: var(--control); border: 1px solid var(--line); border-radius: var(--round); color: var(--ink); text-decoration: none; }
 span.go { opacity: .45; }
@@ -14,7 +16,8 @@ span.go { opacity: .45; }
 .case .events { display: flex; flex-wrap: wrap; gap: 0 var(--space-6); max-height: 72px; margin: var(--space-1) 0 0; padding: 0; overflow: auto; list-style: none; }
 .case .events a { display: inline-block; min-height: var(--control-least); margin-right: var(--space-2); }
 .case .events [aria-current] { font-weight: 600; }
-.strip { display: block; width: 100%; height: 26px; margin-top: var(--space-2); border-bottom: 1px solid var(--line); cursor: pointer; }
+.strip { display: block; width: 100%; height: 26px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.whole-run { margin-bottom: var(--space-2); }
 .whole-run .scale { position: relative; height: 18px; color: var(--muted); font-size: var(--text-mark); }
 .whole-run .scale span { position: absolute; top: 0; }
 .whole-run .scale .unit { right: 0; padding-left: var(--space-2); background: var(--surface); }
@@ -134,10 +137,6 @@ span.go { opacity: .45; }
 @media (max-width: 599px) {
   .case { padding: var(--space-3) var(--space-4); }
   .case .figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); }
-  /* The arrows stand beside the way back. */
-  .case-top { position: relative; }
-  .case-top:has(.head .walk) > .up { min-height: var(--control); }
-  .case .head .walk { position: absolute; top: 0; right: 0; }
   .map-room, .scene.static .map-room { height: 420px; }
   .parts a { padding: 0 var(--space-2); }
 }

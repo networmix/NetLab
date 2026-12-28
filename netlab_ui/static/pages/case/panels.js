@@ -46,8 +46,10 @@ function chosenDemand({ demands }, units, names) {
 /** Whether some texts together hold all the words that are looked for. */
 const has = (words, ...texts) => { const all = texts.join(" ").toLowerCase(); return words.every(one => all.includes(one)); };
 
+/** A limit in words, where the answer has the name of its field. */
+const limitName = ({ bound, text: said }) => said.replace(bound, text.limits.bounds[bound] ?? bound);
 /** Whether the case keeps the limits of its question, with the names of the broken ones. */
-export const verdictOf = ({ verdict, rows }) => verdict === "violated" ? `${text.limits.violated}: ${list(rows.filter(one => one.broken).map(one => one.text))}` : text.limits.held;
+export const verdictOf = ({ verdict, rows }) => verdict === "violated" ? `${text.limits.violated}: ${list(rows.filter(one => one.broken).map(limitName))}` : text.limits.held;
 
 /** What the case has instead of a broken limit, and the demands that are late. */
 export function limitsPanel({ limits, link, chosen, findLate, names = addresses }) {
@@ -59,8 +61,8 @@ export function limitsPanel({ limits, link, chosen, findLate, names = addresses 
   };
   const late = rows.filter(one => one.late?.total), pairs = Map.groupBy(new Map(late.flatMap(one => one.late.rows).map(one => [tupleKey(one.leaf), one])).values(), pairKey);
   return [
-    table(words.title, heads(words.limit, words.result, words.value), rows.map(one => element("tr", { class: one.broken ? "broken" : null }, element("td", {}, tip(element("span", {}, one.text), exactText(one.limit))), element("td", { class: "limit-value" }, one.broken ? words.broken : words.kept), element("td", {}, ...[said(one)].flat())))),
-    ...late.flatMap(({ text: limit, late: { rows: found, total } }) => [element("h3", {}, words.late(limit)), table(words.late(limit), heads(text.loss.demand, number("th", `${words.offered}, ${found[0].offered.unit ?? ""}`), number("th", words.missing)), found.map(one =>
+    table(words.title, heads(words.limit, words.result, words.value), rows.map(one => element("tr", { class: one.broken ? "broken" : null }, element("td", {}, tip(element("span", {}, limitName(one)), exactText(one.limit))), element("td", { class: "limit-value" }, one.broken ? words.broken : words.kept), element("td", {}, ...[said(one)].flat())))),
+    ...late.map(one => [limitName(one), one.late]).flatMap(([limit, { rows: found, total }]) => [element("h3", {}, words.late(limit)), table(words.late(limit), heads(text.loss.demand, number("th", `${words.offered}, ${found[0].offered.unit ?? ""}`), number("th", words.missing)), found.map(one =>
       opens(sameDemand(chosen, one.leaf), element("td", {}, element("a", { href: link(demandAddress(one.leaf)), title: flowTip(one, names, one.leaf[0]) }, ...namedDemand(one, pairs, flowName(one, names)))), number("td", amount(one.offered.approx)), number("td", amount(one.late.approx))))),
       total > found.length ? note(text.loss.more(total - found.length)) : ""]),
     ...rows.some(one => one.can_find_late) ? [element("p", {}, button(words.find, findLate))] : [],
@@ -71,7 +73,8 @@ export function lossPanel({ moment, network, units, course, link, chosen, find, 
   const { places, demands, reasons } = moment, said = (one, by) => one.node ? by.node(one.node) : text.flow(by.node(one.from), by.node(one.to));
   const name = one => said(one, names), title = one => tipOf(said(one, addresses), name(one));
   if (!demands) return [note(text.loss.notRecorded)];
-  const own = chosenDemand(moment, units, names);
+  // The map can show the path of a demand that nobody has chosen.
+  const own = chosen || demands.whole ? chosenDemand(moment, units, names) : [];
   if (!demands.total) return [...own, note(text.loss.none)];
   // An answer can be without the reasons, and a record without the network that has no failures.
   const { rows } = demands, pairs = Map.groupBy(rows, pairKey), known = rows.some(one => Object.keys(one.loss).length), whole = rows.some(one => one.healthy !== null), tab = course?.routes ? "path" : "loss";
@@ -196,8 +199,9 @@ export function nodesPanel({ clock, fib: tables = false, moment, units, link, no
   if (!fib) return [back, element("h3", {}, called.show(node)), note(text.nodes.unknown), ...links];
   const hop = one => element("a", { href: link({ node: one.to }) }, called.show(one.to));
   const plain = hops => hopsOf(hops, called);
-  const ways = row => row.tunnels.length ? row.tunnels.map(one => element("div", {}, `${text.fib.tunnel} `, element("small", {}, list(one.links)))) : row.hops.length ? join(row.hops.map(hop)) : [element("strong", {}, text.fib.noRoute)];
-  const path = moment.path;
+  const ways = row => row.tunnels.length ? row.tunnels.map(one => element("div", {}, `${text.fib.tunnel} `, element("small", {}, list(one.links)))) : row.hops.length ? join(row.hops.map(hop)) : row.local ? [text.fib.local] : [element("strong", {}, text.fib.noRoute)];
+  // The node itself is in the table and is not one of the destinations that are counted.
+  const path = moment.path, others = fib.rows.filter(row => row.to !== node).length;
   const toDemand = (leaf, label) => element("a", { href: link({ ...demandAddress(leaf), tab: "path" }), title: leaf[0] }, label);
   function destination(to) {
     if (path?.from === node && path.to === to) return [toDemand(path.leaf, called.show(to))];
@@ -213,14 +217,14 @@ export function nodesPanel({ clock, fib: tables = false, moment, units, link, no
   return [back, element("h3", {}, called.show(node)), note(fib.changed ? text.fib.changed(fib.changed, fib.total) : text.nodes.routes(fib.total)),
     table(text.fib.title, heads(text.fib.destination, text.fib.next, text.fib.protocol, number("th", text.fib.update)), fib.rows.map(row => {
       return element("tr", { class: row.was ? "changed" : null }, element("td", {}, ...destination(row.to), row.mesh ? element("small", {}, ` ${row.mesh}`) : ""),
-        element("td", {}, ...ways(row), row.was ? element("small", { class: "was" }, text.fib.was(plain(row.was))) : ""), element("td", {}, text.fib.protocols[row.protocol] ?? row.protocol ?? ""),
+        element("td", {}, ...ways(row), row.was ? element("small", { class: "was" }, text.fib.was(plain(row.was))) : ""), element("td", {}, row.local ? "" : text.fib.protocols[row.protocol] ?? row.protocol ?? ""),
         number("td", row.next ? element("a", { href: link({ at: row.next }) }, clock(row.next)) : ""));
     })),
-    fib.total > fib.rows.length ? note(text.fib.first(fib.rows.length)) : "", ...updated(updates, link, clock, false, called), ...links];
+    fib.total > others ? note(text.fib.first(others)) : "", ...updated(updates, link, clock, false, called), ...links];
 }
 
 /** The next hops of a route in one line. */
-const hopsOf = ({ hops, tunnels }, names) => list([...hops.map(one => names.node(one.to)), ...tunnels.map(one => `${text.fib.tunnel} ${list(one.links)}`)]) || text.fib.noRoute;
+const hopsOf = ({ local, hops, tunnels }, names) => list([...hops.map(one => names.node(one.to)), ...tunnels.map(one => `${text.fib.tunnel} ${list(one.links)}`)]) || (local ? text.fib.local : text.fib.noRoute);
 
 function updated(updates, link, clock, all, names) {
   if (!updates?.total) return [note(text.nodes.none)];
