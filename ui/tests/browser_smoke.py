@@ -530,6 +530,34 @@ questions:
 """
 
 
+# Each link fails, and at 150 ms the link B – C too, after the routes came to rest.
+TWO_EVENTS_MODEL = """\
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes: {A: {}, B: {}, C: {}}
+  links:
+    ab: {ends: [A, B], capacity: 10}
+    ac: {ends: [A, C], capacity: 10}
+    bc: {ends: [B, C], capacity: 10}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}, spf_delay: 20}
+rules:
+  - {nodes: '**', set: {detection_time: 10, fib_update_time: 20, local_repair: false}}
+demands:
+  wide: {source: A, destination: B, rate: 8}
+failures:
+  one-link: {links: '**', any: 1}
+  hub: {links: bc}
+questions:
+  timed:
+    type: loss_over_time
+    demands: '**'
+    failures: one-link
+    horizon: 300
+    outages: [{failures: hub, start: 150}]
+"""
+
+
 OUTAGE_STUDY = """\
 units: {time: s, rate: Gb/s, resolution: 1}
 network:
@@ -4459,6 +4487,11 @@ def check_old_numbers(
         path = project / f"{name}.run.json"
         run_jobs([ModelJob("net", model, path, workers=1)])
         os.utime(path, (at * 1000, at * 1000))
+    late = project / "late.yaml"
+    late.write_text(TWO_EVENTS_MODEL, encoding="utf-8")
+    kept = TimeSelection(delivery=True, recovery=True)
+    path = project / "late.run.json"
+    run_jobs([ModelJob("late", late, path, workers=1, time_outputs=kept)])
 
     def second_question(page: Page) -> None:
         button(page, "One node fails (3)").click()
@@ -4597,6 +4630,14 @@ def check_old_numbers(
             (".case-top h1", ".figures"),
             (".go:focus",),
             (".side-tabs a", "case=2"),
+        ),
+        (
+            "case?record=late.run.json&question=timed&run=0&event=0",
+            record,
+            next_failure,
+            (".case-top h1", ".figures", ".course"),
+            (".go:focus",),
+            (".side-tabs a", "event=150"),
         ),
     )
     for width in WIDTHS:

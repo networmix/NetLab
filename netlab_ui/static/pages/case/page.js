@@ -12,6 +12,7 @@
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { enterCard, nameCard } from "../../frame/focus.js";
 import { readAddress } from "../../frame/address.js";
+import { leaveNumbers } from "../../frame/stale.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tupleKey } from "../../identity.js";
 import { exactText, svgElement } from "../../dom.js";
@@ -64,6 +65,8 @@ export const up = state => holds(state) ? { page: "case", state: without(state, 
 /** The page that opened this case, when its address says so: a table or a study with all that is chosen there. */
 const back = state => state.above ? readAddress(state.above) : null;
 
+/** What belongs to one failure, or to one event of a run. */
+const ofFailure = ".case-top > :not(.up, .run-status-notice), .course, .side-body";
 /** The record that stands beside this one in the list of failures. */
 const compared = ["versus", "versus_revision"];
 /** What stays chosen on the way to the next failure. */
@@ -555,8 +558,11 @@ export function mount(host, app) {
     if (state.node_group !== undefined && !readNodeGroup(state.node_group)) return refuse(text.address.nodes);
     const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state);
     // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
-    waits(Boolean(known.key) && known.key !== key);
-    if (scene && known.key !== key) keepFocus(host, () => scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts })));
+    const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null, other = known.key !== key || !isIn(chosen, known.failure?.time);
+    waits(Boolean(known.key) && other);
+    // A time in the part of another event is another choice too, but one in the same part is not.
+    if (scene && known.key === key && other) leaveNumbers(host, [[ofFailure, ["part"]]], { part: known.failure.time.start }, { part: chosen });
+    if (scene && other) keepFocus(host, () => scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts })));
     clearTimeout(waiting);
     const empty = notice => {
       clear();
@@ -573,7 +579,6 @@ export function mount(host, app) {
     }
     const ask = (view, more) => visit.request("/screens/record", { id, revision, view, ...more });
     const named = { question, study, ...one };
-    const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
     // The server reads the record again when the file has changed or another one was open.
     if (known.id !== id || known.revision !== revision) {
       clear();
@@ -666,5 +671,5 @@ export function mount(host, app) {
   }
   /** The failure or the event before this one (-1) or after it (1), for the arrow keys. */
   const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href && !link.closest("[data-old]") ? readAddress(new URL(link.href).hash) : null; };
-  return { numbers: [[".case-top > :not(.up, .run-status-notice), .course, .side-body", ["question", "study", "case", "run", "failure_group"]]], show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
+  return { numbers: [[ofFailure, ["question", "study", "case", "run", "failure_group"]]], show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
 }
