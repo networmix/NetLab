@@ -220,7 +220,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   Rows run one at a time, or up to six together with `--rows-at-once`. Their memory
   budget now follows available memory and is divided among concurrent rows. Use
   `--row-memory-mib` (or Python’s `row_memory_mib`) to set the budget per row. The UI
-  accounts for background Study readers before starting a run.
+  accounts for readers before starting a run. Results and Case can use more memory
+  to open a large record when the machine has room.
 - **Run options** selects the questions of a single model. The file of a study says itself
   which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.

@@ -271,7 +271,7 @@ The screens show rounded numbers. JSON and Python have the exact fractions.
 | Solving a row | 60 seconds unless you change it, one thread and the run memory budget described below |
 | Building a row from a recipe | 60 seconds unless you change it. Builds in a run use its memory budget. A Census draft build gets 600 seconds and 12 GiB |
 | Text in the editor | 2 MiB. A larger file can still be checked and run as it is |
-| Opening a record | 60 seconds and 3 GiB |
+| Opening a record in Results or Case | 60 seconds and 3 GiB. Large records can use up to 12 GiB when memory is available |
 | Reading a study or its tables | 300 seconds and 12 GiB |
 
 Set higher time limits when you start the workspace. The largest settings are
@@ -288,7 +288,7 @@ A run reserves one row budget for each row it can run at the same time. Its
 coordinator and workers share that total, and each process is capped at one row
 budget. NetLab checks available memory again at launch and also accounts for
 active Study readers. Additional Study readers wait if they cannot fit alongside
-the run.
+the run. An open large record also reserves its reader budget.
 
 If the browser loses its connection while it saves or runs, reload the page and look at
 the files before you repeat the action.

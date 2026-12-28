@@ -387,6 +387,7 @@ class _RunSession:
     reader: RunReader
     summary: dict
     revision: str
+    memory: int
 
 
 @dataclass
@@ -957,14 +958,36 @@ class Workspace:
                 ],
             }
 
+    def _large_run_readers_memory(self) -> int:
+        return sum(
+            session.memory
+            for session in self._run_sessions.values()
+            if session.memory > PROCESS_MEMORY
+        )
+
+    def _run_reader_memory(self, file_size: int) -> int:
+        requested = study_row_memory(file_size, limit=SCREEN_MEMORY)
+        if requested <= PROCESS_MEMORY or (available := study_memory_budget()) is None:
+            return PROCESS_MEMORY
+        available -= (
+            self._batch_memory
+            + self._screen_rows_active * PROCESS_MEMORY
+            + sum(session.memory for session in self._run_sessions.values())
+        )
+        return max(PROCESS_MEMORY, min(available, requested))
+
     def _close_run_reader(
         self, key: tuple[ProjectFiles, Artifact] | None = None
     ) -> None:
         with self._changed:
+            released = False
             for entry in tuple(self._run_sessions) if key is None else (key,):
                 session = self._run_sessions.pop(entry, None)
                 if session is not None:
                     session.reader.close()
+                    released |= session.memory > PROCESS_MEMORY
+            if released:
+                self._dispatch_screen_rows()
 
     def _release_reader(self) -> None:
         with self._reader_changed:
@@ -1173,7 +1196,13 @@ class Workspace:
                     if session is None:
                         if len(self._run_sessions) >= _OPEN_RUNS:
                             self._close_run_reader(next(iter(self._run_sessions)))
-                        session = _RunSession(RunReader(closing=self._closing), {}, "")
+                        memory = self._run_reader_memory(artifact.stamp[2])
+                        session = _RunSession(
+                            RunReader(closing=self._closing, memory=memory),
+                            {},
+                            "",
+                            memory,
+                        )
                     self._run_sessions[key] = session
                 completed = False
                 try:
@@ -1764,10 +1793,11 @@ class Workspace:
         busy_memory = sum(busy)
         budget = study_memory_budget()
         baseline_budget = budget
-        if self._batch_memory:
+        reserved = self._batch_memory + self._large_run_readers_memory()
+        if reserved:
             if budget is None:
                 return
-            budget -= self._batch_memory
+            budget -= reserved
             baseline_budget = budget
         elif budget is None:
             limit = min(limit, _SCREEN_READERS)
@@ -1779,7 +1809,7 @@ class Workspace:
             entry = next(iter(reading.pending))
             memory = (
                 PROCESS_MEMORY
-                if self._batch_memory
+                if reserved
                 else study_row_memory(entry.artifact.stamp[2])
             )
             available = (
@@ -1798,7 +1828,7 @@ class Workspace:
             # One reader can make progress under pressure. No other reader is
             # admitted until there is room for it and the rows already in flight.
             if (
-                (self._screen_rows_active or self._batch_memory)
+                (self._screen_rows_active or reserved)
                 and available is not None
                 and self._screen_rows_memory + memory > available
             ):
@@ -4586,7 +4616,10 @@ class Workspace:
         reserved = self.row_memory_bytes * min(self._rows_at_once, len(jobs))
         available = study_memory_budget()
         if available is not None and (
-            reserved + self._screen_rows_active * PROCESS_MEMORY > available
+            reserved
+            + self._screen_rows_active * PROCESS_MEMORY
+            + self._large_run_readers_memory()
+            > available
         ):
             raise WorkspaceError(
                 f"The run needs a {memory_label(reserved)} memory budget, so free memory "

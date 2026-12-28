@@ -1983,6 +1983,21 @@ def test_workspace_row_memory(tmp_path, monkeypatch):
         open_workspace(tmp_path, row_memory_mib=0)
 
 
+def test_large_record_reader_shares_memory_with_runs_and_study_readers(
+    tmp_path, monkeypatch
+):
+    gib = 1024**3
+    monkeypatch.setattr(service, "study_memory_budget", lambda: 18 * gib)
+    with closing(open_workspace(tmp_path)) as workspace:
+        size = 512 * 1024**2
+        assert workspace._run_reader_memory(size) == 10 * gib
+        workspace._batch_memory = 7 * gib
+        workspace._screen_rows_active = 2
+        assert workspace._run_reader_memory(size) == 5 * gib
+        assert workspace._run_reader_memory(8 * 1024**2) == 3 * gib
+        workspace._batch_memory = 0
+
+
 def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypatch):
     make_example("shared", tmp_path)
     replacement = tmp_path / "replacement.run.json"

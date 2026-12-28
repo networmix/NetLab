@@ -31,9 +31,9 @@ def study_reader_limit() -> int:
     return max(1, min(MAX_STUDY_READERS, (processors or 1) - 1))
 
 
-def study_row_memory(file_size: int) -> int:
+def study_row_memory(file_size: int, *, limit: int = PROCESS_MEMORY) -> int:
     """A budget for admission only; the worker's own memory limit still applies."""
-    return min(PROCESS_MEMORY, max(_MIN_ROW_MEMORY, _RECORD_EXPANSION * file_size))
+    return min(limit, max(_MIN_ROW_MEMORY, _RECORD_EXPANSION * file_size))
 
 
 def default_row_memory(rows_at_once: int) -> int:
