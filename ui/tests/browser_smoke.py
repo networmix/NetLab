@@ -9036,8 +9036,18 @@ def check_stopped_run(
                 re.compile(r"^Running · [1-9]\d* of 60 runs finished"),
                 timeout=JOB_WAIT,
             )
-            assert list(project.glob("results-*/*.run.json"))
-            stop.click()
+            ready = len(list(project.glob("results-*/*.run.json")))
+            assert ready
+            # More runs finish while the key is down, and the press still counts.
+            stop.focus()
+            page.keyboard.down("Space")
+            end = monotonic() + 1.5
+            while (
+                len(list(project.glob("results-*/*.run.json"))) < ready + 2
+                and monotonic() < end
+            ):
+                page.wait_for_timeout(50)
+            page.keyboard.up("Space")
             expect(run).to_be_enabled(timeout=JOB_WAIT)
             study = page.get_by_role("status", name="Study progress")
             expect(study).to_have_text(some)

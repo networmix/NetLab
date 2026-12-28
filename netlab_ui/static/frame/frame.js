@@ -3,7 +3,7 @@
 import { tupleKey } from "../identity.js";
 import { chosenFileAddress } from "../pages/model/inputs.js";
 import { savedFileLabels } from "../pages/results/labels.js";
-import { button, dialog, element, focusOn, keepFocus, openMenu } from "./controls.js";
+import { button, dialog, element, focusOn, keepFocus, openMenu, watchPress } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
 import { acts, leaveLevel, watchFocus } from "./focus.js";
@@ -341,21 +341,17 @@ export async function openFrame(root, { transport, files, pages }) {
     refresh();
   }
 
-  let current = null, pressing = false, owed = false, focusStop = null;
+  let current = null, owed = false, focusStop = null;
   document.addEventListener("focusin", event => {
     if (event.target.dataset?.action !== "run") focusStop = null;
   });
-  // A button that is drawn again between the press and the release of the mouse gets no click. A press takes the focus
-  // from a field, whose change draws the header again, so that waits for the end of the press.
-  for (const node of [header, footer]) node.addEventListener("pointerdown", () => { pressing = true; });
-  for (const name of ["pointerup", "pointercancel"]) window.addEventListener(name, () => setTimeout(() => {
-    pressing = false;
-    if (owed) refresh();
-  }));
+  // A press takes the focus from a field, whose change draws the header again, and a run draws it with every answer.
+  // Both wait for the end of the press.
+  const pressing = watchPress([header, footer], () => { if (owed) refresh(); });
 
   /** Draws the header and the status line again, when an action or the draft has changed. */
   async function refresh() {
-    owed = pressing;
+    owed = pressing();
     if (owed) return;
     const { page } = stage.shown ?? stage, made = await open.get(page)?.catch(() => null);
     if (!made || page !== (stage.shown ?? stage).page) return;
