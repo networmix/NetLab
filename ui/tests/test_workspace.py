@@ -862,7 +862,33 @@ def test_the_previous_answer_stays_at_its_link_after_an_attempt(
         source = workspace.source({"id": entry["id"]})
         row = {key: source[key] for key in ("id", "revision")}
         row["questions"] = ["duct-cut"]
-        first = _finished(workspace, workspace.start({"model": row}))
+
+        @contextmanager
+        def publish_initial_answer(jobs, *args, **kwargs):
+            # Seed the old link with a real record and receipt in this process.
+            (job,) = jobs
+            published = _publish(job, _run_job(job), publication=True)
+            assert published.status == "completed", published
+            yield iter(
+                [
+                    (
+                        "event",
+                        (
+                            published.row,
+                            None,
+                            "published",
+                            published.status,
+                            published.content_sha256,
+                            published.file_sha256,
+                        ),
+                    ),
+                    ("completed", None),
+                ]
+            )
+
+        with monkeypatch.context() as setup:
+            setup.setattr(service, "run_batch", publish_initial_answer)
+            first = _finished(workspace, workspace.start({"model": row}))
         assert first["status"] == "completed", first
         (old,) = workspace.project_view()["rows"]
         artifact = Path(first["location"]) / "1.run.json"
@@ -874,6 +900,7 @@ def test_the_previous_answer_stays_at_its_link_after_an_attempt(
                 "text": source["text"].replace(
                     "south-via: south-route", "south-via: bypass"
                 ),
+                "check": False,
             }
         )
         prior_study = answered(
@@ -2653,10 +2680,12 @@ def test_a_result_is_listed_from_the_moment_when_it_can_be_opened(
     tmp_path, monkeypatch
 ):
     make_example("shared", tmp_path)
-    source, seed = tmp_path / "shared.yaml", tmp_path.parent / "seed.run.json"
-    job = netlab.ModelJob("shared", source, seed, names="duct-cut", workers=1)
-    netlab.run_jobs([job], overwrite=True)
-    saved, seen = netlab.read_run(seed), []
+    source = tmp_path / "shared.yaml"
+    seed = tmp_path.with_name(f"{tmp_path.name}-seed.run.json")
+    job = netlab.ModelJob("shared", source, seed, names=("duct-cut",), workers=1)
+    saved = _publish(job, _run_job(job), publication=True)
+    assert saved.status == "completed", saved
+    seen = []
 
     @contextmanager
     def two_written(jobs, *args, **kwargs):
@@ -2664,7 +2693,7 @@ def test_a_result_is_listed_from_the_moment_when_it_can_be_opened(
             for one in jobs:
                 copyfile(seed, one.output)
             seen.append(workspace.result_files({})["files"])
-            digests = saved.content_sha256, digest(seed.read_bytes())
+            digests = saved.content_sha256, saved.file_sha256
             yield "event", (jobs[0].row, None, "published", "completed", *digests)
             seen.append(workspace.result_files({})["files"])
             yield "cancelled", None
@@ -2691,9 +2720,9 @@ def test_result_grant_covers_only_the_published_numbers(tmp_path, monkeypatch):
     make_example("shared", tmp_path)
     source = tmp_path / "shared.yaml"
     seed = tmp_path / "seed.run.json"
-    job = netlab.ModelJob("shared", source, seed, names="duct-cut", workers=1)
-    netlab.run_jobs([job])
-    saved = netlab.read_run(seed)
+    job = netlab.ModelJob("shared", source, seed, names=("duct-cut",), workers=1)
+    saved = _publish(job, _run_job(job), publication=True)
+    assert saved.status == "completed", saved
 
     @contextmanager
     def one_published(jobs, *args, **kwargs):
@@ -2709,7 +2738,7 @@ def test_result_grant_covers_only_the_published_numbers(tmp_path, monkeypatch):
                         "published",
                         "completed",
                         saved.content_sha256,
-                        digest(seed.read_bytes()),
+                        saved.file_sha256,
                     ),
                 ),
                 ("cancelled", None),
