@@ -5,7 +5,7 @@ from __future__ import annotations
 import tempfile
 from collections.abc import Iterator
 from concurrent.futures import CancelledError
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from importlib import import_module
 from multiprocessing import get_context
@@ -152,16 +152,8 @@ def run_batch(
     rows_at_once: int = 1,
     row_memory: int = PROCESS_MEMORY,
 ) -> Iterator[Iterator[tuple[str, Any]]]:
-    from netlab.artifacts import _AtomicTarget
+    from netlab.artifacts import publication_staging_directory
 
-    try:
-        target = _AtomicTarget.capture(
-            plan_path, output_parent=output_parent, overwrite=False
-        )
-    except ValueError as error:
-        raise WorkspaceError(
-            "The publication folder changed before dispatch."
-        ) from error
     context = get_context("spawn")
     receive, send = context.Pipe(duplex=False)
     # Closing a pipe never waits for the child. Setting a multiprocessing.Event
@@ -201,13 +193,15 @@ def run_batch(
                     return
         yield "cancelled", None
 
-    with (
-        receive,
-        send,
-        stopped,
-        stop,
-        target.spool() as (staging, _),
-    ):
+    with receive, send, stopped, stop, ExitStack() as opened:
+        try:
+            staging = opened.enter_context(
+                publication_staging_directory(plan_path, output_parent=output_parent)
+            )
+        except ValueError as error:
+            raise WorkspaceError(
+                "The publication folder changed before dispatch."
+            ) from error
         process = context.Process(
             target=_execute,
             args=(
