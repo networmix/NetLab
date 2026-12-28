@@ -295,10 +295,10 @@ def _failure_metrics(
     if not any(loss is not None and loss.lost for loss in losses):
         shares = {
             id(case): full.share
-            for case in cases
-            if case.has_loads
+            for case, loss in zip(cases, losses, strict=True)
+            if loss is not None
+            and case.has_fullest
             and (full := case.fullest) is not None
-            and full.share is not None
         }
     _largest(metrics, "utilization", [*map(PartReading, shares.values()), *unknown])
     for case, loss, stretch in zip(cases, losses, stretches, strict=True):

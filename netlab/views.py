@@ -2531,7 +2531,9 @@ class RunExplorer:
         ``during`` is the greatest loss at any moment before. ``query`` keeps the
         rows with all its words in the names of the failed elements, ``found`` counts
         them, and ``rest`` is the greatest loss of those past ``limit``. Without any
-        loss, the rows start with the fullest link instead. With ``several_events``
+        loss, the rows start with the fullest link instead, and ``fullest`` in
+        ``summary`` is that of the first. ``over_limit`` tells whether it breaks the
+        ``utilization_limit`` of the question. With ``several_events``
         the rows of a list are runs with a history of events. ``stretch`` is the 99th
         percentile of the path stretch of a case.
 

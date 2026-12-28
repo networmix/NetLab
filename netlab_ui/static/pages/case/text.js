@@ -16,7 +16,7 @@ export const text = {
   workReadings: "Works in this period",
   whole: "The whole run", nth: (at, all, one) => at === null ? many(all, one) : `${at} of ${many(all, one)}`, event: "event", period: "convergence period", changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers", task_start: "starts", task_end: "ends" },
   from: { tables: "Tables", study: "Study", run: "Run" },
-  title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`,
+  title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`, tied: (flow, n) => `${flow} and ${n} more`,
   runName: n => `Run ${n}`,
   simulate: {
     run: "Simulate", going: "Simulating…", save: "Save and simulate", cancel: "Cancel", times: "Times of the simulation", time: "Time", value: "Value", from: "From", file: "Model", standard: "Default", of: "Of", many: n => `${n} places`, missing: "Not stated",

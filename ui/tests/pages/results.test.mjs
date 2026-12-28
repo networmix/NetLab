@@ -652,6 +652,24 @@ test("the loss with outages only is one figure if all rows have it, and else sta
   assert.deepEqual(await names(0.25, 0), [null, "50.0%25.0% with outages only", "50.0%0% with outages only"]);
 });
 
+test("without any loss the fullest link stands for each failure, and what was not recorded is no zero", async () => {
+  const full = (share, ties = 0, over_limit = null) => ({ link: "x-y", from: "x", to: "y", load: 1, capacity: 1, share, ties, over_limit });
+  const shown = async (rows, most, recorded, limit = null) => {
+    const empty = list("lost", "link", rows.length), links = { ...empty, summary: { ...empty.summary, after: { ...empty.summary.after, value: exact(0), losing: 0, higher: 0 }, fullest: most, fullest_recorded: recorded, utilization_limit: limit } };
+    const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, rows: rows.map(fullest => ({ ...lost("a-b", 0), fullest })), found: rows.length, rest: null } });
+    const metric = classed(host, "metric").find(one => one.attributes["data-metric"] === "utilization"), body = classed(host, "losses")[0].children[1];
+    return { figure: metric?.children.slice(1).map(one => one.textContent).filter(Boolean) ?? null, rows: body.children.map(row => row.children.slice(1, 3).map(one => one.textContent)), over: classed(host, "over").length, key: classed(host, "key").map(one => one.textContent) };
+  };
+  assert.deepEqual(await shown([full(0.972, 2, true), full(0.5, 0, false), full(0, 7, false), null], full(0.972, 2, true), true, 0.9),
+    { figure: ["up to 97.2%", "x – y"], rows: [["x → y and 2 more", "97.2%"], ["x – y", "50.0%"], ["–", "0%"], ["", "–"]], over: 2, key: ["above the limit of 90.0%"] });
+  assert.deepEqual(await shown([full(0.95)], full(0.95), true), { figure: ["up to 95.0%", "x – y"], rows: [["x – y", "95.0%"]], over: 0, key: [] });
+  assert.deepEqual((await shown([full(0)], full(0), true)).figure, ["0%"]);
+  assert.deepEqual((await shown([full(0.5), null], full(0.5), false)).figure, ["at least 50.0%", "x – y"]);
+  const missing = await shown([null], null, false);
+  assert.deepEqual([missing.figure, missing.rows], [["Not recorded"], [["0", ""]]]);
+  assert.equal((await shown([null], null, null)).figure, null);
+});
+
 test("one list of failures has no tabs", async () => {
   const links = list("lost-traffic", "link", 1);
   const { host } = await results({ questions: [question("lost-traffic")], lists: [links], list: { ...links, rows: [lost("a-b", 0.25)], found: 1, rest: null } });
