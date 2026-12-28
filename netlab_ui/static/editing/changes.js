@@ -178,7 +178,7 @@ export const changes = {
 
   /**
    * Sets the routing of a domain with what BGP cannot do without: an IGP below it and an AS number at each of its
-   * nodes. The nodes of other domains keep what they have.
+   * nodes. The nodes of other domains keep what they have. While NetLab refuses the text, no nodes may be known.
    */
   routing(draft, { view, name, routing }) {
     const at = ["domains", name, "forwarding"];
@@ -189,7 +189,7 @@ export const changes = {
     }
     if (!draft.pair([...at, "igp"])) draft.put([...at, "igp"], "shortest_paths");
     if (draft.pair([...at, "admission"])) draft.put([...at, "admission"], "none");  // BGP has no other admission.
-    const own = new Set(view.domains.find(one => one.name === name).nodes), nodes = view.nodes.filter(node => own.has(node.id));
+    const own = new Set(view.domains.find(one => one.name === name)?.nodes), nodes = view.nodes.filter(node => own.has(node.id));
     const without = nodes.filter(node => node.asn == null).map(node => node.id);
     const least = nodes.reduce((least, node) => Math.min(least, node.asn ?? least), 65000);
     if (without.length) changes.asn(draft, { view, ids: new Set(without), asn: least });

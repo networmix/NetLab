@@ -5,6 +5,7 @@
 // The parts of the page get `desk`: { app, source, map, forms, view, cities, onMap } to read, and
 //   edit(change)         makes a change of the text at once
 //   change(change, then) makes it after NetLab has accepted the new text, or returns why not; selects `then`
+//   choose(key, make)    makes a choice after NetLab has answered about the present text
 //   write(text)          puts another model in place of this one
 //   whole()              shows all of the network with the next change, as after a search has moved the map
 //   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
@@ -37,7 +38,8 @@ import { createCheck, keyOf, subjectOf, variantsKey } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
 import { chooseFiles, chosenFiles } from "./inputs.js";
-import { asking, keepEntries, takeBack, takeWaiting } from "./entry.js";
+import { createChoices } from "./early.js";
+import { asking, keepEntries, keepWaiting, takeBack, takeWaiting } from "./entry.js";
 import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
 import { createOutline } from "./outline.js";
@@ -196,7 +198,9 @@ export function createWork(host, app) {
       if (left() === "outline") outline.paint();
     }
     app.refresh();
-  }, () => giveBack().length > 0);
+  },
+  // One press takes back one step: what is unfinished in the panel, or the last choice that waits.
+  () => giveBack().length > 0 || choices.undo());
 
   async function checkEdit(read) {
     changing += 1;
@@ -256,10 +260,11 @@ export function createWork(host, app) {
   }
   /**
    * Takes back everything in the panel that is not in the text, as Restore does for one field. Undo does this first, so that
-   * nothing unfinished gets to another record with an earlier text. Returns the names of the fields.
+   * nothing unfinished gets to another record with an earlier text. A choice that waits for NetLab stays, unless `early`
+   * takes it back too. Returns the names of the fields.
    */
-  function giveBack() {
-    const lost = takeBack(side);
+  function giveBack({ early = false } = {}) {
+    const lost = takeBack(side, early);
     if (!lost.length) return lost;
     given += 1;
     typing = null;
@@ -374,6 +379,22 @@ export function createWork(host, app) {
       commit(next, false);
       return null;
     },
+    /**
+     * Makes a choice of a person once NetLab has answered about the text on the page, and at once when it has. `key` names
+     * the field. The choice does not need its panel, and what NetLab has against it is said without the panel too.
+     */
+    choose(key, make) {
+      const from = state().select, said = choices.choose(key, make);
+      said?.then?.(result => { if (typeof result === "string" && state().select !== from) app.say(result); }, () => {});
+      return said;
+    },
+    /** Lets a control that is drawn again show the choice for its field that waits, and wait with it. */
+    waitWith(key, control) {
+      const said = choices.early(key);
+      if (said) keepWaiting(control, said);
+    },
+    /** Takes back a choice for a field that still waits. */
+    unchoose: key => choices.leave(key),
     say: message => app.say(message),
     cardContext() {
       const where = { ...modelState }, from = draft.opening, was = source.text;
@@ -552,11 +573,13 @@ export function createWork(host, app) {
   /** The routes over cables between two places. `known` gives those that need no waiting. */
   desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [], length: ways.length };
   /** Whether a field of the panel has a value that is not in the text. */
-  const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
+  const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || choices.waiting || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
   const place = () => app.place, seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || unfinished(), changed: () => app.refresh(), place });
   // A save needs only the whole text and its file, so that a person can always keep their work.
   const written = () => ({ text: draft.text, id: draft.id, opening: draft.opening }), kept = createSeen({ holds: written, unfinished: () => seen.acting || halfway(), changed: () => app.refresh(), place, itself: () => ({ text: draft.text, read: null }) });
   const building = createBuilding(app.request, question, { changed: () => paint(), done: () => check.again() });
+  const choices = createChoices({ answered: () => onModel() && check.answered, text: () => source.text, opening: () => draft.opening,
+    ask: () => { if (onModel()) check.start(); }, stop: () => { given += 1; }, changed: () => app.refresh() });
   const check = createCheck(app.request, question, {
     saving: () => saving,
     hasVariants: () => Boolean(source.draft.pair(["study"]) || source.draft.pair(["recipe"])),
@@ -570,6 +593,7 @@ export function createWork(host, app) {
     },
     onWait() {
       if (onModel() && !check.waiting) takeWaiting(side);
+      choices.take();
       finishQueuedRun();
       assignNext();
       app.refresh();
@@ -861,7 +885,7 @@ export function createWork(host, app) {
     // The steps of Undo belong to one opening of one file. A new model that was just saved has a name now, and keeps them.
     if (!ready || source.text !== draft.text || opening !== draft.opening || shownFile && shownFile !== file) {
       // The same file was read again, and its records can stand elsewhere.
-      if (ready && shownFile === file) sayLost(giveBack());
+      if (ready && shownFile === file) sayLost(giveBack({ early: true }));
       ready = false;
       clearDeletion?.();
       clearDeletion = null;
@@ -911,6 +935,7 @@ export function createWork(host, app) {
     sheet.hidden = !drawing.hidden;
     map.open(readDrawingPath(now.at) ?? []);
     check.show(app.place, app.draftCheck);
+    choices.take();
     paint();
     if (beside === "yaml" && /^[1-9]\d*$/.test(now.line)) {
       source.reveal(Number(now.line), Number(now.column) || 1);

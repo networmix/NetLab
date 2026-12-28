@@ -1804,6 +1804,216 @@ def check_model_slips(
     )
 
 
+def check_model_early_choice(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """What a person chooses before NetLab has answered about the text waits for the answer."""
+    project = root / "model-early-choice"
+    project.mkdir()
+    (project / "early.yaml").write_text(MODEL, encoding="utf-8")
+    systems = "A: {asn: 65000}, B: {asn: 65000}, C: {asn: 65010}, D: {asn: 65020}"
+    (project / "four.yaml").write_text(
+        MODEL.replace("A: {}, B: {}", systems), encoding="utf-8"
+    )
+    drawing = "**/api/v1/preview/drawing"
+    held: list[Route] = []
+
+    def hold(route: Route, _request) -> None:
+        held.append(route)
+
+    def wait_held(page: Page) -> None:
+        for _ in range(WAIT // 50):
+            if held:
+                return
+            page.wait_for_timeout(50)
+        raise AssertionError("Model did not ask for a drawing")
+
+    def answer() -> None:
+        held.pop().continue_()
+
+    def routing(page: Page) -> Locator:
+        return page.locator(
+            '.side [data-field="domains/net/forwarding/routing"] select'
+        )
+
+    def system(page: Page, asn: int) -> Locator:
+        return button(page.locator(".network .legend"), f"AS {asn}")
+
+    def good(page: Page) -> None:
+        expect(page.locator("footer")).to_contain_text("No errors")
+
+    def close(page: Page) -> None:
+        button(page.locator(".side"), "Close").click()
+
+    def reopen(page: Page) -> None:
+        """Opens the routing of the file by its address."""
+        page.evaluate("location.hash += '&select=record:domains/net'")
+
+    def routing_of(page: Page, label: str) -> None:
+        close(page)
+        reopen(page)
+        routing(page).select_option(label=label)
+
+    def node(page: Page, name: str) -> Locator:
+        return page.locator(".drawing [data-key]").filter(
+            has=page.locator("title", has_text=re.compile(f"^{name}$"))
+        )
+
+    def as_choice(page: Page) -> Locator:
+        return page.locator(".side select").filter(has_text="New AS")
+
+    def put(page: Page, name: str, asn: int) -> None:
+        """Chooses the AS of a node on its card."""
+        node(page, name).click()
+        as_choice(page).select_option(label=f"AS {asn}")
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-early-choice-{width}",
+            project,
+            touch=width == 390,
+            address="/#/model",
+        ) as first:
+            errors: list[str] = []
+
+            def fresh(
+                name: str,
+                handler: Callable | None = hold,
+                first: Page = first,
+                width: int = width,
+                errors: list[str] = errors,
+            ) -> Page:
+                """A page of its own with the routing of a file open. `handler` gets the first request of the drawing."""
+                page = first.context.new_page()
+                page.set_viewport_size({"width": width, "height": 844})
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                if handler:
+                    page.route(drawing, handler, times=1)
+                at = f"{name}.yaml&select=record:domains/net"
+                page.goto(f"{first.url.split('#')[0]}#/model?file={at}")
+                return page
+
+            # BGP needs the nodes of its domain, for their AS. It does not need its panel.
+            page = fresh("early")
+            routing(page).select_option(label="BGP")
+            wait_held(page)
+            expect(routing(page).locator("option:checked")).to_have_text("BGP")
+            expect(page.locator("[data-action=save]")).to_be_disabled()
+            close(page)
+            answer()
+            expect(system(page, 65000)).to_contain_text("2")
+            good(page)
+            text = model_text(page)
+            assert "routing: bgp" in text and "igp: shortest_paths" in text, text
+            assert text.count("asn: 65000") == 2, text
+            page.get_by_role("button", name="Undo", exact=True).click()
+            expect(page.locator(".cm-content")).not_to_contain_text("bgp")
+            assert model_text(page) == MODEL, "One choice is one Undo"
+
+            # Undo takes a waiting choice back.
+            page = fresh("early")
+            routing(page).select_option(label="BGP")
+            wait_held(page)
+            close(page)
+            page.get_by_role("button", name="Undo", exact=True).click()
+            expect(page.locator("[data-action=undo]:enabled")).to_have_count(0)
+            answer()
+            good(page)
+            assert model_text(page) == MODEL
+
+            # A panel that is opened again has the waiting value, and Undo takes it from there too.
+            page = fresh("early")
+            routing(page).select_option(label="BGP")
+            wait_held(page)
+            chosen = routing(page).locator("option:checked")
+            for back in ("Shortest paths", "BGP"):
+                close(page)
+                expect(routing(page)).to_have_count(0)
+                reopen(page)
+                expect(chosen).to_have_text("BGP")
+                if back == "BGP":
+                    break
+                page.get_by_role("button", name="Undo", exact=True).click()
+                expect(chosen).to_have_text(back)
+                routing(page).select_option(label="BGP")
+            answer()
+            expect(system(page, 65000)).to_contain_text("2")
+            assert model_text(page).count("asn: 65000") == 2, model_text(page)
+
+            # A person who thinks better of it leaves nothing of the first choice.
+            page = fresh("early")
+            routing(page).select_option(label="BGP")
+            wait_held(page)
+            routing(page).select_option(label="Shortest paths")
+            answer()
+            good(page)
+            assert model_text(page) == MODEL
+
+            # A request that broke off is no answer. The choice waits for the next one.
+            page = fresh("early", None)
+            page.route(drawing, lambda route: route.abort())
+            page.reload()
+            expect(page.locator(".model .issues")).to_be_visible()
+            routing(page).select_option(label="BGP")
+            page.wait_for_timeout(500)
+            expect(routing(page).locator("option:checked")).to_have_text("BGP")
+            page.unroute(drawing)
+            close(page)
+            expect(system(page, 65000)).to_contain_text("2")
+            assert model_text(page).count("asn: 65000") == 2, model_text(page)
+
+            # Two nodes while NetLab checks an edit. The second waits for what NetLab says about the first.
+            page = fresh("four", None)
+            expect(system(page, 65000)).to_contain_text("2")
+            good(page)
+            page.route(drawing, hold, times=1)
+            routing(page).select_option(label="Open/R")
+            wait_held(page)
+            for name in ("A", "B"):
+                close(page)
+                put(page, name, 65010)
+            answer()
+            expect(system(page, 65010)).to_contain_text("3")
+            good(page)
+
+            # One Undo takes back the last of two choices only, also with the card open again.
+            page.route(drawing, hold, times=1)
+            routing_of(page, "Shortest paths")
+            wait_held(page)
+            for name in ("A", "B"):
+                close(page)
+                put(page, name, 65020)
+            close(page)
+            page.get_by_role("button", name="Undo", exact=True).click()
+            for name, asn in (("A", 65020), ("B", 65010)):
+                node(page, name).click()
+                expect(as_choice(page).locator("option:checked")).to_have_text(
+                    f"AS {asn}"
+                )
+                close(page)
+            answer()
+            expect(system(page, 65020)).to_contain_text("2")
+            expect(system(page, 65010)).to_contain_text("2")
+            good(page)
+            page.get_by_role("button", name="Undo", exact=True).click()
+            expect(system(page, 65010)).to_contain_text("3")
+            good(page)
+
+            # The same while NetLab looks at the first choice itself.
+            page.route(drawing, hold, times=1)
+            put(page, "A", 65020)
+            close(page)
+            put(page, "B", 65020)
+            wait_held(page)
+            answer()
+            expect(system(page, 65020)).to_contain_text("3")
+            good(page)
+            assert not errors, errors
+    print("PASS a choice made before the answer is kept at both widths", flush=True)
+
+
 # Three places with two nodes each, one that keeps its AS, and a mix of two kinds of failure.
 PRESS_MODEL = """\
 physical:
@@ -8446,6 +8656,7 @@ SECTIONS = {
     "model-background-rows": check_model_background_rows,
     "model-warning-places": check_model_warning_places,
     "model-slips": check_model_slips,
+    "model-early-choice": check_model_early_choice,
     "show-whole-network": check_show_whole_network,
     "recipe-card": check_recipe_card,
     "deletion-notice": check_deletion_notice,
