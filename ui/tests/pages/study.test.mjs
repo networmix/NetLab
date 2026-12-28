@@ -681,14 +681,14 @@ test("missing own and peer convergence times each carry their reading reason", (
   const known = { value: { exact: "4/1", approx: 4, unit: "Gb" }, bound: "exact", known: 1, failure_total: 1, positive: 1, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0, record_revision: "rev" } };
   const needs = "Routing changes are not recorded: set recovery: true under study.time_outputs";
   const missing = { ...known, value: null, bound: null, known: 0, positive: 0, reasons: { "routes-not-recorded": 1 }, case_ref: undefined,
-    gaps: [{ kind: "not_recorded", reason: needs, count: 1 }],
+    gaps: [{ kind: "not_recorded", reason: needs, state: "Not recorded", message: needs, count: 1 }],
     omissions: [{ reason: "routes-not-recorded", state: "Not recorded", message: needs, count: 1 }] };
   const zero = { ...known, value: { exact: "0/1", approx: 0 }, positive: 0 };
   const wholeRun = { ...known, several_events: true };
   const row = { variant_key: "a", metrics: { loss_after: zero, loss_during: known, loss_simulated: zero, loss: wholeRun, convergence: missing }, stopped: [], series: { loss_after: [], loss_during: [] }, runs: null };
   const value = { type: "str", value: "a" };
   const variant = { variant_key: "a", variant: value, label: "a", rows: [{ revision: "rev", record: "r.run.json", seed: { type: "int", value: "13" } }] };
-  const peer = { ...missing, reasons: { "no-time-elapsed": 1 }, gaps: [{ kind: "no_delay", count: 1 }],
+  const peer = { ...missing, reasons: { "no-time-elapsed": 1 }, gaps: [{ kind: "no_delay", state: "No time elapsed", message: "No time elapsed before convergence.", count: 1 }],
     omissions: [{ reason: "no-time-elapsed", state: "No time elapsed", message: "No time elapsed before convergence.", count: 1 }] };
   const other = { timed_series: [{ own_variants: [value], convergence: peer }] };
   const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, (_, row) => row?.several_events ? "#/run" : "#/case", false, null, other);
@@ -707,7 +707,7 @@ test("missing own and peer convergence times each carry their reading reason", (
 });
 
 test("known convergence times stand beside each other, even when either is missing", () => {
-  const missing = { value: null, bound: null, known: 0, failure_total: 1, reasons: { "no-time-elapsed": 1 }, gaps: [{ kind: "no_delay", count: 1 }],
+  const missing = { value: null, bound: null, known: 0, failure_total: 1, reasons: { "no-time-elapsed": 1 }, gaps: [{ kind: "no_delay", state: "No time elapsed", message: "No time elapsed before convergence.", count: 1 }],
     omissions: [{ reason: "no-time-elapsed", state: "No time elapsed", message: "No time elapsed before convergence.", count: 1 }] };
   const duration = (approx, unit, bound = "exact") => ({
     ...missing, value: { exact: String(approx), approx, unit }, bound, known: 1, reasons: {}, gaps: [], omissions: [],
@@ -762,7 +762,7 @@ test("a loss at the end of the simulation has its own line 0.05 percentage point
 
 test("a stopped run keeps its loss after convergence with the mark of the stop", () => {
   const known = { value: { exact: "1/12", approx: 1 / 12, unit: null }, bound: "exact", known: 2, failure_total: 2, positive: 2, reasons: {}, gaps: [], complete: true, case_ref: { run_index: 0 } };
-  const cut = { ...known, value: null, bound: null, known: 0, positive: 0, gaps: [{ kind: "stopped", count: 2 }], complete: false, case_ref: undefined };
+  const cut = { ...known, value: null, bound: null, known: 0, positive: 0, gaps: [{ kind: "stopped", state: "Not reached", message: "Not reached before the end of the run.", count: 2 }], complete: false, case_ref: undefined };
   const row = { variant_key: "a", metrics: { loss_after: known, loss_during: cut, loss_simulated: cut, loss_at_end: cut, loss: cut, convergence: cut }, stopped: [{ count: 2, reason: "budget_exceeded", state: "Not reached", message: "Not reached before the end of the run: budget exceeded." }], series: { loss_after: [], loss_during: [] }, runs: null };
   const variant = { variant_key: "a", label: "a", rows: [] };
   const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);

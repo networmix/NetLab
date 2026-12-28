@@ -1,6 +1,4 @@
 // The words of the page of a study.
-import { gapText } from "../../metrics/reading.js";
-
 const questionScope = ({ question, study } = {}) => [question, study].filter(value => value != null).join(" · ");
 
 export const text = {
@@ -18,8 +16,6 @@ export const text = {
     covered: (from, to, end) => `Covered ${from} to ${to} of ${end}`,
     interval: (from, to, end) => `${from} to ${to} of ${end}`,
     coveredTip: (from, to, end) => `The recorded window covers ${from} to ${to} of ${end}.`,
-    notRunTip: "These runs have yet to be computed.",
-    missingRunsTip: "The reading is missing because these runs have no checked record.",
     case: "Open case", run: "Open run", caseRecord: index => `Case ${index}`, runRecord: index => `Run ${index}`, maximum: label => `Maximum · ${label}`,
     failures: (losing, total) => `${losing} of ${total} ${total === 1 ? "failure" : "failures"}`,
     atLeast: value => `at least ${value}`,
@@ -95,8 +91,7 @@ export const text = {
     chart: unit => `Share of cases at or below a lost volume${unit ? ` in ${unit}` : ""}`,
     volume: unit => `Lost volume${unit ? ` (${unit})` : ""}`, at: volume => `Loss at most ${volume}`,
     range: (lower, upper) => `${lower} to ${upper}` },
-  cases: { metric: "Metric", limit: "Limit", noLimit: "none", number: "Write a plain number", failed: "Failed", all: "All", unknown: gapText("not_recorded"), none: "No values", noneTip: "No case has a measured value.", inside: "Failed elements",
-    unrecordedTip: "The available readings do not establish this share.",
+  cases: { metric: "Metric", limit: "Limit", noLimit: "none", number: "Write a plain number", failed: "Failed", all: "All", unknown: "Not recorded", none: "No values", noneTip: "No case has a measured value.", inside: "Failed elements",
     nobody: "None", nobodyTip: "No case of this kind is over the limit.",
     intact: "No failure", intactTip: "Nothing failed in these cases.",
     own: "Of its cases", ownTip: "The share of the cases in which this failed that are over the limit.",

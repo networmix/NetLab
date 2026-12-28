@@ -1,7 +1,7 @@
 import { svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
-import { apart, exactEnd, exactShares, gapText, greatest, lacking, lackingTip } from "../../metrics/reading.js";
+import { apart, exactEnd, exactShares, greatest, lacking, lackingTip } from "../../metrics/reading.js";
 import { axisPercent, momentText, quantityReadingTexts, readableQuantities, readableReadingFormatter, tooltipQuantityText, tooltipShareText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { swatch } from "./marks.js";
@@ -132,10 +132,10 @@ function reading(key, row, link, value, variant, absent = "") {
     : measured.gaps.filter(gap => gap.kind === "stopped");
   const stopped = stops.reduce((n, group) => n + group.count, 0);
   const note = (label, ...details) => element("small", {}, tip(element("span", {}, label), ...details));
-  if (stopped) notes.push(note(`${stopped} ${stops[0].state ?? gapText("stopped")}`, ...lackingTip({ gaps: stops, known })));
-  if (row.not_run) notes.push(note(`${row.not_run} ${gapText("not_run")}`, words.notRunTip));
-  if (row.unavailable_runs > row.not_run) {
-    notes.push(note(`${row.unavailable_runs - row.not_run} ${gapText("not_recorded")}`, words.missingRunsTip));
+  if (stopped) notes.push(note(`${stopped} ${stops[0].state}`, ...lackingTip({ gaps: stops, known })));
+  for (const [state, gaps] of Map.groupBy(row.run_omissions ?? [], gap => gap.state)) {
+    const count = gaps.reduce((total, gap) => total + gap.count, 0);
+    notes.push(note(`${count} ${state}`, ...lackingTip({ gaps, known })));
   }
   if (!maximum) {
     const [explanation, options] = lackingTip(measured);

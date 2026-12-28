@@ -1014,6 +1014,7 @@ def _series(
                 else {}
             ),
             share=share,
+            missing_cause=_reading_reason("failure-share-unrecorded"),
             **(
                 {"runs": runs_view(len(decided_runs), planned)}
                 if planned is not None

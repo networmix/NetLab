@@ -1996,6 +1996,10 @@ def variants_view(
                     "variant_key": _key(address),
                     **_time_overview(timed, len(rows), unavailable),
                     "unavailable_runs": len(unavailable),
+                    "run_omissions": [
+                        {**gap.view(), "count": count}
+                        for gap, count in Counter(unavailable).items()
+                    ],
                     "not_run": sum(gap.kind == "not_run" for gap in unavailable),
                 }
             )

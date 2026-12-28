@@ -1,7 +1,6 @@
 // One value of every case: its curve for each variant, a limit on it, and the kinds of failure that go beyond the limit.
 import { button, element, input, segmented, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
-import { gapText } from "../../metrics/reading.js";
 import { metricName } from "../../metrics/metric.js";
 import { absent, axisPercent, exactInputText, numberFormat, quantityReadingTexts, quantityText, readableReadingFormatter, unitText, volumeInUnit } from "../../quantity.js";
 import { curves } from "./curve.js";
@@ -188,7 +187,7 @@ export function distribution(found, variants, { width, move, table, every, point
       const own = rows.filter(row => row.variant_key === one.variant_key), cell = own.find(row => key(row) === id);
       if (one.no_traffic_share?.exact === "1/1") return stateTip(one.no_traffic_state);
       if (cell) return linked(cell.share, cell.table_query, captions.get(cell.share));
-      return absent(one.past.share) && one.past.share.reason !== "threshold-undecided" || own.some(row => !row.kinds) ? stateTip({ state: gapText("not_recorded"), message: words.unrecordedTip }) : "0%";
+      return absent(one.past.share) && one.past.share.reason !== "threshold-undecided" || own.some(row => !row.kinds) ? stateTip(one.past.missing_cause) : "0%";
     };
     const name = one => [swatch(at(one)), variants[at(one)].label, decisionCoverage(one)];
     const lines = [...[...kinds].map(([id, label]) => ({

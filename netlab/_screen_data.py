@@ -144,6 +144,10 @@ _READING_REASONS = {
         "Not recorded",
         "The exact lost volume is unknown for this share of cases.",
     ),
+    "failure-share-unrecorded": (
+        _NOT_RECORDED,
+        "The available readings do not establish this share.",
+    ),
     "series-unmeasured": (
         "No values",
         "This share of cases has no measured value.",
