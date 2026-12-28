@@ -131,13 +131,15 @@ export function mount(host, app) {
     return reading.known ? [`${none(reading.known, reading.total)}, ${left.join(", ")}`] : lacking(reading) === "–" ? left : [];
   }
 
-  function finishReading({ finish_by, in_time, in_time_bounds: [low, high], runs, most_late, text: explanation }) {
+  function finishReading({ finish_by, in_time, in_time_bounds: [low, high], runs, most_late, slack, text: explanation }) {
     const total = Object.values(runs).reduce((sum, count) => sum + count, 0);
-    const share = in_time ? percent(in_time) : low.approx === 0 && high.approx === 1 ? text.runs.finish.stopped
-      : low.approx === 0 ? text.upTo(percent(high, "at_most")) : high.approx === 1 ? text.atLeast(percent(low, "at_least")) : `${percent(low, "at_least")}–${percent(high, "at_most")}`;
+    const share = in_time ? percent(in_time) : low.approx === 0 && high.approx < 1 ? text.upTo(percent(high, "at_most"))
+      : high.approx === 1 && low.approx > 0 ? text.atLeast(percent(low, "at_least")) : `${percent(low, "at_least")}–${percent(high, "at_most")}`;
     const counts = Object.entries(runs).filter(([status, count]) => status !== "in_time" && count > 0)
       .map(([status, count]) => `${text.runs.finish[status]} ${count}/${total}`);
-    const detail = [share, ...counts, most_late ? `${text.upTo(readableQuantities([most_late])[0])} late` : ""].filter(Boolean).join(" · ");
+    const late = most_late?.approx > 0 ? text.runs.late(readableQuantities([most_late])[0], total > 1) : "";
+    const early = slack?.approx > 0 ? text.runs.early(readableQuantities([slack])[0]) : "";
+    const detail = [share, ...counts, late, early].filter(Boolean).join(" · ");
     return element("p", {}, element("strong", {}, `${text.runs.inTime} ${readableQuantities([finish_by])[0]}`), " · ", note(detail, explanation));
   }
 
@@ -324,7 +326,12 @@ export function mount(host, app) {
       const apart = [...Object.values(found.metrics), ...found.rows.flatMap(({ after, fullest }) => [after, fullest])].filter(one => one?.before && one.after && one.reason).map(one => one.reason);
       if (apart.length) said.push(note(text.notCompared, text.noComparison([...new Set(apart)].join(", "))));
     }
-    if (found?.rounding) said.push(note(text.rounded, roundingText(found.rounding)));
+    if (found?.rounding) {
+      const { quantum: [first, second], moved } = found.rounding;
+      const quanta = text.rounded(exactText(first, false), exactText(second));
+      const shown = moved ? `${quanta} · ${text.moved(quantityText(moved, "number", true))}` : quanta;
+      said.push(note(shown, roundingText(found.rounding)));
+    }
     if (found?.added) said.push(text.added(found.added, caseWord(list.kind), other.name));
     const { changes = [], warnings: told = [] } = other?.reply ?? {}, value = one => one === null ? text.unset : typeof one === "string" ? one : JSON.stringify(one);
     const { warnings: about = [] } = found ?? {};

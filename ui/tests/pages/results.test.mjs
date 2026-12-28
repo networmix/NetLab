@@ -1022,6 +1022,26 @@ test("the loss curve plots every run and only the outlier's volume bar is broken
   assert.deepEqual(curve.attributes.points.split(" ").map(point => point.split(",")[0]), ["0", "50", "100"]);
 });
 
+test("the work deadline keeps the range of possible finishes and the time left in one early run", async () => {
+  const one = list("nights", null, 1, { several_events: true });
+  const time = seconds => ({ exact: `${seconds}/1`, approx: seconds, unit: "s" });
+  for (const [finish, shown] of [
+    [{ in_time: null, in_time_bounds: [exact(0).value, exact(1).value], runs: { stopped: 1 }, text: "finish_by 300 s: not known, the run stopped before it" },
+      "0%–100% · Stopped 1/1"],
+    [{ in_time: exact(1).value, in_time_bounds: [exact(1).value, exact(1).value], runs: { in_time: 1 }, slack: time(30), text: "finish_by 300 s: met, work ended 30 s before" },
+      "100% · 30 s early"],
+  ]) {
+    const { host } = await results({
+      questions: [question("nights", { type: "loss_over_time" })], lists: [one], list: { ...one, rows: [], found: 1 },
+      course: { question: "nights", study: 0, count: 1, schedule: false },
+      course_runs: { rows: [], remaining: 0, lost: read(0, 0), finish: { ...finish, finish_by: time(300) } },
+    });
+    const deadline = tagged(classed(host, "failures")[0], "p")[0];
+    assert.equal(deadline.textContent, `Finish by 300 s · ${shown}`);
+    assert.deepEqual(tipsIn(deadline), [[shown, finish.text]]);
+  }
+});
+
 test("the results of a folder are listed when no model is open", async () => {
   const files = [{ name: "results-1/1.run.json", kind: "run", model: "net.yaml", status: "completed", changed: 0 }, { name: "s/plan.json", kind: "plan", model: "study.yaml", status: null, changed: 0 }];
   const { host, asked } = await results({}, { state: { record: undefined }, files });
@@ -1146,8 +1166,9 @@ test("incomparable runs say why and keep the readings that they have", async () 
     [["Not compared"], ["other run: up to 10.0%"], [["Not compared", "No comparison: different offered traffic"]]]);
   // A difference that stands beside another rounding of the traffic says so.
   const quantum = ["1/8192", "1/4096"].map(exact => ({ exact, approx: 0.0002, unit: "Gb/s" })), moved = { exact: "1/8192", approx: 0.0001220703125, unit: "Gb/s" };
-  assert.deepEqual((await said("b.run.json", { rounding: { quantum, moved, text: "unused" }, metrics: { after: reading(0.25, 0.1) }, rows: [] }))[0],
-    ["Rounded traffic"]);
+  const [rounded, , roundingTips] = await said("b.run.json", { rounding: { quantum, moved, text: "unused" }, metrics: { after: reading(0.25, 0.1) }, rows: [] });
+  assert.deepEqual(rounded, ["Rounding step 1/8192 → 1/4096 Gb/s · Moved 0.0001221 Gb/s"]);
+  assert.deepEqual(roundingTips, [[rounded[0], "Amounts rounded by 1/8192 and 1/4096 Gb/s, which moved 0.0001221 Gb/s to other pairs"]]);
   // A model of the same name in another folder is called by its path.
   // Which of the two has no answer is said by its name on the page.
   const lacking = async (versus, ...unanswered) => {

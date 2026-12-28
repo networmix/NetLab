@@ -969,11 +969,7 @@ def _work(
             "deadline": finish.finish_by,
             "end": finish.end,
             "late": finish.late,
-            "slack": Quantity(
-                finish.finish_by.amount - finish.end.amount, finish.end.unit
-            )
-            if finish.status == "in_time" and finish.end is not None
-            else None,
+            "slack": finish.slack,
         },
         "campaigns": campaigns,
         "tasks": [

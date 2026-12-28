@@ -688,8 +688,8 @@ def check_tables_address(
             page.get_by_text("Missing results (20)", exact=True).click()
             expect(page.locator(".tables-missing li")).to_have_count(20)
             missing = page.locator(".tables-missing li").first
-            expect(missing).to_have_text("design-00 · Incomplete run")
-            missing.get_by_text("Incomplete run", exact=True).focus()
+            expect(missing).to_have_text("design-00 · Not recorded")
+            missing.get_by_text("Not recorded", exact=True).click()
             expect(page.get_by_role("tooltip")).to_have_text(
                 f"Record not found at {project / 'design-00.run.json'}."
             )
@@ -5822,7 +5822,7 @@ def check_run_scroll(
             return page.locator(".run-scroll").filter(has=table(page, name))
 
         nodes, events = box("Traffic to each node"), box("Events over time")
-        page.locator(".run-details summary").click()
+        page.locator(".run-details").get_by_text("Run details", exact=True).click()
         for one in (nodes, events):
             expect(one).to_be_visible()
             one.evaluate("el => { el.scrollLeft = 30; }")
@@ -6123,7 +6123,7 @@ def check_run_event_words(
             expect(broken.locator(":scope > span")).to_have_text(
                 ["link P1-E1", "wan/bulk", "E1 → R"]
             )
-            broken.focus()
+            broken.click()
             expect(popup).to_contain_text(
                 "Tunnel breaks on link P1-E1. wan/bulk E1 to R over P1-E1, R-P1 (LSP 0)"
             )
@@ -6143,7 +6143,7 @@ def check_run_event_words(
             expect(phase.locator(":scope > span")).to_have_text(
                 ["upgrade on B", "drain hard"]
             )
-            phase.focus()
+            phase.click()
             expect(popup).to_contain_text(
                 "Maintenance phase for upgrade on B: drain: hard"
             )
@@ -9509,14 +9509,14 @@ questions:
                 "group", name="Convergence time", exact=True
             )
             expect(time).to_contain_text("Not reached")
-            time.get_by_text("Not reached", exact=True).focus()
+            time.get_by_text("Not reached", exact=True).click()
             expect(page.get_by_role("tooltip")).to_contain_text(
                 "Not reached before the end of the run"
             )
             stopped = page.locator(".run [role=status]").get_by_text(
                 "Stopped at 0 ms of 300 ms", exact=True
             )
-            stopped.focus()
+            stopped.click()
             expect(page.get_by_role("tooltip")).to_contain_text(
                 "Incomplete window. Covered "
             )

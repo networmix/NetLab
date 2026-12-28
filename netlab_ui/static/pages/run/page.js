@@ -445,7 +445,10 @@ export function mount(host, app) {
       };
       const data = await visit.request("/screens/run", request);
       return { data, notice, request, width };
-    }, reason => readingEnds(loading, reason)).finally(() => place?.clear()));
+    }, reason => {
+      place?.clear();
+      readingEnds(loading, reason);
+    }));
     if (!read) return;
     const { data, notice, request, width } = read;
     if (notice?.empty) {
