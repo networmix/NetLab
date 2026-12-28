@@ -104,7 +104,12 @@ def _restored(
         targets.append((section, element))
         if section == "links":
             wires.append(element)
-    elif "domain" in element and model is not None and effects is not None and cause:
+    elif (
+        {"domain", "physical"} & element.keys()
+        and model is not None
+        and effects is not None
+        and cause
+    ):
         choice = effects.resolve(cause, expand_groups=effects.expands(cause["failure"]))
         if choice is not None:
             targets.extend(("nodes", node) for node in choice.action.nodes)
@@ -177,7 +182,7 @@ def failure_spans(row: Object, model: Model | None = None) -> list[FailureSpan]:
                 if (
                     model is not None
                     and effects is None
-                    and "domain" in event["element"]
+                    and {"domain", "physical"} & event["element"].keys()
                 ):
                     effects = FailureEffects(model)
                 previous = before.get(

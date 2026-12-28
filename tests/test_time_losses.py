@@ -214,6 +214,80 @@ def test_destination_restart_loss_belongs_to_the_repair_period(tmp_path):
     assert _amounts(loss) == {"B": (120, 120)}
 
 
+def _physical_failure_document():
+    doc = _document(independent=True)
+    nodes, links = doc["network"]["nodes"], doc["network"]["links"]
+    nodes["A"]["fib_update_time"] = 10
+    nodes["M"] = {**nodes["X"], "location": "site"}
+    nodes["X"]["location"] = "far"
+    links["head"] = {**links["a"], "ends": ("A", "M")}
+    links["a"].update(ends=("M", "X"), via="fibre")
+    doc["physical"] = {
+        "site": {},
+        "far": {},
+        "fibre": {"ends": ["site", "far"]},
+        "parallel": {"ends": ["site", "far"]},
+    }
+    doc["domains"].update(
+        wire={"links": "a", "failure": {}},
+        carrier={"physical": "fibre", "failure": {}},
+        router={"nodes": "M", "failure": {}},
+    )
+    doc["demands"]["reverse"] = {"source": "X", "destination": "A", "rate": 8}
+    doc["questions"]["time"].update(
+        horizon=70, outages=[{"failures": "one", "start": 10, "end": 40}]
+    )
+    return doc
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param({"links": "a"}, id="link"),
+        pytest.param({"links": ["a", "b"], "any": "all"}, id="links"),
+        pytest.param({"domains": "wire"}, id="link-risk-group"),
+        pytest.param({"domains": "carrier"}, id="fibre-risk-group"),
+        pytest.param({"physical": "fibre"}, id="fibre"),
+        pytest.param({"physical": "parallel"}, id="fibre-with-some-circuits"),
+        pytest.param({"links": "a", "from": "M", "effect": "drop"}, id="from-M"),
+        pytest.param({"links": "a", "from": "X", "effect": "drop"}, id="from-X"),
+        pytest.param({"nodes": "M"}, id="node"),
+        pytest.param({"domains": "router"}, id="node-risk-group"),
+        pytest.param({"physical": "site"}, id="site"),
+    ],
+)
+def test_one_failure_accounts_for_the_whole_loss(tmp_path, target):
+    doc = _physical_failure_document()
+    if target.get("physical") == "parallel":
+        doc["network"]["links"]["a"]["via"] = {"fibre": 1, "parallel": 1}
+    doc["failures"] = {"one": {"effect": "down", **target}}
+    run = _run(tmp_path, doc)
+
+    loss = netlab.losses(run, by="failure")
+    assert loss.lost.amount == run.lost.amount > 0
+    assert _amounts(loss) == {"one": (run.lost.amount, run.lost.amount)}
+    assert loss.no_failure.amount == loss.unknown.amount == 0
+    if target in ({"physical": "site"}, {"domains": "router"}):
+        recovery = netlab.losses(run, by="failure", within=(40, 70))
+        assert recovery.lost.amount > 0
+        assert _amounts(recovery) == {
+            "one": (recovery.lost.amount, recovery.lost.amount)
+        }
+
+
+def test_fibre_repair_keeps_its_share_beside_an_unrelated_cut(tmp_path):
+    doc = _physical_failure_document()
+    doc["failures"]["one"] = {"physical": "fibre", "effect": "down"}
+    doc["questions"]["time"]["outages"].append({"failures": "b", "start": 40})
+    run = _run(tmp_path, doc)
+
+    during_recovery = netlab.losses(run, by="failure", within=(40, 50))
+    assert during_recovery.lost.amount == 160
+    assert _amounts(during_recovery) == {"one": (160, 0), "b": (160, 0)}
+    settled = netlab.losses(run, by="failure", within=(50, 70))
+    assert _amounts(settled) == {"b": (160, 160)}
+
+
 def test_loss_while_a_bgp_decision_has_no_known_cause(tmp_path):
     doc = _document()
     doc["units"]["time"] = "ms"
