@@ -25,7 +25,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from traceback import extract_tb
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
 
 from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     Browser,
@@ -645,6 +645,57 @@ def check_tables_address(
         "PASS direct Tables address and missing paths for twenty records at 1280 and 390 px",
         flush=True,
     )
+
+
+def check_tables_opening(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    # A record over time opens on Runs, which has no column Case. That is known once the record is read.
+    project = root / "tables-opening"
+    project.mkdir()
+    late = project / "late.yaml"
+    late.write_text(TWO_EVENTS_MODEL, encoding="utf-8")
+    run_jobs([ModelJob("late", late, project / "late.run.json", workers=1)])
+    order = quote('[{"key":"case","order":"asc"}]')
+    for width in (1280, 390):
+        asked: list[Route] = []
+        read: list[bool] = []
+
+        def answer(route: Route, _: Request, asked=asked, read=read) -> None:
+            asked.append(route)
+            if read or len(asked) == 1:
+                route.continue_()
+
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"tables-late-{width}",
+            project,
+            address="/#/tables?record=late.run.json",
+            allow_refusal=lambda path, status, body: "visible table column" in body,
+            prepare=lambda page, answer=answer: page.route(
+                "**/api/v1/screens/table", answer
+            ),
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 900})
+            for _ in range(100):
+                if len(asked) > 1:
+                    break
+                page.wait_for_timeout(100)
+            assert len(asked) == 2, "the first answer has the record already"
+            main = page.get_by_role("main")
+            expect(main).to_contain_text("Reading results…")
+            expect(main.get_by_role("columnheader")).to_have_count(0)
+            read.append(True)
+            asked[1].continue_()
+            runs = page.get_by_role("table", name="Runs", exact=True)
+            expect(runs.locator("tbody tr")).to_have_count(3, timeout=JOB_WAIT)
+            screen(page, f"tables?record=late.run.json&sort={order}")
+            expect(page.locator(".notice")).to_contain_text("does not fit this table")
+            expect(page).not_to_have_url(re.compile("sort="))
+            expect(runs.locator("tbody tr")).to_have_count(3)
+            expect(page.locator(".tables-problem")).to_have_count(0)
+    print("PASS Tables offer columns once the record is read", flush=True)
 
 
 ACTIONS_MODEL = """\
@@ -7177,6 +7228,7 @@ SECTIONS = {
     "results": check_results,
     "results-words": check_results_words,
     "tables": check_tables_address,
+    "tables-opening": check_tables_opening,
     "run-map": check_run_map,
     "record-status": check_record_status,
     "cables": check_record_with_cables,
