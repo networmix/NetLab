@@ -4692,15 +4692,17 @@ def check_old_numbers(
     publish_study(entrypoint, project / "study", studied)
     model = project / "net.yaml"
     for at, name in enumerate(("other", "old", "new"), 1):
-        # The first run is of another network, so a comparison with it has a warning.
-        rate = "rate: 7" if name == "other" else "rate: 8"
-        model.write_text(RESULTS_MODEL.replace("rate: 8", rate), encoding="utf-8")
+        # The first run has another name for the same failures, so a comparison with it has a warning.
+        law = "any-link" if name == "other" else "one-link"
+        model.write_text(RESULTS_MODEL.replace("one-link", law), encoding="utf-8")
         path = project / f"{name}.run.json"
         run_jobs([ModelJob("net", model, path, workers=1)])
         os.utime(path, (at * 1000, at * 1000))
     timed = project / "timed.yaml"
     timed.write_text(KEYBOARD_MODEL, encoding="utf-8")
     run_jobs([ModelJob("timed", timed, project / "timed.run.json", workers=1)])
+    # The model has changed since this run, and the frame says so above the page.
+    timed.write_text(KEYBOARD_MODEL.replace("rate: 6", "rate: 7"), encoding="utf-8")
     late = project / "late.yaml"
     late.write_text(TWO_EVENTS_MODEL, encoding="utf-8")
     kept = TimeSelection(delivery=True, recovery=True)
@@ -4761,12 +4763,24 @@ def check_old_numbers(
         case = page.locator("main > section:not([hidden])")
         when, panel = case.locator(".when output"), case.locator(".side-body")
         map_paint = case.locator(".map-room .wire.failed")
-        loss = case.get_by_role("link", name="Loss", exact=True)
+        loss = link(case, "Loss")
         before = "0 s"
         expect(when).to_have_text(before)
         expect(panel).to_be_visible()
         expect(map_paint).to_have_count(1)
         whole = case.locator(".figures").inner_text()
+        expect(button(page, "Input versions")).to_be_visible()
+        page.evaluate(
+            """() => {
+              window.tops = [];
+              const look = () => {
+                const { y } = document.querySelector("main").getBoundingClientRect();
+                if (tops.at(-1) !== y) tops.push(y);
+                requestAnimationFrame(look);
+              };
+              look();
+            }"""
+        )
         held = []
         page.route(record, hold)
         with page.expect_request(record):
@@ -4788,7 +4802,50 @@ def check_old_numbers(
         expect(when).to_have_text(after)
         expect(loss).to_have_attribute("aria-current", "true")
         assert "at=0&" not in page.url and "tab=loss" in page.url, page.url
+        # The same inputs are asked again at each step, and what is said of them keeps its place.
+        expect(page.locator("footer.status")).not_to_contain_text("Loading")
+        assert len(page.evaluate("tops")) == 1, page.evaluate("tops")
         page.unroute(record, hold)
+
+    def back_to_run(page: Page) -> None:
+        """The way back is of the event that a person has chosen, also before the page has read it."""
+        nonlocal held
+        rows = []
+        for waits in (False, True):
+            screen(page, "run?record=late.run.json&question=timed&run=1")
+            shown = page.locator("main > section:not([hidden])")
+            shown.get_by_role("link", name=re.compile("^A – B down")).first.click()
+            back, following = shown.locator("a.up"), link(shown, "Next event")
+            drawing = shown.locator(".map-room svg.drawing")
+            expect(drawing).to_be_visible()
+            expect(page.locator("footer.status")).not_to_contain_text("Loading")
+            page.route(record, hold)
+            held = [] if waits else None
+            with page.expect_request(record):
+                following.click()
+            if waits:
+                # The first answer is about the event, and the second about its network at that time.
+                with page.expect_request(record):
+                    held.pop(0).continue_()
+                expect(shown.locator(".since")).to_have_text("150 ms")
+                expect(drawing).to_be_visible()
+                expect(shown.locator(".wire.failed")).to_have_count(0)
+                expect(link(shown, "Loss")).to_have_attribute(
+                    "href", re.compile("event=150")
+                )
+            else:
+                expect(shown.locator(".since")).to_have_text("150 ms")
+                expect(page.locator("footer.status")).not_to_contain_text("Loading")
+            back.click()
+            waiting, held = held, None
+            for route in waiting or ():
+                route.continue_()
+            chosen = shown.locator("tr[aria-current=time]")
+            expect(chosen).to_have_count(1)
+            expect(page.locator("footer.status")).not_to_contain_text("Loading")
+            rows.append((chosen.inner_text(), page.evaluate("location.hash")))
+            page.unroute(record, hold)
+        assert rows[0] == rows[1] and "150" in rows[0][0], rows
 
     record, table = "**/api/v1/screens/record", "**/api/v1/screens/table"
     variants = "**/api/v1/screens/variants"
@@ -4916,8 +4973,8 @@ def check_old_numbers(
                 for one in stays:
                     expect(shown.locator(one).first).to_be_visible()
                 if links:
-                    link, part = links
-                    for one in shown.locator(link).all():
+                    selector, part = links
+                    for one in shown.locator(selector).all():
                         expect(one).to_have_attribute(
                             "href", re.compile(re.escape(part))
                         )
@@ -4931,6 +4988,7 @@ def check_old_numbers(
                 expect(page.locator("[data-old]")).to_have_count(0)
                 page.unroute(answer, hold)
             later_then_loss(page)
+            back_to_run(page)
     print("PASS what a page says of a choice leaves with it", flush=True)
 
 

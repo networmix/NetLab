@@ -1048,8 +1048,9 @@ test("a run of an earlier model says so and leads to the run of the model as it 
 test("the model of a run is offered before anybody has compared the inputs, and the answer moves nothing", async () => {
   const file = { id: "1", name: "a.run.json", kind: "run", revision: "r", source: { name: "a.yaml", read: {} } };
   let answer = null;
+  const restored = [];
   const visit = Object.assign(createVisit(() => new Promise(resolve => { answer = resolve; })), { record: file });
-  const versions = createInputVersions(() => {}, { open() {}, again() {}, restore() {} });
+  const versions = createInputVersions(() => {}, { open() {}, again() {}, restore: async one => restored.push(one) });
   versions.offer(visit);
   const [button] = versions.root.children[1].children;
   assert.deepEqual([versions.root.hidden, versions.root.textContent], [false, "Use the model of this run"]);
@@ -1058,8 +1059,15 @@ test("the model of a run is offered before anybody has compared the inputs, and 
   answer({ changes: [] });
   await reading;
   assert.equal(versions.root.children[1].children[0], button, "the button under the pointer or the focus stays the same one");
+  // Another address of the same record keeps what is said, and its button works for the visit of the moment.
+  const later = Object.assign(createVisit(async (_, asked) => { restored.push(asked.restore); return { text: "a", changed_inputs: [] }; }), { record: file });
+  visit.end();
+  versions.offer(later);
+  assert.equal(versions.root.children[1].children[0], button);
+  await button.listeners.click({ currentTarget: button });
+  assert.deepEqual(restored, [true, later]);
   // A record without its model has nothing to offer.
-  versions.offer(Object.assign(createVisit(async () => ({ changes: [] })), { record: { ...file, source: null } }));
+  versions.offer(Object.assign(createVisit(async () => ({ changes: [] })), { record: { ...file, id: "2", source: null } }));
   assert.equal(versions.root.hidden, true);
 });
 

@@ -47,6 +47,7 @@ const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_de
 const picks = tab => tab === "path" || tab === "demands";
 /** The metric of what is lost without this failure, by what else there is then. */
 const references = { before: "loss_before_event", outages: "loss_outages", works: "loss_works", outages_works: "loss_outages_works" };
+const questionOf = ({ question, study }) => tupleKey([question ?? null, String(study ?? 0)]);
 const isWord = at => at === "before" || at === "after";
 /** Whether two exact times are equal, such as 12 and 12/1. */
 const isSame = (one, other) => exactNumber(one) === exactNumber(other);
@@ -69,6 +70,8 @@ const back = state => state.above ? readAddress(state.above) : null;
 const compared = ["versus", "versus_revision"];
 /** What belongs to one failure, or to one event of a run. */
 const ofFailure = ".case-top > :not(.up, .run-status-notice), .course, .side-body";
+/** What the part below the tabs is of, besides the failure and the time. */
+const ofPanel = ["tab", ...object, "demand", "demand_part", "whole_demand", "find", "all", "late", "loads", "link_offset"];
 const leaving = 150;  // As long as the numbers before stay in style/frame.css, so that a fast answer does not blink.
 /** What stays chosen on the way to the next failure. */
 const kept = ["above", "tab", "layer", "hide", "stacked", ...object, "demand", "demand_part", "whole_demand", "find", "all", ...compared];
@@ -208,6 +211,13 @@ export function mount(host, app) {
   /** The address of another part of the same run, with what is chosen here. */
   const toEvent = at => app.href("case", { ...app.state, at: null, event: at });
 
+  const kindOf = failure => app.state.case_walk ? "case" : caseWord(failure.kind);
+  /** The link to what the chosen failure belongs to. */
+  function wayUp() {
+    const { failure } = known, above = back(app.state) ?? results();
+    return upLink(app, above, failure.scale && above.page === "results" ? text.scale.back : above.page === "study" && above.state.tab === "cases" ? text.back.case : text.from[above.page] ?? text.back[kindOf(failure)]);
+  }
+
   function head() {
     const { failure, names = addresses } = known, { row, is_healthy: healthy, time: course, units, scale, group, limits } = failure;
     const { rank, failures, previous, next } = app.state.case_walk ? known.walk ?? { rank: null } : failure;
@@ -221,10 +231,10 @@ export function mount(host, app) {
     const shown = listed ? text.title(known.walk.name, row.cause_sets ? 1 : row.causes.length) : said(names);
     const title = element("h1", { title: tipOf(said(addresses), shown) }, shown);
     const mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
-    const above = back(app.state) ?? results(), one = app.state.case_walk ? "case" : caseWord(failure.kind), whole = course?.whole_run, part = crowded() ? text.period : text.event;
+    const one = kindOf(failure), whole = course?.whole_run, part = crowded() ? text.period : text.event;
     const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(part)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, part), [whole.next && toEvent(whole.next), "›", text.next(part)])
       : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
-    return [upLink(app, above, scale && above.page === "results" ? text.scale.back : above.page === "study" && above.state.tab === "cases" ? text.back.case : text.from[above.page] ?? text.back[one]), mark,
+    return [wayUp(), mark,
       element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, longTime(event(), units.time)) : "", place_in),
       app.state.case_walk ? ofStudy(known.walk) : "",
       ...course?.part ? [...course.events.length > 1 ? [eventList(course, units, names)] : [], ...whole ? [strip(whole, course)] : []] : [],
@@ -282,7 +292,7 @@ export function mount(host, app) {
       element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", {}, one.address), element("td", { class: "number" }, quantityText(one.factor, "ratio")))))),
     total > rows.length ? element("p", { class: "note" }, text.factors.first(rows.length)) : "");
   /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
-  const results = () => known.failure.scale ? { page: "results", state: { record: app.state.record, ...pick(app.state, compared) } } : several() ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null, ...pick(app.state, compared) } });
+  const results = () => questionOf(app.state) !== known.question ? up(without(app.state, "above", ...object)) : known.failure.scale ? { page: "results", state: { record: app.state.record, ...pick(app.state, compared) } } : several() ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null, ...pick(app.state, compared) } });
 
   function figures() {
     const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, fullest, readings } = row, last = simulated ?? after;
@@ -439,6 +449,7 @@ export function mount(host, app) {
     return [...found.values()];
   }
 
+  /** The page of another failure. The map of the network stays. */
   function build() {
     const { failure } = known;
     timeline?.destroy();
@@ -457,7 +468,7 @@ export function mount(host, app) {
         app.move({ ...demandAddress(update.leaf), node: update.node, tab: "path", layer: null, at: (beside(instants(), update.at, -1) ?? instants()[0]).exact, event: null });
       },
     }) : null;
-    scene = { top: element("div", { class: "case-top" }), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }), mapRoom: element("div", { class: "map-room" }) };
+    scene = { top: element("div", { class: "case-top" }), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }), mapRoom: scene?.mapRoom ?? element("div", { class: "map-room" }) };
     host.replaceChildren(scene.top, element("div", { class: failure.time ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? "", failure.time && !failure.time.loss_recorded ? element("p", { class: "note" }, text.chart.unknown) : ""), scene.mapRoom,
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
@@ -485,10 +496,17 @@ export function mount(host, app) {
     const now = stays ? momentOf(state) : null;
     if (stays) keepFocus(host, () => drawChoice(now));
     else {
-      keepFocus(host, () => scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts })));
+      keepFocus(host, () => {
+        scene.top.querySelector(".up").replaceWith(wayUp());
+        scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts }));
+      });
       leaveNow(host, ofFailure);
     }
-    if (stays && now === known.seen) return;
+    if (stays && now === known.seen) {
+      // The links of the part below the tabs lead on from the present address too. A part that changes is hidden.
+      if (ofPanel.every(name => (known.state[name] ?? null) === (state[name] ?? null))) keepFocus(host, () => drawPanel(state, now));
+      return;
+    }
     // The recovery of all demands is of the whole failure.
     if (chosenTab(partsOf(known.failure), state) !== "demands") leaveNow(host, ".side-body");
     fading = setTimeout(() => map?.clear(), leaving);
@@ -498,6 +516,7 @@ export function mount(host, app) {
     waits(false);
     clearTimeout(fading);
     settle(host);
+    known.state = state;
     const { failure, moment } = known;
     const updates = failure.time?.last_updates.filter(one => sameDemand(one.leaf, moment.path?.leaf));
     known.update = updates?.find(one => one.node === state.node) ?? updates?.[0] ?? null;
@@ -593,7 +612,7 @@ export function mount(host, app) {
     if (!record) { empty(null); return; }
     const { id, revision } = visit.record;
     if (record !== known.record || revision !== known.revision) { clear(); host.replaceChildren(); }
-    if (known.moment) leaveChoice(state, stays);
+    if (known.failure) leaveChoice(state, stays);
     const notice = known.id === id ? known.notice : await visit(recordStatus(visit));
     if (notice?.empty || !question || Object.values(one).some(Number.isNaN)) {
       empty(notice);
@@ -606,7 +625,8 @@ export function mount(host, app) {
       clear();
       Object.assign(known, { id, record, revision, notice });
     }
-    const late = Boolean(state.late);
+    const late = Boolean(state.late), walkKey = state.case_walk ? JSON.stringify([key, state.above, state.case_walk]) : null;
+    const readWalk = walkKey && known.walkKey !== walkKey;
     if (known.key !== key || known.late !== late || !isIn(chosen, known.failure.time)) {
       let failure;
       try { failure = await visit(ask("failure", { ...named, ...chosen ? { at: chosen } : {}, ...group ? { failure_group: group } : {}, ...late ? { late } : {} })); } catch (error) {
@@ -617,8 +637,8 @@ export function mount(host, app) {
       // An address without a case or a run means the largest scale of the question, or else its first failure.
       if (!Object.keys(one).length && !failure.scale) { app.move(place(failure), { replace: true }); return; }
       failure.time?.last_updates.forEach(update => { update.when = exactNumber(update.at); });
-      Object.assign(known, { key, late, failure, moment: null, seen: null });
-      build();
+      Object.assign(known, { key, late, failure, question: questionOf(state), moment: null, seen: null, update: null, ...known.walkKey !== walkKey ? { walk: null } : {} });
+      keepFocus(host, () => { build(); drawChoice(momentOf(state)); });
     }
     const now = momentOf(state), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
     const leaf = demand ?? (!state.whole_demand && routed && picks(tab) ? known.failure.time.last_updates[0]?.leaf : undefined);
@@ -626,15 +646,12 @@ export function mount(host, app) {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && (tab === "fib" || tab === "nodes" && !routed) ? { node: state.node } : {},
       ...state.whole_demand ? { demand: state.whole_demand } : {}, ...tab === "nodes" && (routed || !state.node) || tab === "fib" && !state.node ? { list_nodes: true } : {},
     })); } catch (error) {
-      // A page that has shown nothing yet leads back instead of standing empty.
-      if (error.name !== "AbortError" && !scene.top.childElementCount) { const above = back(state) ?? results(); clear(); host.replaceChildren(upLink(app, above, text.from[above.page] ?? text.scale.back)); }
+      if (error.name !== "AbortError") waits(false);
       throw error;
     }
     known.seen = now;
     known.inventory = null;
     known.detailError = null;
-    const walkKey = state.case_walk ? JSON.stringify([key, state.above, state.case_walk]) : null;
-    const readWalk = walkKey && known.walkKey !== walkKey;
     if (known.walkKey !== walkKey) known.walk = null;
     draw(state, now);
     if (!map && !known.mapError) {
@@ -694,5 +711,5 @@ export function mount(host, app) {
   }
   /** The failure or the event before this one (-1) or after it (1), for the arrow keys. */
   const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href && !link.closest("[data-old]") ? readAddress(new URL(link.href).hash) : null; };
-  return { numbers: [[ofFailure, ["question", "study", "case", "run", "failure_group"]], [".side-body", ["tab", "demand", "demand_part", "whole_demand", "node"]]], show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
+  return { numbers: [[ofFailure, ["question", "study", "case", "run", "failure_group"]], [".side-body", ofPanel]], show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
 }

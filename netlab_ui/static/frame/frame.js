@@ -47,6 +47,9 @@ export async function openFrame(root, { transport, files, pages }) {
   });
   const recordNotices = element("div", { class: "record-notices" }, replacement, inputVersions.root);
   const showsVersions = new Set(["results", "case", "study", "run"]);
+  /** Whether two addresses are about the same record beside the same one. An address without a revision means any. */
+  const sameRecords = (one, other) => ["record", "versus"].every(name => (one[name] ?? null) === (other[name] ?? null))
+    && ["revision", "versus_revision"].every(name => !other[name] || other[name] === one[name]);
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
   const runSeconds = element("span", { role: "timer" });
   let ticker = null;
@@ -249,7 +252,7 @@ export async function openFrame(root, { transport, files, pages }) {
     if (!open.has(next.id)) open.set(next.id, load(next.id).catch(error => { open.delete(next.id); throw error; }));
     loading = true;
     replacement.hidden = true;
-    inputVersions.clear();
+    if (!showsVersions.has(next.id) || !sameRecords(shown?.state ?? {}, said.state)) inputVersions.clear();
     try {
       const done = await stage.show(target, async visit => {
         const made = await visit(open.get(next.id));

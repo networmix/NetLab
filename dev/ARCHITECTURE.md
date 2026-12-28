@@ -394,6 +394,8 @@ counts, warnings and links. The frame compares the new address with the one befo
 changed names, in its place, until the page draws the new answer. What does not depend on the changed names stays. A page
 that draws its old answer again before that must leave out what was said of the choice itself, and it writes every link
 from the new address. A warning about a comparison stands with the comparison, and not with those of the record.
+A page that needs two answers draws what the first one is enough for. What the frame says of the inputs of a record stands
+above every address of that record until the inputs have been compared again, so that the page below does not move.
 
 One case or one event of a run is `#/case?record=…&question=…&study=0&run=3&at=1/3`: `run` or, for a question without time, `case` is its place in the study, and `at` is an exact time of the run, `before` or `after`. In a run with several events, `event` is the time of the one that `before` and `after` mean. `demand` is a demand by name or `name:number`, and `failure_group` the key of a group of failures.
 

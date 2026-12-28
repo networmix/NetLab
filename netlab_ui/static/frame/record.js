@@ -136,9 +136,10 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
 
   const closeButton = () => button(text.close, event => event.currentTarget.closest("dialog").close());
 
-  function restoreButton(visit, file) {
+  // What is said here can outlive the visit that found it, so a button asks for the visit of the moment.
+  function restoreButton(file) {
     return button(text.record.restore, async event => {
-      const control = event.currentTarget;
+      const control = event.currentTarget, visit = current;
       const use = async row => {
         control.disabled = true;
         try {
@@ -160,9 +161,9 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
     });
   }
 
-  function difference(visit, { file, change }) {
+  function difference({ file, change }) {
     return button("Compare versions", async event => {
-      const control = event.currentTarget;
+      const control = event.currentTarget, visit = current;
       control.disabled = true;
       try {
         const { diff } = await askInputs(visit, file, { compare: { name: change.name, on_disk: change.current } });
@@ -178,20 +179,29 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
     });
   }
 
-  function action(visit, item) {
+  function action(item) {
     if (item.change.comparison_too_large) return [element("span", {}, "Too large to compare")];
-    return item.change.can_compare ? [difference(visit, item)] : [];
+    return item.change.can_compare ? [difference(item)] : [];
   }
 
-  const restoring = (visit, file) => restore && (file.source || file.kind === "plan") ? [restoreButton(visit, file)] : [];
+  const restoring = file => restore && (file.source || file.kind === "plan") ? [restoreButton(file)] : [];
 
-  /** What does not wait for the comparison of the inputs. It is there with the page, so that the answer moves nothing. */
+  /**
+   * What does not wait for the comparison of the inputs. It is there with the page, so that the answer moves nothing. What
+   * has been said of the same record stands until the inputs have been compared again.
+   */
   function offer(visit) {
+    const was = current?.record, now = visit.record;
+    if (was && now && was.id === now.id && was.revision === now.revision) {
+      details?.close();
+      current = visit;
+      return;
+    }
     clear();
-    if (!visit.record) return;
+    if (!now) return;
     current = visit;
     shown = unchanged;
-    show("", restoring(visit, visit.record), null, { beside: true });
+    show("", restoring(now), null, { beside: true });
   }
 
   async function read(visit) {
@@ -210,13 +220,13 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
       if (shown === key) return;
       shown = key;
       details?.close();
-      const [file] = files, use = restoring(visit, file);
+      const [file] = files, use = restoring(file);
       if (!changes.length) { show("", use, null, { beside: true }); return; }
       const differ = (count, more) => `${count} ${more}${count === 1 ? "input" : "inputs"} changed or unavailable`;
       function expand() {
         details = dialog("Recorded input versions", element("div", {},
           element("ul", { class: "input-versions-list" }, ...changes.map(item => element("li", {},
-            element("span", {}, versions(item)), ...action(visit, item)))),
+            element("span", {}, versions(item)), ...action(item)))),
           closeButton()));
       }
       const model = changes.find(item => item.file === file && item.change.current !== null && ofModel(file, item.change));
@@ -232,18 +242,20 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
         return;
       }
       if (changes.length === 1 && !paired) {
-        show(versions(changes[0]), [...use, ...action(visit, changes[0])], expand);
+        show(versions(changes[0]), [...use, ...action(changes[0])], expand);
         return;
       }
       const names = [...new Set(changes.map(item => item.file.name))];
       show(`${differ(changes.length, "")}${paired ? ` · ${names.join(", ")}` : ""}`,
         [...use, button("Input versions", expand)]);
     } catch (error) {
-      if (reading !== mine || error.name === "AbortError") return;
+      if (reading !== mine) return;
+      // The next check says all of it again.
+      if (error.name === "AbortError") { shown = null; return; }
       visit.modelRead?.(() => null);
       if (isRecordChange(error)) throw error;
       shown = null;
-      show("Input versions unavailable", restoring(visit, files[0]));
+      show("Input versions unavailable", restoring(files[0]));
     }
   }
 
