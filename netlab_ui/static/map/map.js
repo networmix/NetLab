@@ -7,7 +7,7 @@ import { svgElement as svg } from "../dom.js";
 import { placeLabels, planes, shortName } from "../network-layout.js";
 import { indexModel, level, opened } from "../editing/levels.js";
 import { arcOf, cameraFor, clearOf, loadLand, onMap, outline, partsOf, project, sideOf, unproject } from "./geo.js";
-import { arrange, diagramUsesGrid, edgeStubs } from "./layout.js";
+import { arrange, diagramUsesGrid, edgeLabelLimit, edgeNames, edgeStubs } from "./layout.js";
 import { coloring, colorsOf, emptySystem, keepLooks, overlaysOf } from "./layers.js";
 import { aside, length, pathOf, pointAt, trimmed } from "./lines.js";
 import { networkOf } from "./network.js";
@@ -334,14 +334,19 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     tray.hidden = true;
     const items = now.items.map(item => ({ item, key: item.key, name: item.name, label: `${shortName(item.name, 20)}${item.copies > 1 ? ` ×${item.copies}` : ""}` }));
     // The place of each mark depends on the network and the size of the page only.
-    if (!plan || plan.for[0] !== width || plan.for[1] !== height) plan = { ...arrange(items, now.bundles, now.out, width, height), for: [width, height] };
+    if (!plan || plan.for[0] !== width || plan.for[1] !== height) {
+      const out = diagramUsesGrid(now) ? now.out : measureEdges(now.out);
+      const placed = arrange(items, now.bundles, out, width, height);
+      const stubs = placed.grid ? [] : edgeStubs(out, placed.spots, width, placed.height);
+      plan = { ...placed, stubs, for: [width, height] };
+    }
     root.style.height = plan.height > height ? `${plan.height}px` : "";
     spots = plan.spots;
     const picked = drawnChoice(), near = plan.grid ? now.bundles.filter(one => one === picked || one.a === picked || one.b === picked) : now.bundles;
-    const stubs = (plan.grid ? [] : edgeStubs(now.out, spots, width, plan.height)).map(stub => {
+    const stubs = plan.stubs.map(stub => {
       const beside = ["left", "right"].includes(stub.side), [dx, dy] = { left: [8, 0], right: [-8, 0], top: [0, 12], bottom: [0, -20] }[stub.side];
       return svg("g", { class: `stub ${stub.side}` }, svg("line", { x1: stub.from.x, y1: stub.from.y, x2: stub.x + dx, y2: stub.y + dy }),
-        svg("text", { x: stub.x, y: stub.y - (beside ? 8 : 6) }, svg("tspan", { class: "far" }, stub.name === stub.far.id ? "" : shortName(stub.name, 18)), svg("tspan", { x: stub.x, dy: beside ? 22 : 14 }, shortName(stub.far.id, 18))));
+        edgeText(stub, stub.x, stub.y - (beside ? 8 : 6), beside ? 22 : 14));
     });
     const wires = near.map(one => wire(one, paint)), lines = [...wires, ...plan.grid ? [] : drawnCables()], way = ways(id, wires);
     marks.replaceChildren(...stubs, ...lines.map(one => one.line), ...countsOf(wires, way.lost).labels, ...way.lines, ...items.map(({ item, label }) => {
@@ -353,6 +358,26 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
         ...id !== "path" && said.missing > 0 ? [svg("rect", { class: "missing", x: -w / 2 + 1, y: h / 2 - 5, width: Math.max(3, (w - 2) * said.missing), height: 4 })] : [],
         svg("text", { y: 4 }, label), ...said.some ? [svg("text", { class: "some", y: h / 2 + 16 }, said.some)] : []);
     }), ...crosses(lines), ...way.lost.map(one => one.mark));
+  }
+
+  function edgeText(stub, x, y, step) {
+    const [city, name] = edgeNames(stub);
+    return svg("text", { x, y }, svg("tspan", { class: "far", ...stub.fit?.[0] }, city), svg("tspan", { x, dy: step, ...stub.fit?.[1] }, name));
+  }
+
+  function measureEdges(out) {
+    if (!out.length) return out;
+    const samples = out.map(stub => edgeText(stub, 0, 0, 14));
+    const measure = svg("g", { class: "stub", visibility: "hidden", "aria-hidden": "true" }, ...samples);
+    root.append(measure);
+    const limit = edgeLabelLimit(width);
+    const measured = out.map((stub, i) => {
+      const lengths = Array.from(samples[i].children, span => span.getComputedTextLength());
+      const fit = lengths.map(length => length > limit ? { textLength: limit, lengthAdjust: "spacingAndGlyphs" } : {});
+      return { ...stub, labelWidth: Math.min(limit, Math.ceil(Math.max(...lengths))), fit };
+    });
+    measure.remove();
+    return measured;
   }
 
   // Beside the drawing -------------------------------------------------------------------------------------------

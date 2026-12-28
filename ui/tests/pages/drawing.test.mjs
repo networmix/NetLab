@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cameraFor, clearOf } from "../../../netlab_ui/static/map/geo.js";
-import { arrange } from "../../../netlab_ui/static/map/layout.js";
+import { arrange, edgeStubs } from "../../../netlab_ui/static/map/layout.js";
 
 const items = names => names.map(name => ({ key: name, name, label: name })), between = pairs => pairs.map(([a, b]) => ({ a: { key: a }, b: { key: b } }));
 const names = ["a", "b", "c", "d", "e", "f", "g", "h"], star = names.slice(1).map(name => ["a", name]);
@@ -35,13 +35,39 @@ test("a diagram with enough room keeps the height of its window", () => {
 
 test("a narrow diagram leaves room for external labels at both ends", () => {
   const nodes = items(["Lincoln", "MIT", "HARVARD", "BBN", "BBN-2"]);
-  const out = nodes.map(item => ({ item }));
+  const out = nodes.map(item => ({ item, name: item.name, far: { id: item.name } }));
   const links = between([["Lincoln", "MIT"], ["MIT", "HARVARD"], ["HARVARD", "BBN"], ["BBN", "BBN-2"]]);
   for (const height of [90, 300, 385]) {
     const diagram = arrange(nodes, links, out, 372, height);
     for (const spot of diagram.spots.values()) {
       assert.ok(spot.y - spot.height / 2 >= 45, "the top label fits above the box");
       assert.ok(diagram.height - spot.y - spot.height / 2 >= 45, "the bottom label fits below the box");
+    }
+  }
+});
+
+test("long labels on outward links have their own space in the diagram", () => {
+  const mentions = ["Minneapolis-core", "San-Francisco-edge", "Philadelphia-spine", "Washington-border", "Los-Angeles-metro", "Albuquerque-leaf"];
+  const labelWidth = 136;
+  const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  for (const n of [2, 6, 14, 30]) {
+    const nodes = items(Array.from({ length: n }, (_, i) => `${mentions[i % mentions.length]}-${i + 1}`));
+    const links = nodes.slice(1).map((b, i) => ({ a: nodes[Math.floor(i / 2)], b }));
+    const out = mentions.map((name, i) => ({ item: nodes[i * 5 % n], name: `City-${name}-far`, far: { id: `${name}-far` }, labelWidth }));
+    for (const width of [372, 628, 964]) {
+      const { spots, height } = arrange(nodes, links, out, width, 385);
+      const boxes = [...spots.values()].map(({ x, y, width: w, height: h }) => [x - w / 2, y - h / 2, x + w / 2, y + h / 2]);
+      const stubs = edgeStubs(out, spots, width, height), seen = [];
+      assert.equal(stubs.length, out.length);
+      for (const { side, x, y } of stubs) {
+        const beside = side === "left" || side === "right";
+        assert.ok(width > 372 || !beside, `width ${width} with ${n} nodes`);
+        const left = side === "left" ? x : side === "right" ? x - labelWidth : x - labelWidth / 2;
+        const area = [left, y - 22, left + labelWidth, y + (beside ? 18 : 12)];
+        assert.ok(area[0] >= 0 && area[1] >= 0 && area[2] <= width && area[3] <= height, "inside the drawing");
+        assert.ok([...boxes, ...seen].every(box => !hit(area, box)), "clear of boxes and other labels");
+        seen.push(area);
+      }
     }
   }
 });

@@ -88,7 +88,7 @@
 .box .missing { fill-opacity: 1; stroke: none; }
 .drawing .some { fill: var(--danger); font-size: var(--text-small); }
 .stub line { stroke: var(--wire); stroke-width: 1.6; }
-.stub text { font-weight: 600; }
+.stub text { font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 .stub.left text { text-anchor: start; }
 .stub.right text { text-anchor: end; }
 .drawing .far { fill: var(--muted); font-weight: 400; font-size: var(--text-small); }
