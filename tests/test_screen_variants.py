@@ -460,11 +460,40 @@ def test_a_curve_beside_another_run_ends_where_its_curves_do(solved):
         assert {line["steps"][-1][0] for line in lines} == {edge}
 
 
+@pytest.mark.parametrize("levels", [[], [0.5], [0.9999], [1.0]])
+def test_a_curve_of_few_cases_ends_below_all_cases(solved, levels):
+    """The scale of nines has no place for all cases, so no curve may end there."""
+    *_, whole = solved
+    edge = 0.9999 if levels == [0.9999] else 0.999
+    names = whole.expected
+    cases = {
+        "all equal": (2, dict.fromkeys(names, [[1.0, 1.0]])),
+        "one case that loses all": (2, dict.fromkeys(names, [[0.0, 1.0]])),
+        "known for one run": (1, {names[0]: [[0.4, 1.0], [1.0, 0.5]]}),
+        "unknown": (0, {}),
+    }
+    for case, (curves, known) in cases.items():
+        study = replace(
+            whole,
+            report={**whole.report, "bw_levels": levels},
+            rows=tuple(
+                replace(row, availability=known.get(row.row)) for row in whole.rows
+            ),
+        )
+        lines = [one["steps"] for one in variants_view(study)["availability"] or ()]
+        drawn = [steps for steps in lines if steps]
+        assert len(drawn) == curves, case
+        assert all(steps[-1][0] == edge for steps in drawn), case
+        assert all(0 < cases <= edge for steps in drawn for cases, *_ in steps), case
+
+
 def test_a_distribution_goes_from_the_best_case_to_the_edge():
     # Of ten cases one has 2, three have 5 and six have 9.
     weights = {F(2): F(1), F(5): F(3), F(9): F(6)}
     assert _steps(weights, True) == [[0.6, 9], [0.9, 5], [0.999, 2]]
     assert _steps(weights, False) == [[0.1, 2], [0.4, 5], [0.999, 9]]
+    assert _steps({F(5): F(1, 3)}, True) == [[0.999, 5]]
+    assert _steps({}, True) == []
     # A case beyond the edge has no step, however close to the edge it begins.
     tiny = F(1, 10**30)
     for before, last in ((F(999, 1000), 9), (F(999, 1000) - tiny, 2)):

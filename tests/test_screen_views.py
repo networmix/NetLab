@@ -79,6 +79,32 @@ def checked(tmp_path):
     return source, run, study, selection
 
 
+def test_the_distribution_of_one_run_ends_below_all_cases(checked):
+    *_, study, selection = checked
+    (row,) = study.rows
+    unread = {
+        name: Reading(None, reason="not-recorded")
+        for name in row.observations[-1].readings
+    }
+    partly = replace(
+        row,
+        observations=(
+            *row.observations[:-1],
+            replace(row.observations[-1], readings=unread),
+        ),
+    )
+    drawn = 0
+    for rows in ((row,), (partly,)):
+        one = ScreenStudy.from_rows(list(rows))
+        for metric in study_view(one, selection=selection)["metrics"]:
+            answer = study_view(one, selection=selection, metric=metric["distribution"])
+            for series in answer["distribution"]["series"]:
+                assert bool(series["steps"]) == bool(series["points"])
+                drawn += bool(series["steps"])
+                assert not series["steps"] or series["steps"][-1][0] == 0.999
+    assert drawn
+
+
 def test_study_case_summary_keeps_typed_causes_and_exact_weights(checked):
     _, run, study, selection = checked
     (original,) = study.rows

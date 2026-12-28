@@ -41,9 +41,9 @@ function axisWidth(labels) {
 
 /**
  * Curves are { name, at (the place of the variant), steps, chosen, other, shared }. One that is `shared` stands beside
- * several variants, so it has the color of none. They all end at the same share of the
- * cases, which is the right edge. `number` writes a value and `tick` a round one, and `limit` is a value with a line of its own. `thin` are the
- * curves { at, steps } of single seeds.
+ * several variants, so it has the color of none. They all end at the same share of the cases, which is the right edge.
+ * It is below 1, because the scale of nines has no place for all cases. `number` writes a value and `tick` a round one,
+ * and `limit` is a value with a line of its own. `thin` are the curves { at, steps } of single seeds.
  */
 export function curves(lines, width, { title = text.curve.title, number = null, tick = axisPercent, limit = null, thin = [] } = {}) {
   const known = lines.filter(line => line.steps.length);

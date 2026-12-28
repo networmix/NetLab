@@ -206,6 +206,19 @@ test("the right edge is the end of the curve, with its last value", () => {
   assert.match(box.textContent, /99\.9%.*a 10\.0%$/);
 });
 
+test("a curve of one step is a level line over the whole width", () => {
+  for (const value of [0, 0.4, 1]) for (const end of [0.999, 0.9999]) {
+    const steps = [[end, value, value, value]], line = { name: "a", at: 0, steps, chosen: true };
+    const chart = curves([line, { ...line, at: 1, chosen: false, other: true }], 600, { thin: [line] });
+    for (const node of [...chart.find("path"), ...chart.find("line"), ...chart.find("text")])
+      for (const [name, said] of Object.entries(node.attributes)) assert.doesNotMatch(String(said), /NaN|Infinity/, name);
+    const [path] = chart.find("path").filter(one => one.attributes.class === "curve");
+    const points = path.attributes.d.slice(1).split("L").map(point => point.split(" ").map(Number));
+    assert.deepEqual([points[0][0], points.at(-1)[0]], [48, 588]);
+    assert.equal(points[0][1], points.at(-1)[1]);
+  }
+});
+
 test("the chosen variant of the other run is found by its type and value", () => {
   const variants = [["int", "50"], ["float", 50], ["str", "50"], ["bool", true]].map(([type, value]) => ({ variant: { type, value } }));
   for (const one of variants) assert.equal(theirVariant({ variants, selected_variant: one.variant }, {}), one);
