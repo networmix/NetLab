@@ -222,7 +222,6 @@
   .study .picker select { flex: 1; }
   .study .study-toolbar .study-design { flex-basis: 100%; }
   .study .study-rows :is(th, td) { padding-inline: var(--space-2); }
-  .study .study-rows :is(thead th:first-child, tbody th) { min-width: min(45vw, 18ch); }
   .facts { grid-template-columns: 1fr; gap: 0; }
   .facts dd { margin-bottom: var(--space-2); }
 }

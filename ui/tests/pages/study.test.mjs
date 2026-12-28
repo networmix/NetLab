@@ -1,6 +1,7 @@
 // What the page of a study makes of the answer: rounded numbers, and one line for all runs that are left out alike.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { dataTable } from "../../../netlab_ui/static/data-table.js";
 import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit } from "../../../netlab_ui/static/pages/study/cases.js";
@@ -516,6 +517,14 @@ test("a loss in one case of a demand is not called an average", () => {
   assert.deepEqual(heads("demand_summary", { tab: "demands" }), ["Lost on averageGb/s"]);
 });
 
+test("the data table uses the state and explanation from a mixed-unit reading", () => {
+  const loss = { reason: "mixed-units", state: "Different units", message: "The readings use different units." };
+  const table = dataTable({ label: "Demands", columns: [{ key: "loss", label: "Loss", kind: "metric" }], rows: [{ loss }] });
+  const [cell] = table.find("tbody")[0].find("td");
+  assert.equal(cell.textContent, loss.state);
+  assert.equal(cell.attributes.title, loss.message);
+});
+
 test("the network comparison names different seeds and joins matching row details", () => {
   const other = { network_comparison: { pairs: 2, pending: 2, unavailable: 0 }, network_differences: [] };
   assert.equal(networkDifferences(other, "First", "Second")[0].textContent, "Comparing networks…");
@@ -767,7 +776,7 @@ test("a stopped run keeps its loss after convergence with the mark of the stop",
   const variant = { variant_key: "a", label: "a", rows: [] };
   const [table] = timedComparison([row], [variant], variant, () => {}, "design", 900, () => null, false);
   const line = name => table.find("tr").find(one => one.textContent.startsWith(name)).textContent;
-  assert.equal(line("Lost traffic after convergence"), "Lost traffic after convergenceup to 8.3%2 of 2 failures2 Not reached");
+  assert.equal(line("Lost traffic after convergence"), "Lost traffic after convergenceup to 8.3%2 of 2 failures2 stopped");
   assert.equal(line("Lost traffic during convergence"), "Lost traffic during convergence2 Not reached");
 });
 

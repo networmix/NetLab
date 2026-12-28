@@ -4441,27 +4441,37 @@ def check_study_tips(page: Page, *, width: int) -> None:
     # Use fixed readings to exercise every state on both display widths.
     page.evaluate("""async () => {
       const { timedComparison } = await import('/static/pages/study/timed.js');
-      const { profile } = await import('/static/pages/study/loss.js');
+      const { often, profile, sources } = await import('/static/pages/study/loss.js');
       const { distribution } = await import('/static/pages/study/cases.js');
       const host = document.createElement('section');
       host.id = 'study-tip-probe';
       const share = (approx, exact = String(approx)) => ({ approx, exact });
       const parts = [
         { kind: 'stopped', reason: 'budget_exceeded', state: 'Not reached',
-          message: 'Not reached before the end of the run: budget exceeded.', count: 1 },
+          message: 'Not reached before the end of the run: budget exceeded.', count: 2 },
         { kind: 'not_recorded', reason: 'Routing changes are not recorded: set recovery: true under study.time_outputs',
           state: 'Not recorded', message: 'Routing changes are not recorded: set recovery: true under study.time_outputs.', count: 1 },
       ];
       const study = { variant_key: 'plan', variant: { type: 'str', value: 'Plan' }, label: 'Plan', rows: [] };
-      const measured = { known: 1, total: 3, positive: 1, failure_total: 3, bound: 'at_least',
+      const measured = { known: 2, total: 5, positive: 1, failure_total: 5, bound: 'at_least',
         value: share(0.25, '1/4'), gaps: parts, complete: false };
-      const metrics = Object.fromEntries(['loss_after', 'loss_during', 'convergence', 'loss'].map(key => [key, measured]));
-      const row = { variant_key: 'plan', metrics, stopped: [], series: { loss_after: [], loss_during: [] } };
+      const complete = { ...measured, bound: 'exact', complete: true, gaps: [] };
+      const metrics = Object.fromEntries(['loss_after', 'loss_during', 'convergence', 'loss',
+        'peak_loss', 'time_with_loss'].map(key => [key, measured]));
+      metrics.peak_loss = metrics.time_with_loss = complete;
+      const readings = { peak_loss: share(0.25), time_with_loss: {
+        state: 'Not recorded', message: 'The exact time with loss was not recorded.' } };
+      const row = { variant_key: 'plan', metrics, stopped: [parts[0]], worst: { readings },
+        series: { loss_after: [], loss_during: [] } };
       const bars = [{ kinds: ['cable'], width: share(0.25), height: share(0.25), path: share(0.1),
         offered: { approx: 800, exact: '800/1', unit: 'Gb/s' }, traffic_ratio: share(4 / 3, '4/3') },
         { kinds: ['site'], width: share(0.25), height: share(0.1),
           offered: { approx: 600, exact: '600/1', unit: 'Gb/s' }, traffic_ratio: share(1) }];
       const represented = { used: 1, planned: 1 };
+      const healthyLoss = { variant: study.variant, runs: represented, lost: share(5), offered: share(100),
+        lost_share: share(0.05), no_failure: share(1), rows: [], count: 0 };
+      const findings = ['Uncertain demand: gold lognormal, sigma 0.5',
+        'Compared with the baseline: 40 of 40 draws'];
       const past = { runs: represented, share: share(0.75), unmeasured_weight: share(0), table_query: 'all' };
       const series = [{ variant: study.variant, variant_key: 'plan', seed: null, weight_kind: 'chance', runs: represented,
         points: [], steps: [], measured_weight: share(1), unmeasured_share: share(0), past }];
@@ -4472,7 +4482,9 @@ def check_study_tips(page: Page, *, width: int) -> None:
         limits: [], metrics: [{ distribution: 'loss', label: 'Loss' }],
         failure_kinds: [noFailure], participants: { label: 'No failure', focus: noFailure, rows: [] } };
       host.append(distribution(found, [study], { width: 300, move() {}, table: () => '#' }),
-        ...timedComparison([row], [study], study, () => {}, 'Design', 300, () => null, false),
+        ...timedComparison([row], [study], study, () => {}, 'Design', 300, () => null, true),
+        sources({ sources: [healthyLoss] }, study, () => null, () => {}),
+        often({ draw_losses: { columns: [], rows: [], limits: [], priorities: [], findings } }),
         profile({ sources: [{ variant: study.variant, runs: { used: 1, planned: 1 },
           profile: { bars, total: share(0.25), answered: share(0.5), unanswered: share(0.5) } }] }, study, 300));
       document.querySelector('main').append(host);
@@ -4480,7 +4492,23 @@ def check_study_tips(page: Page, *, width: int) -> None:
     host = page.locator("#study-tip-probe")
     row = host.get_by_role("row", name=re.compile("Lost traffic during convergence"))
     expect(row.get_by_text("at least 25.0%", exact=True)).to_be_visible()
-    count = row.get_by_text("1 of 3 failures", exact=True).first
+    count = row.get_by_text("2 of 5 measured", exact=True)
+    expect(row.get_by_text("1 of 2 failures", exact=True)).to_be_visible()
+    after = host.get_by_role("row", name=re.compile("Lost traffic after convergence"))
+    stopped = after.get_by_text("2 stopped", exact=True)
+    expect(stopped).to_be_visible()
+    loss = host.locator(".sources")
+    expect(loss.locator(".figures")).to_contain_text(
+        re.compile("Lost without failures.*100%")
+    )
+    expect(loss.get_by_role("table")).to_have_count(0)
+    expect(host.get_by_role("heading", name="Losses by draw")).to_be_visible()
+    expect(host.locator(".often .scroll + p")).to_have_text(
+        "Uncertain demand: gold lognormal, sigma 0.5"
+    )
+    expect(
+        host.get_by_text("Compared with the baseline: 40 of 40 draws")
+    ).to_be_visible()
     profile = host.locator(".loss-profile")
     drills = (
         (
@@ -4494,6 +4522,26 @@ def check_study_tips(page: Page, *, width: int) -> None:
                 "budget exceeded",
                 "set recovery: true under study.time_outputs",
             ),
+        ),
+        (
+            stopped,
+            ("Not reached before the end of the run: budget exceeded.",),
+        ),
+        (
+            host.get_by_text("Worst measured case", exact=True),
+            ("Largest recorded lost volume among complete cases.",),
+        ),
+        (
+            host.get_by_text("Not recorded", exact=True),
+            ("The exact time with loss was not recorded.",),
+        ),
+        (
+            loss.get_by_text("Lost without failures", exact=True).first,
+            ("This traffic was lost in cases without failures.",),
+        ),
+        (
+            loss.get_by_text("Lost without failures", exact=True).last,
+            ("This traffic was lost in cases without failures.",),
         ),
         (
             profile.locator("svg g[data-tip]").first,
@@ -4565,6 +4613,16 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
                 bars = scroller.locator(".screen-bar-scale")
                 if width == 390:
                     expect(bars).to_have_count(0)
+                    if name == "Demands":
+                        loss_probability = button(scroller, "Loss prob.")
+                        original = page.url
+                        loss_probability.tap()
+                        expect(page.get_by_role("tooltip")).to_have_text(
+                            "Loss probability"
+                        )
+                        expect(page).to_have_url(original)
+                        loss_probability.tap()
+                        expect(page).to_have_url(re.compile(r"sort=loss_probability"))
                 else:
                     expect(bars.first).to_be_visible()
                 scroller.evaluate("el => { el.scrollLeft = el.scrollWidth; }")

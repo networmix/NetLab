@@ -151,8 +151,11 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     table ? element("p", {}, element("a", { href: table }, text.tables)) : "",
     waiting ? reading() : "",
     found.rows.length ? dataTable({
-      label: text.tabs[state.tab], columns: columns.map(col => ({ ...col, label: labels[col.key] ?? col.label,
-        unit: timed && cases && col.key === "lost" ? null : col.unit, numeric: col.kind === "metric" || col.numeric })),
+      label: text.tabs[state.tab], columns: columns.map(col => {
+        const full = labels[col.key] ?? col.label, short = narrow ? words.narrowColumns[col.key] : null;
+        return { ...col, label: short ?? full, headingTip: short && short !== full ? full : null,
+          unit: timed && cases && col.key === "lost" ? null : col.unit, numeric: col.kind === "metric" || col.numeric };
+      }),
       rows: found.rows, sort: found.sort[0], cell, className: "study-rows",
       onSort: ({ key, order }) => move({ sort: key, order, cursor: null, snapshot: null }),
     }) : found.state ? element("p", { class: "note", role: "status" }, stateTip(found)) : "",

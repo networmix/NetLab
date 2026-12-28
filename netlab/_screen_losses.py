@@ -364,7 +364,7 @@ def losses_block(
         sample.append(f"{level} intervals")
     return {
         "label": "How often and how much does the network lose?",
-        "notes": _notes(study, variants, rows, sample),
+        **_notes(study, variants, rows, sample),
         "sample": {"draws": draws, "confidence": level},
         "priorities": list(priorities.values()),
         "columns": [
@@ -425,11 +425,11 @@ def _notes(
     variants: Mapping[str, Any],
     rows: Mapping[str, Sequence[tuple[Object, ScreenRow, Object]]],
     sample: Sequence[str],
-) -> list[str]:
+) -> Object:
     from ._draws import DrawDifference
     from ._screen_study import _key
 
-    notes = list(
+    explanations = list(
         dict.fromkeys(
             f"The offered demand is unknown: {facts['demand_reason']}"
             for entries in rows.values()
@@ -437,14 +437,15 @@ def _notes(
             if "demand_reason" in facts
         )
     )
+    findings = []
     if text := _uncertain(
         [facts["uncertain"] for r in rows.values() for *_, facts in r]
     ):
-        notes.append(f"Uncertain demand: {text}")
-    notes.extend(sample)
+        findings.append(f"Uncertain demand: {text}")
+    notes = [*explanations, *findings, *sample]
     base = next((key for key in rows if study.is_baseline(variants[key])), None)
     if base is None:
-        return notes
+        return {"notes": notes, "explanations": explanations, "findings": findings}
     pairs: list[tuple[Object, list[Any], DrawDifference | None]] = []
     for key, entries in rows.items():
         for other, row, facts in entries if key != base else ():
@@ -458,5 +459,7 @@ def _notes(
                 pairs.append((other, [variants[base], variants[key]], difference))
     compared = summarize_draws(pairs)
     if compared is not None and compared["examples"]:
-        notes.append(compared["text"][0].upper() + compared["text"][1:])
-    return notes
+        comparison = compared["text"][0].upper() + compared["text"][1:]
+        notes.append(comparison)
+        findings.append(comparison)
+    return {"notes": notes, "explanations": explanations, "findings": findings}
