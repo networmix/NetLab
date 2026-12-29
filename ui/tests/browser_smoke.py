@@ -6434,8 +6434,10 @@ def check_changed_and_missing(
         "PASS changed and missing records are reported beside usable rows", flush=True
     )
 
-    kept = next(plan.parent.rglob("*.run.json"))
-    checked = kept.read_bytes()
+    kept = root / "damaged" / "one.run.json"
+    kept.parent.mkdir()
+    checked = next(plan.parent.rglob("*.run.json")).read_bytes()
+    kept.write_bytes(checked)
 
     def damaged(path: str, status: int, body: str) -> bool:
         return status == 400 and "record-damaged" in body
@@ -6444,26 +6446,27 @@ def check_changed_and_missing(
         browser,
         entrypoint,
         root / "damaged-ui",
-        plan.parent,
+        kept.parent,
         allow_refusal=damaged,
     ) as page:
         for width in WIDTHS:
             page.set_viewport_size({"width": width, "height": 844})
             kept.write_bytes(checked)
-            name = kept.relative_to(plan.parent).as_posix()
-            open_file(page, name)
+            open_file(page, kept.name)
             main = page.get_by_role("main")
             failures = main.get_by_role("table", name=re.compile("^Failures"))
             expect(failures).to_be_visible()
             kept.write_text("{", encoding="utf-8")
-            open_file(page, name)
+            failures.locator("tbody a").first.click()
+            expect(page.locator(".notice")).to_contain_text(kept.name)
+            page.go_back()
             # The table of the readable file does not stay under the refusal of this one.
             expect(main.get_by_role("alert")).to_contain_text(kept.name)
             expect(main.get_by_role("button", name="Files")).to_be_visible()
             expect(failures).to_have_count(0)
             expect(page.locator(".notice")).to_be_hidden()
             kept.write_bytes(checked)
-            open_file(page, name)
+            open_file(page, kept.name)
             expect(failures).to_be_visible()
             expect(main.get_by_role("alert")).to_have_count(0)
             print(
