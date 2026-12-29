@@ -1,9 +1,11 @@
 # Installed code and run record reuse
 
-A run record has a reuse key only if NetLab can tell which code produced it, so the key
-covers the installed packages. If it cannot tell, the row is still published with its
-results, but without a key, and the record gives the reason. This page is for readers who
-find such a reason or build tools on the key.
+A run record has a reuse key only if NetLab can tell which code produced it. The key covers
+the row, its inputs, its settings and the installed packages. It leaves out the number of
+solver threads (`settings.workers`), because NetLab can take it from the free processors
+and memory of the moment, and it never changes an answer. If NetLab cannot tell which code
+ran, the row is still published with its results, but without a key, and the record gives
+the reason. This page is for readers who find such a reason or build tools on the key.
 
 ## What identifies a package
 

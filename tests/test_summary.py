@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import subprocess
 import sys
 from fractions import Fraction
@@ -227,12 +228,19 @@ def test_progress_goes_to_stderr_and_the_answer_to_stdout(tmp_path, capsys):
     main([*argv, "--question", "/timed", "--json"])
     captured = capsys.readouterr()
     assert json.loads(captured.out)["ok"]
-    start, *lines, finish = captured.err.splitlines()
+    start, rows, *lines, finish = captured.err.splitlines()
     assert start == finish == f"Results: {tmp_path}"
-    assert lines[0] == "[1/2] drawn_time__seed3 seed=3 · solve"
-    assert lines[1].startswith("[1/2] drawn_time__seed3 seed=3 · solve completed · ")
-    assert lines[-1].startswith("[2/2] drawn_time__seed4 seed=4 · record completed · ")
-    assert lines[-1].endswith(" s")
+    assert re.fullmatch(r"rows: [12] at a time( .*)?", rows)
+    # Rows that run at the same time mix their lines, but each keeps its own order.
+    first, second = "[1/2] drawn_time__seed3 seed=3", "[2/2] drawn_time__seed4 seed=4"
+    assert lines[0] == f"{first} · solve"
+    assert {line.partition(" · ")[0] for line in lines} == {first, second}
+    for row in (first, second):
+        start, solved, *_, finish = [line for line in lines if line.startswith(row)]
+        assert start == f"{row} · solve"
+        assert solved.startswith(f"{row} · solve completed · ")
+        assert finish.startswith(f"{row} · record completed · ")
+        assert finish.endswith(" s")
 
 
 @pytest.mark.parametrize("closed", ["stdout", "stderr"])

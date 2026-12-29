@@ -270,11 +270,12 @@ nothing is solved again.
 `reuse_key` identifies what was asked, so that data derived from a checked
 record can be stored under it, together with the content digest and the options
 of the view. It covers the name and coordinates of the row, the settings with
-their limits, the inputs in order, the package identities, the steps of the
-build, the failure laws, the metric versions, and the names and study seeds of
-the questions. For time runs it also covers the captures and the version of the
-time metrics. The answers are not part of it, nor are the measured durations,
-which the check of a record against its plan ignores as well.
+their limits but without the number of solver threads, the inputs in order, the
+package identities, the steps of the build, the failure laws, the metric
+versions, and the names and study seeds of the questions. For time runs it also
+covers the captures and the version of the time metrics. The answers are not
+part of it, nor are the measured durations, which the check of a record against
+its plan ignores as well.
 
 A run that is empty, unanswered or unfinished has no key, nor has one from an
 unverified installation. NetLab checks a key that is present when it opens the

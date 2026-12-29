@@ -1050,6 +1050,8 @@ def test_build_record_hashes_effective_document_and_preserves_steps(tmp_path):
     changed["questions"][0]["duration"] = 5
     assert _publish(job, changed).reuse_key == key
     changed["settings"]["workers"] += 1
+    assert _publish(job, changed).reuse_key == key
+    changed["settings"]["timeout"] = 60
     assert _publish(job, changed).reuse_key != key
 
 
@@ -1080,6 +1082,17 @@ def test_record_keys_hash_file_contents_and_require_known_package_identity(tmp_p
     assert _publish(job, changed).reuse_key != second
     changed["provenance"]["packages"]["ngraph"]["record_sha256"] = None
     assert _publish(job, changed).reuse_key is None
+
+
+def test_the_number_of_threads_does_not_change_the_reuse_key(tmp_path):
+    job = ModelJob("row", DIAMOND, tmp_path / "row.json", names=("stale",))
+    keys = {}
+    for workers, timeout in ((1, None), (3, None), (3, 60)):
+        run_jobs([replace(job, workers=workers, timeout=timeout)], overwrite=True)
+        record = with_wheel_identities(json.loads(job.output.read_text()))
+        keys[workers, timeout] = _publish(job, record).reuse_key
+        assert read_run(job.output).workers == workers
+    assert keys[1, None] and keys[1, None] == keys[3, None] != keys[3, 60]
 
 
 def test_reuse_key_rejects_modified_and_partial_records(tmp_path):
