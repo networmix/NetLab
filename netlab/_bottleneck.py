@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import read_fraction
 
+from ._demand_columns import demand_rows
 from ._planned import planned_rates
 
 if TYPE_CHECKING:
@@ -183,16 +184,15 @@ def _demands(case: Case) -> list[_Demand]:
     from netlab_model import DemandFlow, ask
 
     model = case.model
-    table = model.demands
     rate = planned_rates(case)
     recorded = case._case.get("rows")
     if recorded and max(Counter(row["demand"] for row in recorded).values()) == 1:
         # One flow takes a demand whole, so the record alone gives the split.
         ends = {name: index for index, name in enumerate(model.nodes.addresses)}
-        rows = table.rows([row["demand"] for row in recorded])
+        rows = demand_rows(model, (row["demand"] for row in recorded))
         return [
             _Demand(
-                rate(int(row)),
+                rate(row),
                 DemandFlow(
                     tuple(ends[name] for name in flow["sources"]),
                     tuple(ends[name] for name in flow["destinations"]),

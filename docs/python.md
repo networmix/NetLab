@@ -511,8 +511,9 @@ beside the output, and removes it when the block exits. Use the usual publicatio
 calls to write the final records.
 
 With `keep_screens=True` the process that solves a row also stores what the Study page of
-the [workspace](../ui/README.md) reads from its record, in the user's cache. The workspace
-runs its rows so, and the page does not open their records again.
+the [workspace](../ui/README.md) and the first page of the record show, in the user's
+cache. The workspace runs its rows so, and these pages do not wait for the records to be
+read again.
 
 ## Follow and cancel a batch
 
@@ -1898,7 +1899,6 @@ did not establish the largest scale. A question without an answer gives an empty
 If one process reads the records and another answers requests, `screen_summary(run)`
 gives JSON data for `ScreenStudy.from_summaries`, with the `notice` of
 `RunExplorer.record_status()`. Its format can change with the version of NetLab.
-Cases can share the rows of `demand_readings`, so these are tuples and cannot be edited.
 `screen_report` selects the settings of the screens and can add the title of a plan and
 the coordinates of the rows. `screen_snapshot` identifies a study by the names of the
 expected rows, the records that are ready, in the order of the plan, and these settings.

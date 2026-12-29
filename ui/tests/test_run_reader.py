@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
-from netlab import _screen_cache
+from netlab import _screen_cache, _screen_data
 from netlab_ui import _inspection as inspection
 from netlab_ui import _worker_limits
 from netlab_ui._project_files import ProjectFiles
@@ -213,7 +213,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     steps.attach_mock(constructor, "RunExplorer")
     monkeypatch.setattr(netlab, "read_run", opened)
     monkeypatch.setattr(views, "RunExplorer", constructor, raising=False)
-    monkeypatch.setattr(views, "screen_record_identity", extract_identity)
+    monkeypatch.setattr(_screen_data, "screen_record_identity", extract_identity)
     monkeypatch.setattr(inspection, "enter_worker", lambda limit: None)
     receive, send = MagicMock(), MagicMock()
     receive.recv_bytes.side_effect = [

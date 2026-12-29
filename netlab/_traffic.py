@@ -19,6 +19,7 @@ from itertools import groupby
 from math import ceil, gcd, prod
 from typing import TYPE_CHECKING, Any
 
+from ._demand_columns import demand_rows
 from ._planned import Flow, demand_flows, planned_rates
 
 if TYPE_CHECKING:
@@ -239,7 +240,7 @@ def static_traffic(
         applied = Fraction(outcome._applied_scale)
     traffic = {}
     names = sorted(flows or offered)
-    for name, row in zip(names, map(int, table.rows(names)), strict=True):
+    for name, row in zip(names, demand_rows(model, names), strict=True):
         priority = str(table.value("priority", row))
         rate = Fraction(planned(row)) * factor
         drawn = tuple(address for address, demands in scales if name in demands)

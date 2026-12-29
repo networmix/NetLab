@@ -9,7 +9,7 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Any
 
-from .._demand_columns import demand_reader
+from .._demand_columns import demand_reader, demand_sums
 from .._draws import draws_demand
 from ..results import Quantity, _takes_nothing
 from ..run_record import priced_totals
@@ -314,11 +314,12 @@ def _delivery_of(demands: Collection[str] | None) -> Callable[[Case], Fraction]:
     if demands is None:
         return lambda case: case._total("delivered")
 
+    sums = demand_sums([demands])
+
     def total(
         unit: Fraction, names: Sequence[str], delivered: Sequence[int | Fraction]
     ) -> Fraction:
-        amounts = dict(zip(names, delivered, strict=True))
-        return unit * sum(amounts[name] for name in demands)
+        return unit * sums(names, delivered)[0]
 
     return demand_reader(total, "delivered")
 

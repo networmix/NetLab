@@ -26,10 +26,7 @@ from ._screen_data import (
     _reading_reason,
 )
 from ._screen_data import (
-    screen_record_identity as screen_record_identity,
-)
-from ._screen_data import (
-    screen_source_fact as screen_source_fact,
+    record_header as record_header,
 )
 from ._screen_study import (
     ScreenConflict as ScreenConflict,

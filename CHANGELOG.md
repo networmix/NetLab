@@ -661,6 +661,14 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   that wrote the value last.
 - NetLab saves large placement runs faster. NetLab-Model now indexes addresses
   when it checks the answer before the run is saved.
+- **Opening a large record**: the page of a record and `netlab inspect` add up the demands
+  of a case by whole columns. The workspace also keeps the first page of a record in the
+  user's cache, for the exact bytes of the file and the exact version of the code. If you
+  open the record again, this page is there at once, and the rest is read after it.
+  `screen_summary` has the demands of all cases by columns, which makes the summary of a
+  large record up to twenty times smaller.
+- **Damaged records**: if a record was damaged while it was open, its old table could stay
+  under the refusal. The page now shows only why the record cannot be read.
 - **Failure domain for one wire**. A domain can name a single wire with
   `links: {link: ab, from: a, to: b}`. When the domain fails, both directions
   of that wire go down. Rebuild affected prepared models from source and rerun
@@ -771,7 +779,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   several records at once, as many as free memory and processors allow for the largest of
   them. Every record is still checked in full. `--jobs N` sets the number.
 - **Study after a run in the workspace** opens at once: the process that solves a row
-  also stores what the page reads, so the page does not open the records again.
+  also stores what the page reads, so the page does not open the records again. The first
+  page of each record is stored too.
 - **Opening cases in the workspace**. The workspace keeps the two run records
   used last, so a return to the previous one does not read it again. When a
   failure or a variant is chosen in Study, the workspace starts to read the

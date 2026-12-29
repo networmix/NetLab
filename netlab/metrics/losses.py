@@ -9,7 +9,7 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Literal, cast
 
-from .._demand_columns import demand_reader
+from .._demand_columns import demand_reader, demand_rows, demand_sums
 from .._limits import delay_percentile, limit_unit
 from .._losses import WeightedLoss
 from .bandwidth import Availability, _availability
@@ -150,8 +150,8 @@ def demand_classes(model: Model, names: Sequence[str]) -> dict[int, tuple[str, .
     """Group demands by their effective priority, in order. One group is no split."""
     table = model.demands
     groups: dict[int, list[str]] = defaultdict(list)
-    for name, row in zip(names, table.rows(names), strict=True):
-        fact = table.value("priority", int(row))
+    for name, row in zip(names, demand_rows(model, names), strict=True):
+        fact = table.value("priority", row)
         if fact is None:
             return {}
         groups[cast(int, fact)].append(name)
@@ -223,18 +223,16 @@ def study_losses(
     first = drawn[0]
     names = tuple(first.offered)
     classes = [(None, names), *demand_classes(first.model, names).items()]
+    sums = demand_sums([members for _, members in classes])
 
     def volumes(
         unit: Fraction, names: Sequence[str], *columns: Sequence[int | Fraction]
     ) -> list[tuple[Fraction, Fraction]]:
         """What each class offers in a case, and what arrives."""
-        offers, deliveries = (dict(zip(names, one, strict=True)) for one in columns)
+        offers, deliveries = (sums(names, column) for column in columns)
         return [
-            (
-                unit * sum(offers[name] for name in members),
-                unit * sum(deliveries[name] for name in members),
-            )
-            for _, members in classes
+            (unit * offer, unit * delivery)
+            for offer, delivery in zip(offers, deliveries, strict=True)
         ]
 
     read = demand_reader(volumes, "offered", "delivered")

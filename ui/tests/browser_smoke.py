@@ -21,6 +21,7 @@ import sys
 import sysconfig
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, nullcontext, suppress
+from functools import partial
 from importlib import import_module, metadata
 from importlib.resources import files as package_files
 from pathlib import Path
@@ -6375,6 +6376,16 @@ def check_later_runs(
     print("PASS a Case and recomputed loads survive a later publication", flush=True)
 
 
+def check_refused(page: Page, name: str) -> None:
+    """The page says why a record cannot be read, and shows nothing of it."""
+    main = page.get_by_role("main")
+    expect(page.locator("main.opening")).to_have_count(0)
+    expect(main.get_by_role("alert")).to_contain_text(name)
+    expect(main.get_by_role("button", name="Files")).to_be_visible()
+    expect(main.get_by_role("table")).to_have_count(0)
+    expect(page.locator(".notice")).to_be_hidden()
+
+
 def check_changed_and_missing(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -6433,6 +6444,50 @@ def check_changed_and_missing(
     print(
         "PASS changed and missing records are reported beside usable rows", flush=True
     )
+
+    kept = root / "damaged" / "one.run.json"
+    kept.parent.mkdir()
+    checked = next(plan.parent.rglob("*.run.json")).read_bytes()
+    kept.write_bytes(checked)
+
+    def damaged(path: str, status: int, body: str) -> bool:
+        return status == 400 and "record-damaged" in body
+
+    with workspace(
+        browser,
+        entrypoint,
+        root / "damaged-ui",
+        kept.parent,
+        allow_refusal=damaged,
+    ) as page:
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 844})
+            kept.write_bytes(checked)
+            open_file(page, kept.name)
+            main = page.get_by_role("main")
+            failures = main.get_by_role("table", name=re.compile("^Failures"))
+            expect(failures).to_be_visible()
+            kept.write_text("{", encoding="utf-8")
+            address = page.url
+            # The table of the readable file does not stay under the refusal of this one.
+            for step in (
+                failures.locator("tbody a").first.click,
+                partial(page.evaluate, "url => { location.href = url; }", address),
+            ):
+                with page.expect_response(lambda one: one.status == 400):
+                    step()
+                check_refused(page, kept.name)
+            open_file(page, kept.name)
+            expect(page.get_by_role("menu", name="Files")).to_have_count(0)
+            check_refused(page, kept.name)
+            kept.write_bytes(checked)
+            open_file(page, kept.name)
+            expect(failures).to_be_visible()
+            expect(main.get_by_role("alert")).to_have_count(0)
+            print(
+                f"PASS a damaged record takes its old table away at {width} px",
+                flush=True,
+            )
 
 
 def check_results_return(

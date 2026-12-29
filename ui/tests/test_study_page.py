@@ -13,7 +13,13 @@ import yaml
 from netlab import ModelJob, read_plan, read_run, readings, run_jobs, write_plan
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
-from netlab.views import screen_cache, screen_report, screen_summary
+from netlab.views import (
+    RunExplorer,
+    record_header,
+    screen_cache,
+    screen_report,
+    screen_summary,
+)
 from netlab_ui import _screen_networks
 from netlab_ui import workspace as workspace_module
 from netlab_ui._screen_networks import ScreenNetworks
@@ -695,7 +701,7 @@ study:
 
 
 @pytest.mark.parametrize("study", [True, False])
-def test_study_opens_no_record_that_the_workspace_has_just_solved(tmp_path, study):
+def test_the_pages_open_no_record_that_the_workspace_has_just_solved(tmp_path, study):
     network = """
 network:
   nodes: {a: {}, b: {}}
@@ -725,7 +731,8 @@ questions: {placed: {type: placement, demands: main}}
         records = sorted(tmp_path.rglob("*.run.json"))
         assert len(records) == (2 if study else 1)
         kept = set(folder.iterdir())
-        assert len(kept) == 2 * len(records)  # a summary and a network
+        # A summary and a network for Study, a header and a first page for the record.
+        assert len(kept) == 4 * len(records)
         plans = [read_plan(plan) for plan in tmp_path.rglob("plan.json")]
         report = screen_report(plans[0].report if plans else {})
         for path in records:
@@ -733,6 +740,19 @@ questions: {placed: {type: placement, demands: main}}
             summary = json.loads(json.dumps(screen_summary(run, report=report)))
             stored = screen_cache.read_summary(digest, report, run.content_sha256)
             assert stored == {**summary, "_file_sha256": digest}
+            page = {k: v for k, v in screen_cache.FIRST_PAGE.items() if k != "view"}
+            for part, value, request in (
+                ("header", record_header(run), None),
+                (
+                    "failures",
+                    RunExplorer(run).failures(**page),
+                    screen_cache.FIRST_PAGE,
+                ),
+            ):
+                found = screen_cache.read_part(
+                    part, digest, run.content_sha256, request
+                )
+                assert found == json.loads(json.dumps(value))
         # Study takes these entries: a record that it opened would leave another one.
         ready(workspace, {})
         assert set(folder.iterdir()) == kept

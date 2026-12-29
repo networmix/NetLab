@@ -709,6 +709,21 @@ def screen_record_identity(run: Run) -> Object:
     }
 
 
+def record_header(run: Run) -> Object:
+    """What a workspace says of a record before it shows its answers."""
+    return {
+        "row": run.row,
+        "status": run.status,
+        "content_sha256": run.content_sha256,
+        "coordinates": run.coordinates,
+        "source": screen_source_fact(run),
+        "identity": screen_record_identity(run),
+        "timed": any(
+            study.runs for answer in run.values() for study in answer.time_studies
+        ),
+    }
+
+
 def shared_source(facts: Sequence[Object | None]) -> Object | None:
     """Return provenance when the records refer to one checked study revision."""
     first = facts[0] if facts else None
@@ -741,14 +756,17 @@ def demand_units(study: Object) -> Callable[[Object], tuple[tuple[Any, ...], ...
         name: tuple(", ".join(sorted(side)) for side in sides)
         for name, sides in endpoints.items()
     }
+    named: Sequence[str] | None = None
+    sides: list[tuple[str, ...]] = []
 
     def units(
         names: Sequence[str], offered: Sequence[int], delivered: Sequence[int]
     ) -> tuple[tuple[Any, ...], ...]:
-        return tuple(
-            (name, *ends.get(name, ("", "")), *amounts)
-            for name, *amounts in zip(names, offered, delivered, strict=True)
-        )
+        nonlocal named, sides
+        if names is not named:
+            found = [ends.get(name, ("", "")) for name in names]
+            named, sides = names, [tuple(side) for side in zip(*found, strict=False)]
+        return tuple(zip(names, *sides, offered, delivered, strict=True))
 
     read = column_reader(study, units, "offered", "delivered")
     return lambda case: () if "demands" not in case else read(case)
@@ -1219,6 +1237,41 @@ def unpack_failure_group(group: Object, wires: Sequence[list[str]]) -> Object:
     return {**group, "wires": [wires[index] for index in group["wires"]]}
 
 
+def _pack_demands(readings: Object | None) -> Object | None:
+    """Write the demands of all cases by columns, each different column once.
+
+    Most cases repeat the names, the ends and the offers of the others.
+    """
+    if readings is None:
+        return None
+    columns: dict[tuple[Any, ...], int] = {}
+    # Cases with the same delivery share their rows.
+    written: dict[int, list[int]] = {}
+    cases = {}
+    for key, (unit, quantum, demands) in readings.items():
+        if id(demands) not in written:
+            written[id(demands)] = [
+                columns.setdefault(column, len(columns))
+                for column in zip(*demands, strict=True)
+            ]
+        cases[key] = [unit, quantum, written[id(demands)]]
+    return {"columns": [list(column) for column in columns], "cases": cases}
+
+
+def _unpack_demands(packed: Object | None) -> Object | None:
+    if packed is None:
+        return None
+    columns = packed["columns"]
+    read: dict[tuple[int, ...], tuple[tuple[Any, ...], ...]] = {}
+    cases = {}
+    for key, (unit, quantum, places) in packed["cases"].items():
+        rows = tuple(places)
+        if rows not in read:
+            read[rows] = tuple(zip(*(columns[place] for place in rows), strict=True))
+        cases[key] = [unit, quantum, read[rows]]
+    return cases
+
+
 def pack_summary(row: ScreenRow) -> Object:
     """Write a summary as compact JSON data, for another process or for the cache."""
     from netlab_model import fraction_text
@@ -1236,7 +1289,7 @@ def pack_summary(row: ScreenRow) -> Object:
         source=row.source,
         identity=row.identity,
         plan_readings=row.plan_readings,
-        demand_readings=row.demand_readings,
+        demand_readings=_pack_demands(row.demand_readings),
         failure_groups=groups,
         failure_wires=wires,
         failure_kind_facts=row.failure_kind_facts,
@@ -1469,12 +1522,7 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
         row["nodes"],
         row["source"],
         row["plan_readings"],
-        None
-        if row["demand_readings"] is None
-        else {
-            key: [unit, quantum, tuple(map(tuple, demands))]
-            for key, (unit, quantum, demands) in row["demand_readings"].items()
-        },
+        _unpack_demands(row["demand_readings"]),
         groups,
         {path: tuple(fact) for path, fact in row["failure_kind_facts"].items()},
         row["identity"],

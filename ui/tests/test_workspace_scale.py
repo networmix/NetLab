@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from netlab import read_run, run_jobs
+from netlab.views import record_header
 from netlab_ui import _inspection
 from netlab_ui import workspace as service
 from netlab_ui.errors import WorkspaceError
@@ -189,7 +190,7 @@ def readers(monkeypatch):
                 raise service._changed_run()
             self.run = read_run(artifact.path)
             opened.append(self)
-            return {**_inspection._record_header(self.run), "_file_sha256": revision}
+            return {**record_header(self.run), "_file_sha256": revision}
 
         def case(self, options, *, cancel=None):
             if self.before_reply is not None:
@@ -649,7 +650,7 @@ def test_start_revokes_a_pending_cold_open(saved_run, monkeypatch):
             run = read_run(artifact.path)
             begun.set()
             assert release.wait(25)
-            return {**_inspection._record_header(run), "_file_sha256": artifact.read()}
+            return {**record_header(run), "_file_sha256": artifact.read()}
 
         def close(self):
             assert workspace.project_view()["job"] is not None

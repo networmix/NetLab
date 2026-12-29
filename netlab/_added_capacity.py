@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import QUESTION_LIMITS, display_number, fraction_text, read_fraction
 
+from ._demand_columns import demand_rows
 from ._draws import demand_difference, demand_draws, demand_rounding
 from ._failure_laws import law_difference, read_law
 from ._planned import demand_reference
@@ -90,7 +91,7 @@ def _demands(model: Model, outcome: Outcome, case: Case) -> Object:
     table = model.demands
     traffic = static_traffic(outcome, case)
     found = {}
-    for name, row in zip(traffic, map(int, table.rows(list(traffic))), strict=True):
+    for name, row in zip(traffic, demand_rows(model, traffic), strict=True):
         one, exclude = traffic[name], table.value("exclude", row)
         found[name] = [
             fraction_text(one.rate),
