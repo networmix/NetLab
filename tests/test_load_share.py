@@ -219,6 +219,10 @@ def test_opening_a_run_compares_every_kept_load_with_the_capacity(
         assert "b" not in scope["loads"]["m"]
     for load, message in ((41, None if not fullest else "fullest"), (42, "load of 42")):
         scope["loads"]["m"]["b"] = load
+        if outputs is not _LOADS:
+            scope["nonzero_directions"] = sum(
+                len(directions) for directions in scope["loads"].values()
+            )
         if not fullest:
             case["readings"]["case.fullest"] = {"unavailable": "not_recorded"}
             for other in document["answers"][0]["result"]["studies"][0]["cases"][1:]:

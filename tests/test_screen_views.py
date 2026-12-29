@@ -1964,10 +1964,14 @@ def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):
     (answer,) = question["observation"]["document"]["answers"]
     (study,) = answer["result"]["studies"]
     control, failed = study["cases"]
+    assert study["selected_cases"] == [0, 1]
     (control_scopes,) = control["readings"]["case.selected_loads"]["values"]
     (failed_scopes,) = failed["readings"]["case.selected_loads"]["values"]
     assert [scope["loads"] for scope in control_scopes] == [{"ab": {"A": 10}}]
     assert [scope["loads"] for scope in failed_scopes] == [{}]
+    assert [
+        scope["nonzero_directions"] for scope in (*control_scopes, *failed_scopes)
+    ] == [1, 0]
 
     for run, source in ((old, "recomputed"), (new, "recorded")):
         study = ScreenStudy.from_runs([run])
