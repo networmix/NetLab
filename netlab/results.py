@@ -2497,7 +2497,7 @@ class Outcome:
             return tuple({**row, "sigma": read_fraction(row["sigma"])} for row in rows)
         assert self.answer is not None and self.answer.request is not None
         request = self.answer.request
-        names = request.model.demands.address(request.demands.rows)
+        names = request.demand_names
         return tuple(
             {
                 "address": scale.address,
@@ -2595,7 +2595,7 @@ class Outcome:
         assert answer is not None and answer.request is not None
         request = answer.request
         kind = "replay" if request.replays else cast(_CaseKind, self.type)
-        demands = tuple(request.model.demands.address(request.demands.rows))
+        demands = request.demand_names
         bounds = self._delay_bounds(request.model) if request.delay_bounds else ()
         cases = []
         for study_index, study in enumerate(cast("tuple[Study, ...]", answer.studies)):
