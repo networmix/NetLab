@@ -1357,7 +1357,7 @@ def _attribution(
 
 _METRIC_NOTES = {
     "delivery": "Delivery as a share of offered traffic",
-    "p99": "Delivered traffic weighted by path stretch from the healthy shortest path",
+    "p99": "Delivered traffic weighted by path stretch from the shortest path without failures",
     "loss": "Traffic lost in a case or across the complete run horizon",
     "scale": "Largest feasible demand multiplier",
 }

@@ -382,6 +382,11 @@ def _placement_reference_label(case: Case, *, labelled: bool = False) -> str:
     return "healthy"
 
 
+def _calm_fact(label: str) -> str:
+    """The same for a fact, whose name says it after the reading."""
+    return "without failures" if label in ("control", "healthy") else label
+
+
 def _no_reference(label: str, what: str, reason: str) -> str:
     """Say why the reference case has no reading."""
     told = f"{label} {what}" if label in ("control", "healthy") else f"{what} {label}"
@@ -421,7 +426,8 @@ def _verdict_facts(study: StaticStudy, label: str | None) -> list[dict]:
         return [_fact(label, verdict, count=cases)]
     lost = int(sum(case.weight for case in broken))
     if not study.iterations or (broken and broken[0].index == 0):
-        verdict += " without failures"
+        named = study.state and label is None
+        verdict += f" {calm_label(study.state) if named else 'without failures'}"
     if not study.iterations:
         return [_fact(label, verdict, count=_count(None, 0, "draws"))]
     found = lost if broken else study.iterations
@@ -1634,11 +1640,11 @@ def _scale_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
             facts = [fact, *_boundary_facts(held)]
             text = [_AnswerLine(f"{line} · {first}", facts=facts, more=others)]
         else:
+            label = _placement_reference_label(healthy, labelled=several)
             facts = [
-                _scale_fact("Largest scale without failures", healthy),
+                _scale_fact(f"Largest scale {_calm_fact(label)}", healthy),
                 *_boundary_facts(held),
             ]
-            label = _placement_reference_label(healthy, labelled=several)
             said = f"{label} {_scale_text(healthy)} · {first}"
             text.append(_AnswerLine(said, facts=facts, more=others))
     for index, (study, cases) in enumerate(zip(studies, unbounded, strict=True)):
@@ -1703,12 +1709,12 @@ def _flow_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
             parts.append(f"{label} {shown[0]} {flows[0].unit}")
             pairs = _count(count, None, "pairs") if count > 1 else None
             facts.append(
-                _fact(f"{flow} without failures", view["healthy"], count=pairs)
+                _fact(f"{flow} {_calm_fact(label)}", view["healthy"], count=pairs)
             )
         elif reference.failure is not None:
             view["healthy_reason"] = reason = reference.failure.message
             parts.append(_no_reference(label, "flow", reason))
-            facts.append(_fact(f"{flow} without failures", "Not calculated"))
+            facts.append(_fact(f"{flow} {_calm_fact(label)}", "Not calculated"))
         view["complete"] = complete = not any(
             case.failure for case in judged if case.weight > 0
         )
@@ -2634,13 +2640,15 @@ def run_summary(run: Run, report: Mapping) -> dict:
 
 def load_text(load: Mapping) -> str:
     """Write what the healthy case of a variant's rows offers and delivers."""
+    state = load.get("state")
+    name = calm_label(state) if state else "healthy"
     offered, delivered = load["offered"], load["delivered"]
     if offered is None or delivered is None:
-        return "healthy load unavailable: the rows use different units"
+        return f"{name} load unavailable: the rows use different units"
     unit = offered["low"]["unit"]
     if load["delivered_in_full"]:
-        return f"healthy: {_span(offered)} {unit} offered and delivered"
-    return f"healthy: {_span(offered)} {unit} offered, {_span(delivered)} delivered"
+        return f"{name}: {_span(offered)} {unit} offered and delivered"
+    return f"{name}: {_span(offered)} {unit} offered, {_span(delivered)} delivered"
 
 
 def _variant_name(variant: object) -> str:
@@ -2965,6 +2973,28 @@ def _claim_text(name: str, claim: Mapping, label: str) -> str:
     return text
 
 
+def _state_name(result: Mapping, kind: str) -> str | None:
+    """The planned work under which all rows read this metric, if there is any."""
+    names = {states.get(kind) for states in result["states"].values()}
+    if not names or None in names:
+        return None
+    return names.pop() if len(names) == 1 else "during planned work"
+
+
+def _reference_label(result: Mapping, found: Mapping) -> str:
+    """The label of a metric. Under planned work its network is not a healthy one."""
+    metric, label = found["metric"], found["label"]
+    name = _state_name(result, "max_scale" if metric == "alpha_star" else "placement")
+    if name is None or metric not in (
+        "alpha_star",
+        "delivered",
+        "cost_power.cost_per_healthy_delivery",
+        "cost_power.power_per_healthy_delivery",
+    ):
+        return label
+    return f"{label.replace('healthy ', '')} {name}"
+
+
 def _healthy_loads(result: Mapping, groups: Mapping[tuple, Sequence[ModelJob]]) -> dict:
     """What each variant's rows offer and deliver with nothing failed."""
     from ._offers import load_ranges
@@ -2986,7 +3016,8 @@ def _healthy_loads(result: Mapping, groups: Mapping[tuple, Sequence[ModelJob]]) 
                 **load_ranges(loads),
             }
         )
-    return {"healthy_load": variants}
+    name = _state_name(result, "placement")
+    return {"healthy_load": variants, **({"healthy_state": name} if name else {})}
 
 
 def _added_capacity(
@@ -3094,6 +3125,10 @@ def comparison_summary(
         groups.setdefault(keys[job.row][0], []).append(job)
     scalars = _scalar_metrics(report.get("metrics", ()), levels)
     values = _metric_values(plan, result["rows"], scalars, levels)
+    named = [
+        {**found, "label": _reference_label(result, found)}
+        for found in result["metrics"]
+    ]
     metrics = [
         _medians(
             found,
@@ -3103,9 +3138,9 @@ def comparison_summary(
             values,
             report.get("significance"),
         )
-        for found in result["metrics"]
+        for found in named
     ]
-    names = {found["metric"]: found["label"] for found in result["metrics"]}
+    names = {found["metric"]: found["label"] for found in named}
     labels = {item["metric"]: item["label"] for item in metrics}
     for item in metrics:
         _write_times(item, names[item["metric"]])
@@ -3169,8 +3204,13 @@ def _same_model_lines(summary: Mapping) -> list[str]:
     ]
 
 
-def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
+def _load_rows(
+    variants: Sequence[Mapping], state: str | None = None
+) -> list[list[str]]:
     """Write the healthy load of each variant: a range where its rows differ."""
+
+    def named(amounts: str) -> str:
+        return f"{amounts} {state}" if state else f"healthy {amounts}"
 
     def row(label: str, name: str) -> list[str]:
         from netlab_model import read_fraction
@@ -3192,8 +3232,8 @@ def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
         return [f"{label}, {units[0]}" if len(units) == 1 else label, *cells]
 
     if all(item["delivered_in_full"] is not False for item in variants):
-        return [row("healthy offered and delivered", "offered")]
-    return [row("healthy offered", "offered"), row("healthy delivered", "delivered")]
+        return [row(named("offered and delivered"), "offered")]
+    return [row(named(name), name) for name in ("offered", "delivered")]
 
 
 ADDED_LABELS = {
@@ -3342,7 +3382,9 @@ def _comparison_lines(summary: Mapping) -> list[str]:
         [label(item), *(cell["text"] for cell in item["variants"])] for item in whole
     ]
     if "healthy_load" in summary:
-        rows[first:first] = _load_rows(summary["healthy_load"])
+        rows[first:first] = _load_rows(
+            summary["healthy_load"], summary.get("healthy_state")
+        )
     header = "median" if partial else f"median, {count} pair{'' if count == 1 else 's'}"
     lines = _table([[header, *names], *rows])
     if True in shares:

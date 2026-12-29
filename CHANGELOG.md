@@ -169,8 +169,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   Excused traffic is taken out of the offer before loss is calculated.
 - **A network under planned work** is called by the name of the work, as in `during work of
   plane[1] 100 of 160 Gb/s`. Before, `netlab run` called it `healthy`, also while
-  the work had taken a part of the network down. The workspace and its CSV give the
-  same name, and the map of the case marks what is drained.
+  the work had taken a part of the network down. `netlab diff`, the report of a study, the
+  workspace and its CSV give the same name, and the map of the case marks what is drained.
 - **Coordinates that look alike**: if a study has both the number `1` and the text `"1"`,
   `netlab run` prints them as `release=1` and `release="1"`.
 - **Runs with different horizons**: `compare` and the Study screen show both values

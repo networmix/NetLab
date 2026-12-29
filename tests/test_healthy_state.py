@@ -1,6 +1,7 @@
 """The healthy case is the network with nothing down, whatever its case lists as causes."""
 
 import csv
+import json
 from fractions import Fraction
 from io import StringIO
 
@@ -11,6 +12,7 @@ import yaml
 from netlab import ModelJob, compare, diff, measure, read_run, readings, run_jobs
 from netlab._added_capacity import capacity_facts
 from netlab._diff_text import diff_text
+from netlab._screen_run import time_run_view
 from netlab._time_failures import _failure, time_causes
 from netlab._view_summary import (
     _element_text,
@@ -262,6 +264,93 @@ def test_a_network_under_planned_work_is_named_by_the_work(at_work):
     (facts,) = (row.question_facts["plan"] for row in study.rows)
     healthy = next(one for one in facts["readings"] if one["basis"] == "healthy")
     assert healthy["state_name"] == name
+
+
+def _under_work(**network):
+    """Two links of 40, of which work takes ``other`` away. Every question asks about it."""
+    document = _two_ducts((97, ()), (3, ("used",)))
+    link = {"ends": ["A", "B"], "capacity": 40, **network}
+    document["network"]["links"] = {"ab": {**link, "via": "used"}, "other": link}
+    document["units"]["time"] = "s"
+    for node in document["network"]["nodes"].values():
+        node.update(detection_time=0, fib_update_time=0)
+    document["domains"]["net"].update(drain={"hard": "exclude"}, spf_delay=0)
+    document["failures"]["cut"] = {"physical": "used"}
+    document["maintenance"] = {
+        "swap": {"select": {"links": "other"}, "duration": 9, "phases": [DRAINED]}
+    }
+    alone = {"type": "placement", "demands": "d", "max_loss": 0}
+    flow = {"type": "max_flow", "source": "A", "destination": "B"}
+    questions = {**document["questions"], "alone": alone, "flow": flow}
+    for question in questions.values():
+        question["maintenance"] = {"swap": {"any": 1}}
+    return {**document, "questions": questions}
+
+
+def test_a_diff_names_the_loss_of_a_network_under_planned_work(tmp_path):
+    for name, capacity in (("a", 40), ("b", 30)):
+        (tmp_path / name).mkdir()
+        _record(tmp_path / name, "row", _under_work(capacity=capacity))
+    report = diff(tmp_path / "a", tmp_path / "b")
+    text = diff_text(report)
+    assert "demand d loss during swap of other  20 Gb/s → 30 Gb/s (+10 Gb/s)" in text
+    assert "healthy loss" not in text
+    # The keys of the answer stay.
+    answers = report["groups"][0]["pairs"][0]["answers"]
+    (alone,) = [one for one in answers if one["question"] == "alone"]
+    assert {"healthy.lost", "healthy.delivered"} <= alone["metrics"].keys()
+
+
+def test_the_report_of_a_study_names_planned_work(tmp_path, capsys):
+    source = tmp_path / "study.yaml"
+    document = {
+        **_under_work(capacity="$cap"),
+        "vars": {"cap": 40},
+        "study": {
+            "vars": {"design": {"now": {"cap": 40}, "more": {"cap": 50}}},
+            "baseline": {"design": "now"},
+            **REPORT,
+        },
+    }
+    # JSON is YAML without the anchors, which a model must not have.
+    source.write_text(json.dumps(document))
+    main(["run", str(source), "--output-dir", str(tmp_path / "out")])
+    said = capsys.readouterr().out
+    during = "during swap of other"
+    for label in (
+        f"delivery {during}, Gb/s",
+        f"offered {during}, Gb/s",
+        f"delivered {during}, Gb/s",
+        f"scale {during}",
+        f"CAPEX per Gb/s of delivery {during}",
+    ):
+        assert f"  {label}  " in said, label
+    # The added limit is about the network with nothing down, which nobody asked about.
+    assert "healthy" not in said.replace("has no healthy case", "")
+
+
+def test_facts_errors_and_runs_name_planned_work(tmp_path):
+    record = _record(tmp_path, "row", _under_work())
+    during = "during swap of other"
+    flow = json.dumps(answer_text(record["flow"], {}))
+    assert f'"Flow {during}"' in flow and "without failures" not in flow
+
+    # The simulator takes no more than the 40 of the link that is left.
+    document = _under_work()
+    document["demands"]["d"]["rate"] = 30
+    work = document["questions"]["alone"]["maintenance"]
+    timed = {"type": "loss_over_time", "demands": "d", "horizon": 20}
+    timed |= {"failures": "cut", "maintenance": work}
+    record = _record(tmp_path, "timed", {**document, "questions": {"timed": timed}})
+    runs = time_run_view(record, question="timed")["runs"]
+    assert [run.get("name") for run in runs if run["control"]] == [
+        "During swap of other"
+    ]
+    assert not any("name" in run for run in runs if not run["control"])
+
+    dark = _record(tmp_path, "dark", _under_work(capacity=0))
+    reason = measure(dark, report=REPORT)["bac"]["reason"]
+    assert reason == f"Network {during} delivers no traffic"
 
 
 def test_the_list_and_the_map_of_a_case_show_the_planned_work(at_work):

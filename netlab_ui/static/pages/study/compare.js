@@ -219,7 +219,7 @@ export function caseLink({ case_ref: ref, several_events }, link, variant, axis,
   const run = variant?.rows.find(one => one.revision === ref.record_revision);
   const name = run?.point;
   const href = link(ref, several_events ? { several_events } : null);
-  const index = (several_events ? words.runRecord : words.caseRecord)(ref.run_index);
+  const index = (several_events ? words.runRecord : words.caseRecord)(ref.run_index ?? ref.case_index);
   const title = [exact, variant && variantHeading(axis, variant), name, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
   const target = element(href ? "a" : "span", { href, title }, caption);
   if (exact) tip(target, title, { tapFirst: true });

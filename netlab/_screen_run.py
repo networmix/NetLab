@@ -47,7 +47,7 @@ from ._time_losses import (
     time_losses,
 )
 from ._time_work import TaskWork, WorkWait, work_concurrency
-from ._view_summary import _element_text
+from ._view_summary import _element_text, calm_name
 from .results import Quantity, Run, TimeRun
 from .views import _unit_text, json_value, topology_view
 
@@ -1465,7 +1465,17 @@ def time_run_view(
                 if item.runs
             ],
             "runs": [
-                {"index": index, "control": runs[index].control, **drawn(runs[index])}
+                {
+                    "index": index,
+                    "control": runs[index].control,
+                    # A network under planned work is called by the work.
+                    **(
+                        {"name": calm_name((task,))}
+                        if runs[index].control and (task := runs[index].task)
+                        else {}
+                    ),
+                    **drawn(runs[index]),
+                }
                 for index in ranked
             ],
             **drawn(chosen),

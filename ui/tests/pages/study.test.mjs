@@ -6,7 +6,7 @@ import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit } from "../../../netlab_ui/static/pages/study/cases.js";
 import { curves, stepAt, tickLabels } from "../../../netlab_ui/static/pages/study/curve.js";
-import { comparison, comparisonExplanation, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
+import { caseLink, comparison, comparisonExplanation, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf, theirVariant } from "../../../netlab_ui/static/pages/study/page.js";
@@ -739,6 +739,14 @@ test("Overview names the axis, the median and an arithmetic mean of paired ratio
   const noted = readingTable([{ label: "a", rows: [{ row: "a", readings: [{ basis: "healthy", state: [] }, { basis: "healthy", state: [["work", "nodes", "p"]], state_name: "During work of p" }, { basis: "worst", state: [["work", "nodes", "p"]], state_name: "During work of p" }]
     .map(one => ({ study: null, case: 0, complete: true, values: { lost: { approx: 1, exact: "1", unit: "Gb/s" } }, ...one })) }] }], "");
   assert.deepEqual(noted[0].find("p").map(one => one.textContent), ["Healthy", "During work of p", "During work of p · Worst"]);
+});
+
+test("the title of a link names a case by its number, and a run over time by its own", () => {
+  const variant = { variant: { type: "str", value: "a" }, label: "a", rows: [{ row: "a1", revision: "r", record: "a1.run.json", point: "seed 17" }] };
+  const title = (case_ref, more) => caseLink({ case_ref: { record_revision: "r", ...case_ref }, ...more }, () => "#/case", variant, "design").find("a")[0].attributes.title;
+  assert.match(title({ case_index: 2 }), / · a1\.run\.json · Case 2$/);
+  assert.match(title({ run_index: 0 }), / · Case 0$/);
+  assert.match(title({ run_index: 3 }, { several_events: true }), / · Run 3$/);
 });
 
 test("the most excused traffic is one row among the losses, with the case and seed of each value", () => {

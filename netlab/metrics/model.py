@@ -353,10 +353,20 @@ DRAWN_DEMAND = (
 )
 
 
+def reference_name(reference: Case) -> str:
+    """What an error calls the case that the others are compared with."""
+    from .._view_summary import calm_label
+
+    if reference.state:
+        return f"network {calm_label(reference.state)}"
+    return "control" if reference.kind == "placement" else "healthy reference"
+
+
 def _healthy_delivery(reference: Case, demands: Collection[str] | None) -> Fraction:
-    label = "Control" if reference.kind == "placement" else "Healthy reference"
+    label = reference_name(reference)
     if not _takes_nothing(reference._study, reference.index):
-        raise ValueError(f"Placement study has no {label.lower()}")
+        raise ValueError(f"Placement study has no {label}")
+    label = label[0].upper() + label[1:]
     if reference.failure is not None:
         raise _UnavailableReading(f"{label} failed: {reference.failure.message}")
     healthy = _delivery_of(demands)(reference)
