@@ -209,8 +209,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   A change of the AS or the eBGP export of one member of a family, or of one copy of a
   blueprint, is written for that node. What the file says of the others stays as it is written, so a variable
   there, such as `asn: $as`, still changes them in a study. A rule that reaches other nodes
-  too, such as one on `'**'`, is not taken apart: the page names its line and tells what to
-  write instead.
+  too, such as one on `'**'`, is not taken apart: the page names its line, and its file if a
+  recipe adds it from another one, and tells what to write instead.
   The YAML editor uses shorter labels for search and line navigation.
   A diagnostic in another file names that file and opens it at the line when available.
 - **Run and edit status**: **Run** and **Stop** share a place in the header across the
@@ -577,6 +577,7 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Recipe preview**: `preview` can build through a selected step, reuse completed steps,
   report progress and cancel a running build. See [Build a recipe prefix and resume
   it](docs/python.md#build-a-recipe-prefix-and-resume-it).
+  Its `places` tells the file and the line of what each `add` step wrote.
 - **Loads of a case**: `case.open_capacities` has the capacity left in each link direction,
   under the keys of `case.loads`, and `case.fullest` the fullest direction with capacity
   and how many others are as full. Every case of a placement keeps it, also without its

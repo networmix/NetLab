@@ -6,7 +6,8 @@ import { Draft } from "../../../netlab_ui/static/editing/draft.js";
 import { addressesOf, giveFact } from "../../../netlab_ui/static/editing/facts.js";
 import { indexModel, level } from "../../../netlab_ui/static/editing/levels.js";
 import { drawingPath } from "../../../netlab_ui/static/map/path.js";
-import { accepted, check, delivered } from "./netlab.mjs";
+import { text } from "../../../netlab_ui/static/pages/model/text.js";
+import { accepted, check, delivered, joined } from "./netlab.mjs";
 
 const variant = (as, n, m) => `vars: {as: ${as}, n: ${n}, m: ${m}}`, counts = [0, 1, 2, 5];
 const file = (nodes, rules = [], blueprints = "") => `${variant(7, 2, 2)}
@@ -89,6 +90,45 @@ test("a rule that also reaches other nodes stays, and the edit names it", async 
   assert.equal(changes.asn(draft, { view: spares, nodes: ["spare[1]"], asn: 9 }).reason, "rule");
 });
 
+test("a statement of a file that a recipe adds is named with its file and line", async () => {
+  const part = (node, rules = "") => `vars: {as: 7, n: 2}
+network:
+  nodes:
+    A: {}
+    ${node}
+${rules}`;
+  const step = "  - add: {file: part.yaml}\n", inline = "  - add:\n      network: {nodes: {B: {attrs.b: 1}}}\n      rules:\n";
+  const told = async (text, file, nodes = ["edge[1]"]) => {
+    const view = await joined(text, { "part.yaml": file }), draft = new Draft(text);
+    assert.equal(view.refused, undefined);
+    const refused = changes.asn(draft, { view, nodes, asn: 9 });
+    return refused && [refused.reason, refused.about.line, refused.about.file?.split("/").at(-1)];
+  };
+  const wide = "rules:\n  - {nodes: A, set: {attrs.x: 1}}\n  - {nodes: edge, set: {asn: $as}}\n";
+  assert.deepEqual(await told(`recipe:\n${step}`, part("edge: {count: $n}", wide)), ["rule", 8, "part.yaml"]);
+  assert.deepEqual(await told(`recipe:\n${step}`, part("edge: {count: $n, asn: $as}")), ["record", 5, "part.yaml"]);
+  // Rules of the text before and after those of the file keep their own lines.
+  const both = `network: {nodes: {Z: {}}}\nrules:\n  - {nodes: Z, set: {asn: 5}}\nrecipe:\n${step}${inline}        - {nodes: '*', match: {attrs.b: 1}, set: {asn: 6}}\n`;
+  assert.deepEqual(await told(both, part("edge: {count: $n}", wide)), ["rule", 8, "part.yaml"]);
+  assert.deepEqual(await told(both, part("edge: {count: $n}", wide), ["B"]), ["rule", 9, undefined]);
+  // A plain rule in a step is taken apart as at the start of the file.
+  const plain = `network: {nodes: {}}\nrecipe:\n${step}${inline.replace("{B:", "{C: {}, B:")}        - {nodes: [C, B], set: {asn: 6}}\n`, view = await joined(plain, { "part.yaml": part("edge: {count: $n}") }), draft = new Draft(plain);
+  assert.equal(changes.asn(draft, { view, nodes: ["B"], asn: 9 }), null);
+  const after = await joined(draft.text, { "part.yaml": part("edge: {count: $n}") });
+  assert.deepEqual(Object.fromEntries(after.nodes.map(node => [node.id, node.asn])), { A: null, B: 9, C: 6, "edge[1]": null, "edge[2]": null });
+  const study = `vars: {k: 1}\nnetwork: {nodes: {Z: {attrs.k: $k}}}\nrecipe:\n${step}study: {vars: {k: [1, 2]}}\n`;
+  assert.deepEqual(await told(study, part("edge: {count: $n}", wide)), ["rule", 8, "part.yaml"]);
+});
+
+test("the sentence of a refusal never has a line that is not known", () => {
+  const about = { nodes: "edge[1]", fact: "asn" };
+  for (const reason of ["rule", "record"]) {
+    assert.match(text.fact[reason]({ ...about, line: 10, file: "part.yaml" }), /ine 10 of part\.yaml gives asn to edge\[1\]/);
+    assert.match(text.fact[reason]({ ...about, line: 0, file: "part.yaml" }), /^[^0]*part\.yaml gives asn to edge\[1\][^0]*$/);
+  }
+  assert.match(text.fact.rule({ ...about, line: 0, file: null }), /^A rule of the recipe gives/);
+});
+
 test("a mark stands for a member or for its family, whatever the number of members is now", async () => {
   const text = `vars: {n: 1}
 physical: {X: {attrs.lat: 1, attrs.lon: 1}, Y: {attrs.lat: 50, attrs.lon: 50}}
@@ -161,6 +201,9 @@ test("nodes change what they announce by the same rules", async () => {
   assert.match(draft.text, /ebgp_export: \$policy/);
   const wide = file([open], ["nodes: '**', set: {ebgp_export: all}"]), view = await accepted(wide);
   assert.equal(giveFact(new Draft(wide), { view, nodes: ["edge[1]"], fact, value: "own" }).reason, "rule");
+  const recipe = "recipe:\n  - add: {file: part.yaml}\n", part = "network: {nodes: {edge: {count: 2, asn: 1}}}\nrules:\n  - {nodes: edge, set: {ebgp_export: own}}\ndomains: {net: {nodes: '**', forwarding: {routing: bgp, igp: shortest_paths, admission: none}}}\n";
+  const { about } = giveFact(new Draft(recipe), { view: await joined(recipe, { "part.yaml": part }), nodes: ["edge[1]"], fact, value: "all" });
+  assert.deepEqual([about.line, about.file.split("/").at(-1)], [3, "part.yaml"]);
 });
 
 test("a study over a policy answers for the other exit as before the change of one", async () => {

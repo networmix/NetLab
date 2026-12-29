@@ -8,7 +8,7 @@ from math import fsum, isfinite
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from netlab_model import Model, Table
+    from netlab_model import Model, Place, Table
 
 # The times that a simulation reads. An editor changes a stated value in its place.
 _NODE_TIMES = ("detection_time", "fib_update_time", "local_repair", "switchover")
@@ -100,6 +100,44 @@ def name_sources(topology: dict, names: Mapping[str, str]) -> None:
                 item["fields"][field] = bound
 
 
+def place_added(nodes: Iterable[dict], added: Mapping[tuple, Place]) -> None:
+    """Tell where a recipe or a file that it adds gives nodes the values of their fields.
+
+    The place of a node's own record stays: an editor looks for it in the finished model.
+    """
+    from netlab_model import Index
+
+    def written(place: dict) -> dict:
+        path = tuple(
+            Index(key["position"])
+            if isinstance(key, dict) and "position" in key
+            # A coordinate that is no name is not looked for.
+            else None
+            if isinstance(key, dict)
+            else key
+            for key in place["key_path"]
+        )
+        found = added.get(path)
+        if found is None:
+            return place
+        joined = found.key_path[0] != "recipe"
+        return {
+            "source": found.source if joined else place["source"],
+            "line": found.line,
+            "column": found.column,
+            "key_path": [
+                {"position": key.position} if isinstance(key, Index) else key
+                for key in found.key_path
+            ],
+        }
+
+    for node in nodes:
+        for field, reading in node["fields"].items():
+            if field != "address":
+                places = [written(place) for place in reading["places"]]
+                node["fields"][field] = {**reading, "places": places}
+
+
 def editor_warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
     """The warnings of a model, each with its place apart from its words."""
     from netlab import warnings
@@ -169,11 +207,13 @@ def drawing(
     model: Model,
     names: Mapping[str, str] | None = None,
     *,
+    added: Mapping[tuple, Place] | None = None,
     compare_capacity: bool = False,
 ) -> dict:
     """Describe a model for drawing and for the forms that change it.
 
-    `names` has the file of each source that was read from a copy.
+    `names` has the file of each source that was read from a copy. `added` has the places
+    of what a recipe added, as `netlab.preview` gives them.
     """
     from netlab_model import failure_policy, fraction_text
 
@@ -206,6 +246,8 @@ def drawing(
         view["wires"] = wires
     if names:
         name_sources(view, names)
+    if added:
+        place_added(view["nodes"], added)
     domains = model.domains
     rows = {name: row for row, name in enumerate(domains.addresses)}
     for domain in view["domains"]:

@@ -86,6 +86,17 @@ def report_choices(text):
         )
 
 
+def joined(text, files):
+    """The drawing of a recipe or a study beside the files that it adds."""
+    with TemporaryDirectory() as folder:
+        for name, said in {"model.yaml": text, **files}.items():
+            Path(folder, name).write_text(said, encoding="utf-8")
+        path, added = Path(folder, "model.yaml"), {}
+        job = next(iter(read_study_file(path, output_dir=Path(folder)).jobs))
+        model = _draft_model(job, None, None, None, None, None, added)
+        return drawing(model, added=added)
+
+
 def routes(question):
     model = built(question["text"])
     found = cable_routes(model, question["source"], question["destination"])
@@ -115,6 +126,8 @@ def answer(question):
         return delivered(question["delivered"])
     if "reportChoices" in question:
         return report_choices(question["reportChoices"])
+    if "files" in question:
+        return joined(question["text"], question["files"])
     if "recipe" in question:
         return generated(question["recipe"])
     return changed(*question)
