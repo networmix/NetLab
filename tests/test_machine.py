@@ -32,20 +32,88 @@ def test_mac_memory_counts_cached_pages_once(monkeypatch):
     assert machine.available_memory() == 4 * GiB + 3 * GiB // 4
 
 
-def test_cgroup_budget_excludes_inactive_file_cache(monkeypatch):
-    files = {
-        "/proc/meminfo": f"MemAvailable: {16 * GiB // 1024} kB\n",
-        "/proc/self/cgroup": "0::/work/ui\n",
-        "/sys/fs/cgroup/work/ui/memory.max": "max\n",
-        "/sys/fs/cgroup/work/memory.max": f"{8 * GiB}\n",
-        "/sys/fs/cgroup/work/memory.current": f"{15 * GiB // 2}\n",
-        "/sys/fs/cgroup/work/memory.stat": f"file {7 * GiB}\ninactive_file {6 * GiB}\n",
-        "/sys/fs/cgroup/memory.max": "max\n",
-    }
-    monkeypatch.setattr(machine.sys, "platform", "linux")
-    monkeypatch.setattr(Path, "read_text", lambda path: files[str(path)])
+V2 = "31 23 0:27 / /sys/fs/cgroup rw,nosuid - cgroup2 cgroup2 rw,nsdelegate\n"
 
+
+def _linux(monkeypatch, files):
+    """Read these files and no others. An error in place of a text is raised."""
+
+    def read(path):
+        text = files.get(str(path), FileNotFoundError(str(path)))
+        if isinstance(text, Exception):
+            raise text
+        return text
+
+    memory = {"/proc/meminfo": f"MemAvailable: {16 * GiB // 1024} kB\n"}
+    files = memory | files
+    monkeypatch.setattr(machine.sys, "platform", "linux")
+    monkeypatch.setattr(Path, "read_text", read)
+
+
+@pytest.mark.parametrize(
+    ("groups", "mounts", "top"),
+    [
+        ("0::/work/ui\n", V2, "/sys/fs/cgroup"),
+        ("0::/work/ui\n", V2.replace("/sys/fs/", r"/my\040"), "/my cgroup"),
+        # A container that sees its own path on the host.
+        ("0::/pod/work/ui\n", V2.replace(" / ", " /pod "), "/sys/fs/cgroup"),
+    ],
+)
+def test_cgroup_budget_excludes_inactive_file_cache(monkeypatch, groups, mounts, top):
+    files = {
+        "/proc/self/cgroup": groups,
+        "/proc/self/mountinfo": mounts,
+        f"{top}/work/ui/memory.max": "max\n",
+        f"{top}/work/memory.max": f"{8 * GiB}\n",
+        f"{top}/work/memory.current": f"{15 * GiB // 2}\n",
+        f"{top}/work/memory.stat": f"file {7 * GiB}\ninactive_file {6 * GiB}\n",
+    }
+    _linux(monkeypatch, files)
     assert machine.available_memory() == 9 * GiB // 2
+    # A limit that cannot be read says nothing about the memory that is left.
+    _linux(monkeypatch, files | {f"{top}/work/memory.max": PermissionError()})
+    assert machine.available_memory() is None
+    assert machine.shared_limits(5).most == 1
+
+
+def test_a_first_version_of_control_groups_limits_the_memory_too(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "9:memory:/work\n4:cpu,cpuacct:/\n0::/other\n",
+        "/proc/self/mountinfo": V2
+        + "40 23 0:30 / /groups/cpu rw - cgroup cgroup rw,cpu,cpuacct\n"
+        + "41 23 0:31 / /groups/memory rw shared:9 - cgroup cgroup rw,memory\n",
+        "/groups/memory/work/memory.limit_in_bytes": f"{4 * GiB}\n",
+        "/groups/memory/work/memory.usage_in_bytes": f"{2 * GiB}\n",
+        "/groups/memory/work/memory.stat": f"cache 1\ntotal_inactive_file {GiB}\n",
+        "/groups/memory/memory.limit_in_bytes": "9223372036854771712\n",
+        "/groups/memory/memory.usage_in_bytes": f"{20 * GiB}\n",
+    }
+    _linux(monkeypatch, files)
+    assert machine.available_memory() == GiB
+
+
+@pytest.mark.parametrize(
+    ("groups", "available"),
+    [
+        ("", 14 * GiB),  # The kernel has no control groups.
+        ("0::/work\n", None),  # The limit of this group is out of sight.
+        ("9:memory:/work\n0::/\n", None),
+    ],
+)
+def test_a_group_that_is_not_mounted_may_have_a_limit(monkeypatch, groups, available):
+    mounts = "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n"
+    files = {"/proc/self/cgroup": groups, "/proc/self/mountinfo": mounts}
+    _linux(monkeypatch, files)
+    assert machine.available_memory() == available
+
+
+def test_a_refused_affinity_leaves_the_number_of_processors(monkeypatch):
+    def refused(_):
+        raise PermissionError
+
+    monkeypatch.setattr(machine.os, "sched_getaffinity", refused, raising=False)
+    monkeypatch.setattr(machine.os, "cpu_count", lambda: 6)
+    assert machine.available_processors() == 6
 
 
 def test_truncated_memory_counter_is_unavailable(monkeypatch):
@@ -66,7 +134,8 @@ def test_truncated_memory_counter_is_unavailable(monkeypatch):
         (2, 200, 20, 1, 1, 1),
         (1, 200, 20, 1, 1, 1),
         (28, 0.5, 20, 1, 20, 27),
-        (28, None, 20, 1, 20, 27),
+        (28, -1, 20, 1, 1, 27),
+        (28, None, 20, 1, 1, 27),
     ],
 )
 def test_shared_limits_leave_the_machine_usable(
@@ -82,10 +151,11 @@ def test_shared_limits_leave_the_machine_usable(
 def test_finished_tasks_make_room_until_the_memory_is_shared_out():
     limits = machine.Limits(first=2, most=8, processors=9, memory=12 * GiB)
     assert [limits.tasks(finished, GiB) for finished in (0, 1, 3, 20)] == [2, 3, 5, 8]
-    assert limits.tasks(20, 2 * GiB) == 4
+    assert limits.tasks(20, 3 * GiB) == 4
     assert limits.tasks(20, 100 * GiB) == 1
-    # A small task does not promise that the next ones are smaller still.
-    assert machine.Limits(1, 8, 9, 3 * GiB).tasks(20, 1) == 3
+    lower = limits.at_most(3)
+    assert [lower.tasks(finished, GiB) for finished in (0, 20)] == [2, 3]
+    assert limits.at_most(1).tasks(20, GiB) == 1
 
 
 def test_a_known_need_sets_the_number_of_tasks(monkeypatch):
@@ -93,6 +163,7 @@ def test_a_known_need_sets_the_number_of_tasks(monkeypatch):
     monkeypatch.setattr(machine, "available_memory", lambda: 20 * GiB)
     counts = [machine.shared_limits(9, need=need * GiB).first for need in (1, 4, 30)]
     assert counts == [9, 2, 1]
+    assert machine.shared_limits(9, need=GiB, reserved=12 * GiB).first == 4
     sizes = [machine.record_memory(size * 1024**2) // 1024**2 for size in (1, 50, 500)]
     assert sizes == [512, 1000, 7500]
     counts = [

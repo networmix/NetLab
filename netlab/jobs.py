@@ -41,7 +41,7 @@ from .artifacts import (
     run_packages,
 )
 from .failure_law import DesignFailurePolicy, _resolved_law
-from .machine import Limits, fixed_limits, peak_memory
+from .machine import Limits, available_memory, fixed_limits, peak_memory
 from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 from .run_record import (
     PublicationError,
@@ -1888,6 +1888,9 @@ def _checked_build(
     return planned, prepared, evidence
 
 
+_MEMORY_CHECK_SECONDS = 0.5
+
+
 def _execute_jobs(
     ready: list[ModelJob],
     limits: Limits,
@@ -1946,6 +1949,8 @@ def _execute_jobs(
     limits = replace(limits, first=min(limits.first, len(ready)))
     shared = _shared_prefixes(ready, builds)
     waiting = {job.row: job for job in ready}
+    submissions = waiting.copy()
+    planned = dict(plan)
     # The shared recipe steps whose model each process keeps for a waiting row.
     held: dict[int, frozenset[str]] = {}
     # A row builds and solves in one process, and each process has one row.
@@ -2316,20 +2321,54 @@ def _execute_jobs(
                 return None
             return reason
 
+        def put_back_last_row() -> None:
+            """Stop the row that started last and let it start again later."""
+            nonlocal limits
+            slot = next(reversed(busy))
+            future = next(one for one, stage in pending.items() if stage.slot == slot)
+            if future.done():
+                return
+            stage = pending.pop(future)
+            row = stage.job.row
+            del busy[slot], held[slot]
+            limits = limits.at_most(len(busy))
+            slots.pop(slot).kill()
+            if stage.clock is not None:
+                stage.clock.unlink(missing_ok=True)
+            if stage.sealed is not None:
+                # The row is solved. Its numbers are read from its file instead.
+                publish(stage.job, stage.sealed)
+                release_staging(row)
+                return
+            if preparation is not None:
+                _forget_model(preparation, row)
+            plan[row] = planned[row]
+            waiting[row] = submissions[row]
+            emit(JobEvent("queued", row, None, None))
+
         start_rows()
+        looked = perf_counter()
         while pending:
             check_cancelled()
+            guarded = limits.memory is not None and len(busy) > 1
+            if guarded and perf_counter() - looked >= _MEMORY_CHECK_SECONDS:
+                looked = perf_counter()
+                free = available_memory()
+                if free is not None and free < 0:
+                    put_back_last_row()
             if watch_starts:
                 for stage in pending.values():
                     notice_start(stage)
             try:
+                wait = _MEMORY_CHECK_SECONDS if guarded else None
                 future, arrived = done.get(
-                    timeout=0.05 if watch_starts or poll_cancel else None
+                    timeout=0.05 if watch_starts or poll_cancel else wait
                 )
             except Empty:
                 continue
             check_cancelled()
-            stage = pending.pop(future)
+            if (stage := pending.pop(future, None)) is None:
+                continue  # Its row went back into the queue.
             if not future.cancelled() and future.exception() is None:
                 peak = max(peak, future.result()[2])
                 solved += not (
@@ -2560,6 +2599,9 @@ def run_jobs(
     leaves a plan with the receipts of the rows that it published. The batch has the
     digest of the finished plan as ``plan_sha256``. With ``overwrite=True`` the new plan
     replaces the old one first, and the records of the old study no longer count.
+
+    With the limits of ``shared_limits`` a row can be stopped when free memory runs
+    out. It goes back into the queue and starts again, with fewer rows beside it.
 
     ``on_event`` is called on the thread of the caller. ``project_run`` can take a
     few values from each checked ``Run``; it has to be picklable and its time does not

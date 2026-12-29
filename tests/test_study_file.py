@@ -5,6 +5,7 @@ import textwrap
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from netlab_model import (
@@ -19,6 +20,8 @@ from netlab_model import (
 from netlab_topogen import Step
 from netlab_topogen import run as build
 
+import netlab.jobs as jobs_module
+import netlab.study_file as study_file_module
 from netlab import (
     InputError,
     PublicationError,
@@ -981,6 +984,94 @@ def test_run_gives_the_same_answers_whatever_the_machine_has_free(
     assert replies[0] == replies[1] == replies[2]
     main(["run", str(source), "--output-dir", str(tmp_path / "n"), "--jobs", "2"])
     assert "at a time" not in capsys.readouterr().err
+
+
+def _stated(row):
+    """What a printed row has whatever the time and the place of its run."""
+    return row["row"], row["status"], row["coordinates"], row["summary"]
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_shortage_of_memory_puts_rows_back_and_changes_no_answer(
+    tmp_path, monkeypatch, capsys, shared
+):
+    source = EXAMPLES / "capacity.yaml"
+    if shared:
+        source = tmp_path / "study.yaml"
+        source.write_text(_generated() + "  shared_through: start\n")
+    monkeypatch.setattr(machine, "available_processors", lambda: 8)
+    monkeypatch.setattr(machine, "available_memory", lambda: 128 * 1024**3)
+    monkeypatch.setattr(jobs_module, "_MEMORY_CHECK_SECONDS", 0)
+    replies, plans = [], []
+    for free in (1, -1):
+        monkeypatch.setattr(jobs_module, "available_memory", lambda n=free: n)
+        folder = tmp_path / f"free{free}"
+        main(["run", str(source), "--output-dir", str(folder), "--json"])
+        out, err = capsys.readouterr()
+        stopped = err.count("stopped because free memory ran out, will start again")
+        data = json.loads(out)["data"]
+        # Every check stops one row until one is left, which always goes on.
+        assert stopped == (0 if free > 0 else len(data["rows"]) - 1)
+        assert {row["status"] for row in data["rows"]} == {"completed"}
+        replies.append((list(map(_stated, data["rows"])), data["comparison"]))
+        plan = json.loads(next(folder.glob("*.plan.json")).read_text())
+        plans.append([row["effective"] for row in plan["rows"]])
+        assert not list(folder.glob("*.spool*"))
+    assert replies[0] == replies[1]
+    assert plans[0] == plans[1]
+
+
+def test_rows_that_are_built_twice_are_still_compared_with_their_pairs(
+    tmp_path, monkeypatch
+):
+    text = (
+        (EXAMPLES / "two-nodes.yaml").read_text()
+        + """
+recipe: [{add: {physical: {x: {attrs.seed: $seed}}}}]
+study:
+  vars: {seed: [11, 12], design: {A: {}, B: {}}}
+  metrics: [delivered]
+  baseline: {design: A}
+  shared_through: add
+"""
+    )
+    file = study(tmp_path, text)
+    built = []
+
+    def observe(event):
+        if (event.kind, event.stage) == ("finished", "build"):
+            built.append(event.row)
+
+    monkeypatch.setattr(jobs_module, "_MEMORY_CHECK_SECONDS", 0)
+    monkeypatch.setattr(jobs_module, "available_memory", lambda: -(len(built) == 4))
+    rows = list(file.jobs)
+    batch = run_jobs(
+        rows,
+        processes=machine.Limits(4, 4, 8, 2**40),
+        report=file.settings,
+        on_event=observe,
+    )
+    assert len(rows) == 4 and len(built) > 4
+    assert {run.status for run in batch.values()} == {"completed"}
+
+
+def test_a_variant_that_is_built_again_before_its_base_is_one_pair(monkeypatch):
+    checked = []
+
+    def check(traces, pairs, boundary):
+        checked.append([(base, name, traces[name]) for base, name in pairs])
+
+    monkeypatch.setattr(study_file_module, "_check_shared_evidence", check)
+    pairs = study_file_module._FilePairs(
+        {"axis": "design", "baseline": "A", "shared_through": "add"}
+    )
+    base, variant = (
+        SimpleNamespace(row=name, coordinates={"design": name}) for name in "AB"
+    )
+    pairs.check(variant, "first")
+    pairs.check(variant, "second")
+    pairs.check(base, "base")
+    assert checked == [[("A", "B", "second")]]
 
 
 def test_compare_reads_several_records_at_once_by_default(

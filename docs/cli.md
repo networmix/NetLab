@@ -659,12 +659,15 @@ Without `--jobs` the command decides how many rows run at the same time and prin
 before the first row, for example `rows: 4 at a time, then up to 20 as memory allows (27
 processors and 98 GiB to share)`. It leaves one processor and half of the free memory to
 other programs. No one knows how much memory a row needs before it has run, so at most
-four rows start. Each solved row then makes room for one more, as long as that many rows
-of the largest size so far, with a half added, fit into the memory. The [processors are
-shared](python.md#run-model-jobs-in-python) between the rows and the threads of their
+four rows start. Each solved row then makes room for one more, while so many rows of the
+largest size so far fit into the memory. If the free memory still falls below 2 GiB, also
+because of another program, the command stops the row that started last, says so on stderr
+and starts it again later, with fewer rows at once from then on. One row always goes on,
+and it is the only one if the system does not say how much memory is free. The [processors
+are shared](python.md#run-model-jobs-in-python) between the rows and the threads of their
 solvers. `--jobs N` runs `N` rows at once without looking at the memory. The answers and
-the order of the output are the same for every number. `--deadline SECONDS` limits the build of a
-row and its solution separately. See [job events and
+the order of the output are the same for every number. `--deadline SECONDS` limits the
+build of a row and its solution separately. See [job events and
 limits](python.md#follow-and-cancel-a-batch). While the rows run, stderr shows each step
 with the number of the row, its coordinates, the stage and the time:
 

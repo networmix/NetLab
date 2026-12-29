@@ -520,7 +520,9 @@ runs its rows so, and the page does not open their records again.
 after another on the thread that called `run_jobs`. An event has `kind`, `row`, `stage`,
 `status` and `content_sha256`:
 
-- `queued` comes for every row, in the order of the jobs;
+- `queued` comes for every row, in the order of the jobs. It comes again for a row that
+  was stopped because free memory ran out and that will start once more, which happens
+  only with the limits of `shared_limits`;
 - `started` and `finished` surround each stage, `build` or `solve`, and `finished` has
   its status. A row whose build failed has no `solve`;
 - `published` follows when the record is saved, also for a refused row. Only this event

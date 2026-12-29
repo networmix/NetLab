@@ -4593,10 +4593,19 @@ class Workspace:
 
         if not jobs:
             raise WorkspaceError("Choose at least one source to run.")
+        with self._changed:
+            busy, warm = self._screen_row_readers.memory_in_use()
+            reserved = self._run_readers_headroom()
+            reserved += self._screen_readers_headroom(busy, warm)
         available = available_memory()
+        if available is not None:
+            available = max(0, available - reserved)
         if self._rows_at_once is None:
             limits = shared_limits(
-                len(jobs), most=MAX_CONCURRENT_ROWS, need=self._row_memory
+                len(jobs),
+                most=MAX_CONCURRENT_ROWS,
+                need=self._row_memory,
+                reserved=reserved,
             )
         else:
             limits = fixed_limits(min(self._rows_at_once, len(jobs)))

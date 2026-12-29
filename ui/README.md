@@ -302,12 +302,12 @@ build and solve of a row use the same row budget.
 
 A study runs up to six rows together, by the [rule of `netlab
 run`](../docs/cli.md#published-records-and-exit-codes): a few rows start, and more follow
-once the first ones have shown how much memory they need. Use `--rows-at-once` to choose
-the number yourself.
+once the first ones have shown how much memory they need. A row that is stopped because
+free memory ran out is `queued` again. Use `--rows-at-once` to choose the number yourself.
 
-When you press Run, NetLab sets aside 2 GiB for foreground work and divides half
-of the remaining available memory among the rows that start together. The
-default is at least 3 GiB per row, or 12 GiB for a row that builds a map from
+When you press Run, NetLab sets aside 2 GiB for foreground work and what the open readers
+of records may still take. It divides half of the remaining available memory among the
+rows that start together. The default is at least 3 GiB per row, or 12 GiB for a row that builds a map from
 Census data. These minima also apply when the system has no memory reading.
 To replace the automatic budget, including its minimum, use
 `netlab ui --row-memory-mib 8192`. In Python, import

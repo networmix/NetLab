@@ -1995,18 +1995,18 @@ def test_workspace_explicit_row_memory(tmp_path):
         (2, 8, 1, 2, False, None, 3),
         (2, 2, 1, 2, False, None, 3),
         (3, 3, 6, 6, False, None, 3),
-        (20, 10, 1, 2, False, None, 4),
+        (20, 14, 1, 2, False, None, 4.5),
         (8, 4.5, 1, 2, False, None, 3),
-        (12, 12, 4, 1, False, None, 5),
-        (20, 20, 4, 1, False, None, 9),
-        (20, 20, 4, 2, False, None, 4.5),
+        (12, 12, 4, 1, False, None, 3.5),
+        (20, 20, 4, 1, False, None, 7.5),
+        (20, 20, 4, 2, False, None, 3.75),
         (12, 12, 2, 2, True, None, 12),
         (20, 20, 1, 1, True, None, 12),
         (8, 8, 2, 2, False, 4, None),
-        (8, 8, 2, 2, False, 3, 3),
-        (100, 100, None, 4, False, None, 12.25),
-        (20, 20, None, 4, False, None, 9),
-        (8, 8, None, 2, False, 4, 4),
+        (11, 11, 2, 2, False, 3, 3),
+        (101, 101, None, 4, False, None, 12),
+        (20, 20, None, 4, False, None, 7.5),
+        (11, 11, None, 2, False, 4, 4),
     ],
 )
 def test_run_uses_current_memory_and_actual_row_count(
@@ -2032,7 +2032,7 @@ def test_run_uses_current_memory_and_actual_row_count(
         launched.append(row_memory)
         assert row_memory * limits.first <= memory
         if parallel is None:
-            assert memory <= (available - 2) * gib
+            assert memory <= (available - 5) * gib
         yield iter([("completed", None)])
 
     monkeypatch.setattr(service, "run_batch", run_batch)
@@ -2048,6 +2048,7 @@ def test_run_uses_current_memory_and_actual_row_count(
         )
     ) as workspace:
         memory = available
+        # Beside the reserve of 2 GiB, three readers may still take 3 GiB.
         workspace._screen_rows_active = 3
         workspace._screen_rows_memory = 3 * gib
         if expected is None:

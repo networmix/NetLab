@@ -190,10 +190,16 @@ def _progress(jobs: Sequence[ModelJob]) -> Callable[[JobEvent], None]:
         for index, job in enumerate(jobs, 1)
     }
     since: dict[str, float] = {}
+    queued = set()
 
     def show(event: JobEvent) -> None:
         now = perf_counter()
-        if event.kind == "started":
+        if event.kind == "queued" and event.row in queued:
+            text = "stopped because free memory ran out, will start again"
+        elif event.kind == "queued":
+            queued.add(event.row)
+            return
+        elif event.kind == "started":
             text = str(event.stage)
         elif event.kind in ("finished", "published"):
             step = event.stage or "record"

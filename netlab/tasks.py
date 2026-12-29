@@ -186,6 +186,10 @@ class TaskQueue:
             self._stop(error)
             raise
 
+    def kill(self) -> None:
+        """Stop the workers at once. Their tasks fail, and the queue takes no others."""
+        self._shutdown(True)
+
     def _shutdown(self, cancel: bool) -> None:
         if cancel:
             with self._lock:
