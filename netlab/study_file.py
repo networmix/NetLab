@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from copy import deepcopy
@@ -501,6 +500,19 @@ class StudyFile:
         return _resolve_report(self.document, self.settings, model)
 
 
+def _single(items: list) -> list[bool]:
+    """Tell of each item whether no other one equals it."""
+    # Equal items have the same characters in their text, whatever the order of keys.
+    groups: dict[str, list] = {}
+    alike = [groups.setdefault("".join(sorted(repr(item))), []) for item in items]
+    for item, group in zip(items, alike, strict=True):
+        group.append(item)
+    return [
+        sum(_same_typed(item, one) for one in group) == 1
+        for item, group in zip(items, alike, strict=True)
+    ]
+
+
 def _kept(value: object, final: object, path: _Path = ()) -> Iterator[_Path]:
     """List the paths of a value that are unchanged in another document."""
     same = value is final or _same_typed(value, final)
@@ -513,9 +525,9 @@ def _kept(value: object, final: object, path: _Path = ()) -> Iterator[_Path]:
     elif isinstance(value, list) and isinstance(final, list):
         # Entries have no names, so of two equal ones nobody knows which has gone.
         appended = _same_typed(value, final[: len(value)])
-        times = None if appended else Counter(map(repr, value))
+        single = [True] * len(value) if appended else _single(value)
         for index, (item, other) in enumerate(zip(value, final, strict=False)):
-            if times is None or (times[repr(item)] == 1 and _same_typed(item, other)):
+            if single[index] and _same_typed(item, other):
                 yield from _kept(item, item, (*path, Index(index)))
 
 
