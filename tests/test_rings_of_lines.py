@@ -254,18 +254,18 @@ def test_both_engines_come_to_one_state():
     assert outcomes[True] and outcomes[False]
 
 
-def test_a_loop_elsewhere_changes_nothing_in_a_ring():
-    outcomes = Counter()
-    # Settling all full links in one way, the loop's too, refuses the first five.
-    for seed in (16, 33, 49, 136, 161, *range(4)):
-        network = ring(random.Random(seed))
-        core = in_core(*network)
-        apart, meeting = (in_a_run(*network, meet=meet) for meet in (False, True))
-        assert apart == meeting, seed
-        assert (apart is None) == (core is None), seed
-        assert apart is None or all(len(values) == 1 for values in apart.values())
-        outcomes[core is None] += 1
-    assert outcomes[False]
+# Settling all full links in one way, the loop's too, refuses the first five.
+@pytest.mark.parametrize("seed", [16, 33, 49, 136, 161, *range(4)])
+def test_a_loop_elsewhere_changes_nothing_in_a_ring(seed):
+    network = ring(random.Random(seed))
+    core = in_core(*network)
+    apart, meeting = (in_a_run(*network, meet=meet) for meet in (False, True))
+    assert apart == meeting
+    assert (apart is None) == (core is None)
+    assert apart is None or all(len(values) == 1 for values in apart.values())
+    if seed == 0:
+        # At least one of these rings must settle.
+        assert core is not None
 
 
 def next_state(capacities, demands, carried):

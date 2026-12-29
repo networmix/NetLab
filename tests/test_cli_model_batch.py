@@ -390,25 +390,32 @@ def test_readme_duct_cut_quickstart(tmp_path):
     assert result.stdout == python_output
 
 
-@pytest.mark.timeout(120)
-def test_cli_guide_run_examples(tmp_path):
+@pytest.fixture(scope="module")
+def cli_guide_examples():
     examples = (ROOT / "docs/cli.md").read_text(encoding="utf-8")
     run = re.findall(r"```bash\n(.*?)```", examples, re.DOTALL)[0]
     # These examples are followed by the lines they print.
     shown = re.findall(r"```bash\n([^`]*)```\n\n```text\n(.*?)```", examples, re.DOTALL)
     assert len(shown) == 5
+    return [(run, None), *shown]
+
+
+@pytest.mark.parametrize(
+    "example", range(6), ids=["batch", "failover", "timed", "study", "table", "case"]
+)
+def test_cli_guide_run_examples(tmp_path, cli_guide_examples, example):
     shutil.copytree(DIAMOND.parent, tmp_path / "tests/data/models")
     shutil.copytree(ROOT / "docs/examples", tmp_path / "docs/examples")
+    script, output = cli_guide_examples[example]
+    result = _shell(tmp_path, script)
+    if output is not None:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == output
+        return
+
+    assert result.returncode == 1, result.stderr
+    assert "bad: link 'ab' capacity must be a nonnegative number" in result.stderr
     out = tmp_path / "build/cli/records"
-    for script, output in ((run, None), *shown):
-        result = _shell(tmp_path, script)
-        assert result.returncode == (output is None), result.stderr
-        if output is None:
-            assert (
-                "bad: link 'ab' capacity must be a nonnegative number" in result.stderr
-            )
-        else:
-            assert result.stdout == output
     healthy = _read(out / "good.run.json")
     _healthy(healthy)
     assert healthy["settings"]["names"] == ["/healthy"]

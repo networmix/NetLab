@@ -3,6 +3,7 @@
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from contextlib import contextmanager
@@ -750,26 +751,41 @@ def test_memory_refuses_one_row_and_spools_beside_each_output(tmp_path, monkeypa
     assert not list(temporary.iterdir())
 
 
-def test_many_output_folders_release_spools_after_publication(tmp_path):
+def _publish_in_many_output_folders(root):
     import resource
 
-    rows = [
-        _row(tmp_path / str(index), str(index), names="healthy", workers=1)
-        for index in range(300)
-    ]
+    limit = 64
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    resource.setrlimit(
-        resource.RLIMIT_NOFILE,
-        (256 if soft == resource.RLIM_INFINITY else min(soft, 256), hard),
-    )
-    try:
-        records = run_jobs(rows, processes=2)
-    finally:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+    if soft != resource.RLIM_INFINITY:
+        limit = min(soft, limit)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+    # Each output has its own spool. More folders than descriptors fit at once.
+    rows = [
+        _row(root / str(index), str(index), names="healthy", workers=1)
+        for index in range(80)
+    ]
+    records = run_jobs(rows, processes=2)
     assert len(records) == len(rows)
     for job in rows:
         assert records[job.row].status == "completed", records[job.row].issues
         assert set(job.output.parent.iterdir()) == {job.output}
+
+
+def test_many_output_folders_release_spools_after_publication(tmp_path):
+    child = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from tests.test_job_regressions import _publish_in_many_output_folders\n"
+        "_publish_in_many_output_folders(Path(sys.argv[1]))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", child, str(tmp_path)],
+        cwd=DIAMOND.parents[3],
+        capture_output=True,
+        text=True,
+        timeout=25,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_changed_worker_file_cannot_replace_the_previous_record(tmp_path, monkeypatch):

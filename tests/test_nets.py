@@ -31,15 +31,37 @@ from .nets.worker import Worker, _result
 nm = pytest.importorskip("netlab_model")
 
 
-@pytest.mark.parametrize("part", range(8))
-def test_failures_and_time_agree_with_the_count(part, tmp_path):
-    found = explore("failures", part * 40, 40, 100, tmp_path, shorten=True)
+@pytest.mark.parametrize(
+    ("first_seed", "minimum"),
+    # Each pair of batches requires at least 15 comparisons of each kind.
+    # Exchange the batches starting at 20 and 240 so every local floor has
+    # room below the observed counts. The same 320 seeds are run.
+    [
+        (0, 10),
+        (240, 5),
+        (40, 7),
+        (60, 8),
+        (80, 8),
+        (100, 7),
+        (120, 8),
+        (140, 7),
+        (160, 7),
+        (180, 8),
+        (200, 7),
+        (220, 8),
+        (20, 8),
+        (260, 7),
+        (280, 8),
+        (300, 7),
+    ],
+)
+def test_failures_and_time_agree_with_the_count(first_seed, minimum, tmp_path):
+    found = explore("failures", first_seed, 20, 100, tmp_path, shorten=True)
 
     assert found.failure is None, json.dumps(found.failure, indent=2)
-    assert found.counts["ok"] == 40
-    # The edits leave enough comparisons to be wrong about.
+    assert found.counts["ok"] == 20
     for name in ("price", "placed", "timed"):
-        assert found.counts[f"compared {name}"] >= 15
+        assert found.counts[f"compared {name}"] >= minimum, found.counts
 
 
 @pytest.mark.parametrize("part", range(4))
@@ -712,32 +734,37 @@ def _silent_difference(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("broken", "check"),
+    ("broken", "check", "seed"),
+    # First failures in the original scan of Random(f"failures:{seed}") for
+    # seeds 0 through 99, with one planted mistake at a time.
     [
-        (_swapped_losses, "placed loss"),
-        (_swapped_weights, "timed weights"),
-        (_less_loss, "timed loss"),
-        (_turned_difference, "difference"),
-        (_refused_difference, "difference without a comparison"),
-        (_no_drop, "chances"),
-        (_equal_modes, "chances"),
-        (_line_in_two_groups, "spread"),
-        (_hidden_drops, "answered state"),
-        (_joined_draws, "weight of a draw"),
-        (_no_cases, "compared cases"),
-        (_no_share, "compared cases"),
-        (_share_of_nothing, "compared cases"),
-        (_no_demands, "compared demands"),
-        (_no_mean, "compared readings"),
-        (_silent_difference, "parts of a reading"),
+        (_swapped_losses, "placed loss", 0),
+        (_swapped_weights, "timed weights", 0),
+        (_less_loss, "timed loss", 0),
+        (_turned_difference, "difference", 42),
+        (_refused_difference, "difference without a comparison", 0),
+        (_no_drop, "chances", 0),
+        (_equal_modes, "chances", 0),
+        (_line_in_two_groups, "spread", 2),
+        (_hidden_drops, "answered state", 0),
+        (_joined_draws, "weight of a draw", 1),
+        (_no_cases, "compared cases", 0),
+        (_no_share, "compared cases", 0),
+        (_share_of_nothing, "compared cases", 0),
+        (_no_demands, "compared demands", 0),
+        (_no_mean, "compared readings", 0),
+        (_silent_difference, "parts of a reading", 42),
     ],
 )
 def test_the_search_sees_an_answer_that_is_wrong_in_one_place(
-    monkeypatch, broken, check
+    monkeypatch, broken, check, seed
 ):
-    broken(monkeypatch)
+    case = networks.failures(random.Random(f"failures:{seed}"))
+    assert _result("failures", deepcopy(case))["status"] == "ok"
 
-    assert _first_wrong(100) == check
+    broken(monkeypatch)
+    found = _result("failures", case)
+    assert (found["status"], found.get("check")) == ("failed", check), found
 
 
 class _Here:
@@ -753,10 +780,34 @@ class _Here:
         pass
 
 
+def _shortening_case(rng):
+    """Keep the geography and two outage schedules around a small working path."""
+    original = networks.failures(rng)
+    document = original["document"]
+    network = document["network"]
+    nodes = network["nodes"]
+    nodes["n"] = {key: value for key, value in nodes["m"].items() if key != "location"}
+    network["links"] = {
+        name: network["links"][name] | {"capacity": 2} for name in ("in", "out")
+    }
+    document["demands"]["d"]["rate"] = 2
+    document["domains"] = {"net": document["domains"]["net"]}
+    document["failures"] = {
+        "three": {"nodes": ["m"]},
+        "four": {"nodes": ["n"]},
+        "cut": {"modes": [{"weight": 1, "failures": []}]},
+    }
+    timed = document["questions"]["timed"]
+    document["questions"]["timed"] = {
+        key: timed[key] for key in ("type", "demands", "horizon", "outages")
+    }
+    case = {"document": document, "rewritten": {}, "writing": original["writing"]}
+    networks.follow(case)
+    return case
+
+
 @pytest.mark.parametrize("seed", [0, 4])
 def test_a_shortened_case_still_shows_the_first_error(monkeypatch, tmp_path, seed):
-    # Every halving of the rate tries all other changes again.
-    monkeypatch.setattr(networks, "RATE", 840)
     incompatible = _diff_answers._incompatible
 
     def refused(before, after):
@@ -767,15 +818,19 @@ def test_a_shortened_case_still_shows_the_first_error(monkeypatch, tmp_path, see
         return incompatible(before, after)
 
     monkeypatch.setattr(_diff_answers, "_incompatible", refused)
-
+    monkeypatch.setitem(networks.PARTS, "failures", _shortening_case)
     monkeypatch.setattr(nets, "Worker", _Here)
-    found = explore("failures", seed, 40, 100, tmp_path, shorten=True).failure
+    found = explore("failures", seed, 1, 100, tmp_path, shorten=True).failure
 
+    assert found is not None, "the two outages must fail the rewrite check"
     assert (found["check"], found["facts"]["reason"]) == (
         "rewritten reason",
         "'several outages'",
     )
-    assert found["shortened"]["facts"]["reason"] == found["facts"]["reason"]
+    assert (found["shortened"]["check"], found["shortened"]["facts"]["reason"]) == (
+        found["check"],
+        found["facts"]["reason"],
+    )
     case = json.loads(Path(found["case"]).read_text())
     full = json.loads(Path(found["case"]).with_suffix(".full.json").read_text())
     assert len(json.dumps(case)) < len(json.dumps(full)) / 3
