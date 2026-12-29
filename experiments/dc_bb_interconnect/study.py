@@ -82,7 +82,7 @@ def _failure(name: str, cases: list[Case]) -> FailureReading:
     healthy = cases[0]
     taken = (*healthy.down.values(), *healthy.drop.values(), healthy.circuits)
     if healthy.index != 0 or any(taken):
-        raise ValueError(f"Study {name!r} has no healthy reference")
+        raise ValueError(f"Study {name!r} needs a control without failures")
     positive = [case for case in cases if case.weight > 0]
     for case in (healthy, *positive):
         if case.failure is not None:
