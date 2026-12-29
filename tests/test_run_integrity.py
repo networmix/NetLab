@@ -8,7 +8,9 @@ import netlab_model as nm
 import ngraph.frontend
 import numpy as np
 import pytest
+from netlab_model import _answers
 
+import netlab
 import netlab.jobs as jobs
 from netlab import read_run
 from netlab.jobs import ModelJob, _SealedJob
@@ -103,10 +105,6 @@ def _readings(question):
             id="answer",
         ),
         pytest.param(lambda q: q["observation"].update(kind="max_flow"), id="kind"),
-        pytest.param(
-            lambda q: q["expected"].update(answer_sha256="sha256:" + "0" * 64),
-            id="digest",
-        ),
     ],
 )
 def test_a_mistake_after_the_answers_are_written_is_not_sealed(tmp_path, change):
@@ -133,6 +131,31 @@ def test_the_recorded_text_of_an_example_gives_the_same_model(path):
     again = nm.build_model(nm.read_document(text.encode(), name="record"))
     assert nm.view_digest(again) == nm.view_digest(model)
     assert nm.write_model(again, compact=True) == text
+
+
+def test_a_direct_run_checks_a_time_answer_before_it_returns(monkeypatch):
+    model = nm.read_model(ROOT / "tests/data/models/timed_outage.yaml")
+    checked = []
+    used = _answers.check_answers
+    monkeypatch.setattr(
+        _answers,
+        "check_answers",
+        lambda *a, **k: checked.append(a[0]) or used(*a, **k),
+    )
+    run = netlab.run(model)
+    assert len(checked) == sum(q.type == "loss_over_time" for q in run.values()) > 0
+    for question in run.values():
+        assert question.time_studies or question.static_studies
+    assert len(checked) == sum(q.type == "loss_over_time" for q in run.values())
+
+    def wrong(document, *rest):
+        run = document["answers"][0]["result"]["studies"][0]["runs"][0]
+        run["loss"][0]["volume"] = -1
+        return used(document, *rest)
+
+    monkeypatch.setattr(_answers, "check_answers", wrong)
+    run = netlab.run(model)
+    assert [q.status for q in run.values() if q.type == "loss_over_time"] == ["refused"]
 
 
 def test_a_published_row_opens_with_the_full_check(tmp_path):

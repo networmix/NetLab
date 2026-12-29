@@ -184,8 +184,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Earlier start of a worker**: `netlab run` and `netlab build` start their first worker process
   at once, so it loads Python and the packages while the command reads the files.
 - **One check of each answer**: a run checks a finished answer once, just before it writes the
-  record, by the same rules as when the record is opened. It checked every answer twice. It no
-  longer builds the model again from the text in the record, unless
+  record, by the same rules as when the record is opened. It checked every answer twice.
+  `netlab.run` in Python checks an answer in time before it returns, so a wrong one refuses
+  its question. A run no longer builds the model again from the text in the record, unless
   `NETLAB_CHECK_EVERY_BUILD=1` is set.
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by
   what failed, and links to the source rows. The loss overview says when it combines all runs.

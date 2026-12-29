@@ -205,6 +205,8 @@ def _run_questions(
     document from. A question that cannot publish a requested reading is
     refused at that output.
     """
+    from importlib.metadata import version
+
     from netlab_model import (
         MissingInput,
         Model,
@@ -214,6 +216,7 @@ def _run_questions(
         Results,
         ask,
         attach,
+        project_answers,
         version_mismatch,
     )
 
@@ -335,7 +338,7 @@ def _run_questions(
     solved: _Solved = {}
     for name in ordered:
         question_start = perf_counter()
-        answer = None
+        answer = document = None
         failure_seeds: tuple[int | None, ...] = ()
         issues: tuple[Issue, ...] = ()
         missing_inputs: tuple[str, ...] = ()
@@ -365,6 +368,13 @@ def _run_questions(
                         (Refusal("invalid-time-run", str(error), elements=(name,)),)
                     ) from error
                 answer = attach(model, request, timed)
+                if not publish:
+                    # A job checks its document when it seals the record.
+                    document = project_answers(
+                        model,
+                        (answer,),
+                        versions={"netlab-sim": version("netlab-sim")},
+                    )
             else:
                 # The least healthy path cost belongs to a computed placement.
                 kept = readings
@@ -426,6 +436,7 @@ def _run_questions(
             _issues=issues,
             _has_loads=readings.loads
             or (readings.edge_flows and question_types[name] == "placement"),
+            _timed=document,
         )
     return Run(
         model,

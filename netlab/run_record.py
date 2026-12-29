@@ -372,13 +372,14 @@ def _time_captures(observation: dict) -> list[dict]:
 
 
 def _check_document(
-    question: dict, provenance: dict, solver: str, model: Model
+    question: dict, provenance: dict, solver: str, model: Model, recorded: bool
 ) -> dict:
     """The question's one answer, from its answers document, bound to the record.
 
     NetLab-Model checks the document against the model, including its limits
     and capacities. The record binds one answer to this question, kind,
     solver, installed packages and ``expected.answer_sha256``.
+    The digest is compared in a ``recorded`` answer, and not in one just made.
     """
     from netlab_model import answer_view, build_answers
 
@@ -418,7 +419,7 @@ def _check_document(
             "observation.document",
             "names other package versions than the record installed",
         )
-    if fingerprint(document) != expected["answer_sha256"]:
+    if recorded and fingerprint(document) != expected["answer_sha256"]:
         raise _invalid(
             question, "observation.document", "does not match expected.answer_sha256"
         )
@@ -1412,6 +1413,7 @@ def _check_answers(
     order: tuple[str, ...],
     record: dict,
     time_outputs: TimeSelection | None,
+    recorded: bool,
 ) -> tuple[list, bool, bool]:
     from netlab_model import (
         State,
@@ -1588,7 +1590,9 @@ def _check_answers(
                 )
             assert network is not None and units is not None
             solver = "netlab-sim" if kind == "loss_over_time" else "netgraph"
-            answer = _check_document(question, record["provenance"], solver, model)
+            answer = _check_document(
+                question, record["provenance"], solver, model, recorded
+            )
             if kind == "loss_over_time":
                 timed = True
                 for path, field_type in _TIME_ENVELOPE:
@@ -1819,7 +1823,9 @@ def _check_record(
         raise ValueError(
             f"requested_questions and questions must match model order {list(ordered)!r}"
         )
-    captures, complete, timed = _check_answers(model, ordered, record, time_outputs)
+    captures, complete, timed = _check_answers(
+        model, ordered, record, time_outputs, checked is None
+    )
     if limited and not _has_load_series(questions) and "reuse_refusal" not in record:
         raise ValueError("provenance.loads requires reuse_refusal")
     if limited.keys() - {
@@ -1933,8 +1939,8 @@ def _seal_record(record: dict, *, checked: _CheckedModel | None = None) -> Run:
     """Check new producer evidence, seal it and transfer ownership to the Run.
 
     The record is checked as when it is opened. Only the model that this process solved,
-    given as `checked`, is not built again from its text without
-    `NETLAB_CHECK_EVERY_BUILD=1`.
+    given as `checked`, is not built again from its text, and the digests of its answers
+    are not compared, without `NETLAB_CHECK_EVERY_BUILD=1`.
     """
     from .results import _from_record
 

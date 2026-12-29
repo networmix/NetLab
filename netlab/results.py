@@ -2418,6 +2418,8 @@ class Outcome:
     _time_unit: str | None = field(default=None, repr=False)
     _load_limit: LoadSizeLimit | None = field(default=None, repr=False)
     _record_revision: str | None = field(default=None, repr=False)
+    # The checked document of an answer in time that this process solved.
+    _timed: _Data | None = field(default=None, repr=False)
 
     @property
     def issues(self) -> tuple[Issue, ...]:
@@ -2694,19 +2696,11 @@ class Outcome:
                 )
             )
 
-        from importlib.metadata import version
-
-        from netlab_model import project_answers
-
         from .metrics.time import _study_metrics
 
-        answer = self.answer
+        answer, document = self.answer, self._timed
         assert answer is not None and answer.request is not None
-        document = project_answers(
-            answer.request.model,
-            (answer,),
-            versions={"netlab-sim": version("netlab-sim")},
-        )
+        assert document is not None
         (inner,) = document["answers"]
         studies = []
         for study in inner["result"]["studies"]:
