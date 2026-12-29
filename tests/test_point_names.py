@@ -387,6 +387,12 @@ def test_csv_keeps_a_number_and_a_text_apart(typed, question, asked):
     assert {row["coordinate:size"] for row in rows} == {"5"}
 
 
+def test_the_values_of_an_axis_keep_a_number_and_a_text_apart(typed):
+    axes = {axis["key"]: axis["values"] for axis in variants_view(typed)["axes"]}
+    assert [value["label"] for value in axes["load"]] == ["1 (number)", "1 (text)"]
+    assert [value["label"] for value in axes["size"]] == ["5"]
+
+
 def test_a_csv_with_one_coordinate_as_columns_keeps_the_types(typed):
     text = table_view(
         typed,
