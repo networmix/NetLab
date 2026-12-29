@@ -512,6 +512,103 @@ def _time_overview(
     }
 
 
+def _run_gap(study: ScreenStudy, row: str, record: ScreenRow | None) -> ReadingGap:
+    """Why a run of the plan gives no reading at all."""
+    unavailable = study.unavailable.get(row) or {}
+    reason = unavailable.get("reason")
+    if reason == "record-not-published" or study.running and reason is None:
+        return ReadingGap("not_run")
+    return ReadingGap(
+        "not_recorded", unavailable.get("message") or (record and record.unread)
+    )
+
+
+def _excused_part(entry: Observation, key: str) -> PartReading:
+    """The traffic that one case or run excuses, or why that is not known."""
+    reading = entry.readings.get(key)
+    if reading is None or reading.value is None:
+        gap = "calculation_failed" if entry.failure else "not_recorded"
+        return PartReading(None, entry.time_gap or ReadingGap(gap))
+    assert reading.unit is not None
+    return PartReading(Quantity(reading.value, reading.unit), entry.time_gap)
+
+
+def _most_excused(
+    study: ScreenStudy,
+    groups: Mapping[_Key, Sequence[_Row]],
+    addresses: Mapping[_Key, Any],
+    ready: Mapping[str, ScreenRow],
+    scope: QuestionScope | None,
+) -> Object | None:
+    """The most traffic that one case of each variant excuses, and that of each run.
+
+    None if no case is known to excuse any. A run without a reading leaves the largest
+    value of its variant a lower bound, or unknown if the others excuse nothing.
+    """
+    if scope is None:
+        return None
+    from ._screen_study import _key as text_key
+
+    timed = False
+    variants = []
+    for key, rows in groups.items():
+        found: list[tuple[PartReading, Observation | None]] = []
+        points = []
+        for row in rows:
+            record = ready.get(row.row)
+            entries = [
+                entry
+                for entry in (() if record is None else record.observations)
+                if entry.ref.question == scope.question
+                and entry.study == scope.study
+                and entry.weight
+                and entry.basis != "control"
+            ]
+            timed = timed or any(entry.ref.timed for entry in entries)
+            own: list[tuple[PartReading, Observation | None]] = [
+                (
+                    _excused_part(
+                        entry, "excused_volume" if entry.ref.timed else "excused"
+                    ),
+                    entry,
+                )
+                for entry in entries
+            ] or [(PartReading(None, _run_gap(study, row.row, record)), None)]
+            found += own
+            most = combine_readings("largest", (part for part, _ in own))
+            points.append(
+                {
+                    "row": row.row,
+                    "value": most.view()["value"],
+                    "included": most.complete,
+                }
+            )
+        units = {
+            part.value.unit for part, _ in found if isinstance(part.value, Quantity)
+        }
+        if len(units) > 1:
+            mixed = PartReading(None, ReadingGap("not_recorded", "mixed-units"))
+            found = [(mixed, None) for _ in found]
+        largest = combine_readings("largest", (part for part, _ in found))
+        source = None if largest.position is None else found[largest.position][1]
+        variants.append(
+            {
+                "variant_key": text_key(addresses[key]),
+                **largest.view(),
+                **({} if source is None else _timed_source(source)),
+                "points": points,
+                "runs": runs_view(sum(one["included"] for one in points), len(points)),
+            }
+        )
+    if not any(one["value"] and one["value"]["approx"] for one in variants):
+        return None
+    return {
+        "key": "excused_volume" if timed else "excused",
+        **scope.view(),
+        "variants": variants,
+    }
+
+
 def _lost_share(row: Observation) -> Object:
     lost, offered = row.readings["loss"].value, row.readings["offered_rate"].value
     assert lost is not None and offered is not None
@@ -1954,6 +2051,7 @@ def variants_view(
         _key,
         only_variant,
         screen_title,
+        variant_names,
     )
     from .views import _coordinate, decode_coordinate
 
@@ -2109,19 +2207,7 @@ def variants_view(
             for row, record in zip(rows, records, strict=True):
                 if record is not None and record.unread is None:
                     continue
-                unavailable_record = study.unavailable.get(row.row) or {}
-                reason = unavailable_record.get("reason")
-                gap = (
-                    ReadingGap("not_run")
-                    if reason == "record-not-published"
-                    or study.running
-                    and reason is None
-                    else ReadingGap(
-                        "not_recorded",
-                        unavailable_record.get("message") or (record and record.unread),
-                    )
-                )
-                unavailable.append(gap)
+                unavailable.append(_run_gap(study, row.row, record))
             timed_overview.append(
                 {
                     "variant_key": _key(address),
@@ -2308,7 +2394,18 @@ def variants_view(
         },
         "records_unavailable": records_unavailable,
         "axes": [
-            {**item, "values": [_coordinate(value) for value in item["values"]]}
+            {
+                **item,
+                "values": [
+                    # Values that look alike, such as 1 and "1", have their types in the name.
+                    {**_coordinate(value), "label": label}
+                    for value, label in zip(
+                        item["values"],
+                        variant_names(item["values"]).values(),
+                        strict=True,
+                    )
+                ],
+            }
             for item in study.axes
         ],
         "seeds": _seeds(study, axis),
@@ -2337,6 +2434,7 @@ def variants_view(
         },
         "sources": divided,
         "timed_overview": timed_overview,
+        "excused": _most_excused(study, groups, addresses, ready, overview_scope),
         "draw_losses": losses_block(study, selection, axis, points)
         if "question" in selection
         else None,

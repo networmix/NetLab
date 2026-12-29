@@ -51,7 +51,7 @@ function duration(amount, short) {
 }
 const query = value => value == null || !/^\d+$/.test(value) ? value : Number(value);
 /** The name of a run, as in the list of the results. */
-const titleOf = ({ index, draw, control }) => control ? text.noFailureRun
+const titleOf = ({ index, draw, control, name }) => control ? name ?? text.noFailureRun
   : draw ? text.drawn(index, draw.number === null ? text.mean : text.draw(draw.number)) : text.title(index);
 const serial = value => JSON.stringify(value);
 

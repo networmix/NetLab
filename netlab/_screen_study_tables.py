@@ -132,6 +132,9 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
             else Reading(None)
         )
         failed = row.pop("failed_set", None)
+        if not failed and not row["failure_kinds"]:
+            # Without a failure the planned work alone tells two networks apart.
+            failed = [row["kind"]]
         timed = "run_index" in row["case_ref"]
         identity = _key(
             [
@@ -162,7 +165,7 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
         item["kind_labels"].update(labels)
         item["case_count"] += 1
         kinds = sorted(set(item["failure_kinds"]) | set(row["failure_kinds"]))
-        item["failure_kinds"], item["kind"] = kinds, ", ".join(kinds) or "No failure"
+        item["failure_kinds"], item["kind"] = kinds, ", ".join(kinds) or item["kind"]
         typed = {_key(cause): cause for cause in (*item["causes"], *row["causes"])}
         item["causes"] = [typed[key] for key in sorted(typed)]
         current = (
@@ -712,6 +715,8 @@ def study_table(
         }
         if point := point_names.get(_source_row(row)):
             result["point"] = point
+        if (source := row.get("excused_row")) and (point := point_names.get(source)):
+            result["excused_point"] = point
         if table == "case_summary":
             result["runs_planned"] = planned_runs[_key(row["variant"])]
         if stop := row.get("time_stop"):

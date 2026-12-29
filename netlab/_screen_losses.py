@@ -31,8 +31,11 @@ Object = dict[str, Any]
 _COLUMNS = {
     "losing": ("Draws losing traffic", "share of all draws"),
     "volume": ("Volume lost", "share of the offered volume"),
-    "bandwidth": ("BW@90", "of the healthy delivery at least, in 90% of draws"),
-    "area": ("BAC", "mean share of the healthy delivery over the draws"),
+    "bandwidth": (
+        "BW@90",
+        "of the delivery without failures at least, in 90% of draws",
+    ),
+    "area": ("BAC", "mean share of the delivery without failures over the draws"),
 }
 
 

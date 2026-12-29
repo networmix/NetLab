@@ -57,6 +57,7 @@ from .metrics.model import (
     _published,
     _study_index,
     equipment_totals,
+    reference_name,
 )
 from .metrics.path_stretch import STRETCH_REFERENCE
 from .metrics.time import TIME_METRICS_VERSION
@@ -588,10 +589,11 @@ def _measurement(
 
     if metric in ("alpha_star", "delivered"):
         healthy = cases[0]
-        reference = "control" if healthy.kind == "placement" else "healthy reference"
+        reference = reference_name(healthy)
         if healthy.failure is not None:
             raise ValueError(
-                f"{reference.capitalize()} failed: {healthy.failure.message}"
+                f"{reference[0].upper()}{reference[1:]} failed: "
+                f"{healthy.failure.message}"
             )
         if not _takes_nothing(healthy._study, healthy.index):
             raise ValueError(f"Question {outcome.name!r} has no answered {reference}")
@@ -962,6 +964,20 @@ def _healthy_load(targets: Mapping[str, _Target]) -> Load | None:
         return Quantity(sum(amounts, Fraction()), healthy.rate_unit)
 
     return {"offered": total(healthy.offered), "delivered": total(healthy.delivered)}
+
+
+def _state_names(targets: Mapping[str, _Target]) -> dict[str, str]:
+    """The planned work under which each metric reads its reference, if there is any."""
+    from ._view_summary import calm_label
+
+    names = {}
+    for kind, (outcome, index) in targets.items():
+        if outcome is None or index is None or isinstance(index, TimeStudy):
+            continue
+        cases = outcome._published_cases(index) if isinstance(index, int) else index
+        if cases and cases[0].state:
+            names[kind] = calm_label(cases[0].state)
+    return names
 
 
 def _draws(targets: Mapping[str, _Target]) -> Draws | None:
@@ -1534,6 +1550,7 @@ class _FileReadings:
     units: dict[str, _ReadingUnits]
     values: dict[str, dict[str, Any]]
     healthy_load: Load | None = None
+    states: dict[str, str] | None = None
     draws: Draws | None = None
     capacity: dict[str, Any] | None = None
     projection: Any = None
@@ -1598,6 +1615,7 @@ def _read_comparison_row(
         _reading_units(checks),
         _measurements(record, checks, report, probabilities),
         _healthy_load(checks),
+        _state_names(checks),
         _draws(checks),
         _capacity(record, report),
         project(row, record) if project is not None else None,
@@ -1893,6 +1911,7 @@ def _compare(
             for row in keys
         }
         loads = {name: _healthy_load(checks[name]) for name in keys}
+        states = {name: _state_names(checks[name]) for name in keys}
         draws = {name: _draws(checks[name]) for name in keys}
         capacity = {name: _capacity(records[name], report) for name in keys}
         if project is not None:
@@ -1948,6 +1967,7 @@ def _compare(
         )
         values = {name: result.values for name, result in observed.items()}
         loads = {name: result.healthy_load for name, result in observed.items()}
+        states = {name: result.states or {} for name, result in observed.items()}
         draws = {name: result.draws for name, result in observed.items()}
         capacity = {name: result.capacity for name, result in observed.items()}
         if project is not None:
@@ -2017,6 +2037,7 @@ def _compare(
         ),
         "pairs": tuple(pairs),
         "claims": results,
+        "states": states,
         **(
             {
                 "healthy_loads": loads,

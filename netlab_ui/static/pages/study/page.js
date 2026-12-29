@@ -559,7 +559,7 @@ export function mount(host, app) {
       const label = (name, control) => element("label", { class: "picker" }, element("span", {}, name), control);
       return element("div", { class: "study-runs study-axes" }, label(text.compareAxis, compare),
         ...axes.filter(one => one.key !== axis).map(one => {
-          const choice = select([["", text.everySeed], ...one.values.map(value => [written(value), String(value.value)])], values.get(one.key) ?? "");
+          const choice = select([["", text.everySeed], ...one.values.map(value => [written(value), value.label ?? String(value.value)])], values.get(one.key) ?? "");
           choice.addEventListener("change", () => {
             if (choice.value) values.set(one.key, choice.value);
             else values.delete(one.key);
@@ -670,22 +670,19 @@ export function mount(host, app) {
       const split = !unanswered && answer.availability?.some(one => one.steps.length) && room - needed >= 360, table = split ? needed : room;
       const axisLabel = axes.length > 1 ? axes.find(one => one.key === answer.axis)?.label : undefined;
       const compactGrowth = growing && !every && !other && !unanswered;
-      const compared = comparison(answer, { wide: true, chosen, every, overview: true, equipmentOnly: unanswered, compactGrowth, choose: selectDesign, axisLabel });
+      const own = hasMetrics(answer);
+      const timed = currentQuestion?.panel === "time" && (answer.timed_overview ?? []).length;
+      const compared = comparison(answer, { wide: true, chosen, every, overview: true, equipmentOnly: unanswered, compactGrowth, choose: selectDesign, axisLabel,
+        excused: own && !timed ? answer.excused : null, link });
       const comparisonRoom = compared ? overviewTable(compared, {
         width: table, minimum: 118 + 120 * variants.length, label: text.comparison, growth: compactGrowth,
       }) : "";
       if (unanswered) return [unansweredNote(), comparisonRoom];
-      const own = hasMetrics(answer);
-      const timed = currentQuestion?.panel === "time" && (answer.timed_overview ?? []).length;
       const reading = stopped ? new Set(variants.flatMap(one => one.rows.filter(row =>
         row.issues.some(issue => issue.rule === "record-reading")).map(row => row.row))) : null;
       const descriptions = current?.descriptions ?? [];
-      const readings = own || timed ? descriptions.map(variant => ({ ...variant,
-        rows: variant.rows.map(row => ({ ...row, readings: row.readings.filter(entry => entry.basis === "most_excused") }))
-          .filter(row => row.readings.length),
-      })).filter(variant => variant.rows.length) : descriptions;
       const body = [...timed ? [metricsButton(), ...overTime(every)] : [],
-        ...readingTable(readings, text.netlabQuestionReadings, reading, answer.axis),
+        ...own || timed ? [] : readingTable(descriptions, text.netlabQuestionReadings, reading, answer.axis),
         comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
       const plot = curve(answer.availability, variants, split ? room - table - 32 : room,
         { axis: answer.axis, chosen, choose: selectDesign, overlaid: other?.availability, otherAxis: other?.axis,
@@ -792,7 +789,7 @@ export function mount(host, app) {
       const lines = answer.other?.timed_series ?? [];
       const beside = lines.find(one => one.own_variants.some(variant => same(variant, chosen.variant)));
       const ranked = beside && { series: beside.series, name: named(state.versus), ownName: named(state.record) };
-      return timedComparison(answer.timed_overview, variants, chosen, selectDesign, answer.axis, roomOf(), link, every, ranked, answer.other);
+      return timedComparison(answer.timed_overview, variants, chosen, selectDesign, answer.axis, roomOf(), link, every, ranked, answer.other, answer.excused);
     }
 
     function mapRoom(growth) {

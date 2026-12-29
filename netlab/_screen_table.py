@@ -270,7 +270,7 @@ def _parse_filters(
     fields = {column["key"]: column for column in columns}
     fields.update(
         row={"label": "Run"},
-        healthy={"label": "Healthy"},
+        healthy={"label": "Without failures"},
         failure_kinds={"label": "Failure"},
         weight_kind={"label": _WEIGHT_KIND.label},
         failure_group_alone={"label": "Failure group alone"},
@@ -410,7 +410,7 @@ def _filter_text(value: Any, display: str | None) -> str:
     if value is None:
         return "Cause not recorded"
     if isinstance(value, list):
-        return " + ".join(map(str, value)) or "No failure"
+        return " + ".join(map(str, value)) or "Nothing failed"
     return str(value)
 
 
@@ -768,6 +768,8 @@ def _base_rows(
 ) -> Iterable[Object]:
     from netlab_model import fraction_text, read_fraction
 
+    from ._view_summary import calm_name
+
     for row, variant, seed, observation in study.select(
         selection, study.axis(selection.get("axis"))
     ):
@@ -798,7 +800,7 @@ def _base_rows(
         base["affected"] = _affected(observation.causes)
         kinds = sorted({cause["failure"] for cause in observation.causes})
         base["kind"] = " + ".join(kinds) or (
-            "No failure"
+            calm_name(observation.state)
             if observation.healthy or observation.cause_weights is not None
             else "Cause not recorded"
         )
@@ -933,7 +935,7 @@ def _base_rows(
                 **group_fields,
                 "id": _key([*address, indices]) if len(weights) > 1 else row_id,
                 "failure_kinds": kinds,
-                "kind": " + ".join(kinds) or "No failure",
+                "kind": " + ".join(kinds) or calm_name(observation.state),
                 "affected": _affected(causes),
                 "weight": Reading(weight),
                 **(

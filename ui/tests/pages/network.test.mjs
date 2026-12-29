@@ -57,6 +57,18 @@ test("a map of results hides the cables until a person shows them, and the addre
   for (const address of [{ show: "cables", stacked: "1" }, { show: "cables", stacked: null }, { show: null, stacked: null }]) assert.deepEqual(chosenOverlays(resultOverlays(address)), address);
 });
 
+test("a drained element is marked like a failed one, and named for what it is", () => {
+  const nodes = [{ id: "a" }, { id: "b" }], links = [{ key: "l", id: "l", a: "a", b: "b" }], ends = { a: { name: "a", nodes: [nodes[0]] }, b: { name: "b", nodes: [nodes[1]] } };
+  const state = down => readState({ down: { nodes: [], wires: [], physical: [], ...down } }, { ...network, links });
+  const item = (down, over = nodes) => { const { failed, some } = state(down).item({ name: "p", nodes: over }); return [failed, some]; };
+  const drained = { drained: { nodes: ["a"], wires: [] } };
+  assert.deepEqual([item(drained), item(drained, [nodes[0]]), item({ nodes: ["b"], ...drained }), item({ nodes: ["a"] })],
+    [[false, "1 of 2 drained"], [true, null], [true, null], [false, "1 of 2 failed"]]);
+  assert.deepEqual([state(drained).shows.downName, state({ nodes: ["b"], ...drained }).shows.downName, state({ nodes: ["b"] }).shows.downName], ["Drained", "Failed or drained", "Failed"]);
+  // The link of a drained node is out of service with it.
+  assert.deepEqual([state(drained).bundle({ ...ends, links }).failed, state({}).bundle({ ...ends, links }).failed], [true, false]);
+});
+
 test("a state tells which cables were cut", () => {
   const [duct] = now.cables, cut = down => readState({ down: { nodes: [], wires: [], physical: [], ...down } }, network).cut(duct);
   assert.deepEqual([cut({}), cut({ physical: ["duct"] }), cut({ either: [["duct"], ["r[1]"]] }), readState(null, network).cut(duct)], [false, true, true, false]);

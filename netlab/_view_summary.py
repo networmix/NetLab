@@ -6,6 +6,7 @@ either one shows the same answer.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Context, Decimal
@@ -188,10 +189,15 @@ def _causes_text(names: Sequence[str], omitted: int) -> str:
     return f"{', '.join(names)} and {omitted} more" if names else f"{omitted} causes"
 
 
-def _case_causes(case: Case, view: Mapping) -> str:
-    """Name the causes of a case that its view lists."""
+def _case_causes(case: Case, view: Mapping, *, labelled: bool = False) -> str:
+    """Name the causes of a case that its view lists.
+
+    Without a cause it is named by its work, unless the text is ``labelled`` with it.
+    """
     if not case.causes:
         names = _state_names(case)
+        if not names and not labelled:
+            return calm_label(case.state)
         return _causes_text(names[:3], len(names[3:]))
     names = _cause_names(case.causes[: len(view["causes"])])
     return _causes_text(names, view["causes_omitted"])
@@ -229,6 +235,18 @@ def _study_label(name: str | None, state: Sequence[_StateTask]) -> str:
     return label or " with no maintenance"
 
 
+def calm_label(state: Sequence[_StateTask]) -> str:
+    """Name a network in which nothing failed. Planned work can still take part of it down."""
+    return _study_label(None, state).strip() if state else "no failure"
+
+
+def calm_name(*states: Sequence[_StateTask]) -> str:
+    """``calm_label`` as a heading. Cases of several states have each of their names."""
+    names = list(dict.fromkeys(map(calm_label, states or ((),))))
+    label = _causes_text(names[:3], len(names[3:]))
+    return label[0].upper() + label[1:]
+
+
 def _time_run_label(run: TimeRun) -> str:
     """Name what a time run fails under. Its planned work belongs to the question."""
     if run.study is None and run.task is None:
@@ -238,7 +256,16 @@ def _time_run_label(run: TimeRun) -> str:
 
 def row_label(row: str | None, coordinates: Mapping[str, object]) -> str:
     """Name a row and its place in the study."""
-    places = [f"{name}={value}" for name, value in coordinates.items()]
+
+    def said(value: object) -> str:
+        """A text that reads as a number, as true or as null stands in quotes."""
+        try:
+            json.loads(value if isinstance(value, str) else "-")
+        except ValueError:
+            return str(value)
+        return f'"{value}"'
+
+    places = [f"{name}={said(value)}" for name, value in coordinates.items()]
     return " ".join([row or "run", *places])
 
 
@@ -340,7 +367,14 @@ def _broken_views(outcome: Outcome, study: StaticStudy) -> list[dict]:
     return views
 
 
-def _placement_reference_label(case: Case) -> str:
+def _placement_reference_label(case: Case, *, labelled: bool = False) -> str:
+    """What the text calls the case that the others are compared with.
+
+    A state of planned work gives its name, or is the control of a text ``labelled``
+    with that name.
+    """
+    if case.state:
+        return "control" if labelled else calm_label(case.state)
     if case.kind == "placement" and (
         case.failure is not None or case.state or _lost(case)
     ):
@@ -348,7 +382,18 @@ def _placement_reference_label(case: Case) -> str:
     return "healthy"
 
 
-def _verdict_text(study: StaticStudy) -> str:
+def _calm_fact(label: str) -> str:
+    """The same for a fact, whose name says it after the reading."""
+    return "without failures" if label in ("control", "healthy") else label
+
+
+def _no_reference(label: str, what: str, reason: str) -> str:
+    """Say why the reference case has no reading."""
+    told = f"{label} {what}" if label in ("control", "healthy") else f"{what} {label}"
+    return f"no {told}: {reason}"
+
+
+def _verdict_text(study: StaticStudy, *, labelled: bool = False) -> str:
     judged, broken = study.judged_cases, study.violated_cases
     verdict = "violated" if broken else "held"
     if study.iterations is not None:
@@ -361,9 +406,9 @@ def _verdict_text(study: StaticStudy) -> str:
                 count = f"{lost} of {draws} draws violated"
             else:
                 count = f"all {draws} draws held"
-            label = _placement_reference_label(judged[0])
-            reference = "control" if label == "control" else "healthy reference"
-            return f"{verdict} in the {reference} ({count})"
+            label = _placement_reference_label(judged[0], labelled=labelled)
+            place = {"control": "in the control", "healthy": "in the healthy reference"}
+            return f"{verdict} {place.get(label, label)} ({count})"
         return f"{verdict} in {lost if broken else draws} of {draws} draws"
     if len(judged) == 1:
         return verdict
@@ -381,7 +426,8 @@ def _verdict_facts(study: StaticStudy, label: str | None) -> list[dict]:
         return [_fact(label, verdict, count=cases)]
     lost = int(sum(case.weight for case in broken))
     if not study.iterations or (broken and broken[0].index == 0):
-        verdict += " without failures"
+        named = study.state and label is None
+        verdict += f" {calm_label(study.state) if named else 'without failures'}"
     if not study.iterations:
         return [_fact(label, verdict, count=_count(None, 0, "draws"))]
     found = lost if broken else study.iterations
@@ -404,13 +450,15 @@ def _limit_facts(view: Mapping) -> list[dict]:
 
 def _limits_text(outcome: Outcome, study: StaticStudy) -> str:
     """Whether a study keeps its limits, and which of them it breaks."""
-    text = _verdict_text(study)
+    text = _verdict_text(study, labelled=len(outcome.static_studies) > 1)
     if not study.violated_cases:
         return text
     return f"{text}: {', '.join(map(limit_text, _broken_views(outcome, study)))}"
 
 
-def _delay_text(study: StaticStudy, view: Mapping, held: bool) -> str:
+def _delay_text(
+    study: StaticStudy, view: Mapping, held: bool, *, labelled: bool
+) -> str:
     from netlab_model import fraction_text
 
     case, delay = study.worst_delay_case, study.worst_delay
@@ -428,7 +476,7 @@ def _delay_text(study: StaticStudy, view: Mapping, held: bool) -> str:
         said += f", at least {_number(percent)}% needed"
     if len(study.judged_cases) == 1:
         return f" · {said}"
-    causes = _case_causes(case, view)
+    causes = _case_causes(case, view, labelled=labelled)
     known = "worst" if _answered(study) is None else "worst answered"
     return f" ({known}: case {view['ref']['offset']}, {causes}; {said})"
 
@@ -723,16 +771,17 @@ def _placement_facts(
     if "healthy_reason" in view:
         facts.append(_fact(None, "Not calculated", metric="loss_healthy"))
     elif (healthy := view["healthy"]) is not None and judged:
-        label = _placement_reference_label(judged[0])
+        several = len(outcome.static_studies) > 1
+        label = _placement_reference_label(judged[0], labelled=several)
+        said = {"control": "in the control", "healthy": "without failures"}
+        metric = "loss_works" if study.state else "loss_healthy"
         facts += [
             _fact(
-                "Delivered in the control"
-                if label == "control"
-                else "Delivered without failures",
+                f"Delivered {said.get(label, label)}",
                 healthy["delivered"],
                 of=whole(healthy),
             ),
-            _fact(None, lost(healthy), metric="loss_healthy"),
+            _fact(None, lost(healthy), metric=metric),
         ]
     if (worst := view["worst"]) is not None:
         # A case without an answer can lose more.
@@ -824,6 +873,7 @@ def _placement_study(
         "area": None,
     }
     parts = []
+    several = len(outcome.static_studies) > 1
     if outcome.verdict is not None:
         text = _limits_text(outcome, study)
         broken = study.violated_cases
@@ -844,22 +894,21 @@ def _placement_study(
                 "causes_omitted": omitted,
                 **_fields(delay, "key", "demands", "limit", "within", "offered"),
             }
-            text += _delay_text(study, worst_delay, not broken)
+            text += _delay_text(study, worst_delay, not broken, labelled=several)
         parts.append(text)
     named = study.name is not None
+    label = _placement_reference_label(reference, labelled=several)
     # A replayed table can come from a network with failures.
     counts = named or not healthy_state
     worst = None if case is None else _delivery(case)
     if reference.failure is not None:
         compared = [] if worst is None else [worst]
         view["healthy_reason"] = reason = reference.failure.message
-        label = _placement_reference_label(reference)
-        parts.append(f"no {label} delivery: {reason}")
+        parts.append(_no_reference(label, "delivery", reason))
     elif healthy_state:
         view["healthy"] = healthy = _delivery(reference)
         compared = [healthy] if worst is None else [healthy, worst]
         text = _delivery_texts(compared)[0]
-        label = _placement_reference_label(reference)
         parts.append(f"{label} {_delivered_text(healthy, *text)}")
     else:
         compared = [] if worst is None else [worst]
@@ -1512,7 +1561,11 @@ def _unbounded_notes(
     for _, (case, count) in sorted(cases.items(), reverse=True):
         if count == 1:
             causes, omitted = _cause_preview(case.causes)
-            named = _case_causes(case, {"causes": causes, "causes_omitted": omitted})
+            named = _case_causes(
+                case,
+                {"causes": causes, "causes_omitted": omitted},
+                labelled=bool(label),
+            )
             subject = f"case {offsets[id(case)]}{label}, {named}"
             counted: dict = {"case": _case_place(case, offsets[id(case)], study)}
         else:
@@ -1571,7 +1624,7 @@ def _scale_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
         line += f" (worst: case {offsets[id(worst)]}"
         if several:
             line += _study_label(worst.study, worst.state)
-        line += f", {_case_causes(worst, view['worst'])})"
+        line += f", {_case_causes(worst, view['worst'], labelled=several)})"
     fact = _scale_fact("Largest scale", worst, place)
     text = (
         [_AnswerLine(line, facts=[fact])]
@@ -1587,11 +1640,12 @@ def _scale_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
             facts = [fact, *_boundary_facts(held)]
             text = [_AnswerLine(f"{line} · {first}", facts=facts, more=others)]
         else:
+            label = _placement_reference_label(healthy, labelled=several)
             facts = [
-                _scale_fact("Largest scale without failures", healthy),
+                _scale_fact(f"Largest scale {_calm_fact(label)}", healthy),
                 *_boundary_facts(held),
             ]
-            said = f"healthy {_scale_text(healthy)} · {first}"
+            said = f"{label} {_scale_text(healthy)} · {first}"
             text.append(_AnswerLine(said, facts=facts, more=others))
     for index, (study, cases) in enumerate(zip(studies, unbounded, strict=True)):
         label = _study_label(study.name, study.state) if several else ""
@@ -1638,6 +1692,7 @@ def _flow_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
         view.update(healthy=None, worst=None)
         parts, facts = [], []
         flow = "Least flow" if count > 1 else "Flow"
+        label = _placement_reference_label(reference, labelled=several)
         answered = [
             case
             for case in judged
@@ -1651,15 +1706,15 @@ def _flow_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
         shown = _in_order([flow.amount for flow in flows], 6)
         if count:
             view["healthy"] = json_value(flows[0])
-            parts.append(f"healthy {shown[0]} {flows[0].unit}")
+            parts.append(f"{label} {shown[0]} {flows[0].unit}")
             pairs = _count(count, None, "pairs") if count > 1 else None
             facts.append(
-                _fact(f"{flow} without failures", view["healthy"], count=pairs)
+                _fact(f"{flow} {_calm_fact(label)}", view["healthy"], count=pairs)
             )
         elif reference.failure is not None:
             view["healthy_reason"] = reason = reference.failure.message
-            parts.append(f"no healthy flow: {reason}")
-            facts.append(_fact(f"{flow} without failures", "Not calculated"))
+            parts.append(_no_reference(label, "flow", reason))
+            facts.append(_fact(f"{flow} {_calm_fact(label)}", "Not calculated"))
         view["complete"] = complete = not any(
             case.failure for case in judged if case.weight > 0
         )
@@ -2300,6 +2355,8 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
         if len(studies) > 1:
             draw += _time_run_label(one)
         failed = _time_causes(one)
+        if not failed and one.task and len(studies) == 1:
+            failed = [calm_label((one.task,))]
         return f"case {one.index}{draw}, {_causes_text(failed[:3], len(failed[3:]))}"
 
     weighted = _weighted_runs(outcome)
@@ -2583,13 +2640,15 @@ def run_summary(run: Run, report: Mapping) -> dict:
 
 def load_text(load: Mapping) -> str:
     """Write what the healthy case of a variant's rows offers and delivers."""
+    state = load.get("state")
+    name = calm_label(state) if state else "healthy"
     offered, delivered = load["offered"], load["delivered"]
     if offered is None or delivered is None:
-        return "healthy load unavailable: the rows use different units"
+        return f"{name} load unavailable: the rows use different units"
     unit = offered["low"]["unit"]
     if load["delivered_in_full"]:
-        return f"healthy: {_span(offered)} {unit} offered and delivered"
-    return f"healthy: {_span(offered)} {unit} offered, {_span(delivered)} delivered"
+        return f"{name}: {_span(offered)} {unit} offered and delivered"
+    return f"{name}: {_span(offered)} {unit} offered, {_span(delivered)} delivered"
 
 
 def _variant_name(variant: object) -> str:
@@ -2914,6 +2973,28 @@ def _claim_text(name: str, claim: Mapping, label: str) -> str:
     return text
 
 
+def _state_name(result: Mapping, kind: str) -> str | None:
+    """The planned work under which all rows read this metric, if there is any."""
+    names = {states.get(kind) for states in result["states"].values()}
+    if not names or None in names:
+        return None
+    return names.pop() if len(names) == 1 else "during planned work"
+
+
+def _reference_label(result: Mapping, found: Mapping) -> str:
+    """The label of a metric. Under planned work its network is not a healthy one."""
+    metric, label = found["metric"], found["label"]
+    name = _state_name(result, "max_scale" if metric == "alpha_star" else "placement")
+    if name is None or metric not in (
+        "alpha_star",
+        "delivered",
+        "cost_power.cost_per_healthy_delivery",
+        "cost_power.power_per_healthy_delivery",
+    ):
+        return label
+    return f"{label.replace('healthy ', '')} {name}"
+
+
 def _healthy_loads(result: Mapping, groups: Mapping[tuple, Sequence[ModelJob]]) -> dict:
     """What each variant's rows offer and deliver with nothing failed."""
     from ._offers import load_ranges
@@ -2935,7 +3016,8 @@ def _healthy_loads(result: Mapping, groups: Mapping[tuple, Sequence[ModelJob]]) 
                 **load_ranges(loads),
             }
         )
-    return {"healthy_load": variants}
+    name = _state_name(result, "placement")
+    return {"healthy_load": variants, **({"healthy_state": name} if name else {})}
 
 
 def _added_capacity(
@@ -3043,6 +3125,10 @@ def comparison_summary(
         groups.setdefault(keys[job.row][0], []).append(job)
     scalars = _scalar_metrics(report.get("metrics", ()), levels)
     values = _metric_values(plan, result["rows"], scalars, levels)
+    named = [
+        {**found, "label": _reference_label(result, found)}
+        for found in result["metrics"]
+    ]
     metrics = [
         _medians(
             found,
@@ -3052,9 +3138,9 @@ def comparison_summary(
             values,
             report.get("significance"),
         )
-        for found in result["metrics"]
+        for found in named
     ]
-    names = {found["metric"]: found["label"] for found in result["metrics"]}
+    names = {found["metric"]: found["label"] for found in named}
     labels = {item["metric"]: item["label"] for item in metrics}
     for item in metrics:
         _write_times(item, names[item["metric"]])
@@ -3118,8 +3204,13 @@ def _same_model_lines(summary: Mapping) -> list[str]:
     ]
 
 
-def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
+def _load_rows(
+    variants: Sequence[Mapping], state: str | None = None
+) -> list[list[str]]:
     """Write the healthy load of each variant: a range where its rows differ."""
+
+    def named(amounts: str) -> str:
+        return f"{amounts} {state}" if state else f"healthy {amounts}"
 
     def row(label: str, name: str) -> list[str]:
         from netlab_model import read_fraction
@@ -3141,8 +3232,8 @@ def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
         return [f"{label}, {units[0]}" if len(units) == 1 else label, *cells]
 
     if all(item["delivered_in_full"] is not False for item in variants):
-        return [row("healthy offered and delivered", "offered")]
-    return [row("healthy offered", "offered"), row("healthy delivered", "delivered")]
+        return [row(named("offered and delivered"), "offered")]
+    return [row(named(name), name) for name in ("offered", "delivered")]
 
 
 ADDED_LABELS = {
@@ -3291,7 +3382,9 @@ def _comparison_lines(summary: Mapping) -> list[str]:
         [label(item), *(cell["text"] for cell in item["variants"])] for item in whole
     ]
     if "healthy_load" in summary:
-        rows[first:first] = _load_rows(summary["healthy_load"])
+        rows[first:first] = _load_rows(
+            summary["healthy_load"], summary.get("healthy_state")
+        )
     header = "median" if partial else f"median, {count} pair{'' if count == 1 else 's'}"
     lines = _table([[header, *names], *rows])
     if True in shares:
@@ -3376,7 +3469,7 @@ def case_lines(outcome: Outcome, offset: int) -> list[str]:
             f"  {name}"
             for name in _cause_names(case.causes)
             or _state_names(case)
-            or ["no failure"]
+            or ([] if case.state else ["no failure"])
         ),
     ]
 
@@ -3398,5 +3491,8 @@ def time_run_lines(outcome: Outcome, study_index: int, run_index: int) -> list[s
     return [
         f"{outcome.name} case {run.index}{draw}{label}",
         *(f"  {text}" for text in texts),
-        *(f"  {name}" for name in _time_causes(run) or ["no failure"]),
+        *(
+            f"  {name}"
+            for name in _time_causes(run) or ([] if run.task else ["no failure"])
+        ),
     ]

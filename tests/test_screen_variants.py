@@ -23,8 +23,17 @@ from netlab import (
 )
 from netlab._comparison import ScalarReading, _effect, curve_facts
 from netlab._screen_data import CaseRef, Observation, Reading
+from netlab._screen_questions import QuestionScope
 from netlab._screen_study import ScreenStudy, _steps, study_view
-from netlab._screen_variants import _band, _beside, _ending, _thin, _time_overview
+from netlab._screen_variants import (
+    _band,
+    _beside,
+    _ending,
+    _most_excused,
+    _Row,
+    _thin,
+    _time_overview,
+)
 from netlab.metrics.bandwidth import _availability
 from netlab.metrics.distributions import curve_edge
 from netlab.views import (
@@ -52,6 +61,95 @@ def test_zero_baseline_disables_the_ratio_and_keeps_the_difference():
     ratio = _effect("loss", pairs[1:], values, "ratio", None, declared=True)
     assert ratio["exact_estimate"] == F(1, 2)
     assert ratio["zero_pairs"] == {"both": 1, "baseline": 0}
+
+
+class _Record:
+    """The parts of a read record that the excused row uses."""
+
+    unread = None
+
+    def __init__(self, *observations):
+        self.observations = observations
+
+
+class _Study:
+    unavailable, running = {}, False
+
+
+def _excusing(run, index, amount, *, weight=1, timed=False, basis="case", gap=None):
+    key = "excused_volume" if timed else "excused"
+    unit = ("Gb/s", "s") if timed else "Gb/s"
+    known = {} if amount is None else {key: Reading(F(amount), unit)}
+    return Observation(
+        CaseRef(run, "ask", 0, index, timed),
+        "fail",
+        [],
+        "chance",
+        F(weight),
+        known,
+        False,
+        (),
+        None,
+        basis=basis,
+        time_gap=gap,
+    )
+
+
+_ASKED = QuestionScope("ask", "fail")
+
+
+def _excused_rows(records, scope=_ASKED):
+    """The view for variants whose runs are given by name, with their addresses."""
+    groups = {
+        (str, name): [_Row(run, {}) for run in runs] for name, runs in records.items()
+    }
+    ready = {
+        run: record
+        for runs in records.values()
+        for run, record in runs.items()
+        if record is not None
+    }
+    addresses = {key: key[1] for key in groups}
+    return _most_excused(_Study(), groups, addresses, ready, scope)
+
+
+@pytest.mark.parametrize("timed", [False, True])
+def test_the_most_excused_traffic_is_the_largest_of_a_variant_with_its_case(timed):
+    def one(*args, **more):
+        return _excusing(*args, timed=timed, **more)
+
+    # A case that cannot happen, the run without failures and another question do not count.
+    apart = replace(one("a1", 8, 900), ref=CaseRef("a1", "other", 0, 8, timed))
+    calm = one("a1", 9, 900, basis="control")
+    first = _Record(one("a1", 1, 5), one("a1", 2, 30), one("a1", 3, 90, weight=0))
+    first.observations += (apart, calm)
+    found = _excused_rows(
+        {
+            "a": {"a1": first, "a2": _Record(one("a2", 4, 40), one("a2", 5, 10))},
+            "b": {"b1": _Record(one("b1", 1, 0)), "b2": _Record(one("b2", 1, 0))},
+            "c": {"c1": _Record(one("c1", 1, None)), "c2": _Record(one("c2", 1, 0))},
+            "d": {"d1": _Record(one("d1", 1, 7)), "d2": None},
+        }
+    )
+    assert found["key"] == ("excused_volume" if timed else "excused")
+    most, none, unknown, bound = found["variants"]
+    index = "run_index" if timed else "case_index"
+    assert (most["value"]["approx"], most["bound"]) == (40, "exact")
+    assert (most["case_ref"]["record_revision"], most["case_ref"][index]) == ("a2", 4)
+    assert [point["value"]["approx"] for point in most["points"]] == [30, 40]
+    # Nothing excused is 0. What was not recorded is not, and leaves only a lower bound.
+    assert (none["value"]["approx"], none["bound"]) == (0, "exact")
+    assert unknown["value"] is None
+    assert [gap["kind"] for gap in unknown["gaps"]] == ["not_recorded"]
+    assert (bound["value"]["approx"], bound["bound"]) == (7, "at_least")
+    assert bound["runs"] == {"used": 1, "planned": 2}
+
+
+def test_a_study_that_excuses_nothing_has_no_row_of_excused_traffic():
+    nothing = {"a": {"a1": _Record(_excusing("a1", 1, 0))}}
+    unknown = {"b": {"b1": _Record(_excusing("b1", 1, None)), "b2": None}}
+    assert _excused_rows(nothing | unknown) is None
+    assert _excused_rows(nothing, None) is None
 
 
 def test_timed_maxima_give_only_positive_bounds_for_incomplete_reads():

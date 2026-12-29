@@ -228,7 +228,7 @@ PY
 
 ```text
 planes
-  drained  control 100 of 160 Gb/s
+  drained  during work of one-plane[65001] 100 of 160 Gb/s
   plane    healthy 160 Gb/s · worst 100 (lost 38%), case 1 · BW@90 0.625 · BAC 0.625
            traffic lost with chance 100%, 37.5% of the offered volume · cases with positive demand deliver at least 62.5% of it with chance 90%
   site     healthy 160 Gb/s · no case loses traffic · most excused 160 Gb/s, case 1 · BW@90 0.000 · BAC 0.000

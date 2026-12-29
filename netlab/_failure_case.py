@@ -72,6 +72,7 @@ from ._view_summary import (
     bottleneck_facts,
     boundary_name,
     broken_limits,
+    calm_label,
     scale_quantity,
 )
 from ._view_work import member_text
@@ -918,12 +919,14 @@ class Reference:
     course: Course | None = None
     calm: Course | None = None
     healthy: Failure | None = None
+    works: bool = False
+    """Whether planned work holds in the placement without failures."""
 
     @property
     def name(self) -> str:
         """The kind, or what else happens in the run without failures by then."""
         if self.calm is None:
-            return self.kind
+            return "works" if self.works else self.kind
         assert self.course is not None
         return _held(self.calm.timed, self.course.end) or self.kind
 
@@ -1301,9 +1304,10 @@ class Failures:
             "scales": [
                 {
                     "study": study.study,
-                    "name": _study_label(study.name, study.state).strip()
-                    if study.name or study.state
+                    "name": _study_label(study.name, ()).strip()
+                    if study.name
                     else None,
+                    "standing": calm_label(study.state) if study.state else None,
                     "factor": scale_quantity(scale, case_scale_digits(case)),
                     "fit": _fit(case),
                 }
@@ -1344,10 +1348,11 @@ class Failures:
     @staticmethod
     def _standing(listed: FailureList, one: Failure) -> str | None:
         """The maintenance or, as in a replayed table, what is down without a cause."""
+        # A failure of what carries nothing merges with the case without failures.
+        if listed.state and (one.healthy or not one.causes):
+            return calm_label(listed.state)
         if one.causes:
             return None
-        if listed.state:
-            return _study_label(None, listed.state).strip()
         if one.healthy:
             return None
         if one.case is not None:
@@ -1444,7 +1449,7 @@ class Failures:
             },
             # What is lost at the time of its last loss without the failure.
             "base": json_value(self._base(listed, one, "after")),
-            "held": self._held_without(one) if one.healthy else None,
+            "held": self._held_without(listed, one) if one.healthy else None,
             "loss_recorded": one.loss_recorded,
             # Whether the loss of a placement stands beside a run that ends with other
             # traffic. None if the run did not record what the demands offer.
@@ -1482,10 +1487,10 @@ class Failures:
         return Fraction(0) if found is None else found.share
 
     @staticmethod
-    def _held_without(healthy: Failure) -> str | None:
+    def _held_without(listed: FailureList, healthy: Failure) -> str | None:
         """The outages and works that a loss without failures comes from."""
         if healthy.static is not None or healthy.timed is None:
-            return None
+            return "works" if listed.state else None
         return _held(healthy.timed.run, healthy.timed.end)
 
     def _summary(self, listed: FailureList, named: dict) -> dict:
@@ -2752,7 +2757,11 @@ class Failures:
         if one.healthy or listed.type == "max_scale":
             return None
         if course is None or not course.instants:
-            return None if healthy is None else Reference("static", healthy=healthy)
+            return (
+                None
+                if healthy is None
+                else Reference("static", healthy=healthy, works=bool(listed.state))
+            )
         calm = self._control(listed, one)
         if calm is not None:
             return Reference("control", course, calm)
@@ -2760,7 +2769,7 @@ class Failures:
             return Reference("before", course)
         if healthy is None or healthy.case is None:
             return None
-        return Reference("static", healthy=healthy)
+        return Reference("static", healthy=healthy, works=bool(listed.state))
 
     def _demands(
         self,
@@ -2885,9 +2894,16 @@ class Failures:
         effects = state.effects
         assert effects is not None
         held = effects.down, effects.drop
+        # A drain takes a node or link out of service although it still works.
+        drains = effects.hard_drain, effects.soft_drain
+        drained = {
+            "nodes": sorted({node for one in drains for node in one.nodes}),
+            "wires": [list(key) for one in drains for key in sorted(one.wires)],
+        }
         return {
             "nodes": sorted({node for one in held for node in one.nodes}),
             "wires": [list(key) for one in held for key in sorted(one.wires)],
+            **({"drained": drained} if any(drained.values()) else {}),
             "physical": always,
             "either": [[name for name in one if name not in always] for one in failed]
             if sets

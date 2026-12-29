@@ -42,7 +42,7 @@ export const caseWord = kind => drawn(kind) ? text.one.draw : text.one.failure;
 export function caseName(row) {
   const { draw } = row;
   if (!draw) return failureName(row);
-  if (draw.number === null) return draw.with_failures ? text.draw.healthy : text.draw.mean;
+  if (draw.number === null) return draw.with_failures ? text.draw.healthy(failureName(row)) : text.draw.mean;
   return draw.with_failures ? text.draw.both(draw.number, failureName(row)) : text.draw.name(draw.number);
 }
 /** The name of what failed: the elements that failed together, or each of the failures that leave the same network. */
@@ -65,6 +65,8 @@ function nameOther({ model, name }, own) {
 
 /** Whether a placement has only the network without failures. Its answer in words is the whole answer. */
 const alone = list => !list.failures && !list.several_events && !list.time_questions.length;
+/** The name of that network: that nothing failed, or the planned work that still takes part of it down. */
+const calmTitle = ({ healthy }, name) => healthy?.standing ? failureName({ causes: [], standing: healthy.standing }) : name;
 
 export function mount(host, app) {
   /** The run beside this one stays chosen while a failure is open. */
@@ -221,7 +223,7 @@ export function mount(host, app) {
       // The words are of the question that the list belongs to, and not of one that only joins it.
       const { label = null, text: lines = [] } = list.question === question.name ? question.studies[list.study] ?? {} : {};
       const head = [label ? element("h3", {}, answerLine(label)) : "", ...words(lines)];
-      if (alone(list)) return [...head, element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: list.question, study: list.study || null, case: 0, ...withVersus() }) }, text.healthy))];
+      if (alone(list)) return [...head, element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: list.question, study: list.study || null, case: 0, ...withVersus() }) }, calmTitle(list, text.healthy)))];
       return [...head, element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null, ...withVersus() }), "aria-current": shown ? "true" : null },
         // The figures of the list that is shown stand below.
         text.kinds[kindOf(list)](list.failures)), ...shown ? [] : said)];
@@ -261,11 +263,12 @@ export function mount(host, app) {
 
   /** The tabs of a record in the order that NetLab gives: the lists of failures, and the answered questions without a list. */
   function tabsOf(view) {
-    const apart = said => said.map(({ label, value }) => ` · ${[label, value].filter(Boolean).join(" ")}`).join("");
+    // The name of a list without failures has its planned work already.
+    const apart = ({ apart: said, healthy, ...list }) => said.filter(({ value }) => !(alone(list) && value === healthy?.standing)).map(({ label, value }) => ` · ${[label, value].filter(Boolean).join(" ")}`).join("");
     const lists = view.lists.map(list => ({
       id: JSON.stringify([list.question, list.study]), list, name: [...new Set([list.question, ...list.time_questions])].join(", "),
       // Runs have no kind of failure in common, so the question names them.
-      label: list.several_events ? text.tabs.run(list.question, list.failures) : (alone(list) ? text.tabs.none : text.tabs[kindOf(list)](list.failures)) + apart(list.apart), state: { question: list.question, study: list.study || null },
+      label: list.several_events ? text.tabs.run(list.question, list.failures) : (alone(list) ? calmTitle(list, text.tabs.none) : text.tabs[kindOf(list)](list.failures)) + apart(list), state: { question: list.question, study: list.study || null },
     }));
     const others = view.tabs.filter(one => one.study === null).map(one => view.questions.find(({ name }) => name === one.question));
     const tabs = [...lists, ...others.map(question => ({
@@ -286,9 +289,9 @@ export function mount(host, app) {
 
   /** A largest scale leads to the network without failures at it. */
   function largest(question) {
-    return question.scales.map(({ study, name, factor, fit }) => element("p", {}, element("a", {
+    return question.scales.map(({ study, name, standing, factor, fit }) => element("p", {}, element("a", {
       href: app.href("case", { record: app.state.record, question: question.name, study: study || null, above: app.href("results", app.state) }),
-    }, text.scale(fit === "at_least" ? `${quantityReadingText({ value: factor, bound: fit }, { digits: 12 })}×` : quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""));
+    }, text.scale(fit === "at_least" ? `${quantityReadingText({ value: factor, bound: fit }, { digits: 12 })}×` : quantityText(factor, "ratio"), fit, failureName({ causes: [], standing }))), name ? ` ${name}` : ""));
   }
 
   function questions(view) {
@@ -381,6 +384,9 @@ export function mount(host, app) {
     };
     const loss = (id, found, counts) => {
       const count = counts && numberOf(found) !== null ? [found.base?.approx !== 0 ? text.change(found.higher, found.lower, found.total, one) : text.lossIn(found.losing, found.total, one)] : [];
+      // A failure that leaves nothing to deliver is a row without a loss, and the count above does not have it.
+      const idle = count.length ? found.gaps.reduce((sum, gap) => sum + (gap.kind === "no_traffic" ? gap.count : 0), 0) : 0;
+      if (idle) count.push(text.idleIn(idle, found.total + idle));
       const lines = id === "loss_after" ? exactEnd(found, simulated) : [];
       const below = [...count, ...unknown(found)].join(" · ");
       return metric(id, atCase(lossText(found), found.at_case, lines, found), { below: below || null });
@@ -402,7 +408,7 @@ export function mount(host, app) {
       ...spared ? [metric("excused",
         readable({ ...spared, at_case: summary.excused_case }, { largest: true, beside: beside.excused }),
         { label: excusedMetric.name, description: `${excusedMetric.shows} ${excusedMetric.computed}`,
-          below: summary.excused_case ? element("a", { href: opens(list, summary.excused_case) }, caseName(summary.excused_case)) : null })] : []);
+          below: summary.excused_case ? element("a", { href: opens(list, summary.excused_case) }, caseName(summary.excused_case)) : null })] : [], ...excusedVolume(list));
   }
 
   /** A link by its two nodes, and by its own name too where several links join them. */
@@ -410,12 +416,11 @@ export function mount(host, app) {
 
   function excusedVolume(list) {
     const reading = list?.summary?.excused_volume;
-    if (!reading) return "";
+    if (!reading) return [];
     const witness = reading.at_case;
     const href = placeOf(list.question, [list])({ study: list.study, run: witness.case });
     const below = element("a", { href }, `${runName(witness)} · ${caseName(witness)}`);
-    return element("div", { class: "figures" }, plainMetric("largest_excused_volume",
-      readable(reading), { below }));
+    return [plainMetric("largest_excused_volume", readable(reading), { below })];
   }
   /** The fullest link of a failure. Others as full are counted by direction, so the arrow gives the direction of this one. */
   const fullestLink = link => !link.share ? "–" : link.ties ? text.tied(named(text.flow(link.from, link.to), link), link.ties) : named(text.between(link.from, link.to), link);
@@ -536,7 +541,9 @@ export function mount(host, app) {
       : [comparison(chosen, other), figures(chosen, chosen.units, view, other), ...chosen.failures ? [search(list, chosen), ...table(list, chosen, other)]
         : [element("p", {}, element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.map))]];
     const below = [warnings([...view.warnings, ...view.notice ? [] : view.issues]), view.questions.length && !view.notice?.empty ? more("answers", text.answers, questions(view)) : ""];
-    const drawn = [head(tabs, shown, tables, compares), excusedVolume(chosen), ...body(), ...below];
+    // The page of one run and the list of runs have no figures that it could join.
+    const volume = chosen && (single || chosen.several_events) ? excusedVolume(chosen) : [];
+    const drawn = [head(tabs, shown, tables, compares), ...body(), volume.length ? element("div", { class: "figures" }, ...volume) : "", ...below];
     places.unfold(drawn);
     host.replaceChildren(recordNotice(app, view.notice), ...told, ...drawn);
     // On a narrow screen the tabs scroll, and the chosen one may stand outside.

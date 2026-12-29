@@ -22,7 +22,7 @@ export const text = {
   kinds: { run: n => `Runs (${n})`, link: n => `Any one link (${n})`, node: n => `Any one node (${n})`, place: n => `Any one place (${n})`, cable: n => `Any one cable (${n})`, other: n => `Failures (${n})`,
     demand: n => `Draws of the demand (${n})`, demand_and_failure: n => `Draws of the demand and failures (${n})` },
   failed: { run: "Run", link: "Failed link", node: "Failed node", place: "Failed place", cable: "Failed cable", other: "Failure", demand: "Draw", demand_and_failure: "Draw and failure" },
-  draw: { name: n => `Draw ${n}`, both: (n, name) => `Draw ${n}: ${name}`, mean: "Mean demand", healthy: "No failure, mean demand", traffic: "Traffic, × mean" },
+  draw: { name: n => `Draw ${n}`, both: (n, name) => `Draw ${n}: ${name}`, mean: "Mean demand", healthy: name => `${name}, mean demand`, traffic: "Traffic, × mean" },
   runs: { name: n => `Run ${n}`, drawn: (n, draw) => `Run ${n}, ${draw}`, draw: n => `draw ${n}`, mean: "mean demand", highest: "Highest loss at one time", volume: "Lost volume", lost: value => `${value} lost at one time`,
     late: (time, many) => `${many ? "up to " : ""}${time} late`, early: time => `${time} early`,
     measured: (measured, total) => `${measured} of ${total} runs recorded`, readings: "Readings", stopped: (end, horizon) => `ended at ${end} of ${horizon}`, partlyHelp: "Runs that ended early may have lost more traffic and could rank differently.", cases: "Cases", inTime: "Finish by", finish: { late: "Late", unfinished: "Unfinished", closed: "Closed", stopped: "Stopped" } },

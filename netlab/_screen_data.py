@@ -79,7 +79,7 @@ class ScreenReason(TypedDict):
 _READING_REASONS = {
     "path-costs-incomplete": (
         _NOT_RECORDED,
-        "The record lacks path costs or healthy references for some delivered traffic.",
+        "The record lacks path costs or reference paths for some delivered traffic.",
     ),
     "inapplicable": (
         "Not applicable",
@@ -91,7 +91,7 @@ _READING_REASONS = {
     ),
     "path-costs-unpublished": (
         _NOT_RECORDED,
-        "The record does not contain healthy reference path costs.",
+        "The record does not contain reference path costs.",
     ),
     "no-delivered-paths": ("No delivered paths", "No traffic reached a destination."),
     "no-offered-traffic": (_NO_TRAFFIC, "No traffic was offered."),
@@ -197,11 +197,11 @@ _READING_REASONS = {
     ),
     "healthy-delivery-unavailable": (
         _NOT_RECORDED,
-        "The selected records do not give healthy delivery.",
+        "The selected records do not give the delivery without failures.",
     ),
     "zero-healthy-delivery": (
         "Not applicable",
-        "The rate cannot be normalized by zero healthy delivery.",
+        "The rate cannot be normalized by a delivery of zero without failures.",
     ),
     "choose-failure-kinds": (
         "No values",

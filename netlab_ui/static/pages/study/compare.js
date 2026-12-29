@@ -2,9 +2,10 @@
 import { button, element } from "../../frame/controls.js";
 import { recordReason } from "../../frame/record.js";
 import { tip, tipRow } from "../../frame/tips.js";
+import { metricName } from "../../metrics/metric.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { amountFraction, exactInputText, momentText, quantityText, readableReadingFormatter, tooltipQuantityText, tooltipShareText, unitText } from "../../quantity.js";
-import { exactShares, lacking, lackingTip, readingTexts } from "../../metrics/reading.js";
+import { exactShares, greatest, lacking, lackingTip, readingTexts } from "../../metrics/reading.js";
 import { amountTip, studyClock } from "./amounts.js";
 import { noteOf } from "./growth.js";
 import { dots, swatch } from "./marks.js";
@@ -210,8 +211,50 @@ function offeredOf(load) {
   return element("div", {}, tip(element("span", {}, low.exact === high.exact ? shown : `${quantityText(low)} – ${quantityText(high, "number", true)}`), load.text), over(load.runs));
 }
 
+/** The link to a case or run of a variant, with what tells its record from the others, such as the seed. */
+export function caseLink({ case_ref: ref, several_events }, link, variant, axis, label = null, exact = null, inline = false) {
+  const words = text.timed;
+  const caption = label ?? (several_events ? words.run : words.case);
+  if (!ref) return tip(element("span", { title: exact }, caption), exact);
+  const run = variant?.rows.find(one => one.revision === ref.record_revision);
+  const name = run?.point;
+  const href = link(ref, several_events ? { several_events } : null);
+  const index = (several_events ? words.runRecord : words.caseRecord)(ref.run_index ?? ref.case_index);
+  const title = [exact, variant && variantHeading(axis, variant), name, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
+  const target = element(href ? "a" : "span", { href, title }, caption);
+  if (exact) tip(target, title, { tapFirst: true });
+  return name ? element("span", {}, target, inline ? ` · ${name}` : element("small", {}, name)) : target;
+}
+
+export function maximumText(reading, value, largest = true) {
+  if (reading.bound === "at_least") return text.timed.atLeast(value);
+  return largest ? greatest(value, reading.value.approx) : value;
+}
+
+/** The names of the rows that say what the largest loss leaves out. */
+export const excusedName = { excused: "largest_excused", excused_volume: "largest_excused_volume" };
+/** The most traffic that one case of each variant excuses, with a link to that case, and the largest of each run. */
+export function excusedCells({ variants: found }, variants, link, axis) {
+  const cells = variants.map(one => found.find(each => each.variant_key === one.variant_key));
+  const texts = readableReadingFormatter(cells.map(cell => cell?.value))(cells), range = rangeOf({ variants: cells.filter(Boolean) });
+  return cells.map((cell, i) => {
+    if (!cell) return { value: "–", linked: "–", where: "", partial: "", dots: "" };
+    const { value, points, runs } = cell, partial = over(runs);
+    if (!value) {
+      const missing = tip(element("span", {}, lacking(cell)), ...lackingTip(cell));
+      return { value: missing, linked: missing, where: "", partial, dots: "" };
+    }
+    const shown = maximumText(cell, texts[i], false), exact = tooltipQuantityText(value), { case_ref: ref } = cell;
+    const index = ref.run_index === undefined ? text.timed.caseRecord(ref.case_index) : text.timed.runRecord(ref.run_index);
+    return { value: tip(element("strong", { class: "value" }, shown), exact),
+      linked: element("strong", {}, value.approx > 0 ? caseLink(cell, link, variants[i], axis, shown, exact) : shown),
+      where: value.approx > 0 ? element("small", { class: "metric-limit" }, caseLink(cell, link, variants[i], axis, index, null, true)) : "",
+      partial, dots: points.length > 1 ? dots(points, range) : "" };
+  });
+}
+
 /** The comparison of `answer`. `choose` gets the variant whose name was pressed. */
-export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false, compactGrowth = false, axisLabel = text.variant }) {
+export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false, compactGrowth = false, axisLabel = text.variant, excused = null, link = null }) {
   const { axis, variants } = answer, at = one => variants.findIndex(each => same(each.variant, one));
   const base = variants.find(one => one.baseline), baseline = base && variantHeading(axis, base);
   const others = new Map((answer.other?.metrics ?? []).map(one => [one.metric, one]));
@@ -257,6 +300,8 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
           : "", beside: "", dots: "" };
     }),
   });
+  const excusedRow = () => ({ key: excused.key, question: excused.question, name: () => metricName(excusedName[excused.key]),
+    cells: excusedCells(excused, variants, link, axis).map(({ value, where, partial, dots }, i) => ({ of: variants[i], i, value, limit: where, partial, dots, effect: "", beside: "" })) });
   const totals = new Map();
   if (overview) {
     for (const [metric, key, label] of [["capex", "equipment.total_cost", text.totalCost], ["power", "equipment.total_power", text.totalPower]]) {
@@ -274,8 +319,8 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
       : summary && byKey.has(key) ? [metricRow(byKey.get(key))] : []);
     const extra = metrics.filter(metric => described(metric, answer).group === id && (summary
       ? every && !openingKeys.includes(metric.metric) : every || described(metric, answer).first));
-    const groups = new Map();
-    for (const row of [...ordered, ...extra.map(metricRow)]) {
+    const groups = new Map(), spared = id === "loss" && excused ? [excusedRow()] : [];
+    for (const row of [...ordered, ...extra.map(metricRow), ...spared]) {
       const question = overview && row.question !== answer.descriptive?.question ? row.question : null;
       const group = text.groups[id];
       const separate = question && question.toLowerCase() !== group.toLowerCase();
@@ -421,8 +466,8 @@ function coverageOf({ covered, horizon }) {
     text.timed.covered(...values.map(momentText)));
 }
 function subject(item, row) {
-  const name = [item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`),
-    basis[item.basis]].filter(Boolean).join(" · ");
+  // With planned work the network is not healthy, and the name of the work stands for it.
+  const name = [item.study, item.state_name, !(item.state_name && item.basis === "healthy") && basis[item.basis]].filter(Boolean).join(" · ");
   const exact = [row, item.case == null ? null : text.timed.caseRecord(item.case)].filter(Boolean).join(" · ");
   const excusedCase = item.basis === "most_excused" && item.case != null ? text.timed.caseRecord(item.case) : null;
   return tip(element("span", {}, [name, excusedCase].filter(Boolean).join(" · ") || text.run), [exact, item.note].filter(Boolean).join("\n"));

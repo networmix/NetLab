@@ -415,7 +415,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const cables = edit || flat() && diagramUsesGrid(now) ? [] : shownCables(), cut = cables.filter(look.cut);
     const key = (name, label) => element("span", {}, element("i", { class: name }), element("span", {}, label));
     const action = layer && !locked ? edit?.legendAction?.(layer.id, part) : null;
-    const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), ...action ?? []] : [], ...cables.length > cut.length ? [key("line cables", text.overlays.cables)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [],
+    const rows = [...layer ? [element("strong", {}, layer.title?.(state) ?? text.layers[layer.id]), ...parts.map(row), ...action ?? []] : [], ...cables.length > cut.length ? [key("line cables", text.overlays.cables)] : [], ...look.shows.down ? [key("line failed", look.shows.downName)] : [],
       ...cut.some(group => look.cable(group).failed) ? [key("line failed cables", text.failedCable)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...look.shows.missing && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note omitted" }, text.omitted(network.omitted))] : []];
     legend.classList.toggle("with-actions", Boolean(action));

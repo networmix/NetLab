@@ -6,7 +6,7 @@ import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit } from "../../../netlab_ui/static/pages/study/cases.js";
 import { curves, stepAt, tickLabels } from "../../../netlab_ui/static/pages/study/curve.js";
-import { comparison, comparisonExplanation, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
+import { caseLink, comparison, comparisonExplanation, least, leftOut, networkDifferences, pairedReadings, readingTable } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits, noteOf, tightest } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf, theirVariant } from "../../../netlab_ui/static/pages/study/page.js";
@@ -735,6 +735,40 @@ test("Overview names the axis, the median and an arithmetic mean of paired ratio
   assert.doesNotMatch(result("log_ratio").textContent, /Mean ratio/);
   const readings = readingTable(variants.map(variant => ({ ...variant, rows: [] })), "Description", null, "trunk");
   assert.deepEqual(readings.map(section => section.find("h3")[0].textContent), ["trunk 50", "trunk 100"]);
+  // With planned work the network is not healthy, so the name of the work stands for it.
+  const noted = readingTable([{ label: "a", rows: [{ row: "a", readings: [{ basis: "healthy", state: [] }, { basis: "healthy", state: [["work", "nodes", "p"]], state_name: "During work of p" }, { basis: "worst", state: [["work", "nodes", "p"]], state_name: "During work of p" }]
+    .map(one => ({ study: null, case: 0, complete: true, values: { lost: { approx: 1, exact: "1", unit: "Gb/s" } }, ...one })) }] }], "");
+  assert.deepEqual(noted[0].find("p").map(one => one.textContent), ["Healthy", "During work of p", "During work of p · Worst"]);
+});
+
+test("the title of a link names a case by its number, and a run over time by its own", () => {
+  const variant = { variant: { type: "str", value: "a" }, label: "a", rows: [{ row: "a1", revision: "r", record: "a1.run.json", point: "seed 17" }] };
+  const title = (case_ref, more) => caseLink({ case_ref: { record_revision: "r", ...case_ref }, ...more }, () => "#/case", variant, "design").find("a")[0].attributes.title;
+  assert.match(title({ case_index: 2 }), / · a1\.run\.json · Case 2$/);
+  assert.match(title({ run_index: 0 }), / · Case 0$/);
+  assert.match(title({ run_index: 3 }, { several_events: true }), / · Run 3$/);
+});
+
+test("the most excused traffic is one row among the losses, with the case and seed of each value", () => {
+  const variants = ["a", "b", "c"].map((label, i) => ({ variant: { type: "str", value: label }, variant_key: label, label, baseline: !i,
+    rows: [{ row: `${label}1`, revision: `${label}1`, point: "seed 7" }, { row: `${label}2`, revision: `${label}2`, point: "seed 8" }] }));
+  const rate = approx => ({ approx, exact: `${approx}/1`, unit: "Gb/s" }), runs = { used: 2, planned: 2 };
+  const read = (variant_key, value, more) => ({ variant_key, value: value === null ? null : rate(value), bound: value === null ? null : "exact", known: 2, total: 2, gaps: [], runs, points: [0, value ?? 0].map(one => ({ value: rate(one), included: true })), ...more });
+  const case_ref = { record_revision: "a2", question: "ask", study_index: 0, case_index: 31 };
+  const missing = { known: 0, gaps: [{ kind: "not_recorded", state: "Not recorded", message: "Why.", count: 2 }], points: [], runs: { used: 0, planned: 2 } };
+  const excused = { key: "excused", question: "ask", variants: [read("a", 875, { case_ref }), read("b", 0, { case_ref }), read("c", null, missing)] };
+  const answer = { axis: null, variants, metrics: [], point_count: 2, descriptive: { question: "ask" } };
+  const link = ref => `#/case=${ref.case_index}`, drawn = more => comparison(answer, { wide: true, overview: true, choose() {}, link, ...more });
+  for (const wide of [true, false]) {
+    const table = drawn({ wide, excused }), text = table.textContent;
+    assert.match(text, /Loss.*Most traffic excused/);
+    assert.match(text, /875 Gb\/s Case 31 · seed 8/);
+    assert.match(text, /Not recorded/);
+    // Nothing excused is 0 and leads to no case.
+    assert.match(text, /0 Gb\/s/);
+    assert.deepEqual(table.find("a").map(one => one.attributes.href), ["#/case=31"]);
+  }
+  assert.equal(drawn({}), null);
 });
 
 test("a comparable median says once how the rows rounded their traffic", () => {
@@ -1029,7 +1063,7 @@ test("Study Cases names a different record in the most excused cell", () => {
     case_records: { loss: "study/loss.run.json", excused: "study/other.run.json" },
     sort: [], total: 2, offset: 0, runs: { used: 2, planned: 2 },
     rows: [other, loss].map(ref => ({
-      case_ref: loss, excused_case_ref: ref, excused: { approx: 40, exact: "40/1", unit: "Gb/s" },
+      case_ref: loss, excused_case_ref: ref, excused: { approx: 40, exact: "40/1", unit: "Gb/s" }, excused_point: "seed 12",
     })),
   };
   const table = narrow => rowsPanel(found, { tab: "cases" }, { narrow, find() {}, move() {}, open: ref => ref.record_revision })
@@ -1040,4 +1074,5 @@ test("Study Cases names a different record in the most excused cell", () => {
   assert.equal(crossRecord.attributes.title, "40 Gb/s · study/other.run.json");
   assert.equal(sameRecord.attributes.title, "40 Gb/s");
   assert.equal(crossRecord.find("a")[0].attributes.href, "excused");
+  assert.equal(crossRecord.find("small")[0].textContent, "Case 3 · seed 12");
 });

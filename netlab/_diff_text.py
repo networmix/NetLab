@@ -7,7 +7,7 @@ import json
 from netlab_model import read_fraction
 
 from ._traffic import quanta_text
-from ._view_summary import _in_order
+from ._view_summary import _in_order, calm_label
 from .views import _is_long, _time_text, _unit_text
 
 
@@ -233,7 +233,9 @@ def _highlights(answer):
         if answer["study"]
         or answer["before"].get("draws")
         or answer["after"].get("draws")
-        else "healthy loss"
+        else (
+            f"loss {calm_label(answer['state'])}" if answer["state"] else "healthy loss"
+        )
         if healthy.get("before") and healthy.get("after")
         else "loss"
     )

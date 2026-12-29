@@ -66,7 +66,7 @@ export const text = {
   looks: { detection: "Detection", session: "Session setup", propagation: "Propagation", computation: "Route computation", deletion: "Delete delay", controller: "Controller", install: "FIB update" },
   finder: { label: "Find a link, node or demand", node: "Node", place: "Place", cable: "Cable", demand: name => `Demand ${name}`, asking: "Searching…", more: n => `+ ${many(n, "demand")}` },
   objects: { links: n => many(n, "link"),
-    name: "Name", state: "State", failed: "Failed", either: names => `Either ${names} failed`, section: names => `Cut at ${names}`, ends: "Ends", length: "Length", unknown: "Not stated", sections: "Sections", within: "Part of", cables: "Cables", beside: "Beside it",
+    name: "Name", state: "State", failed: "Failed", drained: "Drained", either: names => `Either ${names} failed`, section: names => `Cut at ${names}`, ends: "Ends", length: "Length", unknown: "Not stated", sections: "Sections", within: "Part of", cables: "Cables", beside: "Beside it",
     through: n => `Links through it (${n})`, allLinks: "All links", group: "Group of nodes", nodes: n => many(n, "node"), enter: "Show on the map",
   },
   often: { title: "Frequency", of: (n, all, together) => `${n.toLocaleString("en-US")} of ${many(all, "draw")}${together ? ` · ${together}` : ""}`, tip: runs => `How often this case comes up in ${runs === 1 ? "this run" : `${runs} runs of the variant together`}`, kind: "Kind of failure", kinds: count => `${count} kinds of failure`, run: "This run" },

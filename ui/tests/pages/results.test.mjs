@@ -46,6 +46,7 @@ test("a case is named by its failure, its draw of the demand, or both", () => {
   // A replayed table and maintenance have no cause, but something is out of service.
   assert.equal(caseName({ causes: [], cause_sets: null, draw: null, standing: "link p down" }), "Link p down");
   assert.equal(caseName({ causes: [], cause_sets: null, draw: null, standing: null }), "No failure");
+  assert.equal(caseName({ ...row([], null, true), standing: "during work of p" }), "During work of p, mean demand");
   assert.deepEqual(["demand", "demand_and_failure", "link", null].map(caseWord), ["draw", "draw", "failure", "failure"]);
 });
 
@@ -640,6 +641,29 @@ async function results(answer, { state = {}, files = [], truncated = false, runn
   };
   return { host, moves, asked, opened, pins, said, app, visit, navigate, end: async () => { app.simulating = null; ends.forEach(done => done()); await null; await null; } };
 }
+
+test("a network under planned work is named by the work, on its tab and in the answers", async () => {
+  const work = "during work of plane", calm = standing => ({ ...lost("a", 0), case: 0, causes: [], standing });
+  const quiet = (name, standing) => list(name, null, 0, { healthy: calm(standing), apart: [{ label: "Maintenance", value: work }, { label: "Demands", value: name }] });
+  const lists = [quiet("drained", work), quiet("plain", null)];
+  const { host } = await results({ questions: [question("drained"), question("plain")], lists, list: { ...lists[0], rows: [], found: 0 } });
+  const tabs = classed(host, "head").flatMap(one => tagged(one, "button")).map(one => one.textContent);
+  assert.deepEqual(tabs.slice(0, 2), ["During work of plane · Demands drained", "No failures · Maintenance during work of plane · Demands plain"]);
+  const links = tagged(host, "a").filter(one => /case=0/.test(one.attributes.href ?? "")).map(one => one.textContent);
+  assert.deepEqual([links.includes("During work of plane"), links.includes("No failure")], [true, true]);
+});
+
+test("the count of failures says how many of the rows had no traffic", async () => {
+  const idle = read(0, 2, { gaps: [{ kind: "no_traffic", count: 1 }] }), one = list("lost", "node", 3);
+  const summary = { ...one.summary, after: idle }, volume = { value: { approx: 6600, exact: "6600", unit: ["Gb/s", "s"] }, bound: "exact", at_case: lost("a", 0) };
+  const shown = async more => { const each = { ...one, summary: { ...summary, ...more } }; return (await results({ questions: [question("lost")], lists: [each], list: { ...each, rows: [lost("a", 0)], found: 1 } })).host; };
+  const host = await shown({ excused_volume: volume });
+  const metric = id => classed(host, "metric").find(node => node.attributes["data-metric"] === id);
+  assert.match(metric("loss_after").textContent, /0 of 2 failures · no traffic in 1 of 3/);
+  // The excused volume stands among the other figures and not in a row above them.
+  assert.equal(classed(host, "figures").length, 1);
+  assert.match(metric("largest_excused_volume").textContent, /6,600 Gb/);
+});
 
 test("two losses of one failure have one decimal place each", async () => {
   const row = (address, after, during) => { const one = lost(address, after); return { ...one, during: { share: during, interval: null }, readings: { ...one.readings, during: exact(during) } }; };

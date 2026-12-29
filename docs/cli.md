@@ -120,7 +120,7 @@ not have is left out or replaced by the reason.
 | Part | Meaning |
 | --- | --- |
 | `violated in 1 of 2 cases: max_loss 0 Gb/s` | The verdict of NetLab-Model, for a question with a bound, and each bound that some case breaks. |
-| `healthy 100 Gb/s` | The delivery with nothing failed, or `healthy 90 of 100 Gb/s` if it is less than the offer. If a question replays a table from a network with failures, only `worst` is shown. |
+| `healthy 100 Gb/s` | The delivery with nothing failed, or `healthy 90 of 100 Gb/s` if it is less than the offer. If a question replays a table from a network with failures, only `worst` is shown. If something is taken down on purpose while nothing has failed, the name of the work stands in place of `healthy`, as in `during work of plane[1] 100 of 160 Gb/s`. |
 | `worst 70 (lost 30%), case 1` | The case with the greatest total loss among those with a positive weight, and the first one in a tie. Open it with `netlab inspect RECORD --question NAME --case 1`. |
 | `no case loses traffic` | Every case with a positive weight delivers its whole offer. |
 | `most excused 80 Gb/s, case 1` | Of the answered cases with positive weight, case 1 has the greatest excused rate. The first case with that rate is named in a tie. If any case with positive weight lacks an answer, the largest rate is a lower bound. |
@@ -562,8 +562,8 @@ netlab screens table $out/*.run.json --request $out/request.json
 
 ```text
 variant,seed,kind,case,affected,weight,delivery,p99,p99 complete,p99 reason,loss (Gb/s),scale,lost (Gb/s),path (Gb/s),excused (Gb/s)
-placement_diamond,,No failure,0,[],0,1,,false,The record does not contain healthy reference path costs.,0,,0,0,0
-placement_diamond,,cut-bd,1,"[""bd""]",1,0.5,,false,The record does not contain healthy reference path costs.,5,,5,5,0
+placement_diamond,,No failure,0,[],0,1,,false,The record does not contain reference path costs.,0,,0,0,0
+placement_diamond,,cut-bd,1,"[""bd""]",1,0.5,,false,The record does not contain reference path costs.,5,,5,5,0
 ```
 
 The `p99 complete` column is `false` when path stretch p99 is missing or incomplete.
