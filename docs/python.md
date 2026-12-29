@@ -511,8 +511,9 @@ beside the output, and removes it when the block exits. Use the usual publicatio
 calls to write the final records.
 
 With `keep_screens=True` the process that solves a row also stores what the Study page of
-the [workspace](../ui/README.md) reads from its record, in the user's cache. The workspace
-runs its rows so, and the page does not open their records again.
+the [workspace](../ui/README.md) and the first page of the record show, in the user's
+cache. The workspace runs its rows so, and these pages do not wait for the records to be
+read again.
 
 ## Follow and cancel a batch
 

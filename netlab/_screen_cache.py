@@ -272,16 +272,26 @@ def read_network(digest: str, staging: Path) -> dict | None:
     return _unpack_network(digest, b64decode(kept["packed"]))
 
 
+# What the page of a record asks for when it opens. Another request is another entry.
+FIRST_PAGE = {"view": "failures", "limit": 40, "open_run": True}
+
+
 def keep_run(run: Run, file_sha256: str, report: Mapping[str, Any]) -> None:
-    """Store what Study reads from a record, in the process that made and checked it.
+    """Store what Study and the first page of a record show, where it was solved and checked.
 
     ``report`` has the settings of the plan, and is empty for a row without a study.
     """
     from ._screen_study import screen_report
-    from .views import screen_summary
+    from .views import RunExplorer, record_header, screen_summary
 
     settings = screen_report(report)
     with record_allocations():
+        receipt = run.content_sha256
+        assert receipt is not None
+        write_part("header", file_sha256, receipt, record_header(run))
+        page = {name: value for name, value in FIRST_PAGE.items() if name != "view"}
+        shown = RunExplorer(run).failures(**page)
+        write_part("failures", file_sha256, receipt, shown, FIRST_PAGE)
         summary = screen_summary(run, report=settings)
         write_summary(file_sha256, settings, summary)
         digest, model = summary.get("model_digest"), run.model

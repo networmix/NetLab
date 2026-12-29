@@ -1,6 +1,7 @@
 """The page that a record opens on comes from the cache only for bytes that were checked."""
 
 import json
+import re
 from contextlib import closing
 from pathlib import Path
 from threading import Event
@@ -225,3 +226,12 @@ def test_a_question_to_an_unread_record_has_the_time_to_read_it(record, monkeypa
     assert replies[0] == replies[1]
     first = [opening, view, view, view]
     assert seconds == [*first, opening, *[opening + view] * 2, view]
+
+
+def test_the_process_that_solves_a_row_stores_the_request_of_the_page():
+    page = Path(inspection.__file__).parent / "static" / "pages" / "results" / "page.js"
+    text = page.read_text(encoding="utf-8")
+    first = re.search(r"const first = (\d+)", text)
+    assert first is not None and int(first[1]) == _screen_cache.FIRST_PAGE["limit"]
+    assert re.search(r'view: "failures", limit: all \? every : first,', text)
+    assert re.search(r"state\.answer \? \{\} : \{ open_run: true \}", text)

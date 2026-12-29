@@ -2611,7 +2611,7 @@ def run_jobs(
     with the questions that the model of the row names for its metrics.
 
     With ``keep_screens`` the worker of a row also stores what the Study page of the
-    workspace reads from its record, so that the page does not have to open the file.
+    workspace and the first page of the record show, so that they do not wait for the file.
     """
     from .pipeline import _prepare_jobs, _validate_steps
 
