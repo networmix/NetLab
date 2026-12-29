@@ -47,6 +47,7 @@ from .run_record import (
     PublicationError,
     _check_build_inputs,
     _check_build_steps,
+    _check_settings,
     _checked_model,
     _CheckedModel,
     _digest,
@@ -54,9 +55,8 @@ from .run_record import (
     _row_limit,
     _same_typed,
     _seal_record,
-    _time_captures,
 )
-from .simulation import _run_questions
+from .simulation import _check_time_document, _run_questions
 from .tasks import TaskQueue
 
 if TYPE_CHECKING:
@@ -356,11 +356,10 @@ def _snapshots(
 
 
 def _time_answer(
-    model: Model, answer: Answer[TimeStudy]
+    answer: Answer[TimeStudy], document: dict
 ) -> tuple[dict, dict, dict | None]:
-    """A NetLab-Sim answer's digests and evidence, and why it has no load series."""
+    """A checked NetLab-Sim answer's digests, metrics and any load size limit."""
     assert answer.request is not None
-    document = _projected(model, answer, ("netlab-sim",))
     (projected,) = document["answers"]
     metrics = [
         _plain(_study_metrics(projected["result"], study))
@@ -670,6 +669,7 @@ def _run_job(
                 _solved = earlier, _CheckedModel(document, job.max_rows, model)
                 return earlier
         outputs = _normalize_static_outputs(job.outputs)
+        time_documents: dict[str, dict] = {}
         run = _run_questions(
             model,
             names=job.names,
@@ -678,6 +678,7 @@ def _run_job(
             outputs=outputs,
             time_outputs=job.time_outputs,
             publish=True,
+            time_documents=time_documents,
         )
         if run.status != "completed":
             return {
@@ -687,7 +688,7 @@ def _run_job(
             }
         _price_model(job, model, provenance)
         questions = []
-        limits = {}
+        timed: dict[str, tuple[Answer[TimeStudy], dict]] = {}
         requested = list(run)
         for name in requested:
             item = run[name]
@@ -695,13 +696,9 @@ def _run_job(
             if item.answer is not None:
                 request = item.answer.request
                 if request is not None and request.solver == "netlab-sim":
-                    expected, observation, limit = _time_answer(
-                        model, cast("Answer[TimeStudy]", item.answer)
-                    )
-                    if limit is not None:
-                        limits[name] = limit
-                    provenance.setdefault("time_captures", []).extend(
-                        _time_captures(observation)
+                    timed[name] = (
+                        cast("Answer[TimeStudy]", item.answer),
+                        time_documents.pop(name),
                     )
                 else:
                     expected, observation = _static_answer(
@@ -722,16 +719,7 @@ def _run_job(
                     "failure_seeds": list(item.failure_seeds),
                 }
             )
-        if "time_captures" in provenance:
-            provenance["packages"] = run_packages(built=False, timed=True)
-            # The version of the time metrics this record keeps; `metrics`
-            # stays the versions the row was run for.
-            provenance["time_metrics_version"] = TIME_METRICS_VERSION
-        if limits:
-            provenance["loads"] = {"questions": limits}
     except Exception as error:
-        provenance.pop("time_captures", None)
-        provenance.pop("time_metrics_version", None)
         if isinstance(error, _AccessError):
             error = _located(error.path, "input-access", str(error))
         record = _error(
@@ -740,15 +728,13 @@ def _run_job(
         record["issues"] = _located_issues(record["issues"], names)
         return {**record, "provenance": provenance}
     record = _record(job, "completed", duration=perf_counter() - start)
-    if limits and not _has_load_series(questions):
-        record["reuse_refusal"] = "load series exceeded their size limit"
     record = {
         **record,
         "questions": questions,
         "requested_questions": requested,
         "provenance": provenance,
     }
-    _solved = record, _CheckedModel(document, job.max_rows, model)
+    _solved = record, _CheckedModel(document, job.max_rows, model, timed)
     return record
 
 
@@ -1365,9 +1351,63 @@ def _prebuilt(job: ModelJob) -> dict:
     }
 
 
+def _seal_time_questions(
+    job: ModelJob, record: _JobRecord, solved: _CheckedModel
+) -> frozenset[str]:
+    from netlab_model import Refused
+
+    from .results import _refusal_issues
+
+    provenance = record["provenance"]
+    accepted = set()
+    limits = {}
+    _, selection = _check_settings(record)
+    start = int(job._study is not None)
+    sources = solved.model.sources
+    names = _source_names(
+        sources, provenance["input_files"][start : start + len(sources)]
+    )
+    for question in record["questions"]:
+        name = question["name"]
+        pending = solved.time_questions.get(name)
+        if pending is None:
+            continue
+        answer, document = pending
+        try:
+            _check_time_document(solved.model, answer, document, selection)
+        except Refused as error:
+            issues = _located_issues(_refusal_issues(error), names)
+            if job._document is not None:
+                from .study_file import _locate
+
+                _locate(job._document, job, issues)
+            question.update(status="refused", issues=issues)
+            continue
+        expected, observation, limit = _time_answer(answer, document)
+        question.update(expected=expected, observation=observation)
+        accepted.add(name)
+        if limit is not None:
+            limits[name] = limit
+    if accepted:
+        provenance["packages"] = run_packages(built=False, timed=True)
+        provenance["time_metrics_version"] = TIME_METRICS_VERSION
+    if limits:
+        provenance["loads"] = {"questions": limits}
+        if not _has_load_series(record["questions"]):
+            record["reuse_refusal"] = "load series exceeded their size limit"
+    return frozenset(accepted)
+
+
 def _seal_job(
     job: ModelJob, record: _JobRecord, *, checked: _CheckedModel | None = None
 ) -> Run:
+    global _solved
+    if checked is None and _solved is not None and _solved[0] is record:
+        _, checked = _solved
+        _solved = None
+    fresh_time: frozenset[str] = frozenset()
+    if checked is not None and checked.time_questions:
+        fresh_time = _seal_time_questions(job, record, checked)
     if job.build_steps and "model" in record.get("provenance", {}):
         record["build"] = _prebuilt(job)
     if record["status"] == "completed":
@@ -1398,7 +1438,7 @@ def _seal_job(
             record["reuse_refusal"] = "; ".join(reasons)
         packages = {**build_packages, **packages}
         record["provenance"] = {**record["provenance"], "packages": packages}
-    return _seal_record(record, checked=checked)
+    return _seal_record(record, checked=checked, fresh_time=fresh_time)
 
 
 @dataclass(frozen=True, slots=True)
