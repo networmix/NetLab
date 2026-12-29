@@ -184,3 +184,11 @@ These items are not scheduled. Each entry says what the item is and why it waits
   in `_delivery_changes` of `netlab/_time_losses.py` and in `loss_time` of `netlab/_view_summary.py`. Whole numbers of
   the time and rate quanta of the run could replace the fractions, if every sum stays exact. Worth doing if users open
   such records often, or if records become several times larger.
+- **Processor limits of a container**. `available_processors` counts the processors a process may run on, so in a
+  container limited by a quota (`docker run --cpus 4`) `netlab run` starts as many rows and workers as the machine has
+  processors. The answers are the same, and the rows only wait for each other. On Linux the quota is in `cpu.max` of
+  the control group, next to the memory limit that the guard of rows already reads. Worth doing when batches run in
+  such containers.
+- **An output link moved during a run**. Records and the plan go to the directory that the link named at the start, but
+  a returned `Batch` opens them by the path as written, so `batch[name]` raises `FileNotFoundError` if the link then
+  points elsewhere. A published row would have to keep both paths, one to read and one to show in messages.
