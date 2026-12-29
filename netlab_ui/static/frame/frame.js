@@ -10,7 +10,7 @@ import { acts, leaveLevel, watchFocus } from "./focus.js";
 import { createHelp } from "./help.js";
 import { active, createJobs, jobMessage, outcome, shownBy, tellsHowMuch } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
-import { createInputVersions, currentRecord, isRecordChange, readRecord, recordAddress } from "./record.js";
+import { createInputVersions, currentRecord, isRecordChange, isUnreadable, readRecord, recordAddress } from "./record.js";
 import { createRecordRun } from "./record-run.js";
 import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
@@ -345,8 +345,8 @@ export async function openFrame(root, { transport, files, pages }) {
           else if (visit.record) inputVersions.offer(visit);
         } catch (error) {
           if (!visit.signal.aborted && error.name !== "AbortError") refuse();
-          if (back && state.record && error.status === 400) {
-            // The record of the page before cannot be read any more, so what is drawn of it does not stay.
+          if (state.record && (back || stage.shown === target) && isUnreadable(error)) {
+            // The record on the screen cannot be read any more, so what is drawn of it does not stay.
             if (notice.firstChild?.textContent === error.message) clearNotice();
             problem(element("p", {}, error.message), button(text.file.menu, () => fileMenu()));
             return;

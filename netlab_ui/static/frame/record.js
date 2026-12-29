@@ -29,6 +29,10 @@ export function currentRecord(page, state, comparison = false) {
 
 export const isRecordChange = error => error.code === "record_changed" || error.code === "comparison_changed";
 
+const unreadable = ["record-damaged", "record-version", "not-a-record"];
+/** Whether the file of a record is there, but cannot be read. */
+export const isUnreadable = error => unreadable.includes(error.code);
+
 const short = sha256 => sha256.slice("sha256:".length, "sha256:".length + 8);
 const versions = ({ file, change, paired }) => [
   ...(paired ? [file.name] : []),
