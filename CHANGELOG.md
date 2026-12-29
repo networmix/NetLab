@@ -167,9 +167,11 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   with all processes that work on it. A workspace row can also use several solver threads.
   In a plan, `workers` is null unless you set it. See [worker processes and
   deadlines](docs/cli.md#published-records-and-exit-codes).
-- **Reading many records**: `netlab compare` and `netlab screens` read several records at
-  once, as many as free memory and processors allow for the largest of them. Before, they
-  read one at a time unless you set `--jobs`. Every record is still checked in full.
+- **Reading many records**: `netlab compare` and `netlab screens` read several records
+  at once, as many as free memory and processors allow for the largest of them. Before,
+  they read one at a time unless you set `--jobs`. `compare` checks every record in
+  full. `screens` does so for each record whose summary is not in its cache from an
+  earlier check.
 - **Comparison after a run**: `netlab run` prints a study without reading its records
   again, because the process that solves a row also reads what the comparison and the
   summary need. `compare(batch.study, batch)` in Python does the same.
@@ -244,12 +246,13 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 #### Workspace
 
 - **Opening results**: after a run in the workspace, Study and the first page of each
-  record open at once, because the process that solves a row also stores what they show. A
-  record that you open again shows its first page at once too, and the rest is read after
-  it, as long as the file and the version of NetLab are the same. NetLab reads the rows of
-  a saved study several at a time and shows the numbers of those read so far. Before,
-  there were none until nearly all were read. You can open pages, check drafts and start
-  runs meanwhile.
+  record open at once, because the process that solves a row also stores what they show.
+  That page stays in a cache, so a record that you open again shows it at once too, and
+  the rest is read after it. The page is computed again if the file, the code of NetLab
+  or NetLab-Model, or the version of Python, NumPy or PyYAML has changed. NetLab reads
+  the rows of a saved study several at a time and shows the numbers of those read so
+  far. Before, there were none until nearly all were read. You can open pages, check
+  drafts and start runs meanwhile.
 - **Another project**: all tabs of the workspace show one project, and while a run is
   going, no other can be opened. If a different tab opens one, you can discard your
   unsaved changes or keep editing the text as a new model in that project.
@@ -338,9 +341,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   `netlab.metrics.paired.normalize_pair`, call `effect, reasons = paired_effect(...)` of
   the same module with the same arguments. The effect is exact, such as `Fraction(3, 2)`,
   and `float(effect)` gives the earlier `1.5`. If there is no effect, `reasons` says why.
-  `netlab.views` no longer has `screen_source_fact` and `screen_record_identity`, whose
-  facts are in `Run.input_files`. The first argument of its `topology_view` is now called
-  `source`, so pass it by position.
+  `screen_source_fact` and `screen_record_identity` are gone from `netlab.views`. The
+  first argument of its `topology_view` is now called `source`, so pass it by position.
 
 ### Added
 
@@ -550,12 +552,12 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   networks fills in as the records are read. See [See what a change of the network
   gives](ui/README.md#see-what-a-change-of-the-network-gives).
 - **Results and their model**: the pages of a result name the model that was run and can
-  run it again. A run and a study plan keep the original text of the model, checked
-  against the digest of the input. **Use the model of this run** in the file menu copies
-  that text into the editor, where Undo takes it back, and a study with several sources
-  offers a choice of row. Results, Study and Case show which input files have changed
-  since the calculation, and which values of the model differ from the file on disk. The
-  file menu gives the source and the save time of each result.
+  run it again. If the model was read from a file, a run and a study plan keep its text,
+  checked against the digest of the file. **Use the model of this run** in the file menu
+  copies it into the editor, where Undo takes it back, and a study with several sources
+  offers a choice of row. The pages then also show which values of the model differ from
+  the file on disk. Results, Study and Case show which input files have changed since
+  the calculation. The file menu gives the source and the save time of each result.
 - **Tables** pages through large studies, sets any axis of the study as columns and says
   how each total was calculated and which readings or records are missing. **Link loads** has
   the traffic and the open capacity of each direction in each case.
