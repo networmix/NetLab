@@ -98,4 +98,6 @@ def test_settled_failure_is_published_with_its_reason(tmp_path):
     assert outcome.cases[0].failure == current
     assert "can depend on what happened before" in control["failed"]["message"]
     assert control["readings"]
-    assert all(value == {"unavailable": "failed"} for value in control["readings"].values())
+    assert all(
+        value == {"unavailable": "failed"} for value in control["readings"].values()
+    )

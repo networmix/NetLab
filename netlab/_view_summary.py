@@ -693,6 +693,7 @@ def _placement_facts(
         return reading["offered"] if _amount(reading["lost"]) else None
 
     facts, some = [], _answered(study)
+    judged = study.judged_cases
     if view["verdict"] is not None:
         facts += _verdict_facts(study, "Limits")
         for limit in _broken_views(outcome, study):
@@ -706,7 +707,7 @@ def _placement_facts(
         facts += [one for one in _limit_facts(named) if one not in facts]
         chosen = f" for {delay['demands']}" if delay["demands"] else ""
         within, offered = delay["within"], delay["offered"]
-        if len(study.judged_cases) > 1:
+        if len(judged) > 1:
             share = _exact(_amount(within) / _amount(offered))
             facts += [
                 # A case without an answer can have less in time.
@@ -723,8 +724,8 @@ def _placement_facts(
             facts.append(_fact(f"Delivered in time{chosen}", within, of=offered))
     if "healthy_reason" in view:
         facts.append(_fact(None, "Not calculated", metric="loss_healthy"))
-    elif (healthy := view["healthy"]) is not None:
-        label = _placement_reference_label(study.judged_cases[0])
+    elif (healthy := view["healthy"]) is not None and judged:
+        label = _placement_reference_label(judged[0])
         facts += [
             _fact(
                 "Delivered in the control"

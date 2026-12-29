@@ -2953,6 +2953,16 @@ def test_same_point_allows_disjoint_questions_on_one_effective_model(
             assert compared["pairs"] == {"total": 1, "different": 0, "unknown": 0}
 
 
+def test_summary_marks_empty_loads_as_measured(checked):
+    _, run, _, _ = checked
+    case = run["placed"].cases[-1]
+    assert case.has_loads
+    assert not any(
+        amount.amount for loads in case.loads.values() for amount in loads.values()
+    )
+    assert screen_summary(run)["observations"][-1]["has_loads"] is True
+
+
 def test_incomplete_summary_is_refused_and_misses_the_cache(
     checked, tmp_path, monkeypatch
 ):

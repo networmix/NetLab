@@ -134,7 +134,7 @@ verdict counts draws if the study is drawn, and otherwise the judged cases if th
 more than one. The healthy network of a drawn study is judged too, although it is not a
 draw. If it breaks a bound, or if the study has no draws, the line says so and counts
 the draws separately, as in
-`violated in the healthy reference (all 4 draws held): max_loss 0 Gb/s` or
+`violated in the control (all 4 draws held): max_loss 0 Gb/s` or
 `held in the healthy reference (0 draws)`. A violated bound is an answer and does not
 change the exit code. [Verdicts in a model
 study](../metrics.md#verdicts-in-a-model-study) has the rules.

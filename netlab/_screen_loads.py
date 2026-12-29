@@ -256,7 +256,7 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
                     readings = {"selected_loads": measured.get("scopes")}
                 scoped = readings.get("selected_loads")
                 covered = isinstance(scoped, list) or any(
-                    "loads" in scope for scope in readings.get("scopes", ())
+                    "loads" in scope for scope in (readings.get("scopes") or ())
                 )
                 totals: dict[str, Fraction] = defaultdict(Fraction)
                 for row in load_readings(readings):

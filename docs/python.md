@@ -415,8 +415,11 @@ refused with `unpublishable-output`. A maximum-scale search saves `loads` and
 
 `read_run` checks the whole file and opens it, without solving anything and without the
 original inputs. Rates and verdicts are in the outcomes and their cases, and further
-details, such as the steps of a scale search, in the `evidence` of an outcome. A `Run`
-also has the versions and files that it was made from, the build steps, the digest of
+details, such as the steps of a scale search, in `Outcome.evidence`. For a published
+placement, take the element of `outcome.evidence["document"]["answers"]` and pass it to
+`netlab_model.unfold_case(answer, study=0, case=0)` to read that case as dictionaries and
+lists. The two positions are zero-based. A `Run` also has the versions and files that
+it was made from, the build steps, the digest of
 its content and whether it can be reused. [Run
 records](../dev/ARCHITECTURE.md#run-records) lists the fields that are checked. For a
 time run both the writer and the reader compare the horizon, the quiet time and the

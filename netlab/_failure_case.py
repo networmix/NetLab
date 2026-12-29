@@ -1535,7 +1535,9 @@ class Failures:
                 excused_volume = {
                     "value": json_value(volume),
                     "bound": bound,
-                    "at_case": self._case_name(listed, listed.at(runs.index(run)), named),
+                    "at_case": self._case_name(
+                        listed, listed.at(runs.index(run)), named
+                    ),
                 }
             best = (Fraction(0), 0)
             partial = False

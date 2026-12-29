@@ -824,7 +824,11 @@ def _static(
     if "scale" in case:
         assert scale_case is not None
         reading["scale"] = _scale(case, scale_case)
-    loads = case.get("selected_loads", case.get("scopes", ()))
+    has_loads = (
+        isinstance(case["selected_loads"], list)
+        if "selected_loads" in case
+        else any("loads" in scope for scope in case.get("scopes", ()))
+    )
     # Each draw of an uncertain demand is a case, so the first is not the only whole one.
     whole = _takes_nothing(study, ref.index)
     cause_weights = _cause_weights(case) if _causes_known(case, whole) else None
@@ -839,8 +843,7 @@ def _static(
         tuple(case["causes"]),
         cause_weights,
         failure=case.get("failed", {}).get("message"),
-        has_loads=isinstance(loads, list)
-        and any(scope.get("loads") for scope in loads),
+        has_loads=has_loads,
     )
 
 
