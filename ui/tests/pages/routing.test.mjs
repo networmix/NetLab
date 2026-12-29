@@ -190,6 +190,41 @@ test("nodes change what they announce, also those that a rule for a study gives 
   assert.match(text, /ebgp_export: \$policy/);
 });
 
+test("a study over a policy answers for the other exit as before the change of one", async () => {
+  const text = `vars: {policy: own}
+units: {rate: Gb/s}
+network:
+  nodes:
+    A: {asn: 65001}
+    B: {asn: 65002}
+    C: {asn: 65005, ebgp_export: own}
+    edge: {count: 2, asn: 65003, ebgp_export: $policy}
+    leaf: {count: 2, asn: 65004}
+  links:
+    ab: {ends: [A, B], capacity: 10}
+    e1: {ends: [A, 'edge[1]'], capacity: 10}
+    e2: {ends: [B, 'edge[2]'], capacity: 10}
+    ec: {ends: ['edge[2]', C], capacity: 10}
+    l1: {ends: [A, 'leaf[1]'], capacity: 10}
+rules:
+  - {nodes: leaf, set: {ebgp_export: $policy}}
+domains:
+  wan: {nodes: [A, B, C, edge, leaf], forwarding: {routing: bgp, admission: none}}
+demands:
+  bc: {source: B, destination: C, rate: 3}
+questions:
+  q: {type: placement, demands: bc}
+study:
+  vars: {policy: [own, all]}
+  metrics: [delivered]
+  placement: q
+`;
+  const draft = new Draft(text), view = await accepted(text.split("study:")[0]);
+  changes.nodeFact(draft, { view, ids: new Set(["edge[1]", "leaf[1]"]), fact: "ebgp_export", value: "all" });
+  assert.deepEqual(await delivered(text), [0, 3]);
+  assert.deepEqual(await delivered(draft.text), [0, 3], draft.text);
+});
+
 test("two statements about one node change together", async () => {
   const both = `${plain.replace("    A: {}", "    A: {detection_time: 1}")}rules:\n  - {nodes: '**', set: {detection_time: 1}}\n`;
   assert.deepEqual(await detection(await change(both, "times", { ...all, notice: 4, times: (await accepted(both)).times })), [{ 4: 5 }, []]);

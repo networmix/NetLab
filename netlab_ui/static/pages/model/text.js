@@ -69,7 +69,7 @@ export const text = {
     renamed: (from, to) => `${from} → ${to}`, renamedTip: "Each node gets the name of its copy in front.", stars: (lines, n) => `Check line${n === 1 ? "" : "s"} ${lines}`, starsTip: "A name with `*` may select other nodes after the copy.",
     needPlace: "Choose a city or an empty place.", occupied: name => `${name} already has nodes.`, obstacle: "This place cannot be copied here, but a blueprint in the text can.",
   },
-  as: { title: "AS", name: asn => `AS ${asn}`, none: "No AS", several: "Several", add: "New AS", number: "AS number", export: "eBGP export", exportTip: "With Own, a node announces only the addresses of its own AS, so its AS carries no traffic between its neighbours.", need: "Enter a whole number from 1 to 4294967295.", assign: "Assign nodes", done: "Done", hint: asn => `Click nodes or places on the map to put them in AS ${asn}.` },
+  as: { title: "AS", name: asn => `AS ${asn}`, none: "No AS", several: "Several", add: "New AS", number: "AS number", export: "eBGP export", exportTip: "With Own, a node announces to other AS only the addresses of its own AS.", need: "Enter a whole number from 1 to 4294967295.", assign: "Assign nodes", done: "Done", hint: asn => `Click nodes or places on the map to put them in AS ${asn}.` },
   outline: {
     censusUnavailable: "To build a map from Census data, run pip install 'netlab[geography]' in NetLab's Python environment, then choose Census again.",
     title: "Outline", recipe: "Generation", compare: "Compare", metrics: "Metrics", network: "Network", domains: "Routing", demands: "Traffic", failures: "Failures", questions: "Questions", components: "Equipment", units: "Units", vars: "Variables", blueprints: "Blueprints",
