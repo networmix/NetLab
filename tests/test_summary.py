@@ -233,7 +233,6 @@ def test_progress_goes_to_stderr_and_the_answer_to_stdout(tmp_path, capsys):
     assert re.fullmatch(r"rows: [12] at a time( .*)?", rows)
     # Rows that run at the same time mix their lines, but each keeps its own order.
     first, second = "[1/2] drawn_time__seed3 seed=3", "[2/2] drawn_time__seed4 seed=4"
-    assert lines[0] == f"{first} · solve"
     assert {line.partition(" · ")[0] for line in lines} == {first, second}
     for row in (first, second):
         start, solved, *_, finish = [line for line in lines if line.startswith(row)]

@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         GateResult,
         GateViolations,
         Model,
+        Refused,
         Request,
         Results,
         Study,
@@ -189,6 +190,45 @@ def run(
     )
 
 
+def _time_document_error(name: str, error: Exception) -> Refused:
+    from netlab_model import Refusal, Refused
+
+    return Refused((Refusal("invalid-time-run", str(error), elements=(name,)),))
+
+
+def _check_time_document(
+    model: Model,
+    answer: Answer[TimeStudy],
+    document: dict,
+    selection: TimeSelection | None,
+) -> None:
+    import netlab_model as model_api
+
+    from .run_record import _check_time_outputs
+
+    request = answer.request
+    assert request is not None
+    try:
+        check_prepared = getattr(model_api, "check_prepared_time_answer", None)
+        if check_prepared is None:
+            model_api.build_answers(document, model=model)
+        else:
+            check_prepared(request, document)
+        _check_time_outputs({"name": answer.question}, document, selection)
+        selected = request.network.bind_loads(
+            False if selection is None else selection.loads
+        )
+        limited = answer.load_size_limit is not None
+        if any(
+            study.scopes != (None if limited else selected) for study in answer.studies
+        ) or (limited and selected is None):
+            raise ValueError("load series do not match the selected link directions")
+    except model_api.Refused:
+        raise
+    except (ValueError, TypeError, LookupError) as error:
+        raise _time_document_error(answer.question, error) from error
+
+
 def _run_questions(
     model: Model,
     *,
@@ -198,6 +238,7 @@ def _run_questions(
     outputs: StaticSelection | None,
     time_outputs: TimeSelection | None,
     publish: bool,
+    time_documents: dict[str, dict] | None = None,
 ) -> Run:
     """Answer selected questions; ``publish`` asks NetGraph for publication evidence.
 
@@ -216,7 +257,6 @@ def _run_questions(
         Results,
         ask,
         attach,
-        project_answers,
         version_mismatch,
     )
 
@@ -346,6 +386,10 @@ def _run_questions(
             request = ask(model, name, answers=answers, results=recorded)
             failure_seeds = tuple(study.seed for study in request.studies)
             if request.solver == "netlab-sim":
+                from importlib.metadata import version
+
+                import netlab_model as model_api
+
                 assert run_time is not None
                 try:
                     timed = run_time(
@@ -361,20 +405,24 @@ def _run_questions(
                         controller=_make_controller(request),
                         repeatable_controller=True,
                     )
+                    versions = {"netlab-sim": version("netlab-sim")}
+                    prepare = getattr(model_api, "prepare_time_answer", None)
+                    if prepare is None:
+                        attached = attach(model, request, timed)
+                        document = model_api.project_answers(
+                            model, (attached,), versions=versions, check=False
+                        )
+                    else:
+                        attached, document = prepare(request, timed, versions=versions)
+                    if time_documents is None:
+                        _check_time_document(model, attached, document, time_selection)
                 except (Refused, MissingInput):
                     raise
-                except ValueError as error:
-                    raise Refused(
-                        (Refusal("invalid-time-run", str(error), elements=(name,)),)
-                    ) from error
-                answer = attach(model, request, timed)
-                if not publish:
-                    # A job checks its document when it seals the record.
-                    document = project_answers(
-                        model,
-                        (answer,),
-                        versions={"netlab-sim": version("netlab-sim")},
-                    )
+                except (ValueError, TypeError, LookupError) as error:
+                    raise _time_document_error(name, error) from error
+                if time_documents is not None:
+                    time_documents[name] = document
+                answer = attached
             else:
                 # The least healthy path cost belongs to a computed placement.
                 kept = readings
@@ -436,7 +484,7 @@ def _run_questions(
             _issues=issues,
             _has_loads=readings.loads
             or (readings.edge_flows and question_types[name] == "placement"),
-            _timed=document,
+            _timed=document if time_documents is None and status == "answered" else None,
         )
     return Run(
         model,

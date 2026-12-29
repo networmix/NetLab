@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from netlab import ModelJob, TimeSelection, read_run, run_jobs
+from netlab import ModelJob, RecordError, TimeSelection, read_run, run_jobs
 from netlab._screen_case import _period_text, record_case_view
 from netlab._screen_time import _forecasts, _profile, _row
 from netlab.artifacts import fingerprint
@@ -175,7 +175,7 @@ def test_focus_exact_time_units_and_independent_questions(tmp_path, unit):
 
 
 @pytest.mark.parametrize("rate", [0, 2])
-def test_focus_refuses_a_gap_even_when_saved_window_loss_still_agrees(tmp_path, rate):
+def test_opening_refuses_a_gap_even_when_saved_window_loss_still_agrees(tmp_path, rate):
     pytest.importorskip("netlab_sim")
     path, run = _publish(tmp_path, _model(rate=rate))
     explorer = RunExplorer(run)
@@ -199,17 +199,8 @@ def test_focus_refuses_a_gap_even_when_saved_window_loss_still_agrees(tmp_path, 
     damaged["content_sha256"] = _content_digest(damaged)
     copy = tmp_path / "damaged.run.json"
     copy.write_text(json.dumps(damaged))
-    checked = read_run(copy)
-    assert (
-        checked["timed"].time_studies[0].runs[0].lost
-        == run["timed"].time_studies[0].runs[0].lost
-    )
-    assert timeline_view(checked["timed"], 0, 0)["complete"]
-    reply = RunExplorer(checked).focus_context(
-        {**_selection(checked), "instant": "2/1 s"}, find_time=True
-    )
-    assert reply["status"] == "unavailable"
-    assert reply["code"] in ("incomplete_delivery", "different_flows")
+    with pytest.raises(RecordError, match=r"Delivery (intervals .* without gaps|is missing)"):
+        read_run(copy)
 
 
 @pytest.mark.parametrize("end", [3, 4])
@@ -437,7 +428,7 @@ def test_focus_separates_loss_scopes_and_does_not_cross_an_active_outage(
             assert comparison["recovery"]["interval"][0]["exact"] == tail[0]
 
 
-def test_focus_checks_excused_rates_for_the_other_flow(tmp_path):
+def test_opening_checks_excused_rates_for_the_other_flow(tmp_path):
     pytest.importorskip("netlab_sim")
     model = _model()
     model["demands"]["other"] = {"source": "A", "destination": "B", "rate": 3}
@@ -469,9 +460,8 @@ def test_focus_checks_excused_rates_for_the_other_flow(tmp_path):
     record["content_sha256"] = _content_digest(record)
     changed = tmp_path / "other-excused.run.json"
     changed.write_text(json.dumps(record))
-    run = read_run(changed)
-    reply = RunExplorer(run).focus_context({**_selection(run), **query}, find_time=True)
-    assert (reply["status"], reply["code"]) == ("unavailable", "different_offers")
+    with pytest.raises(RecordError, match="the run offers and excuses 0 of demand"):
+        read_run(changed)
 
 
 @pytest.mark.parametrize(

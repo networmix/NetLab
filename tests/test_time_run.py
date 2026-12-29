@@ -20,7 +20,7 @@ from netlab_model import fraction_text
 import netlab
 from netlab import ModelJob, PublicationError, TimeSelection, read_run, run, run_jobs
 from netlab.artifacts import fingerprint
-from netlab.jobs import _publish, _run_job
+from netlab.jobs import _publish, _run_job, _SealedJob, _solve_and_seal
 from netlab.results import Quantity, _read_time_settings, _time_settings, _time_study
 from netlab.views import screen_summary
 from tests.record_samples import answer_text, reusable, with_wheel_identities
@@ -715,10 +715,11 @@ def test_a_missing_record_field_names_its_question_and_path(mixed, question, pat
         owner = owner[key]
     del owner[field]
     message = f"Question '{question}': {path} is missing or invalid"
-    prior = mixed.output.read_bytes()
-    with pytest.raises(ValueError, match=f"{re.escape(message)}$"):
-        _publish(mixed, damaged)
-    assert mixed.output.read_bytes() == prior
+    if path != "expected.answer_sha256":
+        prior = mixed.output.read_bytes()
+        with pytest.raises(ValueError, match=f"{re.escape(message)}$"):
+            _publish(mixed, damaged)
+        assert mixed.output.read_bytes() == prior
     mixed.output.write_text(json.dumps(damaged))
     with pytest.raises(ValueError, match=f"{re.escape(message)}$"):
         read_run(mixed.output)
@@ -1024,11 +1025,288 @@ def test_a_record_of_time_questions_is_checked_when_opened(two_nodes, sim, tmp_p
         "lost for 2 s, at most 2 Gb/s",
     ]
     record = json.loads(job.output.read_text())
+    from copy import deepcopy
+
+    from netlab.run_record import _content_digest
+
+    changed = deepcopy(record)
+    question = changed["questions"][0]
+    document = question["observation"]["document"]
+    delivery = document["answers"][0]["result"]["studies"][0]["runs"][0]["delivery"]
+    delivery[0].update(offered=3, delivered=3)
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    changed["content_sha256"] = _content_digest(changed)
+    job.output.write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match=r"the request has 2"):
+        read_run(job.output)
+
+    unstamped = deepcopy(record)
+    question = unstamped["questions"][0]
+    document = question["observation"]["document"]
+    snapshots = document["answers"][0]["result"]["studies"][0]["records"]
+    del next(iter(snapshots.values()))["model"]["captured_at"]
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    unstamped["content_sha256"] = _content_digest(unstamped)
+    job.output.write_text(json.dumps(unstamped))
+    with pytest.raises(ValueError, match=r"captured_at: required field is missing"):
+        read_run(job.output)
+
     assert record["provenance"]["time_captures"]
     record["provenance"]["time_captures"] = []
     job.output.write_text(json.dumps(record))
     with pytest.raises(ValueError, match=r"provenance.time_captures.*observations"):
         read_run(job.output)
+
+
+@pytest.mark.parametrize(
+    ("fault", "message"),
+    [
+        ("offer", "the request has 2"),
+        ("profile", "its trajectory has 4"),
+        ("notice", "each element of an announced outage"),
+        ("volume", "Lost volume must equal"),
+        ("downtime", "Downtime must equal"),
+        ("gap", "must cover the run without gaps"),
+        ("delivered", "Delivered rate exceeds"),
+        ("negative", "nonnegative"),
+        ("event", "no outage of the question starts here"),
+        ("stable", "Convergence requires"),
+        ("peak", "greatest share"),
+        ("capture_reference", "captured at another offset"),
+        ("capture_body", "captured at another offset"),
+        ("missing_capture", "No recorded forwarding table"),
+        ("numeric_capture", "must be text"),
+        ("missing_producer", "producer: required field is missing"),
+        ("missing_capture_offset", "captured_at: required field is missing"),
+        ("wrong_capture_case", "capture failures differ"),
+        ("wrong_capture_units", "offered units by source differ"),
+        ("loss_period", "Lost volume must equal"),
+        ("downtime_period", "Downtime must equal"),
+        ("loss_without_delivery", "loss exceeds the integral"),
+        ("missing_delivery", "does not match settings.time_outputs"),
+        ("missing_loads", "load series"),
+    ],
+)
+def test_time_result_is_checked_before_the_question_returns(
+    two_nodes, sim, tmp_path, monkeypatch, fault, message
+):
+    monkeypatch.delenv("NETLAB_CHECK_EVERY_BUILD", raising=False)
+    if fault == "notice":
+        two_nodes["questions"]["timed"]["outages"][0]["notice"] = 1
+    elif fault == "profile":
+        two_nodes["demands"]["gold"]["scale"] = {
+            "values": [2, 1],
+            "every": 2,
+            "period": 4,
+        }
+        two_nodes["questions"]["static"]["at"] = 0
+    solve = sim.run
+
+    def planted(*args, **kwargs):
+        result = solve(*args, **kwargs)
+        (study,) = result.studies
+        (reading,) = study.runs
+        if fault in {"offer", "profile"}:
+            amount = 3 if fault == "offer" else 5
+            reading.delivery[0].update(offered=amount, delivered=amount)
+        elif fault == "notice":
+            next(event for event in reading.events if event["kind"] == "outage_notice")[
+                "start"
+            ] += 1
+        elif fault == "volume":
+            reading.loss[0]["volume"] += 1
+        elif fault == "downtime":
+            reading.downtime[0]["duration"] += 1
+        elif fault == "gap":
+            reading.delivery[1]["interval"] = (2, 3)
+        elif fault == "delivered":
+            reading.delivery[0]["delivered"] += 1
+        elif fault == "negative":
+            reading.loss[0]["volume"] = -1
+        elif fault == "event":
+            reading.events[0]["instant"] = 5
+        elif fault == "stable":
+            reading.convergence["stable_from"] = 6
+        elif fault == "peak":
+            reading.peak["utilization"] = 2
+        elif fault in {"capture_reference", "capture_body", "missing_capture"}:
+            first, second = reading.tables_at[:2]
+            left, right = first["table"], second["table"]
+            if fault == "capture_reference":
+                first["table"], second["table"] = right, left
+            elif fault == "capture_body":
+                study.records[left], study.records[right] = (
+                    study.records[right],
+                    study.records[left],
+                )
+            else:
+                del study.records[left]
+        elif fault in {
+            "numeric_capture",
+            "missing_producer",
+            "missing_capture_offset",
+            "wrong_capture_case",
+            "wrong_capture_units",
+        }:
+            first, second = reading.tables_at[:2]
+            snapshot = study.records[first["table"]]
+            if fault == "numeric_capture":
+                first["table"] = 0
+            elif fault == "missing_producer":
+                del snapshot["model"]["producer"]
+            elif fault == "missing_capture_offset":
+                del snapshot["model"]["captured_at"]
+            elif fault == "wrong_capture_case":
+                later = study.records[second["table"]]
+                snapshot.update(case=later["case"], forwarding=later["forwarding"])
+            else:
+                snapshot["offers"]["rows"][0]["sources"][0]["units"] += 1
+        elif fault == "loss_period":
+            reading = replace(
+                reading,
+                loss=(
+                    *reading.loss,
+                    {**reading.loss[0], "period": (0, 1), "volume": 1},
+                ),
+            )
+        elif fault == "downtime_period":
+            reading = replace(
+                reading,
+                downtime=(
+                    *reading.downtime,
+                    {**reading.downtime[0], "period": (0, 1), "duration": 1},
+                ),
+            )
+        elif fault == "loss_without_delivery":
+            reading.loss[0]["volume"] = 999
+        elif fault == "missing_delivery":
+            reading = replace(reading, delivery=None)
+        elif fault == "missing_loads":
+            reading = replace(reading, loads=None)
+        return replace(result, studies=(replace(study, runs=(reading,)),))
+
+    monkeypatch.setattr(sim, "run", planted)
+    outputs = TimeSelection(
+        delivery=fault != "loss_without_delivery",
+        loads=True,
+        recovery=True,
+        fullest=True,
+        tables_at=(0, 1, 3),
+    )
+    direct = run(nm.build_model(two_nodes), workers=1, time_outputs=outputs)
+    assert direct.status == "completed"
+    assert direct["static"].status == "answered"
+    assert direct["timed"].status == "refused" and direct["timed"].answer is None
+    assert message in direct["timed"].issues[0]["message"]
+    job = ModelJob(
+        "time", two_nodes, tmp_path / "run.json", workers=1, time_outputs=outputs
+    )
+    sealed = _solve_and_seal(job, _run_job, None, None, None, None)
+    assert isinstance(sealed, _SealedJob), sealed
+    record = sealed.record
+    assert record["status"] == "completed", record["issues"]
+    assert {row["name"]: row["status"] for row in record["questions"]} == {
+        "static": "answered",
+        "timed": "refused",
+    }
+    assert message in record["questions"][1]["issues"][0]["message"]
+    _publish(job, sealed)
+    opened = read_run(job.output)
+    assert opened["timed"].status == "refused"
+
+
+def test_live_time_answer_owns_the_sequence_of_load_series(two_nodes, sim, monkeypatch):
+    monkeypatch.delenv("NETLAB_CHECK_EVERY_BUILD", raising=False)
+    solve = sim.run
+    supplied = []
+
+    def external_list(*args, **kwargs):
+        result = solve(*args, **kwargs)
+        (study,) = result.studies
+        (reading,) = study.runs
+        supplied.append(list(reading.loads))
+        return replace(
+            result,
+            studies=(replace(study, runs=(replace(reading, loads=supplied[-1]),)),),
+        )
+
+    monkeypatch.setattr(sim, "run", external_list)
+    direct = run(
+        nm.build_model(two_nodes),
+        names="timed",
+        workers=1,
+        time_outputs=TimeSelection(loads=True),
+    )
+    answer = direct["timed"].answer
+    assert answer is not None, direct["timed"].issues
+    reading = answer.studies[0].runs[0]
+    assert reading.loads == tuple(supplied[0])
+    supplied[0].clear()
+    assert len(reading.loads) == 1
+
+
+def test_time_record_matches_full_validation(two_nodes, sim, tmp_path, monkeypatch):
+    job = ModelJob(
+        "time",
+        two_nodes,
+        tmp_path / "run.json",
+        names=("timed",),
+        workers=1,
+        time_outputs=TimeSelection(
+            delivery=True, recovery=True, fullest=True, tables_at=(0, 3)
+        ),
+    )
+    monkeypatch.delenv("NETLAB_CHECK_EVERY_BUILD", raising=False)
+    ordinary = _solve_and_seal(job, _run_job, None, None, None, None)
+    monkeypatch.setenv("NETLAB_CHECK_EVERY_BUILD", "1")
+    strict = _solve_and_seal(job, _run_job, None, None, None, None)
+    assert isinstance(ordinary, _SealedJob), ordinary
+    assert isinstance(strict, _SealedJob), strict
+    for record in (ordinary.record, strict.record):
+        assert record["status"] == "completed", record["issues"]
+        assert record["questions"][0]["status"] == "answered", record["questions"][0][
+            "issues"
+        ]
+        record.pop("content_sha256")
+        record.pop("duration")
+        for question in record["questions"]:
+            question.pop("duration")
+    assert ordinary.record == strict.record
+
+
+def test_time_document_is_checked_once_at_the_output_boundary(
+    two_nodes, sim, tmp_path, monkeypatch
+):
+    from netlab_model import _answers_schema
+
+    calls = []
+    check = _answers_schema.check_answers
+
+    def counted(document, *args, **kwargs):
+        calls.append(document["answers"][0]["question"])
+        check(document, *args, **kwargs)
+
+    monkeypatch.setattr(_answers_schema, "check_answers", counted)
+    monkeypatch.delenv("NETLAB_CHECK_EVERY_BUILD", raising=False)
+    direct = run(nm.build_model(two_nodes), names="timed", workers=1)
+    assert direct["timed"].status == "answered"
+    assert direct["timed"].time_studies
+    assert calls == ["timed"]
+    calls.clear()
+
+    job = ModelJob(
+        "time", two_nodes, tmp_path / "run.json", names=("timed",), workers=1
+    )
+
+    def solve(job, **kwargs):
+        record = _run_job(job, **kwargs)
+        assert calls == []
+        return record
+
+    sealed = _solve_and_seal(job, solve, None, None, None, None)
+    assert isinstance(sealed, _SealedJob), sealed
+    assert sealed.record["questions"][0]["status"] == "answered"
+    assert calls == ["timed"]
 
 
 @pytest.mark.parametrize(

@@ -8,7 +8,7 @@ import netlab_model as nm
 import ngraph.frontend
 import numpy as np
 import pytest
-from netlab_model import _answers
+from netlab_model import _answers_schema
 
 import netlab
 import netlab.jobs as jobs
@@ -182,9 +182,9 @@ def test_the_recorded_text_of_an_example_gives_the_same_model(path):
 def test_a_direct_run_checks_a_time_answer_before_it_returns(monkeypatch):
     model = nm.read_model(ROOT / "tests/data/models/timed_outage.yaml")
     checked = []
-    used = _answers.check_answers
+    used = _answers_schema.check_answers
     monkeypatch.setattr(
-        _answers,
+        _answers_schema,
         "check_answers",
         lambda *a, **k: checked.append(a[0]) or used(*a, **k),
     )
@@ -194,12 +194,12 @@ def test_a_direct_run_checks_a_time_answer_before_it_returns(monkeypatch):
         assert question.time_studies or question.static_studies
     assert len(checked) == sum(q.type == "loss_over_time" for q in run.values())
 
-    def wrong(document, *rest):
+    def wrong(document, *args, **kwargs):
         run = document["answers"][0]["result"]["studies"][0]["runs"][0]
         run["loss"][0]["volume"] = -1
-        return used(document, *rest)
+        return used(document, *args, **kwargs)
 
-    monkeypatch.setattr(_answers, "check_answers", wrong)
+    monkeypatch.setattr(_answers_schema, "check_answers", wrong)
     run = netlab.run(model)
     assert [q.status for q in run.values() if q.type == "loss_over_time"] == ["refused"]
 

@@ -26,7 +26,7 @@ from netlab import (
     views,
     write_plan,
 )
-from netlab.jobs import _publish, _run_job
+from netlab.jobs import _publish, _run_job, _seal_job
 from netlab.results import LoadReading, Quantity
 from netlab.run_record import _content_digest
 from tests.record_samples import with_wheel_identities
@@ -597,6 +597,7 @@ def test_changed_size_limit_is_refused(overflowed, tmp_path, name):
 def test_unpublishable_series_leave_no_file(tmp_path):
     job = job_for(tmp_path / "run.json", True)
     record = _run_job(job)
+    _seal_job(job, record)
     drop_link(record)
     seal_answer(record)
     with pytest.raises(PublicationError, match="selected link directions"):

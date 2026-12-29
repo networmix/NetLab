@@ -9,6 +9,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from fractions import Fraction
 from hashlib import sha256
 from io import TextIOWrapper
@@ -19,7 +20,14 @@ from typing import TYPE_CHECKING, BinaryIO, TypedDict
 from .artifacts import fingerprint
 
 if TYPE_CHECKING:
-    from netlab_model import Model, RequestNetwork, RequestUnits, Source
+    from netlab_model import (
+        Answer,
+        Model,
+        RequestNetwork,
+        RequestUnits,
+        Source,
+        TimeStudy,
+    )
 
     from .results import Issue, Run, StaticSelection, TimeSelection
 
@@ -372,14 +380,14 @@ def _time_captures(observation: dict) -> list[dict]:
 
 
 def _check_document(
-    question: dict, provenance: dict, solver: str, model: Model, recorded: bool
+    question: dict, provenance: dict, solver: str, model: Model, *, recorded: bool, fresh_time: bool
 ) -> dict:
     """The question's one answer, from its answers document, bound to the record.
 
     NetLab-Model checks the document against the model, including its limits
     and capacities. The record binds one answer to this question, kind,
     solver, installed packages and ``expected.answer_sha256``.
-    That digest is compared in a ``recorded`` answer and made here for a new one.
+    The digest is compared when reading a record and made here when sealing one.
     """
     from netlab_model import answer_view, build_answers
 
@@ -389,7 +397,7 @@ def _check_document(
     kind = observation["kind"]
     document = observation["document"]
     try:
-        checked = build_answers(document, model=model)
+        checked = document if fresh_time else build_answers(document, model=model)
     except ValueError as error:
         if kind == "loss_over_time" and _older_controller_trace(observation):
             raise RecordError(
@@ -679,6 +687,8 @@ def _check_time_answer(
     time_outputs: TimeSelection | None,
     timing: Mapping[str, Fraction],
     answer_model: Mapping[str, str],
+    *,
+    fresh_time: bool,
 ) -> tuple[list, bool]:
     from netlab_model import fraction_text, read_fraction
 
@@ -692,26 +702,23 @@ def _check_time_answer(
         )
     if record["provenance"].get("time_metrics_version") != TIME_METRICS_VERSION:
         raise _invalid(question, "provenance.time_metrics_version")
-    derived = [
-        {
-            field: fraction_text(value) if isinstance(value, Fraction) else value
-            for field, value in vars(_study_metrics(answer["result"], study)).items()
-        }
-        for study in answer["result"]["studies"]
-    ]
-    if (
-        not _same_typed(derived, found)
-        or fingerprint(found) != expected["metrics_sha256"]
-    ):
-        raise _invalid(
-            question, "observation.time_metrics", "does not match the answer"
-        )
-    offsets = (
-        []
-        if time_outputs is None
-        else [read_fraction(at) for at in time_outputs.tables_at]
-    )
-    delivery = time_outputs is not None and time_outputs.delivery
+    if not fresh_time:
+        derived = [
+            {
+                field: fraction_text(value) if isinstance(value, Fraction) else value
+                for field, value in vars(
+                    _study_metrics(answer["result"], study)
+                ).items()
+            }
+            for study in answer["result"]["studies"]
+        ]
+        if (
+            not _same_typed(derived, found)
+            or fingerprint(found) != expected["metrics_sha256"]
+        ):
+            raise _invalid(
+                question, "observation.time_metrics", "does not match the answer"
+            )
     complete = True
     for _, row in _time_runs(observation):
         for field, value in timing.items():
@@ -737,7 +744,25 @@ def _check_time_answer(
                 "observation.document context.model",
                 "does not match the model",
             )
-        if ("delivery" in row) != delivery:
+        complete &= _complete_time_window(row)
+    if not fresh_time:
+        _check_time_outputs(question, observation["document"], time_outputs)
+    return _time_captures(observation), complete
+
+
+def _check_time_outputs(
+    question: dict, document: dict, time_outputs: TimeSelection | None
+) -> None:
+    """Check that the time runs contain the requested optional readings."""
+    from netlab_model import read_fraction
+
+    offsets = (
+        []
+        if time_outputs is None
+        else [read_fraction(at) for at in time_outputs.tables_at]
+    )
+    for _, row in _time_runs({"document": document}):
+        if ("delivery" in row) != (time_outputs is not None and time_outputs.delivery):
             raise _invalid(
                 question,
                 "observation.document delivery",
@@ -779,8 +804,6 @@ def _check_time_answer(
                 "observation.document tables_at",
                 "does not match settings.time_outputs",
             )
-        complete &= _complete_time_window(row)
-    return _time_captures(observation), complete
 
 
 def _check_elapsed(
@@ -1081,6 +1104,9 @@ class _CheckedModel:
     document: str
     max_rows: int | None
     model: Model
+    time_questions: Mapping[str, tuple[Answer[TimeStudy], dict]] = dataclass_field(
+        default_factory=dict
+    )
 
 
 def _readable_warning(warning: object) -> bool:
@@ -1422,6 +1448,7 @@ def _check_answers(
     record: dict,
     time_outputs: TimeSelection | None,
     recorded: bool,
+    fresh_time: frozenset[str],
 ) -> tuple[list, bool, bool]:
     from netlab_model import (
         State,
@@ -1599,7 +1626,12 @@ def _check_answers(
             assert network is not None and units is not None
             solver = "netlab-sim" if kind == "loss_over_time" else "netgraph"
             answer = _check_document(
-                question, record["provenance"], solver, model, recorded
+                question,
+                record["provenance"],
+                solver,
+                model,
+                recorded=recorded,
+                fresh_time=name in fresh_time,
             )
             if kind == "loss_over_time":
                 timed = True
@@ -1626,6 +1658,7 @@ def _check_answers(
                         "precision": Fraction(units.precision),
                     },
                     answer_model,
+                    fresh_time=name in fresh_time,
                 )
                 _check_loads(
                     question,
@@ -1714,6 +1747,7 @@ def _check_record(
     *,
     checked: _CheckedModel | None = None,
     recorded: bool = True,
+    fresh_time: frozenset[str] = frozenset(),
 ) -> tuple[Model | None, bool, bool, StaticSelection | None, TimeSelection | None]:
     from ._planned import run_order
 
@@ -1840,8 +1874,10 @@ def _check_record(
             f"requested_questions and questions must match model order {list(ordered)!r}"
         )
     captures, complete, timed = _check_answers(
-        model, ordered, record, time_outputs, recorded
+        model, ordered, record, time_outputs, recorded, fresh_time
     )
+    if fresh_time:
+        provenance["time_captures"] = captures
     if limited and not _has_load_series(questions) and "reuse_refusal" not in record:
         raise ValueError("provenance.loads requires reuse_refusal")
     if limited.keys() - {
@@ -1956,11 +1992,16 @@ def _content_digest(record: dict) -> str:
     ).hexdigest()
 
 
-def _seal_record(record: dict, *, checked: _CheckedModel | None = None) -> Run:
+def _seal_record(
+    record: dict,
+    *,
+    checked: _CheckedModel | None = None,
+    fresh_time: frozenset[str] = frozenset(),
+) -> Run:
     """Check new producer evidence, seal it and transfer ownership to the Run.
 
-    The record is checked as when it is opened. Only the model that this process solved,
-    given as `checked`, is not built again from its text without
+    The row uses the time documents checked for its questions. The model that
+    this process solved, given as `checked`, is reused unless
     `NETLAB_CHECK_EVERY_BUILD=1`. The digests of the answers are made here.
     """
     from .results import _from_record
@@ -1971,7 +2012,7 @@ def _seal_record(record: dict, *, checked: _CheckedModel | None = None) -> Run:
         with _located(f"Record {record.get('row')!r}"):
             record.setdefault("schema", RUN_SCHEMA)
             model, complete, timed, outputs, time_outputs = _check_record(
-                record, checked=checked, recorded=False
+                record, checked=checked, recorded=False, fresh_time=fresh_time
             )
             record["source"] = _source_header(record.get("provenance", {}))
             record["reuse_key"] = _reuse_key(record, complete, timed)
