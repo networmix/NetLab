@@ -1947,9 +1947,10 @@ files that the step declares. NetLab does not promise how often it calls a step 
 several rows share, nor in which process or order. A step that draws random numbers
 should take the seed as a parameter. A step that keeps something outside the model, such
 as a cache or a log, must expect calls from several processes at once and must return
-the same model whether or not an earlier call has left something there. If rows that
-[share a step](study_file.md#what-two-rows-of-a-recipe-share) get different models from
-it, the command stops.
+the same model whether or not an earlier call has left something there. NetLab stops if
+rows get different models from the step that a study names in
+[`shared_through`](study_file.md#what-two-rows-of-a-recipe-share). Without it the rows
+silently differ.
 
 This example first adds the geography of a metro and then raises the capacity of link
 `ab` from 11 to 20 Gb/s. Create `build/cli/recipes/metro.yaml` as in the [recipe example
