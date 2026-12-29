@@ -1,11 +1,14 @@
 # Installed code and run record reuse
 
 A run record has a reuse key only if NetLab can tell exactly which code produced it. The
-key covers the installed packages, so before a worker publishes a row, NetLab checks
-that the files that Python imported are those that the packages were installed with. If
-the check fails, the row is still published with its results, but without a key, and the
-record gives the reason. This page describes the check for readers who find such a
-reason or build tools on the key.
+key covers the row, its inputs and its settings. It leaves out the number of solver
+threads (`settings.workers`), because NetLab can take it from the free processors and
+memory of the moment, and it never changes an answer. The key also covers the installed
+packages, so before a worker publishes a row, NetLab checks that the files that Python
+imported are those that the packages were installed with. If the check fails, the row is
+still published with its results, but without a key, and the record gives the reason.
+This page describes the check for readers who find such a reason or build tools on the
+key.
 
 ## What is compared
 

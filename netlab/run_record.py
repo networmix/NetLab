@@ -1871,7 +1871,12 @@ def _reuse_key(record: dict, complete: bool, timed: bool) -> str | None:
             "schema": record["schema"],
             "row": record["row"],
             "coordinates": record["coordinates"],
-            "settings": record["settings"],
+            # The machine can set the number of threads. It never changes an answer.
+            "settings": {
+                name: value
+                for name, value in record["settings"].items()
+                if name != "workers"
+            },
             "packages": packages,
             "model": (model["sha256"], model["view_digest"]),
             "results_count": provenance["results_count"],
