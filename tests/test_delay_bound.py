@@ -741,14 +741,18 @@ _UNSEALED = "observation.document does not match expected.answer_sha256"
             lambda a: _case(a, 5).update(index=9),
             "expected case index 5",
         ),
-        # A valid bound in isolation, but different from the model's limit.
+        # Valid in isolation, but different from the unit and the limit of the model.
+        (
+            "ny-chi-10ms",
+            lambda a: a["result"].update(time_unit="s"),
+            "must be 'ms', by question 'ny-chi-10ms'",
+        ),
         (
             "ny-chi-10ms",
             lambda a: a["result"]["delay_bounds"][0].update(limit=11),
             "item 0 of max_delay is not the one that question 'ny-chi-10ms' has",
         ),
         # Consistent on their own, but not the answer the run published.
-        ("ny-chi-10ms", lambda a: a["result"].update(time_unit="s"), _UNSEALED),
         (
             "empty_only",
             lambda a: a.update(verdict="held", violations=[]),

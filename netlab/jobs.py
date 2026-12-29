@@ -56,7 +56,7 @@ from .run_record import (
     _same_typed,
     _seal_record,
 )
-from .simulation import _check_time_document, _run_questions
+from .simulation import _check_time_document, _run_questions, _time_document_error
 from .tasks import TaskQueue
 
 if TYPE_CHECKING:
@@ -368,7 +368,7 @@ def _snapshots(
 def _time_answer(
     answer: Answer[TimeStudy], document: dict
 ) -> tuple[dict, dict, dict | None]:
-    """A checked NetLab-Sim answer's digests, metrics and any load size limit."""
+    """A NetLab-Sim answer's digests, metrics and any load size limit."""
     assert answer.request is not None
     (projected,) = document["answers"]
     metrics = [
@@ -1381,7 +1381,13 @@ def _seal_time_questions(
             continue
         answer, document = pending
         try:
-            _check_time_document(solved.model, answer, document, selection)
+            try:
+                expected, observation, limit = _time_answer(answer, document)
+            except (ValueError, TypeError, LookupError) as error:
+                raise _time_document_error(name, error) from error
+            _check_time_document(
+                solved.model, answer, observation["document"], selection
+            )
         except Refused as error:
             issues = _located_issues(_refusal_issues(error), names)
             if job._document is not None:
@@ -1390,7 +1396,6 @@ def _seal_time_questions(
                 _locate(job._document, job, issues)
             question.update(status="refused", issues=issues)
             continue
-        expected, observation, limit = _time_answer(answer, document)
         question.update(expected=expected, observation=observation)
         accepted.add(name)
         if limit is not None:

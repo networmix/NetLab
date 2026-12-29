@@ -476,7 +476,7 @@ CHANGES = {
     "smaller roster": (drop_link, "does not hold the selected link directions"),
     "swapped side": (
         lambda r: series(r)["scopes"][0]["directions"][0].update({"to": "C"}),
-        "does not hold the selected link directions",
+        "a direction is not one of the model",
     ),
     "array length": (
         lambda r: series(r)["runs"][0]["loads"][0]["directions"].pop(),

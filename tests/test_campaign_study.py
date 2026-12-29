@@ -1,8 +1,4 @@
-"""Campaigns in compare and diff, read from published records.
-
-The network and its loss are real. The campaign is written into the answer, and
-NetLab-Model derives and checks its rows. It starts at 0 with one target.
-"""
+"""Campaigns in compare and diff, read from published records."""
 
 import csv
 import json
@@ -19,7 +15,6 @@ import netlab
 from netlab import ModelJob, read_run
 from netlab._diff_text import diff_text
 from netlab._failure_laws import read_value_failures, value_failure_difference
-from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.results import Quantity
 from netlab.study_file import read_study_file
@@ -34,7 +29,6 @@ from netlab.views import (
 )
 
 MODEL = Path(__file__).parent / "data/models/timed_outage.yaml"
-OLD, NEW = {"value": 41}, {"value": 42}
 REPORT = {
     "metrics": ["campaigns"],
     "loss_over_time": "/timed",
@@ -43,10 +37,35 @@ REPORT = {
 }
 
 
-def _record(path, coordinates, stop, events, course):
-    """Publish a run of the model with a campaign whose one job ends at ``stop``."""
+def _record(path, coordinates, duration, judged):
+    """Publish a run in which a campaign changes router A, whose link fails at 1.
+
+    Only a campaign that is judged by the health of that link is sick after that.
+    """
     model = yaml.safe_load(MODEL.read_text())
     model["questions"].pop("static")
+    model["network"]["nodes"]["A"]["attrs"] = {"v": 41}
+    model["domains"]["net"]["drain"] = {"soft": "last_resort"}
+    limit = {"links": "*", "limit": "100%"}
+    model["health"] = {"watch": {"nodes": "A", "require": {"min_up": [limit]}}}
+    phases = [{"drain": "soft"}]
+    model["maintenance"] = {
+        "reload": {"duration": duration, "phases": phases},
+        "undo": {"duration": 1, "phases": phases},
+    }
+    campaign = {
+        "select": {"nodes": "A"},
+        "set": {"attrs.v": 42},
+        "start": 0,
+        "via": ["reload"],
+        "stages": [{"first": "100%", "order": ["name"], "hold": 1}],
+    }
+    if judged:
+        campaign |= {"healthy": ["watch"], "rollback": {"after": 2, "via": ["undo"]}}
+    model["campaigns"] = {"sw": campaign}
+    timed = model["questions"]["timed"]
+    timed["campaigns"] = ["sw"]
+    del timed["outages"][0]["end"]
     path.parent.mkdir(exist_ok=True)
     job = ModelJob(
         path.name.split(".")[0],
@@ -57,122 +76,11 @@ def _record(path, coordinates, stop, events, course):
         **netlab.readings(REPORT),
     )
     assert _publish(job, _run_job(job)).status == "completed"
-    record = json.loads(path.read_text())
-    (question,) = record["questions"]
-    document = question["observation"]["document"]
-    result = document["answers"][0]["result"]
-    (run,) = result["studies"][0]["runs"]
-    work = {"element": {"task": ["reload", "nodes", "A"]}, "cause": "reload"}
-    sets = {"set": {"attrs.v": NEW}, "change": {}}
-    added = [
-        {
-            "instant": 0,
-            "element": {"campaign": "sw"},
-            "kind": "campaign_stage",
-            "stage": 0,
-        },
-        {"instant": 0, **work, "kind": "task_start", **sets},
-        {"instant": stop, **work, "kind": "task_end", **sets},
-        *(
-            {
-                "instant": at,
-                "element": {"campaign": "sw"},
-                "kind": f"campaign_{kind}",
-                **more,
-            }
-            for at, kind, more in events
-        ),
-    ]
-    old_events = run["events"]
-    made = sorted(enumerate([*old_events, *added]), key=lambda item: item[1]["instant"])
-    moved = {old: new for new, (old, _) in enumerate(made)}
-    positions = {
-        (event["instant"], event["position"]): moved[old] + 1
-        for old, event in enumerate(old_events)
-    }
-    run["events"] = [
-        {
-            **event,
-            "position": moved[old] + 1,
-            **(
-                {"batch": positions[event["instant"], event["batch"]]}
-                if "batch" in event
-                else {}
-            ),
-        }
-        for old, event in made
-    ]
-    for kind in ("steps", "changes"):
-        for row in run["recovery"][kind]:
-            if "event" in row:
-                row["event"] = moved[row["event"]]
-    run["campaigns"] = [
-        {
-            "campaign": "sw",
-            "stages": [{"stage": 0, "start": 0}],
-            "sick": [],
-            "affected": [],
-            "displaced": [],
-            "finished": None,
-            **course,
-        }
-    ]
-    run["values"] = [
-        {
-            "field": "attrs.v",
-            "steps": [
-                {"start": 0, "stop": stop, "counts": [{**OLD, "count": 1}]},
-                {"start": stop, "stop": 4, "counts": [{**NEW, "count": 1}]},
-            ],
-            "most": 1,
-            "most_time": 4,
-        }
-    ]
-    run["tasks"] = [
-        {"plan": "reload", "done": 1, "not_started": 0, "not_finished": 0, "end": stop}
-    ]
-    result["campaigns"] = [
-        {
-            "campaign": "sw",
-            "start": 0,
-            "stages": 1,
-            "targets": 1,
-            "plans": ["reload"],
-            "set": {"attrs.v": NEW},
-        }
-    ]
-    initial = [{**OLD, "targets": [["nodes", "A"]]}]
-    result["fields"] = [{"field": "attrs.v", "initial": initial}]
-    document["schema"] = "netlab-answers/10"
-    checked = nm.build_answers(deepcopy(document))
-    question["observation"]["document"] = checked
-    question["expected"]["answer_sha256"] = fingerprint(checked)
-    del record["content_sha256"]
-    record["content_sha256"] = fingerprint(record)
-    path.write_text(json.dumps(record))
     return job, read_run(path)
 
 
-def _course(**more):
-    return {"outcome": "finished", **more}
-
-
-SICK = [["nodes", "A"]]
-
-# When the job ends, the events of the campaign after its start, and its row.
-COURSES = {
-    "slow": (2, [(3, "finished", {"stage": 0})], _course(finished=3, end=3)),
-    "fast": (1, [(2, "finished", {"stage": 0})], _course(finished=2, end=2)),
-    "bad": (
-        1,
-        [
-            (1, "affected", {"affected": 1, "targets": SICK}),
-            (1, "sick", {"ill": 1, "of": 1, "targets": SICK}),
-            (3, "closed", {"stage": 0}),
-        ],
-        _course(outcome="closed", sick=[[1, 3, 1, 1]], affected=[[1, 1]], end=3),
-    ),
-}
+# How long the job takes, and whether the health of its link judges it.
+COURSES = {"slow": (2, False), "fast": (1, False), "bad": (1, True)}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -207,6 +115,7 @@ def test_compare_reads_campaigns(records):
     report = {
         **REPORT,
         "metrics": metrics,
+        "maintenance_plan": "reload",
         "claims": claims,
         "family": list(claims),
         "significance": 0.05,
