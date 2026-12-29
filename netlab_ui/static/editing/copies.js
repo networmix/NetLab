@@ -33,24 +33,30 @@ export function copyOf(view, draft, id) {
   return null;
 }
 
+/** The name that a copy uses for a field of a record at a path inside its blueprint. */
+export const parameterOf = (path, field) => [...path.slice(2).filter((_, n) => n % 2), field].join(".");
+
+/** Makes a field of a blueprint one that each copy can change. The others keep the value as the blueprint writes it. */
+export function declare(draft, path, field) {
+  const params = [...path.slice(0, 2), "params"], key = parameterOf(path, field);
+  if (draft.pair([...params, key])) return;
+  const own = draft.pair([...path, field])?.value, before = own ? draft.source(own) : "1";
+  draft.clear([...path, field]);
+  if (draft.pair(params)) { draft.add(params, key, before); return; }
+  // What a copy can change stands first in the blueprint.
+  const map = draft.pair(params.slice(0, -1)).value;
+  if (map.flow) draft.add(params.slice(0, -1), "params", `{${key}: ${before}}`);
+  else {
+    const at = map.items[0].key.range[0];
+    draft.apply(at, at, `params: {${key}: ${before}}\n${" ".repeat(at - draft.lineStart(at))}`);
+  }
+}
+
 /** Changes a number of a node or link inside a copy, in all copies or `only` in this one. */
 export function setInCopy(draft, { copy, path, field, value, only }) {
-  const key = `${path.at(-1)}.${field}`, params = ["blueprints", copy.template, "params"], shared = [...params, key];
-  if (!draft.pair(shared)) {
-    if (!only) { draft.set([...path, field], number(value)); return; }
-    const own = draft.pair([...path, field])?.value, before = own ? draft.source(own) : "1";
-    draft.clear([...path, field]);
-    if (draft.pair(params)) draft.add(params, key, before);
-    else {
-      // The numbers that a copy can change stand first in the blueprint.
-      const map = draft.pair(params.slice(0, -1)).value;
-      if (map.flow) draft.add(params.slice(0, -1), "params", `{${key}: ${before}}`);
-      else {
-        const at = map.items[0].key.range[0];
-        draft.apply(at, at, `params: {${key}: ${before}}\n${" ".repeat(at - draft.lineStart(at))}`);
-      }
-    }
-  }
+  const key = parameterOf(path, field), shared = ["blueprints", copy.template, "params", key];
+  if (!draft.pair(shared) && !only) { draft.set([...path, field], number(value)); return; }
+  declare(draft, path, field);
   draft.set(only ? [...copy.holder.path, "params", key] : shared, number(value));
 }
 
