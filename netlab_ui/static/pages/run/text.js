@@ -6,6 +6,7 @@ export const text = {
   tabs: { events: "Events", work: "Maintenance" }, parts: "Run details",
   share: "Lost traffic", intervalShare: "Lost traffic in the interval",
   intervalLost: "The amount of traffic lost in the selected interval.",
+  intervalExcused: "The traffic of the selected interval that is not counted as lost because all its sources or all its destinations have failed.",
   intervalShareHelp: "The share of traffic offered in the selected interval that is lost.",
   intervalLossTime: "How long the network lost traffic in the selected interval.",
   coveredShare: "Lost traffic in the time covered",

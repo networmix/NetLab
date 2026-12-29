@@ -169,6 +169,7 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   Excused traffic is taken out of the offer before loss is calculated. A line in which
   nothing else is lost says so in one breath, as in `no case loses offered traffic · most
   excused 80 of 160 Gb/s, case 1`, and planned work and `inspect --case` name it too.
+  The **Run** page gives the excused volume of a run or of a chosen interval beside its lost volume.
 - **Demands inside separate planes**: **BREAKING** NetLab-Model refuses a question whose
   demands lie in networks that no link joins if a failure or work can take out an end of
   one. See [two sites over parallel planes](docs/patterns.md#two-sites-over-parallel-backbone-planes).

@@ -2069,10 +2069,13 @@ class TimeRun:
         return self._keep("excused_volume", TimeRun._excused_volume)
 
     def _excused_volume(self) -> Quantity | None:
+        start, end = (quantity.amount for quantity in self.covered)
+        return self._excused_between(start, end)
+
+    def _excused_between(self, start: Fraction, end: Fraction) -> Quantity | None:
         from netlab_model import read_fraction
 
         rows = self._row.get("delivery")
-        start, end = (quantity.amount for quantity in self.covered)
         if rows is None or start >= end:
             return None
         amount = Fraction(0)

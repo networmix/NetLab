@@ -1,5 +1,6 @@
 """The line `netlab run` prints for an answered loss_over_time question."""
 
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 import yaml
 
 from netlab import TimeSelection, answer_readings, run
+from netlab._screen_run import time_run_view
 from netlab._view_summary import loss_text, time_run_lines, timed_excused
 from netlab.results import TimeRun
 from netlab.views import _number, outcome_view, summary_view
@@ -395,3 +397,51 @@ def test_recorded_excused_volume_uses_time_and_ignores_control_runs():
     assert chosen is measured
     assert (volume.amount, volume.unit, bound) == (100, ("Gb/s", "ms"), "at_least")
     assert missing.excused_volume is None
+
+
+def as_record(result):
+    """The run as the Run page reads it, which asks for the revision of its file."""
+    return replace(result, _record={"content_sha256": "0" * 64})
+
+
+def test_the_page_of_a_run_reads_the_excused_volume_of_its_interval():
+    source = {"failures/source": {"nodes": "A"}, f"{ASKED}/failures": "source"}
+    result = as_record(
+        answered("timed_loads", source, time_outputs=TimeSelection(delivery=True))
+    )
+
+    def excused(run=1, **chosen):
+        view = time_run_view(result, question="timed", run=run, **chosen)
+        return view["excused_reading"]
+
+    whole = excused()
+    assert (whole["value"]["exact"], whole["complete"]) == ("1000/1", True)
+    begin, end = (at.amount for at in result["timed"].time_studies[0].runs[1].covered)
+    middle = (begin + end) / 2
+    first = excused(start=nm.fraction_text(begin), end=nm.fraction_text(middle))
+    second = excused(start=nm.fraction_text(middle), end=nm.fraction_text(end))
+    assert first["value"]["exact"] == second["value"]["exact"] == "500/1"
+    # No figure for a run that excuses nothing, for the losses of one demand alone, and
+    # for a run without recorded delivery.
+    assert excused(run=0) is None
+    assert excused(by="demand", participant='"d"') is None
+    result = as_record(answered("timed_loads", source))
+    assert excused() is None
+
+
+def test_the_page_of_a_stopped_run_gives_the_excused_volume_as_a_lower_bound(
+    monkeypatch,
+):
+    solve = frontend.run
+    monkeypatch.setattr(
+        frontend, "run", lambda *a, **options: solve(*a, event_budget=9, **options)
+    )
+    result = answered(
+        "timed_loads",
+        {"failures/a": {"nodes": "A"}, f"{ASKED}/failures": "a"},
+        time_outputs=TimeSelection(delivery=True),
+    )
+    view = time_run_view(as_record(result), question="timed", run=1)
+    reading = view["excused_reading"]
+    assert not view["complete"]
+    assert (reading["value"]["exact"], reading["bound"]) == ("500/1", "at_least")

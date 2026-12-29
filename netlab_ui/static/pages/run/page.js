@@ -512,7 +512,7 @@ export function mount(host, app) {
         control.disabled = false;
       }
     };
-    const showVolumeReadings = readableReadingFormatter([data.lost, data.lost_reading?.value, ...data.chart.causes.map(row => row.volume),
+    const showVolumeReadings = readableReadingFormatter([data.lost, data.lost_reading?.value, data.excused_reading?.value, ...data.chart.causes.map(row => row.volume),
       ...data.events.rows.map(row => row.lost), data.breakdown?.unknown, data.breakdown?.no_failure,
       ...(data.breakdown?.rows.flatMap(row => [row.lost, row.alone]) ?? []),
       ...data.work.tasks.flatMap(task => [task.lost, task.alone])]);
@@ -559,6 +559,8 @@ export function mount(host, app) {
         element("span", {}, interval), element("span", { "aria-hidden": "true" }, "×")) : "",
       element("div", { class: "figures" },
         metric("lost_volume", combinedText(data.lost_reading, totalLost), { description: zoomed ? text.intervalLost : undefined }),
+        data.excused_reading ? metric("excused_volume", combinedText(data.excused_reading, showVolumeReadings([data.excused_reading])[0]),
+          { description: zoomed ? text.intervalExcused : undefined }) : "",
         ...isSchedule ? [finish ? metric("work_finish", finish.late?.approx > 0
           ? text.lateBy(timeText(finish.late))
           : finish.slack?.approx > 0 ? text.earlyBy(timeText(finish.slack))

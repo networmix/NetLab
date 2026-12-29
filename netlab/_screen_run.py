@@ -1391,6 +1391,8 @@ def time_run_view(
             )
         ],
     )
+    # Excused traffic belongs to no participant of the losses.
+    excused = None if where else chosen._excused_between(left, right)
     track_rows = []
     if tracks is not None:
         by_member: dict[str, list[Object]] = {}
@@ -1485,6 +1487,11 @@ def time_run_view(
             "incomplete_window": None if chosen.complete else incomplete_window(chosen),
             "lost": lost,
             "lost_reading": loss_reading.view(),
+            "excused_reading": combine_readings(
+                "sum", [PartReading(excused, requested_gap)]
+            ).view()
+            if excused is not None and excused.amount
+            else None,
             "stable_from": chosen.stable_from,
             "stable_reason": _gap_reason("not_reached", None)
             if chosen.stable_from is None

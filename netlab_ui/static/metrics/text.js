@@ -40,7 +40,7 @@ const list = {
     "A case excuses a demand when all of its sources or all of its destinations have failed."],
   excused_after: () => ["Excused rate after convergence", "The largest excused rate at the end of a stable run with positive weight.",
     "The rate is measured in the last interval of each run that reached a stable interval."],
-  excused_volume: () => ["Excused volume", "The excused traffic added up over the measured time.",
+  excused_volume: () => ["Excused volume", "Traffic that is not counted as lost because all its sources or all its destinations have failed, added up over the measured time.",
     "Each excused rate is multiplied by the time it lasted."],
   largest_excused_volume: () => ["Most volume excused", "The largest recorded excused volume in one run with positive weight.",
     "Each run contributes the volume it excused over its measured time."],
