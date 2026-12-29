@@ -22,6 +22,7 @@ from netlab import (
     ModelJob,
     PublicationError,
     compare,
+    machine,
     read_plan,
     read_run,
     readings,
@@ -241,6 +242,52 @@ def test_the_numbers_of_a_row_do_not_count_for_its_time_limit(tmp_path):
     batch = run_jobs([job], project_run=_slow, on_event=seen.append)
     assert batch["a"].status == "completed"
     assert seen[-1].projection == {"status": "completed"}
+
+
+def test_no_row_starts_beside_others_while_the_free_memory_is_unknown(
+    tmp_path, monkeypatch
+):
+    rows = [_job(tmp_path, name) for name in "abcdef"]
+    running, published, beside = set(), [], []
+
+    def available():
+        # The reading is lost when two rows run, and returns after four rows.
+        return None if len(beside) >= 2 and len(published) < 4 else 1
+
+    def observe(event):
+        if event.kind == "started":
+            beside.append(len(running))
+            running.add(event.row)
+        elif event.kind == "published":
+            running.discard(event.row)
+            published.append(event.row)
+
+    monkeypatch.setattr(jobs, "_MEMORY_CHECK_SECONDS", 0.05)
+    monkeypatch.setattr(jobs, "available_memory", available)
+    limits = machine.Limits(2, 6, 7, 2**40)
+    batch = run_jobs(rows, processes=limits, project_run=_slow, on_event=observe)
+    assert {run.status for run in batch.values()} == {"completed"}
+    # Two rows start, two more one after another, and the last two together.
+    assert beside == [0, 1, 0, 0, 0, 1]
+
+
+def test_a_shortage_after_the_solve_costs_a_row_only_its_numbers(tmp_path, monkeypatch):
+    rows = [_job(tmp_path, name) for name in "ab"]
+    solved, seen = [], []
+
+    def observe(event):
+        seen.append((event.row, event.kind))
+        if event.kind == "finished":
+            solved.append(event.row)
+
+    monkeypatch.setattr(jobs, "_MEMORY_CHECK_SECONDS", 0)
+    monkeypatch.setattr(jobs, "available_memory", lambda: -(len(solved) == 2))
+    limits = machine.Limits(2, 2, 4, 2**40)
+    batch = run_jobs(rows, processes=limits, project_run=_slow, on_event=observe)
+    # Both rows are solved, so the one that is stopped does not start again.
+    assert sorted(solved) == ["a", "b"]
+    assert [kind for _, kind in seen].count("queued") == 2
+    assert {run.status for run in batch.values()} == {"completed"}
 
 
 def test_a_solved_row_is_published_if_its_process_dies_later(tmp_path, monkeypatch):

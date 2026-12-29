@@ -81,7 +81,6 @@ def _study(
             path.stem,
             path,
             directory / f"{path.stem}.run.json",
-            workers=1,
             coordinates={axis: coordinate},
             **settings,
         )
@@ -134,7 +133,6 @@ def _static_timed_cut(directory: Path) -> Example:
             row,
             path,
             directory / f"{row}.run.json",
-            workers=1,
             time_outputs=TimeSelection(delivery=True),
         )
         for row, path in zip(("shared", "rerouted"), inputs, strict=True)
@@ -174,7 +172,6 @@ def _time(name: str, directory: Path) -> Example:
         name,
         source,
         directory / f"{name}.run.json",
-        workers=1,
         names="/timed",
         time_outputs=TimeSelection(delivery=True, tables_at=captures),
     )
@@ -201,9 +198,7 @@ def make_example(name: str, directory: Path) -> Example:
             directory,
             {name: _resource(name) for name in ("metro.recipe.yaml", "metros.yaml")},
         )
-        job = ModelJob(
-            "metro", {}, directory / "metro.run.json", workers=1, recipe=inputs[0]
-        )
+        job = ModelJob("metro", {}, directory / "metro.run.json", recipe=inputs[0])
         return Example(
             (job,),
             None,
@@ -211,7 +206,7 @@ def make_example(name: str, directory: Path) -> Example:
         )
 
     (source,) = _write_inputs(directory, {"fabric.yaml": _resource("fabric.yaml")})
-    job = ModelJob("fabric", source, directory / "fabric.run.json", workers=1)
+    job = ModelJob("fabric", source, directory / "fabric.run.json")
     return Example(
         (job,),
         None,

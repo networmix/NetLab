@@ -961,7 +961,6 @@ def _reject_imported(job: ModelJob) -> None:
 def _prepare_jobs(
     rows: Sequence[ModelJob],
     steps: Mapping[str, Step] | None,
-    processes: int,
     limit: float | None,
     *,
     inputs: _Grant | None = None,
@@ -1006,7 +1005,6 @@ def _prepare_jobs(
     )
     ready, refused, input_errors = _check_jobs(
         plan,
-        processes,
         extra_inputs=(path for path in originals if path not in covered),
         locate_source=binding.location if binding.allowed is not None else None,
         output_check=output_check,

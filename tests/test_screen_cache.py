@@ -17,6 +17,7 @@ from netlab import (
     read_run,
     run_jobs,
     run_record,
+    tasks,
     write_plan,
 )
 from netlab.cli import main
@@ -94,7 +95,9 @@ def ask(tmp_path, capsys):
     def ask(screen, paths, request=SELECTION, *options):
         file = tmp_path / "request.json"
         file.write_text(json.dumps(request))
-        main(["screens", screen, *map(str, paths), "--request", str(file), *options])
+        # One reader is this process, where a test can count what it reads.
+        command = ["screens", screen, *map(str, paths), "--request", str(file)]
+        main([*command, "--jobs", "1", *options])
         return capsys.readouterr().out
 
     return ask
@@ -388,27 +391,39 @@ def test_jobs_read_in_parallel_what_is_not_stored(
     alone = printed(study_view(direct(plan, paths), **SELECTION))
     parallel = (*options, "--jobs", "2")
     reads.clear()
-    assert ask("study", paths[:1], SELECTION, *options) and len(reads) == 1
-    reads.clear()
     assert ask("study", paths, SELECTION, *parallel) == alone
-    # The worker has stored the other summary.
-    assert ask("study", paths, SELECTION, *options) == alone
+    assert reads == []
+    # The workers have stored the summaries, so that nobody needs a worker again.
+    queue = tasks.TaskQueue
+    monkeypatch.delattr(tasks, "TaskQueue")
+    assert ask("study", paths, SELECTION, *parallel) == alone
+    assert reads == []
+    paths[1].write_bytes(paths[1].read_bytes() + b"\n")
+    assert ask("study", paths, SELECTION, *parallel) == alone
+    assert len(reads) == 1
+    monkeypatch.setattr(tasks, "TaskQueue", queue, raising=False)
+    reads.clear()
     whole = json.loads(alone)["participants"]["rows"][0]
     query = whole["composition_query"] | {"focus": None}
     first = ask("study", paths, query, *parallel)
+    reads.clear()
     assert ask("study", paths, query, *options) == first
     assert reads == []
 
-    # The first record in the order of the command names the refusal.
+    # The first record in the order of the command names the refusal, also if the
+    # second one cannot even be opened.
     paths[0].write_text("{}")
     paths[1].write_text("[]")
-    errors = []
-    for jobs in ("1", "2"):
-        with pytest.raises(SystemExit) as refused:
-            ask("study", paths, SELECTION, *options, "--jobs", jobs)
-        assert refused.value.code == 2
-        errors.append(capsys.readouterr().err)
-    assert errors[0] == errors[1] and str(paths[0]) in errors[0]
+    for present in (True, False):
+        errors = []
+        for jobs in ("1", "2"):
+            with pytest.raises(SystemExit) as refused:
+                ask("study", paths, SELECTION, *options, "--jobs", jobs)
+            assert refused.value.code == 2
+            errors.append(capsys.readouterr().err)
+        assert errors[0] == errors[1] and str(paths[0]) in errors[0]
+        if present:
+            paths[1].unlink()
 
 
 def test_jobs_must_be_positive(published, ask, capsys):

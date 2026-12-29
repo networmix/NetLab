@@ -756,7 +756,9 @@ class _FilePairs:
             base = self.bases[group]
             variants = [job.row]
         else:
-            self.waiting.setdefault(group, []).append(job.row)
+            # A row that was put back into the queue is built once more.
+            if job.row not in (names := self.waiting.setdefault(group, [])):
+                names.append(job.row)
             return
         try:
             _check_shared_evidence(

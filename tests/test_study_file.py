@@ -5,6 +5,7 @@ import textwrap
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from netlab_model import (
@@ -19,10 +20,13 @@ from netlab_model import (
 from netlab_topogen import Step
 from netlab_topogen import run as build
 
+import netlab.jobs as jobs_module
+import netlab.study_file as study_file_module
 from netlab import (
     InputError,
     PublicationError,
     compare,
+    machine,
     read_plan,
     read_run,
     readings,
@@ -959,6 +963,182 @@ def test_missing_record_keeps_the_other_answers_without_a_table(
     assert any(issue.get("row") == "capacity-1" for issue in reply["issues"])
 
 
+def test_run_gives_the_same_answers_whatever_the_machine_has_free(
+    tmp_path, monkeypatch, capsys
+):
+    source = EXAMPLES / "capacity.yaml"
+    replies = []
+    for processors, free, line in (
+        (8, 64, "2 at a time, then up to 3 as memory allows (7 processors and 32 GiB"),
+        (8, 2, "1 at a time, then up to 3 as memory allows (7 processors and 1 GiB"),
+        (1, 64, "1 at a time (1 processor and 32 GiB to share)"),
+    ):
+        monkeypatch.setattr(machine, "available_processors", lambda n=processors: n)
+        monkeypatch.setattr(machine, "available_memory", lambda n=free: n * 1024**3)
+        folder = tmp_path / f"{processors}-{free}"
+        main(["run", str(source), "--output-dir", str(folder), "--json"])
+        out, err = capsys.readouterr()
+        assert f"rows: {line}" in err
+        data = json.loads(out)["data"]
+        replies.append(([row["row"] for row in data["rows"]], data["comparison"]))
+    assert replies[0] == replies[1] == replies[2]
+    main(["run", str(source), "--output-dir", str(tmp_path / "n"), "--jobs", "2"])
+    assert "at a time" not in capsys.readouterr().err
+
+
+def _stated(row):
+    """What a printed row has whatever the time and the place of its run."""
+    return row["row"], row["status"], row["coordinates"], row["summary"]
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_shortage_of_memory_puts_rows_back_and_changes_no_answer(
+    tmp_path, monkeypatch, capsys, shared
+):
+    source = EXAMPLES / "capacity.yaml"
+    if shared:
+        source = tmp_path / "study.yaml"
+        source.write_text(_generated() + "  shared_through: start\n")
+    monkeypatch.setattr(machine, "available_processors", lambda: 8)
+    monkeypatch.setattr(machine, "available_memory", lambda: 128 * 1024**3)
+    monkeypatch.setattr(jobs_module, "_MEMORY_CHECK_SECONDS", 0)
+    replies, plans = [], []
+    for free in (1, -1):
+        # Two looks let the second and the third row start.
+        looks = iter([1, 1])
+        monkeypatch.setattr(
+            jobs_module, "available_memory", lambda n=free, ahead=looks: next(ahead, n)
+        )
+        folder = tmp_path / f"free{free}"
+        main(["run", str(source), "--output-dir", str(folder), "--json"])
+        out, err = capsys.readouterr()
+        stopped = err.count("stopped because free memory ran out, will start again")
+        data = json.loads(out)["data"]
+        # Every check stops one row until one is left, which always goes on.
+        assert stopped == (0 if free > 0 else len(data["rows"]) - 1)
+        assert {row["status"] for row in data["rows"]} == {"completed"}
+        replies.append((list(map(_stated, data["rows"])), data["comparison"]))
+        plan = json.loads(next(folder.glob("*.plan.json")).read_text())
+        plans.append([row["effective"] for row in plan["rows"]])
+        assert not list(folder.glob("*.spool*"))
+    assert replies[0] == replies[1]
+    assert plans[0] == plans[1]
+
+
+def test_rows_that_are_built_twice_are_still_compared_with_their_pairs(
+    tmp_path, monkeypatch
+):
+    text = (
+        (EXAMPLES / "two-nodes.yaml").read_text()
+        + """
+recipe: [{add: {physical: {x: {attrs.seed: $seed}}}}]
+study:
+  vars: {seed: [11, 12], design: {A: {}, B: {}}}
+  metrics: [delivered]
+  baseline: {design: A}
+  shared_through: add
+"""
+    )
+    file = study(tmp_path, text)
+    built = []
+
+    def observe(event):
+        if (event.kind, event.stage) == ("finished", "build"):
+            built.append(event.row)
+
+    monkeypatch.setattr(jobs_module, "_MEMORY_CHECK_SECONDS", 0)
+    monkeypatch.setattr(jobs_module, "available_memory", lambda: -(len(built) == 4))
+    rows = list(file.jobs)
+    batch = run_jobs(
+        rows,
+        processes=machine.Limits(4, 4, 8, 2**40),
+        report=file.settings,
+        on_event=observe,
+    )
+    assert len(rows) == 4 and len(built) > 4
+    assert {run.status for run in batch.values()} == {"completed"}
+
+
+def test_the_number_of_readers_does_not_change_the_refusal(tmp_path, capsys):
+    source = EXAMPLES / "capacity.yaml"
+    main(["run", str(source), "--output-dir", str(tmp_path / "a"), "--json"])
+    plan = json.loads(capsys.readouterr().out)["data"]["plan"]
+    first, second, third = sorted((tmp_path / "a").glob("*.run.json"))
+    compared = ["compare", plan["path"], *map(str, (first, second, third))]
+    compared += ["--plan-sha256", plan["sha256"], "--input", str(source)]
+    folders = ["diff", str(tmp_path / "a"), str(tmp_path / "a")]
+    records = ["diff", str(first), str(second)]
+    first.write_text("{}")
+    second.write_text("[]")
+    # `diff` looks for both named records before it reads one.
+    for command, present, named in (
+        (compared, True, first),
+        (folders, True, first),
+        (records, True, first),
+        (compared, False, first),
+        (records, False, second),
+    ):
+        if not present:
+            second.unlink(missing_ok=True)
+        errors = set()
+        for jobs in ([], ["--jobs", "1"], ["--jobs", "3"]):
+            with pytest.raises(SystemExit) as refused:
+                main([*command, *jobs])
+            assert refused.value.code == 2
+            errors.add(capsys.readouterr().err)
+        (error,) = errors
+        assert [one.name for one in (first, second) if one.name in error] == [
+            named.name
+        ]
+
+
+def test_a_variant_that_is_built_again_before_its_base_is_one_pair(monkeypatch):
+    checked = []
+
+    def check(traces, pairs, boundary):
+        checked.append([(base, name, traces[name]) for base, name in pairs])
+
+    monkeypatch.setattr(study_file_module, "_check_shared_evidence", check)
+    pairs = study_file_module._FilePairs(
+        {"axis": "design", "baseline": "A", "shared_through": "add"}
+    )
+    base, variant = (
+        SimpleNamespace(row=name, coordinates={"design": name}) for name in "AB"
+    )
+    pairs.check(variant, "first")
+    pairs.check(variant, "second")
+    pairs.check(base, "base")
+    assert checked == [[("A", "B", "second")]]
+
+
+def test_compare_reads_several_records_at_once_by_default(
+    tmp_path, monkeypatch, capsys
+):
+    import netlab.study as study_module
+
+    source = EXAMPLES / "capacity.yaml"
+    main(["run", str(source), "--output-dir", str(tmp_path), "--json"])
+    plan = json.loads(capsys.readouterr().out)["data"]["plan"]
+    records = sorted(map(str, tmp_path.glob("*.run.json")))
+    asked = ["compare", plan["path"], *records, "--plan-sha256", plan["sha256"]]
+    asked += ["--input", str(source), "--json"]
+    sizes, replies = [], []
+    queue = study_module.TaskQueue
+
+    def counted(workers, **options):
+        sizes.append(workers)
+        return queue(workers, **options)
+
+    monkeypatch.setattr(study_module, "TaskQueue", counted)
+    monkeypatch.setattr(machine, "available_processors", lambda: 8)
+    for free, jobs in ((64, []), (4, []), (1, []), (1, ["--jobs", "2"])):
+        monkeypatch.setattr(machine, "available_memory", lambda n=free: n * 1024**3)
+        main([*asked, *jobs])
+        replies.append(capsys.readouterr().out)
+    assert sizes == [3, 2, 1, 2]
+    assert len(set(replies)) == 1
+
+
 def test_cli_refused_question_keeps_the_other_metrics_and_pairs(tmp_path, capsys):
     source = tmp_path / "study.yaml"
     source.write_text(
@@ -1245,7 +1425,9 @@ def test_shared_boundary_at_second_build(tmp_path, capsys, varied_start):
     source.write_text(_generated(varied_start) + "  shared_through: add\n")
     for cmd in ("check", "run", "build"):
         args = (
-            ["--deadline", 15] if cmd == "check" else ["--output-dir", tmp_path / cmd]
+            ["--deadline", 15]
+            if cmd == "check"
+            else ["--jobs", 1, "--output-dir", tmp_path / cmd]
         )
         with pytest.raises(SystemExit) as exc:
             main([cmd, str(source), *map(str, args), "--json"])

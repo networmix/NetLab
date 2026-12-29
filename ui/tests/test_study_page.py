@@ -1,6 +1,7 @@
 """What the page of a study asks of the workspace: the runs of a project, and two of them."""
 
 import json
+from hashlib import sha256
 from queue import Queue
 from shutil import copytree
 from threading import Event
@@ -9,10 +10,10 @@ from time import monotonic, sleep
 import pytest
 import yaml
 
-from netlab import ModelJob, read_run, readings, run_jobs, write_plan
+from netlab import ModelJob, read_plan, read_run, readings, run_jobs, write_plan
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
-from netlab.views import screen_summary
+from netlab.views import screen_cache, screen_report, screen_summary
 from netlab_ui import _screen_networks
 from netlab_ui import workspace as workspace_module
 from netlab_ui._screen_networks import ScreenNetworks
@@ -647,7 +648,7 @@ study:
   metrics: [delivered]
   baseline: {capacity: 6}
 """)
-    workspace = open_workspace(tmp_path)
+    workspace = open_workspace(tmp_path, rows_at_once=1)
     published, go_on = Event(), Event()
     event, read, seen = workspace._job_event, workspace._read_screen_row, []
 
@@ -690,6 +691,52 @@ study:
         assert len(seen) == 2
     finally:
         go_on.set()
+        workspace.close()
+
+
+@pytest.mark.parametrize("study", [True, False])
+def test_study_opens_no_record_that_the_workspace_has_just_solved(tmp_path, study):
+    network = """
+network:
+  nodes: {a: {}, b: {}}
+  links: {ab: {ends: [a, b], capacity: CAPACITY}}
+domains:
+  net: {nodes: "**", forwarding: {routing: shortest_paths}}
+demands: {main: {source: a, destination: b, rate: 10}}
+questions: {placed: {type: placement, demands: main}}
+"""
+    variants = """study:
+  vars: {capacity: [6, 10]}
+  metrics: [delivered]
+  baseline: {capacity: 6}
+"""
+    text = network.replace("CAPACITY", "$capacity") + variants
+    source = tmp_path / "own.yaml"
+    source.write_text(text if study else network.replace("CAPACITY", "6"))
+    folder = screen_cache._cache_root() / "screen-summaries"
+    workspace = open_workspace(tmp_path)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        draft = workspace.source({"id": entry["id"]})
+        chosen = {key: draft[key] for key in ("id", "revision")}
+        job = workspace.start({"study": chosen} if study else {"model": chosen})
+        while workspace.job_snapshot(job["id"])["status"] == "running":
+            sleep(0.05)
+        records = sorted(tmp_path.rglob("*.run.json"))
+        assert len(records) == (2 if study else 1)
+        kept = set(folder.iterdir())
+        assert len(kept) == 2 * len(records)  # a summary and a network
+        plans = [read_plan(plan) for plan in tmp_path.rglob("plan.json")]
+        report = screen_report(plans[0].report if plans else {})
+        for path in records:
+            run, digest = read_run(path), sha256(path.read_bytes()).hexdigest()
+            summary = json.loads(json.dumps(screen_summary(run, report=report)))
+            stored = screen_cache.read_summary(digest, report, run.content_sha256)
+            assert stored == {**summary, "_file_sha256": digest}
+        # Study takes these entries: a record that it opened would leave another one.
+        ready(workspace, {})
+        assert set(folder.iterdir()) == kept
+    finally:
         workspace.close()
 
 
@@ -761,7 +808,7 @@ study: {vars: {capacity: ROWS}}
         )
         assert published.wait(60)
         # The plan is there already, but it changes with every row of this job.
-        (folder,) = (one for one in tmp_path.iterdir() if one.is_dir())
+        (folder,) = tmp_path.glob("results-*")
         assert (folder / "plan.json").exists()
         assert {one["kind"] for one in workspace.result_files({})["files"]} == {"run"}
         workspace.cancel(job["id"])

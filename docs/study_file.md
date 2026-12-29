@@ -114,18 +114,22 @@ For each declared study, `run` and `build` write `NAME.plan.json` beside the rec
 file declares a study if `vars` gives its rows coordinates or `study` has any other field.
 An empty section, `study: {}` or `study: {vars: {}}`, declares nothing and leaves no plan.
 It keeps the rows and what the study declares: the selected questions, the metrics, the
-baseline and the claims. The `Plan` line of the output gives its SHA-256. With metrics
-and a baseline the command then compares the rows, and `--jobs` also limits the number
-of workers of this comparison.
+baseline and the claims. With metrics and a baseline the command then compares the rows,
+with the numbers that the process of each row has read.
+
+The `Plan` line of the output gives the SHA-256 of the plan. It names this one
+publication: the plan has the receipts of the records, and a record has the time and the
+threads of its run, so another run gives another digest. The study itself is named by
+`job.study.sha256`, the digest of its source file, which every row of the plan has.
 
 You can repeat the comparison later from the saved files. It checks every record against
 the plan and the plan against the digest, so keep the digest apart from the results. Run
 the capacity example, set `PLAN_SHA256` to the printed value and compare again:
 
 ```bash
-netlab run docs/examples/study/capacity.yaml --output-dir out --jobs 2
+netlab run docs/examples/study/capacity.yaml --output-dir out
 netlab compare out/capacity.plan.json out/capacity-*.run.json \
-  --plan-sha256 "$PLAN_SHA256" --input docs/examples/study/capacity.yaml --jobs 2
+  --plan-sha256 "$PLAN_SHA256" --input docs/examples/study/capacity.yaml
 ```
 
 If the steps read files, add an `--input` for each. [Save and reopen a

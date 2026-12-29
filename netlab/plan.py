@@ -511,10 +511,8 @@ def _job_record(submitted: ModelJob, prepared: ModelJob, base: Path) -> dict:
         ],
         "names": [names] if isinstance(names, str) else names,
         "results": _write_document(_input(submitted.results, "results", files=True)),
-        "workers": _input(
-            prepared.workers if submitted.workers is None else submitted.workers,
-            "workers",
-        ),
+        # Without a number the run divides the processors between its rows.
+        "workers": _input(submitted.workers, "workers"),
         "outputs": None
         if outputs is None
         else dict(_normalize_static_outputs(outputs)),
@@ -579,7 +577,7 @@ def _read_job(value: object, binding: _Inputs) -> ModelJob:
         libraries=libraries,
         names=tuple(names),
         results=results,
-        workers=_integer(data["workers"]),
+        workers=None if data["workers"] is None else _integer(data["workers"]),
         outputs=_read_static(data["outputs"], publish=False),
         timeout=None if data["timeout"] is None else _number(data["timeout"]),
         coordinates={

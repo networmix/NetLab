@@ -833,7 +833,7 @@ def test_launch_uses_selected_path_and_browser_option(
     def open_workspace(
         path, *, solve_seconds, build_seconds, rows_at_once, row_memory_mib
     ):
-        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, 1)
+        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, None)
         assert row_memory_mib == budget
         opened.append(path)
         return SimpleNamespace(row_memory_bytes=(row_memory_mib or 3072) * 1024**2)
@@ -859,14 +859,16 @@ def test_launch_uses_selected_path_and_browser_option(
     out, err = capsys.readouterr()
     assert out == f"{url}\n"
     memory = "adaptive memory per row" if budget is None else "8 GiB per row"
-    assert err == f"netlab ui: 1 row(s) at once, {memory}.\n"
+    assert err == (
+        f"netlab ui: rows at once as memory and processors allow, {memory}.\n"
+    )
 
 
 def test_invalid_project_does_not_report_readiness(service, monkeypatch, capsys):
     def open_workspace(
         path, *, solve_seconds, build_seconds, rows_at_once, row_memory_mib
     ):
-        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, 1)
+        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, None)
         assert row_memory_mib is None
         raise WorkspaceError("Project cannot be opened")
 
@@ -893,7 +895,7 @@ def test_cold_record_check_reports_progress_without_the_path(
     def open_workspace(
         path, *, solve_seconds, build_seconds, rows_at_once, row_memory_mib
     ):
-        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, 1)
+        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, None)
         assert row_memory_mib is None
         assert path == record
         assert capsys.readouterr() == ("", "netlab ui: Checking the run record…\n")

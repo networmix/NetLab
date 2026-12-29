@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import ctypes
 import gc
 import math
 import multiprocessing
 import os
 import signal
+import sys
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from contextlib import suppress
+from functools import cache
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
+from pathlib import Path
 from threading import Lock, get_ident
 from time import monotonic
 from traceback import format_exc
@@ -69,6 +74,55 @@ def _wait_for_message(
             raise EOFError("Worker exited before replying")
         if deadline is not None and monotonic() >= deadline:
             raise TimeoutError("Task timeout", timeout)
+
+
+@cache
+def _libproc() -> ctypes.CDLL:
+    return ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+
+
+def _children(pid: int) -> list[int]:
+    """The processes that this one started and that still run."""
+    if sys.platform == "darwin":
+        size = 256
+        while True:
+            found = (ctypes.c_int * size)()
+            # 6 is PROC_PPID_ONLY. The reply is a number of bytes.
+            count = _libproc().proc_listpids(6, pid, found, ctypes.sizeof(found))
+            count //= ctypes.sizeof(ctypes.c_int)
+            if count < size:
+                return [one for one in found[: max(0, count)] if one]
+            size *= 2
+    children = []
+    for path in Path("/proc").glob("[0-9]*/stat"):
+        # A process can end at any moment. Its name can contain spaces and brackets.
+        with suppress(OSError, ValueError, IndexError):
+            if int(path.read_text().rsplit(")", 1)[-1].split()[1]) == pid:
+                children.append(int(path.parent.name))
+    return children
+
+
+def _end(process: BaseProcess) -> None:
+    """Kill a worker with the processes that its tasks started, and wait for it.
+
+    They would go on beside the next attempt. The worker cannot have a process group
+    of its own, because the workspace counts and stops a run by its group.
+    """
+    if process.is_alive() and process.pid is not None:
+        # A stopped process starts no other and stays the parent of its children.
+        tree, size = [process.pid], 0
+        while hasattr(signal, "SIGSTOP") and len(tree) > size:
+            # Look again for what a process started just before it stopped.
+            size = len(tree)
+            for pid in tree:
+                with suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGSTOP)
+                tree += [one for one in _children(pid) if one not in tree]
+        for pid in tree[1:]:
+            with suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
+        process.kill()
+    process.join()
 
 
 class TaskQueue:
@@ -149,9 +203,7 @@ class TaskQueue:
             with self._lock:
                 del self._workers[get_ident()]
                 channel.close()
-                if process.is_alive():
-                    process.kill()
-                process.join()
+                _end(process)
             if isinstance(error, (EOFError, OSError)) and not isinstance(
                 error, TimeoutError
             ):
@@ -176,26 +228,32 @@ class TaskQueue:
         if exc is not None:
             self._stop(exc)
             return
+        self.close()
+
+    def close(self) -> None:
+        """Stop the workers when their tasks are done. It can be called again."""
         try:
             self._shutdown(False)
         except BaseException as error:
             self._stop(error)
             raise
 
+    def kill(self) -> None:
+        """Stop the workers at once. Their tasks fail, and the queue takes no others."""
+        self._shutdown(True)
+
     def _shutdown(self, cancel: bool) -> None:
         if cancel:
             with self._lock:
                 self._stopping = True
                 for process, _ in self._workers.values():
-                    if process.is_alive():
-                        process.kill()
+                    _end(process)
         self._executor.shutdown(cancel_futures=cancel)
-        for process, channel in self._workers.values():
+        while self._workers:
+            _, (process, channel) = self._workers.popitem()
             channel.close()
             process.join(1)
-            if process.is_alive():
-                process.kill()
-                process.join()
+            _end(process)
 
     def _stop(self, original: BaseException) -> None:
         try:
