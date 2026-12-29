@@ -1,5 +1,6 @@
 """Process timeouts and worker recovery with engine-free callables."""
 
+import atexit
 import gc
 import os
 import signal
@@ -145,6 +146,27 @@ def test_workers_lost_while_receiving_only_fail_assigned_tasks():
                 with pytest.raises(ProcessExpired):
                     future.result(timeout=25)
             assert [f.result(timeout=25) for f in healthy] == [1, 2, 4, 8, 16]
+
+
+def _hang(finished: Path) -> None:
+    finished.touch()
+    time.sleep(60)
+
+
+def _hang_at_exit(finished: Path) -> int:
+    atexit.register(_hang, finished)
+    return os.getpid()
+
+
+def test_worker_that_hangs_at_its_exit_is_stopped(tmp_path):
+    finished = tmp_path / "finished"
+    with TaskQueue() as queue:
+        worker = queue.submit(_hang_at_exit, finished).result(timeout=25)
+        started = time.monotonic()
+    assert time.monotonic() - started < 10
+    assert finished.exists()
+    with pytest.raises(ProcessLookupError):
+        os.kill(worker, 0)
 
 
 def _leave_helper(release: Path, finished: Path) -> None:

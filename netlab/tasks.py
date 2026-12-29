@@ -57,6 +57,8 @@ def _serve(channel: Connection, modules: tuple[str, ...]) -> None:
             try:
                 setup, *request = channel.recv()
             except EOFError:
+                # The process ends: do not spend time on tearing its models down.
+                gc.freeze()
                 return
             for initializer, arguments in setup:
                 initializer(*arguments)
