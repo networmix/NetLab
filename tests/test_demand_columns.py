@@ -114,11 +114,9 @@ def test_the_demand_rows_that_cases_share_cannot_be_changed(outcomes, tmp_path):
         ScreenStudy.from_summaries([json.loads(json.dumps(summary))]),
     )
     assert studies[0].rows == studies[1].rows
-    readings = (
-        summary["demand_readings"],
-        *(s.rows[0].demand_readings for s in studies),
-    )
-    for cases in readings:
+    columns = summary["demand_readings"]["columns"]
+    assert len({tuple(column) for column in columns}) == len(columns)
+    for cases in (s.rows[0].demand_readings for s in studies):
         own = list(cases.values())
         assert len({id(entry) for entry in own}) == len(own) == 5
         assert not [part for *_, rows in own for part in _changeable(rows)]
