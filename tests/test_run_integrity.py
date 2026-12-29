@@ -134,12 +134,13 @@ def test_a_mistake_after_the_answers_are_written_is_not_sealed(tmp_path, change)
 
 
 def test_the_digest_is_of_the_answer_that_is_sealed(tmp_path):
-    def rename(record):
+    def remeasure(record):
         (answer,) = record["questions"][0]["observation"]["document"]["answers"]
-        answer["result"]["studies"][0]["name"] = "Other study"
+        # A bound that only the engine knows, which nothing else in the answer repeats.
+        answer["units_report"]["augmented_cost_sum"] += 1
 
     model = ROOT / "tests/data/models/failover.yaml"
-    job, sealed = _changed(tmp_path, rename, model, "margin_two")
+    job, sealed = _changed(tmp_path, remeasure, model, "margin_two")
     assert isinstance(sealed, _SealedJob), sealed
     (question,) = sealed.record["questions"]
     document = question["observation"]["document"]

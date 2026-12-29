@@ -828,7 +828,7 @@ def test_time_metadata_is_bound_to_each_run_of_the_exact_question(
                 question["expected"]["metrics_sha256"] = fingerprint(
                     observation["time_metrics"]
                 )
-                message = rf"Question 'timed': observation\.document run\.{field}"
+                message = rf"Question 'timed': .*run/{field}: time run {field} does not"
             else:
                 # Model's answers schema diagnoses inconsistent runs before the binding.
                 message = rf"Question 'timed': .*run/{field}.*share their metadata"

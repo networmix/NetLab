@@ -256,7 +256,9 @@ The check starts with the form of the record: its schema and status, then the
 durations and timeouts. A duration is a finite nonnegative number of wall-clock
 seconds, whatever the time unit of the model, and a timeout is a finite
 positive one; either can also be `null`. NetLab validates every answer with
-`build_answers` of NetLab-Model. Its digest is `expected.answer_sha256`. The
+`build_answers` of NetLab-Model, which compares it with all that its question
+fixes in the model: studies, cases, demands, ends, units, seeds, scales, limits
+and the settings of time runs. Its digest is `expected.answer_sha256`. The
 equipment totals have to be those of the model. The names, types, solvers, units and order of the
 questions have to agree with the model and the selection, and `failure_seeds`
 with the seeds of the studies in the answer. A placement has to agree with its

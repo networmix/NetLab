@@ -874,6 +874,6 @@ def test_a_resealed_rate_unit_must_match_the_effective_model(tmp_path):
     wire["content_sha256"] = fingerprint(wire)
     job.output.write_text(json.dumps(wire))
     with pytest.raises(
-        ValueError, match="Question 'healthy': .*rate_unit must be 'Gb/s'"
+        ValueError, match="Question 'healthy': .*rate_unit: must be 'Gb/s'"
     ):
         read_run(job.output)
