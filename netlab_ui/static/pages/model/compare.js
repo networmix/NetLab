@@ -7,6 +7,7 @@ import { chosenMetrics, metricChoices, studyMetrics } from "../../editing/metric
 import * as study from "../../editing/vary.js";
 import { line, listed, scalar, typed } from "./values.js";
 import { entry } from "./entry.js";
+import { refusal } from "./parts.js";
 import { text } from "./text.js";
 
 const words = text.vary;
@@ -50,7 +51,7 @@ export function createCompare(desk) {
     show();
     const sheet = dialog(words.title(label), form("", [field(words.between, where), titlesField, listField], words.go, [button(text.cancel, () => sheet.close())], () => {
       const options = names(titles.value), many = listed(list.value);
-      if (where.value === "names" && options.length < 2 || where.value === "values" && !many) return words.needTwo;
+      if (where.value === "names" && options.length < 2 || where.value === "values" && !many) return refusal(list.value, words.needTwo);
       sheet.close();
       desk.edit(draft => study.vary(draft, path, value, where.value === "names" ? { options } : where.value === "values" ? { values: many } : { axis: where.value.slice(5) }));
       return null;
@@ -70,7 +71,7 @@ export function createCompare(desk) {
     const list = input({ value: "1, 2, 3, 4, 5", inputmode: "numeric" });
     const sheet = dialog(words.seeds, form("", [field(words.values, list)], words.go, [button(text.cancel, () => sheet.close())], async () => {
       const seeds = listed(list.value);
-      if (!seeds?.every(Number.isInteger)) return words.needTwo;
+      if (!seeds?.every(Number.isInteger)) return refusal(list.value, words.needTwo);
       const result = await desk.edit(draft => {
         if (!study.addSeeds(draft, seeds)) return { problem: words.noSeed };
         study.settle(draft);

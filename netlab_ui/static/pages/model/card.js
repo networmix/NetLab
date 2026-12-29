@@ -15,7 +15,7 @@ import { number } from "../../editing/yaml.js";
 import { described } from "../../editing/copies.js";
 import { entry } from "./entry.js";
 import { routeOptions } from "./forms.js";
-import { amount, clean, recordsOf } from "./parts.js";
+import { amount, clean, recordsOf, refusal } from "./parts.js";
 import { text } from "./text.js";
 import { readable } from "./values.js";
 
@@ -37,7 +37,7 @@ export function createCard(desk) {
   function numberField(label, value, accepts, change, { unit, locked, bad = text.needNumber } = {}) {
     const node = input({ value: locked && typeof value === "number" ? value.toLocaleString("en-US") : shown(value), inputmode: "decimal", "aria-label": label, readonly: locked ? "" : null });
     const put = current(change);
-    entry(node, () => { const typed = amount(node.value); return accepts(typed) ? put(typed, node) : bad; });
+    entry(node, () => { const typed = amount(node.value); return accepts(typed) ? put(typed, node) : refusal(node.value, bad); });
     return field(label, node, null, unit ? element("span", {}, unit) : undefined);
   }
 
@@ -47,7 +47,7 @@ export function createCard(desk) {
     if (value === null || !desk.editable) return node;
     const each = desk.compare.varied(value, (now, set) => {
       const box = input({ value: shown(now), inputmode: "decimal", "aria-label": label }), put = current(set);
-      return entry(box, () => { const typed = amount(box.value); return typed >= 0 ? put(typed) : text.needZero; });
+      return entry(box, () => { const typed = amount(box.value); return typed >= 0 ? put(typed) : refusal(box.value, text.needZero); });
     });
     const items = desk.compare.items([...path, name], value, label);
     if (!items.length) return node;

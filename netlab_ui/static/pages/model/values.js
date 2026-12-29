@@ -4,15 +4,16 @@ import { parseDocument } from "../../editor-deps.js";
 import { element, input, select } from "../../frame/controls.js";
 import { flow } from "../../editing/yaml.js";
 import { entry } from "./entry.js";
-import { amount, scaledAmount } from "./parts.js";
+import { amount, refusal, rounds, scaledAmount } from "./parts.js";
 import { text } from "./text.js";
 
 const words = text.record;
 let lists = 0;
 
-/** What a person typed as a value of YAML: a number, a list or a name. */
+/** What a person typed as a value of YAML: a number, a list or a name. It is undefined if the page would round a number in it. */
 export function loose(said) {
   const tree = parseDocument(said.trim());
+  if (rounds(said)) return undefined;
   return tree.errors.length || /^[*&!|>%@`]/.test(said.trim()) ? said.trim() : tree.toJS() ?? undefined;
 }
 
@@ -21,7 +22,7 @@ export const scalar = value => value !== null && typeof value !== "object";
 /** The values of a list that a person typed, or null if fewer than two differ. A comma in quotes is part of its value. */
 export function listed(said) {
   const parts = [...said.matchAll(/\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,]*)\s*(?:,|$)/g)], all = parts.map(([, one]) => one.trim()).filter(Boolean).map(loose);
-  return all.length > 1 && all.every(scalar) && new Set(all).size === all.length ? all : null;
+  return all.length > 1 && all.every(one => one !== undefined && scalar(one)) && new Set(all).size === all.length ? all : null;
 }
 
 /** The same list as text. A name has quotes where it would be read as something else without them. */
@@ -32,7 +33,7 @@ export function line(value, set, { read = said => said.trim(), write = String, b
   const node = input({ value: value == null ? "" : write(value), ...more });
   entry(node, () => {
     const next = node.value.trim() ? read(node.value) : undefined;
-    return next === undefined && node.value.trim() ? bad : set(next);
+    return next === undefined && node.value.trim() ? refusal(node.value, bad) : set(next);
   });
   if (!options.length) return node;
   const id = `options-${lists += 1}`;
@@ -52,7 +53,7 @@ export function raw(value, set) {
   const shown = value === undefined ? "" : pretty(value), node = element("textarea", { rows: String(Math.min(14, shown.split("\n").length)), spellcheck: "false" }, shown);
   return entry(node, () => {
     const tree = parseDocument(node.value);
-    return tree.errors.length ? tree.errors[0].message.split("\n")[0] : set(node.value.trim() ? tree.toJS() : undefined);
+    return tree.errors.length ? tree.errors[0].message.split("\n")[0] : rounds(node.value) ? text.needYaml : set(node.value.trim() ? tree.toJS() : undefined);
   });
 }
 function pretty(value, depth = 0) {

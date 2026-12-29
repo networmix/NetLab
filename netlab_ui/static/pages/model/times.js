@@ -5,7 +5,7 @@ import { changes, common, domainAt, needDomain, sharesTime } from "../../editing
 import { addedLines, Draft } from "../../editing/draft.js";
 import { tip } from "../../frame/tips.js";
 import { changeRows, firstOf } from "./besides.js";
-import { amount, unused } from "./parts.js";
+import { amount, refusal, unused } from "./parts.js";
 import { text } from "./text.js";
 
 const key = path => JSON.stringify(path);
@@ -125,7 +125,7 @@ export function timesForm(draft, view, before = null, { whole = false, unsaved =
     /** What is wrong with the first field that has no time in it, or null. */
     get problem() {
       const name = Object.keys(fields).find(one => !fits(one, amount(fields[one].value)));
-      return name ? words.need(title(name), above.includes(name)) : null;
+      return name ? refusal(fields[name].value, words.need(title(name), above.includes(name))) : null;
     },
     /** The entered values, or null while one of them is no time. */
     get values() { return this.problem ? null : { ...Object.fromEntries(Object.entries(fields).map(([name, node]) => [name, amount(node.value)])), repair: local.checked }; },

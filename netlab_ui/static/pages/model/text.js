@@ -17,7 +17,7 @@ export const text = {
   notListed: what => `${what} not listed`, notListedTip: "The model is too large to list all of its objects.",
   /** How many elements a selection takes. */
   elements: { nodes: n => count(n, "node"), links: n => count(n, "link"), physical: n => n === 1 ? "1 cable or place" : `${Number(n).toLocaleString("en-US")} cables and places`, domains: n => count(n, "domain"), demands: n => count(n, "demand") },
-  use: "Use", cancel: "Cancel", restore: "Restore", lost: names => `Not taken: ${names}`, close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needName: "Enter a name.",
+  use: "Use", cancel: "Cancel", restore: "Restore", lost: names => `Not taken: ${names}`, close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needYaml: "Write this number in the YAML, because the page would round it.", needName: "Enter a name.",
   taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", needZero: "Enter zero or a larger number.", needCount: "Enter a whole number above zero.", wait: "Wait until the network is checked.",
   held: { check: "Possible when the network on the page is checked.", field: "Possible when the open field is finished." }, copies: "Copies",
   actions: { undo: "Undo", redo: "Redo", save: "Save" },

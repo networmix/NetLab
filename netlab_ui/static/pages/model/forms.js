@@ -10,7 +10,7 @@ import { addressesOf, giveFact } from "../../editing/facts.js";
 import { number } from "../../editing/yaml.js";
 import { findPlaces } from "../../map/cities.js";
 import { drawingAddress } from "../../map/path.js";
-import { amount, chosenUnit, clean, recordsOf, unitOf } from "./parts.js";
+import { amount, chosenUnit, clean, recordsOf, refusal, unitOf } from "./parts.js";
 import { text } from "./text.js";
 
 const systems = view => [...new Set(view.nodes.map(node => node.asn).filter(asn => asn != null))].sort((a, b) => a - b);
@@ -282,7 +282,7 @@ export function createForms(desk) {
     const node = popup(title, [kinds, element("div", { class: "pair" }, field(words.from, from), field(words.to, to)), patternField,
       field(words.capacity, capacity, null, rate), field(words.delay, delay, null, time), wayField, unread], words.go, async () => {
       const stated = delay.value.trim() !== "";
-      if (!(amount(capacity.value) > 0) || stated && !(amount(delay.value) >= 0)) return text.needNumber;
+      if (!(amount(capacity.value) > 0) || stated && !(amount(delay.value) >= 0)) return refusal(capacity.value, refusal(delay.value, text.needNumber));
       const link = { a: from.value, b: to.value, capacity: amount(capacity.value), delay: stated ? amount(delay.value) : null, unit: chosenUnit(rate), same: !patternField.hidden && pattern.value === "same" };
       const make = (draft, one) => {
         const name = changes.link(draft, one);
@@ -327,7 +327,7 @@ export function createForms(desk) {
       free.length ? element("label", { class: "choice" }, take, words.take(free.length)) : "", unread], words.go, async () => {
       await finding;
       const value = length.value.trim() ? amount(length.value) : null;
-      if (value !== null && !(value > 0)) return text.needNumber;
+      if (value !== null && !(value > 0)) return refusal(length.value, text.needNumber);
       return desk.change(draft => {
         const name = addCable(draft, { a: a.placeId, b: b.placeId, length: value, unit: view.stated.length });
         if (take.checked) for (const { path } of free) setRoute(draft, { path, cables: [name] });

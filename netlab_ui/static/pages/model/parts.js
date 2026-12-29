@@ -1,6 +1,9 @@
 // What the forms and the cards of the model page have in common.
+import { parseDocument } from "../../editor-deps.js";
+import { number } from "../../editing/yaml.js";
 import { tupleKey } from "../../identity.js";
 import { element, select } from "../../frame/controls.js";
+import { text } from "./text.js";
 
 /** A name as a person typed it, without the signs that mean something in an address. */
 export const clean = name => name.trim().replace(/[/.[\]$*~,\s]+/g, "-").replace(/^-+|-+$/g, "");
@@ -9,16 +12,30 @@ function decimal(value) {
   return /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(said) ? said.replaceAll(",", "") : said.replace(",", ".");
 }
 
-/** A number as a person typed it, such as 12800, 12,800 or 1,5. An empty field is no number. */
+/** Tells whether a whole number in a typed value, or in a list or a map there, would get other digits in the file. */
+export function rounds(value) {
+  if (!/\d{16}|0x/i.test(value.replaceAll(",", ""))) return false;  // A shorter number has a place of its own.
+  let found = false;
+  const see = (_, one) => { found ||= typeof one === "bigint" && BigInt(number(Number(one))) !== one; return one; };
+  for (const said of [value, decimal(value), `[${value}]`]) {
+    const tree = parseDocument(said, { intAsBigInt: true });
+    if (!tree.errors.length && !/^\s*[*&!|>%@`]/.test(said)) tree.toJS({ reviver: see });
+  }
+  return found;
+}
+/** Why a typed value was refused: `otherwise`, unless the page cannot hold one of its numbers. */
+export const refusal = (value, otherwise) => rounds(value) ? text.needYaml : otherwise;
+
+/** A number as a person typed it, such as 12800, 12,800 or 1,5. An empty field is no number, nor is one that the page would round. */
 export function amount(value) {
   const said = decimal(value);
-  return said ? Number(said) : undefined;
+  return !said ? undefined : /^[+-]?\d+$/.test(said) && rounds(said) ? Number.NaN : Number(said);
 }
 
 /** Move the decimal point before parsing the number in the model's unit. */
 export function scaledAmount(value, places) {
   const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:e([+-]?\d+))?$/i.exec(decimal(value));
-  if (!match) return undefined;
+  if (!match || rounds(value)) return undefined;
   const scaled = Number(`${match[1]}e${Number(match[2] ?? 0) + places}`);
   return Number.isFinite(scaled) ? scaled : undefined;
 }

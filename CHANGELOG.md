@@ -373,6 +373,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   if a node that a demand needs has no route under BGP because the AS paths it hears have its
   own number. The [warning](docs/python.md#check-quantities) names the node, the neighbour,
   the destination and the path.
+- **Whole numbers of 16 digits and more**: a field of the Model page takes such a number only
+  if it can write it digit for digit. Otherwise it says to write the number in the YAML. It
+  saved another number before, such as 9007199254740992 for 9007199254740993.
 - **Drains by a longer AS path**: `as_path_prepend` also moves the traffic of
   `centralized_te` meshes, in placements and over time.
 - **Modelling patterns**: a [page](docs/patterns.md) with complete models for a service
