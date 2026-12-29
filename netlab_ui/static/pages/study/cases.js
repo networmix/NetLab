@@ -172,7 +172,7 @@ export function distribution(found, variants, { axis: variantAxis, width, move, 
     return element("section", { class: "inside" }, element("h2", {}, tip(element("span", {}, label ?? words.none), failure_address)), decisionCoverage(own), choice, rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.inside },
       element("thead", {}, element("tr", {}, ...shares.map(([one, value]) => element("th", { scope: "col", class: value ? "number" : null }, one)))),
       element("tbody", {}, ...visible.map((row, i) => element("tr", {}, element("th", { scope: "row" }, ...elementName(row, rows)), ...shares.slice(1).map(([, value]) => element("td", { class: "number" }, value(row, i)))))))) : element("p", {}, state ? stateTip({ state, message })
-        : focus.kinds?.length === 0 ? tip(element("span", {}, words.intact), words.intactTip)
+        : focus.kinds?.length === 0 ? tip(element("span", {}, label ?? words.intact), words.intactTip)
         : tip(element("span", {}, words.nobody), words.nobodyTip)),
       !every && rows.length > few ? element("p", { class: "note" }, `${text.loss.first(few, rows.length)} `, button(text.loss.every, () => move({ objects: "all" }), { class: "quiet", "data-action": "objects" })) : "");
   }
@@ -191,7 +191,7 @@ export function distribution(found, variants, { axis: variantAxis, width, move, 
     };
     const name = one => [swatch(at(one)), heading(one), decisionCoverage(one)];
     const lines = [...[...kinds].map(([id, row]) => ({
-      label: tip(button(row.label, () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), row.failure_address), value: one => share(one, id),
+      label: tip(button([...new Set(rows.filter(one => key(one) === id).map(one => one.label))].join(", "), () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), row.failure_address), value: one => share(one, id),
     })), { label: words.all, class: "sum",
       value: one => one.no_traffic_share?.exact === "1/1" ? stateTip(one.no_traffic_state) : linked(one.past.share, one.past.table_query, captions.get(one.past.share)) }];
     const table = element("table", { class: "rows", "aria-label": pastLabel }, element("caption", {}, pastLabel));

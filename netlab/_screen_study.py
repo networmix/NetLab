@@ -1105,10 +1105,13 @@ def _series(
     )
 
 
-def _failure_label(kinds: Sequence[str], labels: Mapping[str, str]) -> str:
-    return (
-        " + ".join(labels.get(kind, kind) for kind in kinds) if kinds else "No failure"
-    )
+def _failure_label(
+    kinds: Sequence[str], labels: Mapping[str, str], states: Iterable[Sequence[Any]]
+) -> str:
+    """Name what failed, or the ``states`` of the cases in which nothing did."""
+    from ._view_summary import calm_name
+
+    return " + ".join(labels.get(kind, kind) for kind in kinds) or calm_name(*states)
 
 
 def _past(row: Observation, limits: Sequence[Limit]) -> bool | None:
@@ -1154,6 +1157,7 @@ def _attribution(
     unresolved_groups: dict[tuple[str, ...], Fraction] = defaultdict(Fraction)
     unknown = Fraction()
     unresolved_cause = Fraction()
+    calm: dict[str, list[Any]] = {}
     causes: dict[str, Object] = {}
     beyond_limits, exposed, unresolved = (
         Participation(),
@@ -1190,6 +1194,8 @@ def _attribution(
                     uncertain_all = True
             continue
         for _, kinds, combination, weight in combinations(row):
+            if not kinds:
+                calm.setdefault(str(row.state), row.state)
             if past:
                 groups[tuple(kinds)] += weight
             elif past is None:
@@ -1304,7 +1310,7 @@ def _attribution(
             weight_kind=weight_kind,
             label="Cause not recorded"
             if kinds is None
-            else _failure_label(kinds, labels),
+            else _failure_label(kinds, labels, calm.values()),
             failure_address=", ".join(
                 kind for kind in kinds or () if inline_rule(kind)
             ),

@@ -51,9 +51,11 @@ export function linkCard({ network, down, link, wire, names = addresses }) {
   const ends = one => tupleKey(one.identity.slice(1).map(node => site.get(node)).sort()), endKey = ends(wire), key = wireKey(wire.identity);
   const beside = network.wires.filter(one => one !== wire && ends(one) === endKey), [there, home] = wire.directions.map(one => quantityText(one.capacity, "number", true));
   const byEnds = one => tupleKey(one.identity.slice(1).sort()), parallel = Map.groupBy([wire, ...beside], byEnds);
+  const failed = down?.wires.some(one => wireKey(one) === key), { nodes = [], wires = [] } = down?.drained ?? {};
+  const drained = !failed && (nodes.includes(a) || nodes.includes(b) || wires.some(one => wireKey(one) === key));
   return [element("h3", { title: tipOf(linkName(wire.identity), linkName(wire.identity, names)) }, linkName(wire.identity, names)), facts([
     [text.objects.name, wire.label ?? name],
-    ...down?.wires.some(one => wireKey(one) === key) ? [[text.objects.state, text.objects.failed]] : [],
+    ...failed || drained ? [[text.objects.state, failed ? text.objects.failed : text.objects.drained]] : [],
     [text.links.capacity, there === home ? there : `${text.flow(names.node(a), names.node(b))} ${there}, ${text.flow(names.node(b), names.node(a))} ${home}`],
     ...wire.carriers.length ? [[text.objects.cables, ...list([...new Set(wire.carriers.map(one => one.address))].map(one => cableTo(link, one)))]] : [],
     ...beside.length ? [[text.objects.beside, ...list(beside.map(one => linkTo(link, one.identity, names, parallel.get(byEnds(one)).length > 1 ? one.label ?? `${one.identity[0]} · ${linkName(one.identity, names)}` : undefined)))]] : [],

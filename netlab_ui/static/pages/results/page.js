@@ -42,7 +42,7 @@ export const caseWord = kind => drawn(kind) ? text.one.draw : text.one.failure;
 export function caseName(row) {
   const { draw } = row;
   if (!draw) return failureName(row);
-  if (draw.number === null) return draw.with_failures ? text.draw.healthy : text.draw.mean;
+  if (draw.number === null) return draw.with_failures ? text.draw.healthy(failureName(row)) : text.draw.mean;
   return draw.with_failures ? text.draw.both(draw.number, failureName(row)) : text.draw.name(draw.number);
 }
 /** The name of what failed: the elements that failed together, or each of the failures that leave the same network. */
@@ -65,6 +65,8 @@ function nameOther({ model, name }, own) {
 
 /** Whether a placement has only the network without failures. Its answer in words is the whole answer. */
 const alone = list => !list.failures && !list.several_events && !list.time_questions.length;
+/** The name of that network: that nothing failed, or the planned work that still takes part of it down. */
+const calmTitle = ({ healthy }, name) => healthy?.standing ? failureName({ causes: [], standing: healthy.standing }) : name;
 
 export function mount(host, app) {
   /** The run beside this one stays chosen while a failure is open. */
@@ -221,7 +223,7 @@ export function mount(host, app) {
       // The words are of the question that the list belongs to, and not of one that only joins it.
       const { label = null, text: lines = [] } = list.question === question.name ? question.studies[list.study] ?? {} : {};
       const head = [label ? element("h3", {}, answerLine(label)) : "", ...words(lines)];
-      if (alone(list)) return [...head, element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: list.question, study: list.study || null, case: 0, ...withVersus() }) }, text.healthy))];
+      if (alone(list)) return [...head, element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: list.question, study: list.study || null, case: 0, ...withVersus() }) }, calmTitle(list, text.healthy)))];
       return [...head, element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null, ...withVersus() }), "aria-current": shown ? "true" : null },
         // The figures of the list that is shown stand below.
         text.kinds[kindOf(list)](list.failures)), ...shown ? [] : said)];
@@ -261,11 +263,12 @@ export function mount(host, app) {
 
   /** The tabs of a record in the order that NetLab gives: the lists of failures, and the answered questions without a list. */
   function tabsOf(view) {
-    const apart = said => said.map(({ label, value }) => ` · ${[label, value].filter(Boolean).join(" ")}`).join("");
+    // The name of a list without failures has its planned work already.
+    const apart = ({ apart: said, healthy, ...list }) => said.filter(({ value }) => !(alone(list) && value === healthy?.standing)).map(({ label, value }) => ` · ${[label, value].filter(Boolean).join(" ")}`).join("");
     const lists = view.lists.map(list => ({
       id: JSON.stringify([list.question, list.study]), list, name: [...new Set([list.question, ...list.time_questions])].join(", "),
       // Runs have no kind of failure in common, so the question names them.
-      label: list.several_events ? text.tabs.run(list.question, list.failures) : (alone(list) ? text.tabs.none : text.tabs[kindOf(list)](list.failures)) + apart(list.apart), state: { question: list.question, study: list.study || null },
+      label: list.several_events ? text.tabs.run(list.question, list.failures) : (alone(list) ? calmTitle(list, text.tabs.none) : text.tabs[kindOf(list)](list.failures)) + apart(list), state: { question: list.question, study: list.study || null },
     }));
     const others = view.tabs.filter(one => one.study === null).map(one => view.questions.find(({ name }) => name === one.question));
     const tabs = [...lists, ...others.map(question => ({
@@ -286,9 +289,9 @@ export function mount(host, app) {
 
   /** A largest scale leads to the network without failures at it. */
   function largest(question) {
-    return question.scales.map(({ study, name, factor, fit }) => element("p", {}, element("a", {
+    return question.scales.map(({ study, name, standing, factor, fit }) => element("p", {}, element("a", {
       href: app.href("case", { record: app.state.record, question: question.name, study: study || null, above: app.href("results", app.state) }),
-    }, text.scale(fit === "at_least" ? `${quantityReadingText({ value: factor, bound: fit }, { digits: 12 })}×` : quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""));
+    }, text.scale(fit === "at_least" ? `${quantityReadingText({ value: factor, bound: fit }, { digits: 12 })}×` : quantityText(factor, "ratio"), fit, failureName({ causes: [], standing }))), name ? ` ${name}` : ""));
   }
 
   function questions(view) {

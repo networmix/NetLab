@@ -129,7 +129,7 @@ def question_facts(
     from ._failure_laws import _digest
     from ._planned import _UnavailableDemand
     from ._question_definition import definition, demand_facts
-    from ._view_summary import limit_text, limit_view
+    from ._view_summary import calm_name, limit_text, limit_view
     from .metrics.losses import study_losses
     from .metrics.model import (
         _placement_availability,
@@ -301,7 +301,12 @@ def question_facts(
             "type": outcome.type,
             "status": outcome.status,
             "reason": outcome.reason,
-            "readings": _descriptive_readings(outcome, study_names),
+            "readings": [
+                {**reading, "state_name": calm_name(reading["state"])}
+                if reading["state"]
+                else reading
+                for reading in _descriptive_readings(outcome, study_names)
+            ],
             "availability_by_study": availability_by_study,
             "measured_subject": subject,
             "measured_limits": limits,

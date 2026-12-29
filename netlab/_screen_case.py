@@ -39,7 +39,7 @@ from ._screen_time import (
 )
 from ._time_failures import time_causes
 from ._view_moment import steps
-from ._view_summary import _part_text
+from ._view_summary import _part_text, calm_name
 from .results import (
     Outcome,
     Quantity,
@@ -361,6 +361,7 @@ def _cause_statement(
     captions: Sequence[str],
     addresses: Sequence[str],
     weights: Sequence[tuple[tuple[int, ...], Fraction]] | None,
+    state: Sequence[Any] = (),
 ) -> Object:
     """Describe the recorded alternatives, preserving their addresses and exact weights."""
     if weights is None:
@@ -375,7 +376,7 @@ def _cause_statement(
     totals: dict[str, Fraction] = defaultdict(Fraction)
     combinations: dict[str, list[list[str]]] = defaultdict(list)
     for indices, weight in weights:
-        label = " and ".join(sorted(captions[i] for i in indices)) or "No failure"
+        label = " and ".join(sorted(captions[i] for i in indices)) or calm_name(state)
         totals[label] += weight
         combinations[label].append([addresses[i] for i in indices])
     ordered = sorted(totals, key=lambda label: (-totals[label], label))
@@ -618,6 +619,7 @@ def record_case_view(
                 FailureGroups(run.model).describe_causes(causes, source_study),
                 [cause_address(cause) for cause in causes],
                 None if timed else _cause_weights(current),
+                selection["state"],
             )
         )
     elif not timed and not _causes_known(current, _takes_nothing(study, position)):
@@ -643,7 +645,9 @@ def record_case_view(
         for i in range(len(case_data))
     ]
     labels = [
-        "No failure" if i == 0 and item[0] else f"{'Run' if timed else 'Case'} {i}"
+        calm_name(selection["state"])
+        if i == 0 and item[0]
+        else f"{'Run' if timed else 'Case'} {i}"
         for i, item in enumerate(case_data)
     ]
     all_cases = [

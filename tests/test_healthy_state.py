@@ -12,7 +12,12 @@ from netlab import ModelJob, compare, diff, measure, read_run, readings, run_job
 from netlab._added_capacity import capacity_facts
 from netlab._diff_text import diff_text
 from netlab._time_failures import _failure, time_causes
-from netlab._view_summary import _element_text, case_lines, time_run_lines
+from netlab._view_summary import (
+    _element_text,
+    answer_text,
+    case_lines,
+    time_run_lines,
+)
 from netlab.cli import main
 from netlab.views import (
     RunExplorer,
@@ -219,7 +224,61 @@ def test_work_that_takes_a_link_down_leaves_the_reference_of_its_state(at_work):
     study = ScreenStudy.from_runs([at_work])
     rows = table_view(study, selection={"question": "plan"}, table="cases")["rows"]
     kinds = {row["kind"]: row["healthy"] for row in rows}
-    assert kinds["No failure"] and "Cause not recorded" not in kinds
+    assert kinds["During swap of other"] and not kinds.keys() & {
+        "No failure",
+        "Cause not recorded",
+    }
+
+
+def test_a_network_under_planned_work_is_named_by_the_work(at_work):
+    # A link is out of service although nothing failed, so "no failure" or "healthy"
+    # would hide it. The page of the case, the tables, their CSV and the text agree.
+    name = "During swap of other"
+    plan, *_ = answer_text(at_work["plan"], {})["studies"][0]["text"]
+    assert plan["text"].startswith("during swap of other 40 of 60 Gb/s")
+    assert case_lines(at_work["plan"], 0) == [
+        "plan case 0 under cuts during swap of other, chance 0.97",
+        "  delivered 40 of 60 Gb/s (lost 33%)",
+    ]
+    most = " ".join(line["text"] for line in answer_text(at_work["most"], {})["text"])
+    assert "healthy" not in most and "no failure" not in most
+
+    study = ScreenStudy.from_runs([at_work])
+    chosen = {"question": "plan"}
+    for table in ("cases", "case_summary", "demands"):
+        view = table_view(study, selection=chosen, table=table, load=lambda _: at_work)
+        rows = {row["kind"] for row in view["rows"]}
+        assert "No failure" not in rows, table
+        assert table == "demands" or name in rows, table
+    text = table_view(study, selection=chosen, table="cases", format="csv")
+    assert name in text and "No failure" not in text
+
+    (row,) = (
+        row
+        for row in table_view(study, selection=chosen, table="cases")["rows"]
+        if row["healthy"]
+    )
+    case = case_screen_view(study, ref=row["case_ref"], load=lambda _: at_work)
+    assert (case["label"], case["healthy"]) == (name, True)
+
+    (facts,) = (row.question_facts["plan"] for row in study.rows)
+    healthy = next(one for one in facts["readings"] if one["basis"] == "healthy")
+    assert healthy["state_name"] == name
+
+
+def test_the_list_and_the_map_of_a_case_show_the_planned_work(at_work):
+    explorer = RunExplorer(at_work)
+    (listed,) = (
+        one for one in explorer.failures()["lists"] if one["question"] == "plan"
+    )
+    assert listed["healthy"]["standing"] == "during swap of other"
+    assert listed["healthy"]["held"] == "works"
+    down = explorer.failure_moment("plan", case=0, at="before")["down"]
+    wires = [name for name, *_ in down["wires"]]
+    drained = [name for name, *_ in down.get("drained", {}).get("wires", [])]
+    assert wires + drained == ["other"]
+    failed = explorer.failure("plan", case=1)
+    assert failed["reference"]["kind"] == "works"
 
 
 def _replay(directory, **state):

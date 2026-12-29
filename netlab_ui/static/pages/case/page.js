@@ -266,7 +266,7 @@ export function mount(host, app) {
       if (several()) return at.map(one => one.text).join(", ") || text.runName(course.run);
       const name = caseName(withNames(row, names));
       const title = healthy || !row.causes.length ? name : text.title(name, row.cause_sets ? 1 : row.causes.length);
-      return scale?.factor ? resultsText.scale(quantityText(scale.factor, "ratio"), scale.fit, healthy ? undefined : title) : title;
+      return scale?.factor ? resultsText.scale(quantityText(scale.factor, "ratio"), scale.fit, healthy && !row.standing ? undefined : title) : title;
     };
     // The list of a study names what failed, a cable by its ends, and the page that it opens says the same.
     const listed = app.state.case_walk && known.walk?.name && row.causes.length && !(healthy || scale || several() || course?.part || row.draw);

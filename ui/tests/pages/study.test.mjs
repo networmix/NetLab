@@ -735,6 +735,10 @@ test("Overview names the axis, the median and an arithmetic mean of paired ratio
   assert.doesNotMatch(result("log_ratio").textContent, /Mean ratio/);
   const readings = readingTable(variants.map(variant => ({ ...variant, rows: [] })), "Description", null, "trunk");
   assert.deepEqual(readings.map(section => section.find("h3")[0].textContent), ["trunk 50", "trunk 100"]);
+  // With planned work the network is not healthy, so the name of the work stands for it.
+  const noted = readingTable([{ label: "a", rows: [{ row: "a", readings: [{ basis: "healthy", state: [] }, { basis: "healthy", state: [["work", "nodes", "p"]], state_name: "During work of p" }, { basis: "worst", state: [["work", "nodes", "p"]], state_name: "During work of p" }]
+    .map(one => ({ study: null, case: 0, complete: true, values: { lost: { approx: 1, exact: "1", unit: "Gb/s" } }, ...one })) }] }], "");
+  assert.deepEqual(noted[0].find("p").map(one => one.textContent), ["Healthy", "During work of p", "During work of p · Worst"]);
 });
 
 test("a comparable median says once how the rows rounded their traffic", () => {

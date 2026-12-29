@@ -421,8 +421,8 @@ function coverageOf({ covered, horizon }) {
     text.timed.covered(...values.map(momentText)));
 }
 function subject(item, row) {
-  const name = [item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`),
-    basis[item.basis]].filter(Boolean).join(" · ");
+  // With planned work the network is not healthy, and the name of the work stands for it.
+  const name = [item.study, item.state_name, !(item.state_name && item.basis === "healthy") && basis[item.basis]].filter(Boolean).join(" · ");
   const exact = [row, item.case == null ? null : text.timed.caseRecord(item.case)].filter(Boolean).join(" · ");
   const excusedCase = item.basis === "most_excused" && item.case != null ? text.timed.caseRecord(item.case) : null;
   return tip(element("span", {}, [name, excusedCase].filter(Boolean).join(" · ") || text.run), [exact, item.note].filter(Boolean).join("\n"));
