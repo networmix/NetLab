@@ -161,7 +161,7 @@ def test_machine_publication_failure_reports_only_committed_rows(
 
     monkeypatch.setattr(jobs, "_publish", fail_second)
     with pytest.raises(SystemExit) as failure:
-        main(["run", str(sources), "--output-dir", str(out), "--json"])
+        main(["run", str(sources), "--output-dir", str(out), "--jobs", "1", "--json"])
     assert failure.value.code == 1
     captured = capsys.readouterr()
     body = json.loads(captured.out)

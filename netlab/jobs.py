@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
 from fractions import Fraction
 from functools import partial
+from itertools import count
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from shutil import copyfileobj
@@ -40,6 +41,7 @@ from .artifacts import (
     run_packages,
 )
 from .failure_law import DesignFailurePolicy, _resolved_law
+from .machine import Limits, fixed_limits, peak_memory
 from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 from .run_record import (
     PublicationError,
@@ -195,7 +197,8 @@ def _record(job: ModelJob, status: str, *, duration: float | None = None) -> _Jo
         "settings": {
             "timeout": job.timeout,
             "names": list(job.names),
-            "workers": job.workers,
+            # A row that did not reach its solve may have no number yet.
+            "workers": 1 if job.workers is None else job.workers,
             "outputs": dict(_normalize_static_outputs(job.outputs)),
             **({"time_outputs": time} if time is not None else {}),
             **({"price_equipment": True} if job.price_equipment else {}),
@@ -1019,12 +1022,6 @@ def _check_paths(
     return input_errors
 
 
-def _available_cpus() -> int:
-    if (affinity := getattr(os, "sched_getaffinity", None)) is not None:
-        return len(affinity(0))
-    return getattr(os, "process_cpu_count", os.cpu_count)() or 1
-
-
 def _source_paths(job: ModelJob) -> Iterable[tuple[Path, tuple[str, ...]]]:
     if job._study is not None:
         yield Path(job._study["path"]), ("study",)
@@ -1082,7 +1079,7 @@ def _refuse_path(
     )
 
 
-def _job_setting(job: ModelJob, name: str, prefix: str, default_workers: int):
+def _job_setting(job: ModelJob, name: str, prefix: str, default_workers: int | None):
     value = getattr(job, name)
     from .results import _normalize_static_outputs, _normalize_time_outputs
 
@@ -1179,7 +1176,7 @@ def _job_coordinates(job: ModelJob) -> tuple[dict, list[dict]]:
 
 
 def _normalize_job(
-    job: ModelJob, default_workers: int
+    job: ModelJob, default_workers: int | None = None
 ) -> tuple[ModelJob, _JobRecord | None]:
     start = job.model if isinstance(job.model, Path) else {}
     clean = ModelJob(
@@ -1309,7 +1306,6 @@ def _normalize_job(
 
 def _check_jobs(
     jobs: Iterable[ModelJob],
-    processes: int,
     *,
     extra_inputs: Iterable[Path] = (),
     locate_source: Callable[[Path], _Location] | None = None,
@@ -1318,7 +1314,6 @@ def _check_jobs(
     rows = list(jobs)
     if not rows:
         return [], {}, {}
-    default_workers = max(1, _available_cpus() // min(processes, len(rows)))
     normalized = []
     refused = {}
     sources: dict[str, tuple[tuple[Path, tuple[str, ...]], ...]] = {}
@@ -1327,7 +1322,7 @@ def _check_jobs(
         row = job.row
         sources[row] = tuple(_source_paths(job))
         inputs.extend(path for path, _ in sources[row])
-        clean, refusal = _normalize_job(job, default_workers)
+        clean, refusal = _normalize_job(job)
         normalized.append(clean)
         if refusal is not None:
             refused[row] = refusal
@@ -1761,7 +1756,7 @@ def _timed(
     arguments: tuple,
     clock: Path | None,
     staging: tuple[Path, _OutputParent],
-) -> tuple[float, Any]:
+) -> tuple[float, Any, int]:
     if clock is None:
         start = perf_counter()
     else:
@@ -1770,12 +1765,12 @@ def _timed(
             file.write(struct.pack("d", start))
     try:
         value = function(*arguments)
-        return start, _stage_record(value, staging) if isinstance(
-            value, _SealedJob
-        ) else value
+        if isinstance(value, _SealedJob):
+            value = _stage_record(value, staging)
+        return start, value, peak_memory()
     except TimeoutError as error:
         # A callable's failure must not look like the pool's watchdog.
-        return start, _WorkerTimeout(error)
+        return start, _WorkerTimeout(error), peak_memory()
 
 
 def _prepare_study_model(
@@ -1885,7 +1880,7 @@ def _checked_build(
 
 def _execute_jobs(
     ready: list[ModelJob],
-    processes: int,
+    limits: Limits,
     builds: Mapping[str, _Build],
     plan: dict[str, ModelJob],
     preparation: _Preparation | None,
@@ -1937,11 +1932,16 @@ def _execute_jobs(
         report = _read_report(deepcopy(preparation.report))
         return _WorkerReadings(project_run, (planned, _evidence(stored), report))
 
-    count = min(processes, len(ready))
+    limits = replace(limits, first=min(limits.first, len(ready)))
     shared = _shared_prefixes(ready, builds)
     waiting = {job.row: job for job in ready}
     # The shared recipe steps whose model each process keeps for a waiting row.
-    held: list[frozenset[str]] = [frozenset()] * count
+    held: dict[int, frozenset[str]] = {}
+    # A row builds and solves in one process, and each process has one row.
+    slots: dict[int, TaskQueue] = {}
+    slot_numbers = count()
+    busy: dict[int, int] = {}  # the threads in each process
+    solved = peak = 0
     pending: dict[Future, _PendingStage] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
     with (
@@ -1954,13 +1954,6 @@ def _execute_jobs(
             Path, tuple[tuple[Path, _OutputParent], ExitStack, set[str]]
         ] = {}
         staging_parents: dict[str, Path] = {}
-        # A row builds and solves in one process, and each process has one row.
-        slots = [
-            workers.enter_context(
-                TaskQueue(initializer=_init_input_staging, initargs=(staging,))
-            )
-            for _ in range(count)
-        ]
         clock_index = 0
 
         def close_remaining_spools() -> None:
@@ -2036,6 +2029,12 @@ def _execute_jobs(
             check_cancelled()
             building = build is not None and info is None
             preparing = preparation is not None and not building and expected is None
+            if plan[job.row].workers is None:
+                others = sum(busy.values()) - busy[slot]
+                threads = limits.threads(limits.tasks(solved, peak), others)
+                job = replace(job, workers=threads)
+            assert job.workers is not None
+            busy[slot] = 1 if building or preparing else job.workers
             if build is not None and building:
                 function, arguments, limit = (
                     build.function,
@@ -2077,10 +2076,32 @@ def _execute_jobs(
             )
             start_stage(function, arguments, limit, stage)
 
+        def start_rows(free: int | None = None) -> None:
+            """Start the rows that the limits allow, first in the free process."""
+            while waiting and len(busy) < limits.tasks(solved, peak):
+                if limits.memory is not None and sum(busy.values()) >= (
+                    limits.processors
+                ):
+                    break
+                if free is None:
+                    slot = next(slot_numbers)
+                    slots[slot] = workers.enter_context(
+                        TaskQueue(initializer=_init_input_staging, initargs=(staging,))
+                    )
+                    held[slot] = frozenset()
+                else:
+                    slot, free = free, None
+                busy[slot] = 1
+                start_next(slot)
+            if free is not None:
+                # An idle process would keep the memory of its last row.
+                del held[free]
+                slots.pop(free).close()
+
         def start_next(slot: int) -> None:
             """Give a free process the waiting row that repeats the fewest steps."""
             others = frozenset().union(
-                *(keys for other, keys in enumerate(held) if other != slot)
+                *(keys for other, keys in held.items() if other != slot)
             )
 
             def reach(row: str, keys: frozenset[str]) -> int:
@@ -2134,7 +2155,8 @@ def _execute_jobs(
                     if isinstance(checked, dict):
                         reason = checked
                     else:
-                        plan[job.row], prepared, evidence = checked
+                        planned, prepared, evidence = checked
+                        plan[job.row] = replace(planned, workers=plan[job.row].workers)
                         if preparation is not None:
                             _remember_model(preparation, job, prepared)
                         emit(JobEvent("finished", job.row, "build", "completed"))
@@ -2169,7 +2191,7 @@ def _execute_jobs(
             """Return the row to publish, or submit its next stage."""
             if stage.sealed is not None:
                 try:
-                    _, (projection, numbers) = future.result()
+                    _, (projection, numbers), _ = future.result()
                 except Exception:
                     # The row is solved. Its numbers are read from its file instead.
                     return stage.sealed
@@ -2194,7 +2216,7 @@ def _execute_jobs(
                 return _error(stage.job, error)
             if stage.sealing:
                 try:
-                    _, sealed = future.result()
+                    _, sealed, _ = future.result()
                 except MemoryError as error:
                     reason = _error(stage.job, error)
                     _with_prepared_model(reason, stage.expected)
@@ -2215,7 +2237,7 @@ def _execute_jobs(
             reason = None
             value = None
             try:
-                start, value = future.result()
+                start, value, _ = future.result()
             except TimeoutError:
                 assert limit is not None
                 reason = _timed_out(job, limit, "Build" if building else "Row", None)
@@ -2279,9 +2301,7 @@ def _execute_jobs(
                 return None
             return reason
 
-        for slot in range(count):
-            start_next(slot)
-
+        start_rows()
         while pending:
             check_cancelled()
             if watch_starts:
@@ -2295,17 +2315,22 @@ def _execute_jobs(
                 continue
             check_cancelled()
             stage = pending.pop(future)
+            if not future.cancelled() and future.exception() is None:
+                peak = max(peak, future.result()[2])
+                solved += not (
+                    stage.kind == "build" or stage.preparing or stage.sealing
+                )
             result = finish_stage(stage, future, arrived)
             if result is not None:
                 publish(stage.job, result)
                 release_staging(stage.job.row)
-                if waiting:
-                    start_next(stage.slot)
+                del busy[stage.slot]
+                start_rows(stage.slot)
 
 
 def _run_jobs(
     jobs: list[ModelJob],
-    processes: int,
+    limits: Limits,
     builds: Mapping[str, _Build],
     refused: Mapping[str, _JobRecord],
     *,
@@ -2439,7 +2464,7 @@ def _run_jobs(
         if ready:
             _execute_jobs(
                 ready,
-                processes,
+                limits,
                 builds,
                 plan,
                 preparation,
@@ -2481,7 +2506,7 @@ def _run_jobs(
 def run_jobs(
     jobs: Iterable[ModelJob],
     *,
-    processes: int = 1,
+    processes: int | Limits = 1,
     steps: Mapping[str, Step] | None = None,
     build_timeout: float | None = None,
     on_event: Callable[[JobEvent], None] | None = None,
@@ -2527,8 +2552,12 @@ def run_jobs(
     """
     from .pipeline import _prepare_jobs, _validate_steps
 
-    if type(processes) is not int or processes < 1:
-        raise ValueError("processes must be a positive integer")
+    if isinstance(processes, Limits):
+        limits = processes
+    elif type(processes) is not int or processes < 1:
+        raise ValueError("processes must be a positive integer or Limits")
+    else:
+        limits = fixed_limits(processes)
     limit = _limit(build_timeout, "Build timeout")
     if on_event is not None and not callable(on_event):
         raise ValueError("on_event must be callable or None")
@@ -2594,7 +2623,6 @@ def run_jobs(
     normalized, builds, refused = _prepare_jobs(
         normalized_rows,
         steps,
-        processes,
         limit,
         inputs=inputs,
         input_max_bytes=input_max_bytes,
@@ -2628,7 +2656,7 @@ def run_jobs(
     )
     return _run_jobs(
         normalized,
-        processes,
+        limits,
         builds,
         refused,
         submitted=normalized_rows,

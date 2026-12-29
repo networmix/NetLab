@@ -234,8 +234,8 @@ cases. Load values come from the [recorded readings](../docs/cli.md#link-loads-i
 Open a single case to calculate its loads if needed. Filter the table by
 case, variant or link if the workspace reports that the answer is too large.
 
-The number of rows in a study is not limited. They run one at a time unless you start the
-workspace with `--rows-at-once`. If NetLab needs more than 15 seconds to list the rows of
+The number of rows in a study is not limited. Free memory and processors
+[decide](#limits) how many run at a time. If NetLab needs more than 15 seconds to list the rows of
 a file, the workspace gives the `netlab run` command with which to run it. The records of
 that run open here like any others.
 
@@ -289,7 +289,7 @@ The screens show rounded numbers. JSON and Python have the exact fractions.
 
 | Operation | Limit |
 | --- | --- |
-| Solving a row | 60 seconds by default, with one solver worker |
+| Solving a row | 60 seconds by default |
 | Building a row from a recipe | 60 seconds by default, or 600 seconds for a Census map |
 | Text in the editor | 2 MiB. A larger file can still be checked and run as it is |
 | Opening a record in Results or Case | 60 seconds and 3 GiB. Large records can use up to 12 GiB when memory is available |
@@ -298,11 +298,15 @@ The screens show rounded numbers. JSON and Python have the exact fractions.
 Set higher time limits when you start the workspace. The largest settings are
 `--solve-seconds 3600` and `--build-seconds 600`. The latter also applies to drafts.
 **Build the map** in a Census draft has a 12 GiB memory limit. In a run, the
-build and solve of a row use the same row budget. Use `--rows-at-once` to run
-up to six rows together.
+build and solve of a row use the same row budget.
+
+A study runs up to six rows together, by the [rule of `netlab
+run`](../docs/cli.md#published-records-and-exit-codes): a few rows start, and more follow
+once the first ones have shown how much memory they need. Use `--rows-at-once` to choose
+the number yourself.
 
 When you press Run, NetLab sets aside 2 GiB for foreground work and divides half
-of the remaining available memory among the rows that can run together. The
+of the remaining available memory among the rows that start together. The
 default is at least 3 GiB per row, or 12 GiB for a row that builds a map from
 Census data. These minima also apply when the system has no memory reading.
 To replace the automatic budget, including its minimum, use
@@ -313,7 +317,8 @@ can be measured, NetLab refuses a run whose explicit total would exceed the
 memory left after the reserve.
 
 Each process in a run is capped at one row budget. The coordinator and workers
-share the sum of the budgets for the rows that can run at the same time.
+share the sum of the budgets for the rows that start together, or all available memory
+if more rows can follow.
 Exceeding either cap stops the run. Run releases the open record readers.
 At least one Study or Tables reader keeps working,
 and additional Study readers wait until memory is available. A record reader gets

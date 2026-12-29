@@ -65,10 +65,15 @@ independent pairs gives `unpublishable-output` at `<outputs>`, and
 `cost_distribution` for a replay of installed forwarding gives
 `engine-refused`.
 
-`processes=` sets the size of the pool. By default the available CPUs are
-divided by the number of rows that can run at once, which is the size of the
-pool or the number of rows in the batch, whichever is smaller. Each row gets at
-least one engine thread, and its `workers` setting overrides its share. The
+`netlab/machine.py` is the only module that reads what the machine has free. Its
+`Limits` say how many rows run at once and how many threads each of them has. A
+number in `processes=` is taken as given. `shared_limits`, which the command line
+and the workspace use, starts at most four rows and adds one for each solved row,
+as long as the largest process so far leaves room. A process reports its peak with
+each result. One without a next row is closed, since it would keep its memory. The
+threads of a row are set when it starts to solve: the CPUs divided by the rows that
+may run then, but no more than the other rows leave free and at least one. The
+`workers` setting of a row overrides its share, and a plan has only that setting. The
 grid of a maximum-scale question and the seed of a drawn study come from the
 effective model of the row.
 

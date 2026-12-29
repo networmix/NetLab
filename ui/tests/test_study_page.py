@@ -647,7 +647,7 @@ study:
   metrics: [delivered]
   baseline: {capacity: 6}
 """)
-    workspace = open_workspace(tmp_path)
+    workspace = open_workspace(tmp_path, rows_at_once=1)
     published, go_on = Event(), Event()
     event, read, seen = workspace._job_event, workspace._read_screen_row, []
 

@@ -39,7 +39,7 @@ def launch(
     no_browser: bool,
     solve_seconds: int = 60,
     build_seconds: int | None = None,
-    rows_at_once: int = 1,
+    rows_at_once: int | None = None,
     row_memory_mib: int | None = None,
 ) -> int:
     from .workspace import open_workspace
@@ -78,8 +78,13 @@ def launch(
                 if row_memory_mib is None
                 else f"{memory_label(workspace.row_memory_bytes)} per row"
             )
+            rows = (
+                "rows at once as memory and processors allow"
+                if rows_at_once is None
+                else f"{rows_at_once} row(s) at once"
+            )
             print(
-                f"netlab ui: {rows_at_once} row(s) at once, {memory}.",
+                f"netlab ui: {rows}, {memory}.",
                 file=sys.stderr,
                 flush=True,
             )

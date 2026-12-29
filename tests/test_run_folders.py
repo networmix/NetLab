@@ -98,7 +98,7 @@ def test_interrupted_study_keeps_only_committed_rows(tmp_path, monkeypatch, caps
 
     monkeypatch.setattr(jobs, "run_jobs", stop_after_commit)
     with pytest.raises(SystemExit) as exc:
-        main(["run", str(source)])
+        main(["run", str(source), "--jobs", "1"])
     assert exc.value.code == 130
     reply = capsys.readouterr()
     assert not reply.out and "compare started" not in reply.err

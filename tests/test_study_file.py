@@ -23,6 +23,7 @@ from netlab import (
     InputError,
     PublicationError,
     compare,
+    machine,
     read_plan,
     read_run,
     readings,
@@ -959,6 +960,29 @@ def test_missing_record_keeps_the_other_answers_without_a_table(
     assert any(issue.get("row") == "capacity-1" for issue in reply["issues"])
 
 
+def test_run_gives_the_same_answers_whatever_the_machine_has_free(
+    tmp_path, monkeypatch, capsys
+):
+    source = EXAMPLES / "capacity.yaml"
+    replies = []
+    for processors, free, line in (
+        (8, 64, "2 at a time, then up to 3 as memory allows (7 processors and 32 GiB"),
+        (8, 2, "1 at a time, then up to 3 as memory allows (7 processors and 1 GiB"),
+        (1, 64, "1 at a time (1 processor and 32 GiB to share)"),
+    ):
+        monkeypatch.setattr(machine, "available_processors", lambda n=processors: n)
+        monkeypatch.setattr(machine, "available_memory", lambda n=free: n * 1024**3)
+        folder = tmp_path / f"{processors}-{free}"
+        main(["run", str(source), "--output-dir", str(folder), "--json"])
+        out, err = capsys.readouterr()
+        assert f"rows: {line}" in err
+        data = json.loads(out)["data"]
+        replies.append(([row["row"] for row in data["rows"]], data["comparison"]))
+    assert replies[0] == replies[1] == replies[2]
+    main(["run", str(source), "--output-dir", str(tmp_path / "n"), "--jobs", "2"])
+    assert "at a time" not in capsys.readouterr().err
+
+
 def test_cli_refused_question_keeps_the_other_metrics_and_pairs(tmp_path, capsys):
     source = tmp_path / "study.yaml"
     source.write_text(
@@ -1245,7 +1269,9 @@ def test_shared_boundary_at_second_build(tmp_path, capsys, varied_start):
     source.write_text(_generated(varied_start) + "  shared_through: add\n")
     for cmd in ("check", "run", "build"):
         args = (
-            ["--deadline", 15] if cmd == "check" else ["--output-dir", tmp_path / cmd]
+            ["--deadline", 15]
+            if cmd == "check"
+            else ["--jobs", 1, "--output-dir", tmp_path / cmd]
         )
         with pytest.raises(SystemExit) as exc:
             main([cmd, str(source), *map(str, args), "--json"])

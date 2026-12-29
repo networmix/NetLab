@@ -21,13 +21,14 @@ import yaml
 from netlab_model import Refused, build_model, read_document, view_digest
 
 import netlab
+from netlab import machine
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
 from netlab_ui import _job_runner as controller
-from netlab_ui import _project_files, _reader_budget
+from netlab_ui import _project_files
 from netlab_ui import workspace as service
 from netlab_ui._project_files import ProjectFiles, digest
-from netlab_ui._worker_limits import check_worker
+from netlab_ui._worker_limits import PROCESS_MEMORY, check_worker
 from netlab_ui.examples import make_example
 from netlab_ui.workspace import WorkspaceError, open_workspace
 
@@ -778,11 +779,13 @@ def test_batch_keeps_receiving_after_the_old_deadline(monkeypatch, tmp_path):
             tmp_path / "plan.json",
             project.identity,
             Event(),
-            rows_at_once=6,
+            limits=(limits := machine.Limits(1, 6, 8, 1)),
+            row_memory=1,
+            memory=6,
         ) as updates,
     ):
         assert list(updates) == events
-    assert context.Process.call_args.kwargs["args"][-1] == 6
+    assert context.Process.call_args.kwargs["args"][-1] == limits
 
 
 class _RecordedSpawn:
@@ -822,6 +825,9 @@ def test_batch_stop_reaches_a_live_controller_and_skips_an_exited_one(
         tmp_path / "plan.json",
         parent,
         cancel,
+        limits=machine.fixed_limits(1),
+        row_memory=PROCESS_MEMORY,
+        memory=PROCESS_MEMORY,
     ) as updates:
         process = spawn.process
         if moment == "stopped":
@@ -1958,7 +1964,7 @@ def test_invalid_request_does_not_dispatch_a_model(tmp_path, monkeypatch, invali
             "solve_seconds": 60,
             "build_seconds": 60,
             "longest_build_seconds": 600,
-            "rows_at_once": 1,
+            "rows_at_once": None,
             "row_memory_bytes": 3 * 1024**3,
             "folder_depth": _project_files.MAX_DEPTH,
             "editor_bytes": _project_files.MAX_SOURCE,
@@ -1998,6 +2004,9 @@ def test_workspace_explicit_row_memory(tmp_path):
         (20, 20, 1, 1, True, None, 12),
         (8, 8, 2, 2, False, 4, None),
         (8, 8, 2, 2, False, 3, 3),
+        (100, 100, None, 4, False, None, 12.25),
+        (20, 20, None, 4, False, None, 9),
+        (8, 8, None, 2, False, 4, 4),
     ],
 )
 def test_run_uses_current_memory_and_actual_row_count(
@@ -2013,15 +2022,17 @@ def test_run_uses_current_memory_and_actual_row_count(
 ):
     gib = 1024**3
     memory = initial
-    monkeypatch.setattr(_reader_budget.sys, "platform", "darwin")
-    monkeypatch.setattr(
-        _reader_budget, "_mac_memory_available", lambda: int(memory * gib)
-    )
+    monkeypatch.setattr(machine.sys, "platform", "darwin")
+    monkeypatch.setattr(machine, "_mac_memory_available", lambda: int(memory * gib))
+    monkeypatch.setattr(machine, "available_processors", lambda: 8)
     launched = []
 
     @contextmanager
-    def run_batch(*args, row_memory, **kwargs):
+    def run_batch(*args, row_memory, memory, limits, **kwargs):
         launched.append(row_memory)
+        assert row_memory * limits.first <= memory
+        if parallel is None:
+            assert memory <= (available - 2) * gib
         yield iter([("completed", None)])
 
     monkeypatch.setattr(service, "run_batch", run_batch)
@@ -2065,10 +2076,8 @@ def test_large_tables_summary_starts_beside_an_open_record(
     tmp_path, monkeypatch, free_gib, limit_mib
 ):
     mib = 1024**2
-    monkeypatch.setattr(_reader_budget.sys, "platform", "darwin")
-    monkeypatch.setattr(
-        _reader_budget, "_mac_memory_available", lambda: free_gib * 1024 * mib
-    )
+    monkeypatch.setattr(machine.sys, "platform", "darwin")
+    monkeypatch.setattr(machine, "_mac_memory_available", lambda: free_gib * 1024 * mib)
     inspect = Mock(return_value={"revision": "checked"})
     monkeypatch.setattr(service, "inspect", inspect)
     with closing(open_workspace(tmp_path)) as workspace:
@@ -2161,7 +2170,7 @@ def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypa
         return run_jobs(jobs, on_event=substitute, **kwargs)
 
     @contextmanager
-    def execute_on_test_thread(*args, cancel, **kwargs):
+    def execute_on_test_thread(*args, cancel, memory, **kwargs):
         messages = []
         pipe = Mock()
         pipe.send.side_effect = messages.append

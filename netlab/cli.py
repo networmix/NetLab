@@ -523,9 +523,13 @@ def _run_files(
     from netlab_model import BuildMismatch, Refused
 
     from .jobs import run_jobs
+    from .machine import shared_limits
     from .run_record import PublicationError
     from .views import summary_text, summary_view
 
+    processes = shared_limits(len(jobs)) if args.jobs is None else args.jobs
+    if args.jobs is None and len(jobs) > 1:
+        _write(f"rows: {processes}", sys.stderr)
     published: dict[str, str | None] = {}
     plan_path = args.output_dir / f"{source.stem}.plan.json"
     progress = _progress(jobs)
@@ -559,7 +563,7 @@ def _run_files(
     try:
         batch = run_jobs(
             jobs,
-            processes=args.jobs,
+            processes=processes,
             build_timeout=args.deadline,
             inputs=grants,
             on_event=on_event,
@@ -605,7 +609,7 @@ def _run_files(
         started = perf_counter()
         _write("compare started", sys.stderr)
         try:
-            comparison = compare(plan, batch, processes=args.jobs)
+            comparison = compare(plan, batch, processes=args.jobs or 1)
         except (OSError, ValueError) as error:
             # The plan and records are already published. Read them as for
             # a study without a baseline, keeping each row's own diagnostics.
@@ -1079,8 +1083,9 @@ def _parser() -> _Parser:
         child.add_argument(
             "--jobs",
             type=int,
-            default=1,
-            help="Rows to run at the same time (default: 1)",
+            metavar="N",
+            help="Rows to run at the same time (default: based on free memory and "
+            "processors)",
         )
         limits(
             child,
@@ -1272,9 +1277,8 @@ def _parser() -> _Parser:
     ui.add_argument(
         "--rows-at-once",
         type=int,
-        default=1,
         metavar="COUNT",
-        help="Rows to run at once (1–6, default: 1)",
+        help="Rows to run at once (1–6, default: based on free memory and processors)",
     )
     return parser
 
@@ -1303,7 +1307,7 @@ def main(argv: list[str] | None = None) -> None:
         command = args.command
         if unknown:
             args.parser.error(f"unrecognized arguments: {' '.join(unknown)}")
-        if getattr(args, "jobs", 1) < 1:
+        if (jobs := getattr(args, "jobs", None)) is not None and jobs < 1:
             args.parser.error("--jobs requires a positive integer")
         deadline = getattr(args, "deadline", None)
         if deadline is not None and (not math.isfinite(deadline) or deadline <= 0):

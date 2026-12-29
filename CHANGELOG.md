@@ -164,6 +164,11 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   recipe instead of drawing further numbers, and a value from a parameter instead of a
   counter. A file or cache that it writes must stand several calls at once. See [what a
   step can rely on](docs/python.md#compose-recipe-steps).
+- **Rows at once**: `netlab run`, `netlab build` and the workspace now run several rows of
+  a study together without `--jobs` or `--rows-at-once`. Free memory and processors set the
+  number, and the command prints it with the reason. Before, they ran one row at a time.
+  Use `--jobs 1` if you need the rows one after another. In the workspace a row now uses
+  several solver threads instead of one. In a plan, `workers` is null unless you set it.
 - **Comparison after a run**: `netlab run` prints a study without reading its records
   again, because the process that solves a row also reads what the comparison and the
   summary need. `compare(batch.study, batch)` in Python does the same. `netlab compare`

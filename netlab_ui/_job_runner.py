@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 from ._inspection import study_rows
 from ._project_files import ProjectFiles
 from ._worker_limits import (
-    PROCESS_MEMORY,
     WorkerMemoryExceeded,
     check_worker,
     close_worker,
@@ -30,6 +29,7 @@ from .errors import WorkspaceError
 
 if TYPE_CHECKING:
     from netlab import ModelJob
+    from netlab.machine import Limits
 
 
 def _memory_refusal(scope: str, memory: int, row_memory: int) -> str:
@@ -53,7 +53,7 @@ def _execute(
     study: ModelJob | None,
     row_memory: int,
     staging: str,
-    rows_at_once: int,
+    limits: Limits,
 ) -> None:
     directory = None
     previous_tempdir = tempfile.tempdir
@@ -109,7 +109,7 @@ def _execute(
 
         batch = netlab.run_jobs(
             jobs,
-            processes=rows_at_once,
+            processes=limits,
             build_timeout=build_timeout,
             steps=netlab.builtin_steps(),
             inputs=inputs,
@@ -149,8 +149,9 @@ def run_batch(
     cancel: Event,
     study: ModelJob | None = None,
     *,
-    rows_at_once: int = 1,
-    row_memory: int = PROCESS_MEMORY,
+    limits: Limits,
+    row_memory: int,
+    memory: int,
 ) -> Iterator[Iterator[tuple[str, Any]]]:
     from netlab.artifacts import publication_staging_directory
 
@@ -159,7 +160,6 @@ def run_batch(
     # Closing a pipe never waits for the child. Setting a multiprocessing.Event
     # waits for each waiter to wake, forever if the child exited or froze.
     stopped, stop = context.Pipe(duplex=False)
-    memory = row_memory * min(rows_at_once, len(jobs))
 
     def updates() -> Iterator[tuple[str, Any]]:
         until = None
@@ -216,7 +216,7 @@ def run_batch(
                 study,
                 row_memory,
                 str(staging),
-                rows_at_once,
+                limits,
             ),
         )
         process.start()

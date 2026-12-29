@@ -115,8 +115,8 @@ file declares a study if `vars` gives its rows coordinates or `study` has any ot
 An empty section, `study: {}` or `study: {vars: {}}`, declares nothing and leaves no plan.
 It keeps the rows and what the study declares: the selected questions, the metrics, the
 baseline and the claims. The `Plan` line of the output gives its SHA-256. With metrics
-and a baseline the command then compares the rows, and `--jobs` also limits the number
-of workers of this comparison.
+and a baseline the command then compares the rows, with the numbers that the process of
+each row has read.
 
 You can repeat the comparison later from the saved files. It checks every record against
 the plan and the plan against the digest, so keep the digest apart from the results. Run

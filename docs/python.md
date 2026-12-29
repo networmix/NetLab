@@ -350,10 +350,12 @@ JSON, and `reason` has all gaps in one line for a table or a CSV file.
 
 `run_jobs` runs independent rows, each described by a `ModelJob`, in separate
 processes and saves a record for each. `processes` limits how many rows can run
-at once. By default, NetLab divides the available CPUs among the rows that can
-run together, rounding down to at least one per row. Set `ModelJob(workers=...)` to give a row
-its own [solver budget](#set-execution-options). The [workspace](../ui/README.md#limits)
-uses one solver worker per row. Worker processes import your script, so start
+at once, one by default. `processes=shared_limits(len(jobs))` from `netlab.machine` lets
+free memory and processors decide, as [`netlab run`](cli.md#published-records-and-exit-codes)
+does. When a row starts to solve, NetLab divides the available CPUs among the rows that can
+run together, rounding down to at least one per row. The record has that number, and the
+plan has none. Set `ModelJob(workers=...)` to give a row
+its own [solver budget](#set-execution-options). Worker processes import your script, so start
 the work under `if __name__ == "__main__"`.
 
 ```python

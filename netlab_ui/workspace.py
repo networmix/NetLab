@@ -26,6 +26,8 @@ from threading import Condition, Event, Lock, RLock, Thread, Timer
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
+from netlab.machine import available_memory, fixed_limits, shared_limits
+
 from ._editor_reply import require_editor_reply
 from ._inspection import (
     INSPECTION_SECONDS,
@@ -49,7 +51,6 @@ from ._project_files import (
 from ._reader_budget import (
     STUDY_BASELINE_MEMORY_ALLOWANCE,
     record_reader_memory,
-    study_memory_budget,
     study_reader_limit,
     study_row_memory,
 )
@@ -60,6 +61,7 @@ from .errors import LINK_LOADS_SIZE_HINT, WorkspaceError
 
 if TYPE_CHECKING:
     from netlab import ModelJob, RunHeader
+    from netlab.machine import Limits
 
     from ._inspection import RunReader
 
@@ -571,13 +573,13 @@ class Workspace:
         *,
         solve_seconds: int = SOLVE_SECONDS,
         build_seconds: int | None = None,
-        rows_at_once: int = 1,
+        rows_at_once: int | None = None,
         row_memory_mib: int | None = None,
     ) -> None:
         _deadline(solve_seconds, MAX_SOLVE_SECONDS)
         if build_seconds is not None:
             _deadline(build_seconds, MAX_BUILD_SECONDS)
-        if (
+        if rows_at_once is not None and (
             type(rows_at_once) is not int
             or not 1 <= rows_at_once <= MAX_CONCURRENT_ROWS
         ):
@@ -970,7 +972,7 @@ class Workspace:
 
     def _run_reader_memory(self, file_size: int) -> int:
         requested = record_reader_memory(file_size, limit=SCREEN_MEMORY)
-        if requested <= PROCESS_MEMORY or (available := study_memory_budget()) is None:
+        if requested <= PROCESS_MEMORY or (available := available_memory()) is None:
             return PROCESS_MEMORY
         return max(PROCESS_MEMORY, min(available, requested))
 
@@ -1788,7 +1790,7 @@ class Workspace:
         ):
             return
         busy, warm = self._screen_row_readers.memory_in_use()
-        budget = study_memory_budget()
+        budget = available_memory()
         if budget is None:
             limit = min(limit, _SCREEN_READERS)
         else:
@@ -4431,8 +4433,7 @@ class Workspace:
                     ]
                 )
                 jobs = tuple(
-                    replace(job, workers=1, timeout=self._solve_seconds)
-                    for job in demo.jobs
+                    replace(job, timeout=self._solve_seconds) for job in demo.jobs
                 )
                 source = (jobs[0].recipe or jobs[0].model) if len(jobs) == 1 else None
                 self._launch(
@@ -4492,7 +4493,7 @@ class Workspace:
             rows = declared["rows"]
             if rows is None:
                 raise WorkspaceError("This file declares no study or recipe.")
-            study = replace(study, workers=1, timeout=timeout)
+            study = replace(study, timeout=timeout)
             jobs = tuple(
                 ModelJob(
                     row["name"],
@@ -4553,7 +4554,6 @@ class Workspace:
                 row=primary.stem,
                 model={} if recipe else primary,
                 names=names,
-                workers=1,
                 timeout=timeout,
                 recipe=primary if recipe else (),
                 **settings,
@@ -4590,8 +4590,14 @@ class Workspace:
 
         if not jobs:
             raise WorkspaceError("Choose at least one source to run.")
-        count = min(self._rows_at_once, len(jobs))
-        available = study_memory_budget()
+        available = available_memory()
+        if self._rows_at_once is None:
+            limits = shared_limits(
+                len(jobs), most=MAX_CONCURRENT_ROWS, need=self._row_memory
+            )
+        else:
+            limits = fixed_limits(min(self._rows_at_once, len(jobs)))
+        count = limits.first
         if self._row_memory is None:
             # Leave half of the available memory for readers and other work.
             share = ((available or 0) // (2 * count * MIB)) * MIB
@@ -4608,6 +4614,9 @@ class Workspace:
                     code="too_large",
                     status=413,
                 )
+        memory = row_memory * count
+        if limits.most > count:
+            memory = max(memory, available or 0)
         folder_name = f"results-{token_hex(8)}"
         location = self._project.path / folder_name
         pending = tuple(
@@ -4666,7 +4675,9 @@ class Workspace:
                 build_timeout,
                 folder,
                 study,
+                limits,
                 row_memory,
+                memory,
             ),
             daemon=True,
         )
@@ -4696,7 +4707,9 @@ class Workspace:
         build_timeout: float,
         folder: ProjectFiles,
         study: ModelJob | None,
+        limits: Limits,
         row_memory: int,
+        memory: int,
     ) -> None:
         from netlab.views import screen_report
 
@@ -4713,8 +4726,9 @@ class Workspace:
                 output_parent=output_parent,
                 study=study,
                 cancel=job.stop,
-                rows_at_once=self._rows_at_once,
+                limits=limits,
                 row_memory=row_memory,
+                memory=memory,
             ) as updates:
                 for kind, data in updates:
                     if kind == "event":
@@ -4940,7 +4954,7 @@ def open_workspace(
     *,
     solve_seconds: int = SOLVE_SECONDS,
     build_seconds: int | None = None,
-    rows_at_once: int = 1,
+    rows_at_once: int | None = None,
     row_memory_mib: int | None = None,
 ) -> Workspace:
     workspace = Workspace(
