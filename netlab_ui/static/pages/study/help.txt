@@ -28,6 +28,7 @@ Overview has a row for each metric and a column for each variant of the study. O
 - Above the limits stands what the capacity of a variant adds to the baseline, and at what cost. The added limit needs the same question, and the cost needs equipment with prices.
 - If a cost for each added Gb/s is not established, its tooltip says what is missing: a price, a question or its answer. If it says that the traffic was rounded by two steps, the gain can come from the rounding alone. Set one Step under Units in the model, for example the smaller of the two, and run the study again. The page then gives the cost, or says that there is no gain.
 - Equipment has the cost or the power of each part, optics by the kind of link, and the rows add up to the total.
-## Comparing two runs
-- Under Compare with in Overview, use Choose a run to put the numbers of another run under those of this run, and its own table and dashed curves beside them. Variants are matched by value and type.
-- The difference stands in brackets only where both runs answer the same question with the same seeds, units, traffic and time horizon. Otherwise the page gives the reason. A difference with the note Traffic rounded by can partly come from the rounding, as Compare with in Results explains.
+## Comparing two studies
+Under Compare with in Overview, choose another study to see its numbers below this study's, and its own table and dashed curves beside them. Variants on a shared axis match by value and type. On different axes, start from the other study's baseline when one is available, or choose a reference with Its variant.
+
+The difference in brackets compares compatible medians, each from its own samples. Differences in loss also require the same offered traffic. The Compare with tooltip explains omissions. A difference with the note Traffic rounded by can partly come from that rounding.

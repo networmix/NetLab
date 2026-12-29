@@ -1111,7 +1111,7 @@ def _parser() -> _Parser:
     run.add_argument(
         "--delivery",
         action=argparse.BooleanOptionalAction,
-        help="Keep delivered traffic over time for plain models (default: on)",
+        help="Keep delivered and excused traffic over time for plain models (default: on)",
     )
     run.add_argument(
         "--recovery",

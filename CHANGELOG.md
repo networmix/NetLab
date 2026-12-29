@@ -2,15 +2,15 @@
 
 ## [0.12.0] - YYYY-MM-DD
 
-The local workspace is new: you can draw a network or generate it in steps, ask
+The redesigned workspace lets you draw a network or generate it in steps, ask
 questions about it and follow each answer to one link in one failure. NetLab also
 answers three kinds of questions that 0.11.0 could not: how often a network loses
 traffic when the demand forecast is wrong, what happens while work, automation and
 staged releases change the network, and what differs between two saved runs.
 
-Update with `python -m pip install -U netlab`. Some models need edits, and records,
-plans and saved models of 0.11.0 do not open. Without `--output-dir` each run is saved to a
-new directory. The same file can give other numbers, above all with `centralized_te` meshes,
+Update with `python -m pip install -U netlab` and review the
+[changes to installation, files and models](#installation-files-and-models).
+The same file can give other numbers, above all with `centralized_te` meshes,
 with `random_failures` over time and with a recipe that uses `sizing`.
 
 ### Changed
@@ -141,10 +141,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 #### Studies and text
 
 - **Time runs**: **Run** in the workspace, `netlab run` and Python's `ModelJob` keep
-  delivered traffic over time and recovery steps for ordinary models. For smaller
-  records use **Run options** in the workspace, `--no-delivery` and `--no-recovery` on
-  the command line, or `TimeSelection()` in Python. Declared studies and recipe builds
-  keep the readings they select.
+  delivered traffic over time and recovery steps for ordinary models. Keeping
+  delivery also lets you read the volume of excused traffic. See the [time run
+  guide](docs/time_runs.md#run-a-time-question) to choose which
+  readings to keep.
 - **Tests only for declared effects**: **BREAKING** An effect or a claim that no plan
   declared before the run has its estimate, without an interval or a `p`. A ratio in the
   table of **Study** has no interval either. The claims below the table keep theirs.
@@ -155,9 +155,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   to date, so a cancelled or killed study opens with the runs that it has. Before, only the
   records were left. In Python pass `plan_path` to `run_jobs`. See [finish an interrupted
   study](docs/study_plan.md#finish-an-interrupted-study).
-- **Many small rows**: before it publishes a row, NetLab reuses the comparison of installed
-  bytecode with its source if the files have not changed. A study of three tiny rows with
-  `--jobs 1` took 3.7 s of CPU time instead of 6.7 s.
+- **Many small rows**: when publishing several rows, NetLab reuses the check of
+  installed bytecode against source while the files stay unchanged.
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by
   what failed, and links to the source rows. The loss overview says when it combines all runs.
 - **Excused traffic** appears in `run` and `inspect` even when every
@@ -169,10 +168,11 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   the offer before loss is calculated.
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
-- **`BW@90` and `BAC`** are described as shares of the failures that a question asks
-  about and not of time, also in a line below the table of `netlab compare`. They also
-  count the traffic of a failed site, which `max_loss` excuses. See [bandwidth at an
-  availability level](metrics.md#bandwidth-at-an-availability-level).
+- **`BW@90` and `BAC`** describe how much of the healthy delivery remains.
+  `BW@90` gives the share retained in at least 90% of the cases by weight.
+  `BAC` averages the retained shares by weight after capping each at one.
+  Traffic to a failed site can lower both numbers even when `max_loss` excuses
+  it. See [bandwidth at an availability level](metrics.md#bandwidth-at-an-availability-level).
 - **Units and times in text**: a lost volume reads `24 Gb` everywhere, not
   `24 Gb/s·s`, and a time of ten minutes or more reads `3 d 1 h 30 min`. The text also
   says how long traffic was lost. `--json` and Python keep the units of the model.
@@ -229,17 +229,11 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   finished. After accepting an edit, NetLab shows which network totals changed.
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
-- **Limits of a calculation**: a study can have more than 32 rows, and the deadline of 180
-  seconds for all of them is gone. Each row has 60 seconds to solve and 60 seconds to
-  build in a draft or a run. In 0.11.0, the build limits were 10 seconds in a draft
-  and 30 seconds in a run.
-  `--solve-seconds` raises the first up to 3600 and `--build-seconds` the second up to 600.
-  Rows run one at a time, or up to six together with `--rows-at-once`. Their memory
-  budget follows available memory when you press Run, with at least 3 GiB per row
-  and at least 12 GiB for rows that build maps from Census data. Use
-  `--row-memory-mib` (or Python’s `row_memory_mib`) to set the budget per row.
-  Study and Tables keep reading during the run. Like Results and Case, they can
-  use up to 12 GiB to read a large record.
+- **Limits of a calculation**: studies can have more than 32 rows and run
+  without the former 180-second limit on the whole study. Builds have more
+  time, rows can run together, and their memory budgets follow available
+  memory. Study and Tables keep reading during a run. See the [workspace
+  limits](ui/README.md#limits) for draft and run budgets and how to set them.
 - **Run options** selects the questions of a single model. The file of a study says itself
   which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.
@@ -269,7 +263,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 - **`overwrite`**: **BREAKING** `run_jobs` and `write_plan` no longer
   replace existing files. Pass `overwrite=True` to replace them.
-- A row that runs out of memory with `MemoryError` is published as `refused`, and the remaining rows continue.
+- When a row in `run_jobs` raises `MemoryError`, it can be published as
+  `refused` and the other rows can continue. See the [workspace
+  limits](ui/README.md#limits) for process and run memory caps.
 - **Settings of a run**: **BREAKING** `run` and `ModelJob` take
   `StaticSelection` and `TimeSelection`, no longer the `Outputs` of NetGraph and
   NetLab-Sim.
@@ -430,9 +426,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   See [Make a model of your own](ui/README.md#make-a-model-of-your-own).
 - **Map from Census data**: the step `geography_from_census` has all its settings on the
   Model page. **Build the map** shows the step that it has reached and can be stopped, and
-  later checks use the map until its settings change. This build has up to 600 seconds and
-  12 GiB, also in a run. If the packages of `netlab[geography]` are missing, the page gives
-  the command that installs them.
+  later checks use the map until its settings change. The [workspace
+  limits](ui/README.md#limits) cover draft builds and builds during a run. If the
+  packages of `netlab[geography]` are missing, the page gives the command that
+  installs them.
 - **Results** opens with the newest results of the open model and lists the earlier ones. It
   has a tab for each kind of failure, with the greatest loss after and during convergence
   and the failures by the traffic that they lose. Broken limits stand above, and **All
@@ -590,8 +587,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Loads of a case**: `case.open_capacities` has the capacity left in each link direction,
   under the keys of `case.loads`, and `case.fullest` the fullest direction with capacity
   and how many others are as full. Every case of a placement keeps it, also without its
-  loads. `Run.loads_of` solves a static case again if the run did not keep its loads.
-  `case.removed` has what the case takes from the network.
+  loads. See [link loads in a record](docs/cli.md#link-loads-in-a-record) for the
+  cases whose loads are kept and how `Run.loads_of` reads them. `case.removed`
+  has what the case takes from the network.
 - **Cables**: `cable_routes` suggests ways over laid cables between two places, with the
   cables that they share and the evidence for their length. `Topology.wires_partly_over`
   selects the links with only some circuits over a cable, and

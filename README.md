@@ -45,6 +45,10 @@ python -m pip install netlab
 To generate a map from Census data or a traffic matrix by gravity or random hose,
 install `'netlab[geography]'` instead.
 
+When upgrading from 0.11, keep the original sources so that you can rebuild saved
+models and run the studies again. See the [0.12 migration notes](CHANGELOG.md#installation-files-and-models)
+for the formats that changed.
+
 ipSpace's `networklab` also installs a command called `netlab`. If you use
 both, keep them in separate environments.
 

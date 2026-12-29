@@ -449,12 +449,26 @@ has its complete `topology` with the effects of the failure. Frames, groups,
 `navigation` and the state of wires are only in the [Python
 views](python.md#explore-a-checked-run).
 
-Loads of links are not part of what `run` and `build` record for a placement, so its
-case says `not_requested`. For another kind of question the loads are `inapplicable`,
-and for a case that failed `refused`. If a record from Python has loads in several
-scopes, `inspect` lists the scopes without the rows. For a time run with loads it prints
-how many there are, and [Python](python.md#time-runs-and-comparisons) reads the series
-of one direction.
+### Link loads in a record
+
+For a computed placement, `run` and `build` keep the loads of the successful
+control in each study. They also compare that control and all successful cases
+with positive weight by the amount of traffic lost after excusing traffic. If
+the largest loss is positive, the record keeps the loads of every case that
+ties at that loss. A recorded zero is a measurement. To keep all loads for a
+computed placement, run it with `StaticSelection(loads=True)` in Python.
+
+Use `inspect --json --case` with the case position to check `data.case.loads.status`.
+It is `observed` for recorded loads, `not_requested` for a placement case whose
+loads are missing, `refused` for a failed placement case, and `inapplicable` for
+questions without this reading. If the record has several forwarding scopes,
+`inspect` lists them without the rows. To solve a case whose loads are missing,
+use a Case screen request with `"loads": true` or `saved.loads_of(case)` in
+Python. Either can calculate the loads without changing the saved record.
+For a time run, `inspect` reports how many link load series were saved, and
+[Python](python.md#time-runs-and-comparisons) reads the series of one direction.
+
+### Compare the records of a study
 
 `netlab compare` checks the records of a study against its plan and prints the
 comparison. Give it the plan, the record of every planned row, an `--input` for each
@@ -608,7 +622,7 @@ names the field.
 | --- | --- | --- |
 | `study` | `selection` (required), `axis`, `metric`, `limits` | `choices` lists the questions, `axes` the coordinates that vary and `metrics` the names of the metrics. `variants[].values` has the numbers, `claims` the verdicts and `cost` the equipment cost. |
 | `table` | `selection` (required), `table`, `filters`, `sort`, `group_by`, `pivot`, `value`, `limit`, `cursor`, `format` | `tables` lists the tables and `available_columns` the columns for filters and grouping. `rows` has one page of up to `limit` rows, and `next` is the `cursor` of the next page. |
-| `case` | `ref` (required), `demand`, `map`, `loads` | `statement` says what was lost and `losses` by which demands. `cases` lists the other cases, `timeline` the intervals of a time run, and `map` and `loads` the drawing and the link loads. With `"loads": true` the case is solved again if the record has no loads. |
+| `case` | `ref` (required), `demand`, `map`, `loads` | `statement` says what was lost and `losses` by which demands. `cases` lists the other cases, `timeline` the intervals of a time run, and `map` and `loads` the drawing and the [link loads](#link-loads-in-a-record). |
 
 A `selection` can have `question`, `study`, `state`, `variants`, `variant_keys`, `seeds`
 and `records`, the content digests of runs that a row gives as `record_revision` in its
@@ -641,8 +655,10 @@ input without its extension, followed for a study by a hyphen and the number of 
 starting at 1. A row is saved in one step when it is finished, also if it was refused or
 timed out. A completed row can still have questions without an answer.
 
-`--jobs N` sets how many tasks run at the same time, 1 by default. `--deadline SECONDS`
-limits the build of a row and its solution separately. See [job events and
+`--jobs N` limits how many rows run at the same time, one by default. NetLab
+[divides the available CPUs among those rows](python.md#run-model-jobs-in-python)
+to set their solver worker budgets. `--deadline SECONDS` limits the build of a
+row and its solution separately. See [job events and
 limits](python.md#follow-and-cancel-a-batch). While the rows run, stderr shows each step
 with the number of the row, its coordinates, the stage and the time:
 

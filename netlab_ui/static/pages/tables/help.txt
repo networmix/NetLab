@@ -1,6 +1,6 @@
 # Tables {tables}
 Tables has the rows behind the numbers of a run or a study. Open the plan of a study to have all its variants, because a single run has only its own rows.
-- Cases has one row for each failure or draw, Demands one for each demand in each case, Runs one for each run, and Link loads one for each direction of a link in each case.
+- Cases has one row for each failure or draw, Demands one for each demand in each case, and Runs one for each run. Link loads has one row per direction in the selected cases and shows the load where the record keeps it. Open an individual case to calculate its loads if needed.
 - Click a heading to sort. Group by joins the rows that have the same value, and Pivot by sets the values of one dimension as columns.
 - A value under a grouped heading or in the row All says how it was calculated, for example as a mean weighted by the chance of the cases. Click a grouped value to see the rows behind it.
 - The number of a case opens its page.

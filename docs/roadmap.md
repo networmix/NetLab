@@ -139,11 +139,12 @@ These items are not scheduled. Each entry says what the item is and why it waits
   A standalone NetLab-Model document would need a language decision to take
   these settings itself.
 - **Dense fabrics with every node shown**. For a complete bipartite graph without declared tiers, check straight links between neighbouring columns that keep the node order, so that opening all nodes of a dense fabric does not draw false connections.
-- **Memory limit for concurrent jobs**. A user wants the largest `--jobs` that does not make the machine swap. Only
-  `--jobs` and the number of ready rows or records limit the workers (`_execute_jobs` in `netlab/jobs.py`,
-  `_read_comparison_files` in `netlab/study.py`), and nothing reads free memory. Twenty DC–BB designs with 1,000 failure
-  draws each peaked at 14.5 GiB with `--jobs 6`. The default of 1 is safe. A limit needs an estimate per row, for
-  example from the first finished rows, and a reserve for the system.
+- **Memory limit for concurrent jobs**. A CLI user wants the largest `--jobs` that
+  avoids swapping. Today it limits concurrency, and even one row can exhaust
+  memory. Twenty DC–BB designs with 1,000 failure draws each peaked at 14.5 GiB
+  with `--jobs 6`. An automatic limit would need an estimate per row, for example
+  from the first finished rows, and a reserve for the system. The workspace has
+  its own [memory budget](../ui/README.md#limits).
 - **Warning about a line without a route when cuts fail**. A link without `via` belongs to no conduit, so a failure law
   that cuts conduits never fails it. New capacity written this way looks more reliable than it is: in one backbone study
   `BAC` rose from 0.733 to 0.990 only because the added lines had no `via`. A warning would name the links that no mode of

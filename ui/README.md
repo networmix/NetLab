@@ -182,7 +182,7 @@ timed loss shares name the run period. **Most traffic excused in one case** link
 case that supplies that amount. Its case number and source run are also in the CSV.
 **Tables** beside **CSV** opens the source rows
 for the selected question, variant and seed.
-**Tables** has all cases, demands, runs and link loads. You can filter and sort a column,
+**Tables** has tables for cases, demands, runs and link loads. You can filter and sort a column,
 group the rows, set one dimension as columns with **Pivot by**, and download the result as CSV. In the Shared duct example, group **Cases**
 of `duct-cut · duct-down` by **design**: 100% in the row of `rerouted` leads to its two
 cases, with and without the cut.
@@ -207,13 +207,17 @@ and 79.8% without them. At 150 kb/s nothing was lost before either. In the chart
 dashed curves are those of the second study. Below the comparison it has a table of its
 own. **Its question** and **Its variant** appear when there is a choice.
 
-There is a difference only between answers that mean the same. The questions can have
-different names, but must have the same definition, and the runs need the same seeds,
-units and offered traffic. The **Compare with** tooltip gives the reasons for differences
-and exclusions, with both amounts if the traffic differs. Variants match by their value.
-Both studies must therefore vary the same field, and either both have a baseline or neither.
-If a plan has no metrics, the page shows the traffic that each run offers, delivers and loses, without failures and in the
-worst case.
+On a shared axis, variants match by value and type. On different axes, the
+second study's baseline is the initial reference when it has one in the
+selection. Use **Its variant** to choose a single reference. Each median uses
+its study's own samples, so compatible medians can be compared even when the
+runs cannot be paired. A difference in loss also requires equal offered traffic.
+The **Compare with** tooltip explains omissions and shows the amounts when
+the traffic differs. See [comparison in Python](../docs/python.md#set-a-second-study-beside-the-first)
+for how NetLab matches questions and checks readings.
+
+If a plan has no metrics, the page shows the traffic that each run offers,
+delivers and loses, without failures and in the worst case.
 
 ## Large networks and studies
 
@@ -223,7 +227,9 @@ draw, they offer a table instead: the links of the network in Case, and the loss
 demands of the whole network, drawn or not. In Run, choose what to divide the loss by under
 **Lost volume by**, for example **Demands**, and the list names those that lost traffic.
 
-The **Link loads** table has every direction of every link in every case. Filter it by
+The **Link loads** table shows each direction of every link in the selected
+cases. Load values come from the [recorded readings](../docs/cli.md#link-loads-in-a-record).
+Open a single case to calculate its loads if needed. Filter the table by
 case, variant or link if the workspace reports that the answer is too large.
 
 The number of rows in a study is not limited. They run one at a time unless you start the
@@ -281,27 +287,33 @@ The screens show rounded numbers. JSON and Python have the exact fractions.
 
 | Operation | Limit |
 | --- | --- |
-| Solving a row | 60 seconds unless you change it, one thread and the run memory budget described below |
-| Building a row from a recipe | 60 seconds by default, or 600 seconds when building a map from Census data. Builds in a run use its memory budget. A Census draft build gets 12 GiB |
+| Solving a row | 60 seconds by default, with one solver worker |
+| Building a row from a recipe | 60 seconds by default, or 600 seconds for a Census map |
 | Text in the editor | 2 MiB. A larger file can still be checked and run as it is |
 | Opening a record in Results or Case | 60 seconds and 3 GiB. Large records can use up to 12 GiB when memory is available |
 | Reading a study or its tables | 300 seconds and 12 GiB. Reading an individual record for these views uses the same estimate by file size as Results and Case |
 
 Set higher time limits when you start the workspace. The largest settings are
 `--solve-seconds 3600` and `--build-seconds 600`. The latter also applies to drafts.
-Use `--rows-at-once` to run up to six rows together.
+**Build the map** in a Census draft has a 12 GiB memory limit. In a run, the
+build and solve of a row use the same row budget. Use `--rows-at-once` to run
+up to six rows together.
 
 When you press Run, NetLab sets aside 2 GiB for foreground work and divides half
 of the remaining available memory among the rows that can run together. The
 default is at least 3 GiB per row, or 12 GiB for a row that builds a map from
 Census data. These minima also apply when the system has no memory reading.
-Set a budget per row in MiB with `netlab ui --row-memory-mib 8192` or
-`open_workspace(..., row_memory_mib=8192)` in Python. If the requested total
-exceeds available memory, NetLab refuses the explicit budget before starting.
+To replace the automatic budget, including its minimum, use
+`netlab ui --row-memory-mib 8192`. In Python, import
+`open_workspace` with `from netlab_ui.workspace import open_workspace` and
+call `open_workspace(project, row_memory_mib=8192)`. When available memory
+can be measured, NetLab refuses a run whose explicit total would exceed the
+memory left after the reserve.
 
 Each process in a run is capped at one row budget. The coordinator and workers
-share the sum of the budgets for the rows that can run at the same time. Run
-releases the open record readers. At least one Study or Tables reader keeps working,
+share the sum of the budgets for the rows that can run at the same time.
+Exceeding either cap stops the run. Run releases the open record readers.
+At least one Study or Tables reader keeps working,
 and additional Study readers wait until memory is available. A record reader gets
 at least 3 GiB, up to the estimate from the file size and the available memory, and
 stops if it reaches its limit. The sealed result is staged beside the output and

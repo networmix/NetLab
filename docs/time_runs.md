@@ -44,7 +44,11 @@ loads over time and snapshots at specified instants are optional.
 
 To keep a smaller record, clear **Delivered traffic over time** or **Recovery steps**
 under **Run options** → **Keep in the results**. On the command line use
-`--no-delivery`, `--no-recovery`, or both. The loss of the whole run is still saved.
+`--no-delivery`, `--no-recovery`, or both. With delivery off, the record still has
+total loss for the measured period, and the volume of excused traffic is unknown.
+Run again with delivery enabled to measure it. Turning off recovery alone keeps
+delivery. `--loads` requires delivery.
+
 A declared study or recipe build keeps the readings it selects. Set `delivery`,
 `recovery` and `fullest` under `study.time_outputs` in the file. Python's
 `ModelJob(time_outputs=TimeSelection())` keeps only the loss readings. The lower-level

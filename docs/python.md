@@ -161,8 +161,10 @@ digits, or `None` if one of them has no single point on the map.
 
 ### Set execution options
 
-`workers=` limits the threads of NetGraph. `results=` takes one NetLab-Model `Results`
-or a sequence of them, for a model that reads prepared answers.
+`workers=` sets the solver's worker budget. For a controller placement, see
+[when NetGraph can solve cases together](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/reference/questions.md#retain-loads-of-selected-cases).
+`results=` takes one NetLab-Model `Results` or a sequence of them, for a model
+that reads prepared answers.
 
 `outputs=` and `time_outputs=` ask for more data than the answers need. They take a
 `StaticSelection` and a `TimeSelection`, which check their options, and not a plain
@@ -346,9 +348,12 @@ JSON, and `reason` has all gaps in one line for a table or a CSV file.
 
 ## Run model jobs in Python
 
-`run_jobs` runs independent rows, each described by a `ModelJob`, in separate processes
-and saves a record for each. `processes` limits how many run at the same time, and
-`workers` the threads of the solver in each row. Workers import your script, so start
+`run_jobs` runs independent rows, each described by a `ModelJob`, in separate
+processes and saves a record for each. `processes` limits how many rows can run
+at once. By default, NetLab divides the available CPUs among the rows that can
+run together, rounding down to at least one per row. Set `ModelJob(workers=...)` to give a row
+its own [solver budget](#set-execution-options). The [workspace](../ui/README.md#limits)
+uses one solver worker per row. Worker processes import your script, so start
 the work under `if __name__ == "__main__"`.
 
 ```python
@@ -417,8 +422,11 @@ refused with `unpublishable-output`. A maximum-scale search saves `loads` and
 original inputs. Rates and verdicts are in the outcomes and their cases, and further
 details, such as the steps of a scale search, in `Outcome.evidence`. For a published
 placement, take the element of `outcome.evidence["document"]["answers"]` and pass it to
-`netlab_model.unfold_case(answer, study=0, case=0)` to read that case as dictionaries and
-lists. The two positions are zero-based. A `Run` also has the versions and files that
+`netlab_model.unfold_case(answer, study=0, case=0)` for a detached copy of one case.
+For traffic after excusing failed ends, use the outer `offered_units` of each
+entry in `case["rows"]`. The [placement format](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/placement-answers.md)
+explains the nested delivery reading and which zeros the compact record omits.
+A `Run` also has the versions and files that
 it was made from, the build steps, the digest of
 its content and whether it can be reused. [Run
 records](../dev/ARCHITECTURE.md#run-records) lists the fields that are checked. For a
@@ -1511,10 +1519,11 @@ focus=ref)` to list what is related to it.
 
 #### Loads of a case
 
-Only a placement case has loads. Another kind of question is `inapplicable` and a failed
-case `refused`. A placement is `not_requested` if its run did not ask for
-`StaticSelection(loads=True)` or `edge_flows=True`. Asking does not make every question
-save loads, as [Run model jobs in Python](#run-model-jobs-in-python) explains.
+Check `case.has_loads` for the case you want to open. Under `loads`,
+`case_view` reports `not_requested` when a placement case has no saved loads.
+See [link loads in a record](cli.md#link-loads-in-a-record) for the default
+selection, the other states, and how to get a reading for a case outside the
+selection.
 
 A reading of loads covers one forwarding scope, `{kind, address}`, with the kind
 `domain` or `mesh`. If the case has one scope, it is selected. If it has several and you
