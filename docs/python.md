@@ -548,7 +548,8 @@ options. The call lists declared names without opening their files.
 A model that a recipe built does not itself know the lines of its files. Pass a
 dictionary as `places` to get them for what the `add` steps wrote: `preview` fills it
 with a `Place` for each path of the model, in the recipe or in the file that a step
-names. A value that a later step changed is not there.
+names. A value that a later step changed is not there. The dictionary describes one
+call: `preview` empties it first, so it is empty after a refusal.
 
 To check text that is not saved yet, pass `source=draft_bytes`. The bytes stand in for
 the model or the recipe that the job names, and relative paths in them start from its

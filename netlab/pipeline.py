@@ -1288,10 +1288,14 @@ def preview(
     600 seconds. Progress callbacks run in the calling process. Setting
     ``cancel`` stops a running build and raises ``concurrent.futures.CancelledError``.
 
-    ``places`` is a dictionary to fill with the places of what the ``add`` steps of a
-    recipe wrote, in the recipe or in the file that a step names. Its keys are the
-    paths in the model. A value that a later step changed is not there.
+    ``places`` is a dictionary that describes this call. ``preview`` empties it first
+    and at success fills it with the places of what the ``add`` steps of a recipe
+    wrote, in the recipe or in the file that a step names. Its keys are the paths in
+    the model. A value that a later step changed is not there. After a refusal the
+    dictionary is empty.
     """
+    if places is not None:
+        places.clear()
     from netlab_model import Refused, load_model
 
     from .results import _issue
