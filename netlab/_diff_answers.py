@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from fractions import Fraction
 from functools import cached_property
 from hashlib import sha256
 from typing import Any
 
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
+from ._demand_columns import demand_reader
 from ._draws import (
     demand_difference,
     demand_draws,
@@ -52,7 +53,8 @@ from ._traffic import (
 )
 from ._view_summary import (
     _amount,
-    _total,
+    _delivery,
+    _lost,
     bounded,
     delivery_view,
     drawn_text,
@@ -262,12 +264,16 @@ def _outages(model, time, unit) -> list[Object]:
     return found
 
 
-def _delivery(case: Case):
-    offered, delivered = case.offered, case.delivered
-    losses = {
-        name: rate.amount - delivered[name].amount for name, rate in offered.items()
+def _lost_by_demand(
+    unit: Fraction,
+    names: Sequence[str],
+    offered: Sequence[int | Fraction],
+    delivered: Sequence[int | Fraction],
+) -> dict[str, Fraction]:
+    return {
+        name: unit * (offer - delivery)
+        for name, offer, delivery in zip(names, offered, delivered, strict=True)
     }
-    return delivery_view(_total(offered), _total(delivered), case.rate_unit), losses
 
 
 def _delivery_metrics(result: Object, prefix: str, values: Object | None) -> None:
@@ -291,8 +297,7 @@ def _share(loss: Loss) -> PartReading:
 def _placed_loss(case: Case) -> Loss | None:
     if case.failure is not None:
         return None
-    offered, delivered = _total(case.offered), _total(case.delivered)
-    return Loss(offered, offered - delivered, case._excused_rate())
+    return Loss(case._total("offered"), _lost(case), case._total("excused"))
 
 
 def _failure_metrics(
@@ -484,10 +489,11 @@ def _placement(
 ) -> None:
     metrics = item["metrics"]
     details = item["details"]
+    lost_by_demand = demand_reader(_lost_by_demand, "offered", "delivered")
     if cases[0].failure is None:
         _static_matrix(item, outcome, cases[0])
         if view["name"] is None:
-            _, item["losses"] = _delivery(cases[0])
+            item["losses"] = lost_by_demand(cases[0])
     _delivery_metrics(metrics, "healthy", view["healthy"])
     _delivery_metrics(metrics, "worst", view["worst"])
     if view["worst"] and not view["complete"]:
@@ -512,7 +518,7 @@ def _placement(
     if view["healthy"] and cases[0].kind == "placement":
         for loss in ("lost_capacity", "lost_path"):
             metrics[f"healthy.{loss}"] = _exact(
-                _total(getattr(cases[0], loss)), cases[0].rate_unit
+                cases[0]._total(loss), cases[0].rate_unit
             )
     if view["name"] is None and not details["draws"]:
         return
@@ -544,7 +550,8 @@ def _placement(
     each = iter(offers)
     if drawn:
         item["weights"] = _distribution(cases, details["draws"])
-    weighted = defaultdict(Fraction)
+    # Cases with one delivery share its losses by demand.
+    shared: dict[int, tuple[dict[str, Fraction], list[Fraction | int]]] = {}
     total = delivered = lost = Fraction(0)
     for case in cases:
         if not case.weight:
@@ -556,12 +563,10 @@ def _placement(
         if drawn:
             data |= {"draw": case.index, "demand": next(each, None)}
         if case.failure is None:
-            values, losses = _delivery(case)
-            data.update(values)
-            data["losses"] = losses
+            data.update(_delivery(case))
+            data["losses"] = losses = lost_by_demand(case)
             data.update(failures.get(id(case), {}))
-            for name, amount in losses.items():
-                weighted[name] += amount * case.weight
+            shared.setdefault(id(losses), (losses, []))[1].append(case.weight)
             delivered += _amount(data["delivered"]) * case.weight
             lost += _amount(data["lost"]) * case.weight
             total += case.weight
@@ -571,6 +576,11 @@ def _placement(
             raise ValueError(f"Ambiguous failure cases in {case.question!r}: {key}")
         item["cases"][key] = data
     if total and complete:
+        weighted: dict[str, Fraction] = defaultdict(Fraction)
+        for losses, weights in shared.values():
+            weight = sum(weights)
+            for name, amount in losses.items():
+                weighted[name] += amount * weight
         item["losses"] = {name: amount / total for name, amount in weighted.items()}
         metrics["mean.delivered"] = _exact(delivered / total, cases[0].rate_unit)
         metrics["mean.lost"] = _exact(lost / total, cases[0].rate_unit)
@@ -605,7 +615,7 @@ def _static_matrix(item: Object, outcome, case: Case) -> None:
     if case.kind == "max_scale":
         total = sum((one.rate for one in traffic), Fraction())
     else:
-        total = _total(case.offered)
+        total = case._total("offered")
     offered = offer(traffic, outcome.q, case.rate_unit, priorities=False)
     item["offer"] = offered
     item["details"]["demand_matrix"] = _demand_matrix(offered, total)
@@ -1084,6 +1094,15 @@ def _losses(left, right, a, b, reason):
     }
 
 
+def _own(value: Any) -> Any:
+    """A copy that shares nothing its reader could change."""
+    if isinstance(value, dict):
+        return {key: _own(part) for key, part in value.items()}
+    if isinstance(value, list):
+        return [_own(part) for part in value]
+    return value
+
+
 def _failure_warnings(a, b):
     if (
         a["details"].get("status") != "answered"
@@ -1282,8 +1301,15 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                 "Sampling noise is possible. Check equal demand and law with independent repeats."
             )
         cases = []
+        # Cases that share their losses on both sides are compared once. Each gets a
+        # copy, as a reader of the report may change it.
+        compared: dict[tuple[int, int, str | None], Object] = {}
         for identity, metrics in pair.paired.items():
             x, y = a["cases"].get(identity, {}), b["cases"].get(identity, {})
+            why = pair.why(x, y)
+            key = id(x.get("losses")), id(y.get("losses")), why
+            if key not in compared:
+                compared[key] = _losses(x, y, a, b, why)
             cases.append(
                 dict(
                     draw=(x or y)["draw"],
@@ -1294,7 +1320,7 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                     before_count=x.get("count"),
                     after_count=y.get("count"),
                     metrics=metrics,
-                    lost_by_demand=_losses(x, y, a, b, pair.why(x, y)),
+                    lost_by_demand=_own(compared[key]),
                 )
             )
         output.append(

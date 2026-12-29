@@ -12,8 +12,8 @@ from ._view_summary import (
     _delivery,
     _in_order,
     _least_flow,
+    _lost,
     _study_label,
-    _total,
     answer_lines,
     delivery_lines,
     size_text,
@@ -99,7 +99,7 @@ class CaseRows:
             case = self._cases[offset]
             if case.failure is not None:
                 return True, not case.weight, Fraction(0)
-            return False, not case.weight, _total(case.delivered) - _total(case.offered)
+            return False, not case.weight, -_lost(case)
 
         return sorted(range(len(self._cases)), key=key)
 

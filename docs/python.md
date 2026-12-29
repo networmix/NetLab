@@ -1881,6 +1881,7 @@ did not establish the largest scale. A question without an answer gives an empty
 If one process reads the records and another answers requests, `screen_summary(run)`
 gives JSON data for `ScreenStudy.from_summaries`, with the `notice` of
 `RunExplorer.record_status()`. Its format can change with the version of NetLab.
+Cases can share the rows of `demand_readings`, so these are tuples and cannot be edited.
 `screen_report` selects the settings of the screens and can add the title of a plan and
 the coordinates of the rows. `screen_snapshot` identifies a study by the names of the
 expected rows, the records that are ready, in the order of the plan, and these settings.

@@ -60,7 +60,7 @@ from .results import Quantity, Run
 
 LoadRun = Callable[[str], Run]
 Loads = Callable[[set[str]], Mapping[str, Object]]
-DemandCase = tuple[Object, Unit, Fraction, list]
+DemandCase = tuple[Object, Unit, Fraction, Sequence[Sequence[Any]]]
 _COORDINATE = "coordinate:"
 _FILTER_CHOICES = 20
 _FILTER_DECIMAL = re.compile(
@@ -987,6 +987,7 @@ def _demand_cases(
     bases: Iterable[Object], study: ScreenStudy, load: LoadRun | None
 ) -> Iterable[DemandCase]:
     published = {row.row: row.demand_readings for row in study.rows}
+    readers: dict[tuple[str, str, int], Callable[[Object], Sequence[Any]]] = {}
     for base in bases:
         if base["failed"]:
             continue
@@ -1000,10 +1001,13 @@ def _demand_cases(
             if load is None:
                 raise ValueError("The demands table needs checked records")
             _, answer, case = _record_case(load, ref)
+            place = ref["record_revision"], ref["question"], ref["study_index"]
+            if place not in readers:
+                readers[place] = demand_units(answer["result"]["studies"][place[2]])
             unit, quantity, demands = (
                 answer["rate_unit"],
                 answer["q"],
-                demand_units(case),
+                readers[place](case),
             )
         if demands:
             yield base, unit, Fraction(quantity), demands

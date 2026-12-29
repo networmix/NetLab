@@ -245,15 +245,11 @@ def row_label(row: str | None, coordinates: Mapping[str, object]) -> str:
 # Placement
 
 
-def _total(rates: Mapping) -> Fraction:
-    return sum((rate.amount for rate in rates.values()), Fraction(0))
-
-
 def placement_excused(study: StaticStudy) -> tuple[Case, Fraction] | None:
     """The first answered case with the greatest positive excused rate and weight."""
     largest = max(
         (
-            (case, case._excused_rate())
+            (case, case._total("excused"))
             for case in study.judged_cases
             if case.weight > 0 and case.failure is None
         ),
@@ -275,7 +271,9 @@ def _excused_amount(value: Mapping, bound: str | None = None) -> str:
 
 def _delivery(case: Case) -> dict:
     """What one case offered, delivered and lost over all its demands."""
-    return delivery_view(_total(case.offered), _total(case.delivered), case.rate_unit)
+    return delivery_view(
+        case._total("offered"), case._total("delivered"), case.rate_unit
+    )
 
 
 def delivery_view(offered: Fraction, delivered: Fraction, unit: str) -> dict:
@@ -1152,7 +1150,7 @@ def _drawn_view(scales: Sequence[Mapping]) -> list[dict]:
 
 
 def _lost(case: Case) -> Fraction:
-    return _total(case.offered) - _total(case.delivered)
+    return case._total("offered") - case._total("delivered")
 
 
 def _plan_gap(plan: LspPlan) -> Fraction:

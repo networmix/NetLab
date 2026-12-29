@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Hashable, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Hashable,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from fractions import Fraction
 from json import dumps
 from typing import TYPE_CHECKING, Any, Literal
 
+from ._demand_columns import demand_reader, leaf_reader
+
 if TYPE_CHECKING:
     from netlab_model import Model
 
+    from ._demand_columns import DemandName
     from .metrics.model import StaticStudy
     from .results import Case, Quantity, TimeRun
 
@@ -196,6 +206,18 @@ class _Part:
     by_reason: Mapping[str, _Amount]
 
 
+@dataclass(eq=False, slots=True)
+class _Parts:
+    """The parts kept of the traffic of a case, or of all cases that share it."""
+
+    rows: list[_Part]
+    offered: _Amount
+    lost: _Amount
+    # The first case that has them, and the weight of the cases after it.
+    case: Case | None = None
+    again: Fraction = Fraction(0)
+
+
 class _Traffic:
     """Read the parts of the traffic of a case that a filter keeps."""
 
@@ -257,22 +279,81 @@ class _Traffic:
         self.found |= having
         return len(having) == len(self.where)
 
-    def parts(self, case: Case) -> list[_Part]:
-        kept = []
-        for demand, sources, targets, units in case._traffic_units(self.by_leaf):
-            by_reason = (
-                {reason: units[f"lost_{reason}"] for reason in _REASONS}
-                if self.by_reason
-                else {}
+    def _kept(self, parts: Iterable[_Part]) -> _Parts:
+        rows = [part for part in parts if self.keeps(part)]
+        return _Parts(
+            rows, sum(part.offered for part in rows), sum(part.lost for part in rows)
+        )
+
+    def _by_demand(self, quantum: Fraction) -> Callable[[Case], _Parts]:
+        reasons: Sequence[str] = _REASONS if self.by_reason else ()
+        lost_by: tuple[DemandName, ...] = (
+            ("lost_capacity", "lost_path") if self.by_reason else ()
+        )
+
+        def read(
+            unit: Fraction, names: Sequence[str], *columns: Sequence[_Amount]
+        ) -> _Parts:
+            if unit != quantum:
+                scale = unit / quantum
+                columns = tuple([int(a * scale) for a in column] for column in columns)
+            parts = []
+            for name, offered, delivered, *amounts in zip(names, *columns, strict=True):
+                lost = offered - delivered
+                by_reason: dict[str, _Amount] = dict(zip(reasons, amounts, strict=True))
+                if self.reason is not None:
+                    lost = by_reason[self.reason]
+                    by_reason = {self.reason: lost}
+                parts.append(_Part(name, (), (), offered, lost, by_reason))
+            return self._kept(parts)
+
+        return demand_reader(read, "offered", "delivered", *lost_by)
+
+    def _by_leaf(self, quantum: Fraction) -> Callable[[Case], _Parts]:
+        def read(
+            leaves: Sequence[Mapping[str, Any]],
+            offered: Sequence[int],
+            delivered: Sequence[int],
+        ) -> _Parts:
+            return self._kept(
+                _Part(
+                    leaf["demand"],
+                    tuple(leaf["sources"]),
+                    tuple(leaf["destinations"]),
+                    offer,
+                    offer - delivery,
+                    {},
+                )
+                for leaf, offer, delivery in zip(
+                    leaves, offered, delivered, strict=True
+                )
             )
-            lost = units["offered"] - units["delivered"]
-            if self.reason is not None:
-                lost = by_reason[self.reason]
-                by_reason = {self.reason: lost}
-            part = _Part(demand, sources, targets, units["offered"], lost, by_reason)
-            if self.keeps(part):
-                kept.append(part)
-        return kept
+
+        recorded: dict[int, Callable[[dict[str, Any]], _Parts]] = {}
+
+        def parts(case: Case) -> _Parts:
+            study = case._study
+            if case._live is None and "registry" in study:
+                if id(study) not in recorded:
+                    recorded[id(study)] = leaf_reader(study, read)
+                return recorded[id(study)](case._case)
+            return self._kept(
+                _Part(
+                    leaf.demand,
+                    leaf.sources,
+                    leaf.destinations,
+                    int(leaf.offered.amount / quantum),
+                    int((leaf.offered.amount - leaf.delivered.amount) / quantum),
+                    {},
+                )
+                for leaf in case.leaves
+            )
+
+        return parts
+
+    def reader(self, quantum: Fraction) -> Callable[[Case], _Parts]:
+        """Read the parts of static cases, in units of ``quantum``."""
+        return self._by_leaf(quantum) if self.by_leaf else self._by_demand(quantum)
 
 
 class _Rows:
@@ -436,7 +517,10 @@ def _static_losses(
     if first.kind not in ("placement", "replay"):
         raise ValueError(f"A {first.kind} question has no loss")
 
+    unit = first._rate(1).amount
     traffic = _Traffic(first.model, first.kind, by, kept)
+    parts_of = traffic.reader(unit)
+    repeated: list[_Parts] = []
     failed_with = {axis: _identity(kept[axis]) for axis in _CAUSES if axis in kept}
     found = traffic.found
     rows, total = _Rows(), WeightedLoss()
@@ -452,6 +536,23 @@ def _static_losses(
         found.update(having)
         return len(having) == len(failed_with)
 
+    def add_traffic(case: Case, weight: Fraction, parts: _Parts) -> None:
+        losing = parts.lost > threshold * parts.offered
+        rows.add_traffic(
+            case,
+            weight,
+            [
+                ((reason,), 0, amount if losing else 0)
+                for part in parts.rows
+                for reason, amount in part.by_reason.items()
+            ]
+            if by == "reason"
+            else [
+                (traffic.names(by, part), part.offered, part.lost if losing else 0)
+                for part in parts.rows
+            ],
+        )
+
     for case in study.judged_cases:
         weight = Fraction(case.weight)
         total_weight += weight
@@ -460,9 +561,8 @@ def _static_losses(
         if case.failure is not None:
             unanswered += weight
             continue
-        parts = traffic.parts(case)
-        offered = sum(part.offered for part in parts)
-        lost = sum(part.lost for part in parts)
+        parts = parts_of(case)
+        offered, lost = parts.offered, parts.lost
         if lost <= threshold * offered:
             lost = 0
         combinations = [([], weight)]
@@ -489,19 +589,16 @@ def _static_losses(
                 for failed, chance in combinations
             ]
             rows.add_causes(case, named, offered, lost)
-        elif by == "reason":
-            named = [
-                ((reason,), 0, amount if lost else 0)
-                for part in parts
-                for reason, amount in part.by_reason.items()
-            ]
-            rows.add_traffic(case, weight, named)
+        elif parts.case is None:
+            parts.case = case
+            add_traffic(case, weight, parts)
         else:
-            named = [
-                (traffic.names(by, part), part.offered, part.lost if lost else 0)
-                for part in parts
-            ]
-            rows.add_traffic(case, weight, named)
+            if not parts.again:
+                repeated.append(parts)
+            parts.again += weight
+    for parts in repeated:
+        assert parts.case is not None
+        add_traffic(parts.case, parts.again, parts)
 
     absent = [name for name in kept if name not in found and name != "reason"]
     if absent and unanswered < total_weight:
@@ -509,7 +606,6 @@ def _static_losses(
         raise ValueError(f"where: no case has the {name} {kept[name]!r}")
 
     drawn = first.weight_kind == "occurrences"
-    unit = first._rate(1).amount
 
     def count(weight: Fraction | int) -> Fraction | int:
         return int(weight) if drawn else Fraction(weight)

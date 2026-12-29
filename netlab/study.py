@@ -50,7 +50,6 @@ from .metrics.model import (
     BANDWIDTH_AVAILABILITY_VERSION,
     DRAWN_DEMAND,
     _case_groups,
-    _delivered,
     _healthy_delivery,
     _outcome,
     _placement_availability,
@@ -597,7 +596,10 @@ def _measurement(
         if not _takes_nothing(healthy._study, healthy.index):
             raise ValueError(f"Question {outcome.name!r} has no answered {reference}")
         if metric == "delivered":
-            return {"amount": _delivered(healthy), "rate_unit": outcome.rate_unit}, None
+            return {
+                "amount": healthy._total("delivered"),
+                "rate_unit": outcome.rate_unit,
+            }, None
         scale, stop = healthy.scale, healthy.stop_reason
         if scale is None:
             from ._scale_stop import scale_stop_text

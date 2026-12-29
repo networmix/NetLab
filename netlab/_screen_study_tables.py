@@ -1,11 +1,12 @@
 """Checked, fixed summaries for the Cases and Demands tabs of Study."""
 
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
 from itertools import groupby
+from typing import Any
 
 from ._combined import PartReading, ReadingGap, answered_cases
 from ._screen_cost import equipment_rows
@@ -30,6 +31,7 @@ from ._screen_study import (
 from ._screen_table import (
     _COORDINATE,
     Column,
+    DemandCase,
     LoadRun,
     _base_rows,
     _csv,
@@ -226,16 +228,43 @@ class _Demand:
         ):
             self.worst = row
 
-    def add(self, row: Object) -> None:
-        weight = row["weight"].value
-        self.weight += weight
-        self.hits += row["hit"].value
-        self.offered += row["offered"].value * weight
-        self.loss += row["loss"].value * weight
-        self.peak(row)
-        self.units.add(row["loss"].unit)
-        self.kinds.add(row["weight_kind"])
-        self.references.add((row["from"], row["to"]))
+
+def _run_demands(cases: Iterable[DemandCase]) -> dict[str, _Demand]:
+    """Add up what each demand offers and loses over the weighted cases of one run.
+
+    Cases that share one delivery, as those that do not differ from the control do,
+    are added as one with all their weight.
+    """
+    alike: dict[tuple, tuple[DemandCase, list[Fraction]]] = {}
+    for case in cases:
+        base, unit, quantum, demands = case
+        key = id(demands), unit, quantum, base["weight_kind"]
+        alike.setdefault(key, (case, []))[1].append(base["weight"].value)
+    found: dict[str, _Demand] = defaultdict(_Demand)
+    peaks: dict[str, tuple[Fraction, DemandCase, Sequence[Any]]] = {}
+    for case, weights in alike.values():
+        base, unit, quantum, demands = case
+        weight = sum(weights, Fraction())
+        rate = weight * quantum
+        for entry in demands:
+            name, sender, receiver, offer, delivery = entry
+            lost = offer - delivery
+            demand = found[name]
+            demand.weight += weight
+            demand.offered += offer * rate
+            if lost:
+                demand.loss += lost * rate
+            if lost > 0:
+                demand.hits += weight
+            most = lost * quantum
+            if name not in peaks or most > peaks[name][0]:
+                peaks[name] = most, case, entry
+            demand.units.add(unit)
+            demand.kinds.add(base["weight_kind"])
+            demand.references.add((sender, receiver))
+    for name, (_, (base, unit, quantum, _), entry) in peaks.items():
+        (found[name].worst,) = _demand_rows([(base, unit, quantum, [entry])])
+    return found
 
 
 def _demands(
@@ -271,11 +300,9 @@ def _demands(
                 yield case
 
     grouped: dict[tuple[str, str], _Demand] = defaultdict(_Demand)
-    rows = _demand_rows(_demand_cases(weighted_cases(), study, load))
-    for row_name, run_rows in groupby(rows, key=lambda row: row["row"]):
-        demands: dict[str, _Demand] = defaultdict(_Demand)
-        for row in run_rows:
-            demands[row["demand"]].add(row)
+    measured = _demand_cases(weighted_cases(), study, load)
+    for row_name, run_cases in groupby(measured, key=lambda case: case[0]["row"]):
+        demands = _run_demands(run_cases)
         variant_key = run_variants[row_name]
         total = totals[row_name]
         for name, run in demands.items():

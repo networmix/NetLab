@@ -534,6 +534,17 @@ def _check_static_answer(question: dict, record: dict, answer: dict) -> None:
                         placement_loads,
                         {"loads"},
                     )
+            if not isinstance(rows, list | tuple) and all(
+                rows.covers(field, delivery=delivery) is (True if asked else None)
+                for delivery, fields, readings in (
+                    (False, row_fields, row_readings),
+                    (True, delivery_fields, delivery_readings),
+                )
+                for field in fields
+                for asked in (field in readings,)
+            ):
+                continue
+            # Name the first row that differs from the settings.
             for index, row in enumerate(rows):
                 at = f"{where}.{row_key}[{index}]"
                 _check_readings(question, row, at, row_readings, row_fields)
