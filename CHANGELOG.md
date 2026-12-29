@@ -183,10 +183,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   package](docs/run_record_identity.md#what-identifies-a-package).
 - **Earlier start of a worker**: `netlab run` and `netlab build` start their first worker process
   at once, so it loads Python and the packages while the command reads the files.
-- **One check of each answer**: a run checks a finished answer once, as it writes the document,
-  and no longer builds the model again from its text or checks the answer again to seal the
-  record. Opening a record checks it in full, as before. `NETLAB_CHECK_EVERY_BUILD=1` makes a
-  run check its records in full as well.
+- **One check of each answer**: a run checks a finished answer once, just before it writes the
+  record, by the same rules as when the record is opened. It checked every answer twice. It no
+  longer builds the model again from the text in the record, unless
+  `NETLAB_CHECK_EVERY_BUILD=1` is set.
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by
   what failed, and links to the source rows. The loss overview says when it combines all runs.
 - **Excused traffic** appears in `run` and `inspect` even when every

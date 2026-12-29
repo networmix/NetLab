@@ -263,7 +263,10 @@ def _question_kind(model: Model, answer: Answer) -> str:
 def _projected(
     model: Model, answer: Answer, engines: tuple[str, ...], *, worst_loads: bool = False
 ) -> dict:
-    """The module's answers document of one attached answer, with its engines' versions."""
+    """The module's answers document of one attached answer, with its engines' versions.
+
+    It is checked where the record is sealed, after the last step that could change it.
+    """
     from importlib.metadata import version
 
     from netlab_model import project_answers
@@ -273,6 +276,7 @@ def _projected(
         (answer,),
         versions={name: version(name) for name in engines},
         worst_loads=worst_loads,
+        check=False,
     )
 
 
@@ -744,7 +748,7 @@ def _run_job(
         "requested_questions": requested,
         "provenance": provenance,
     }
-    _solved = record, _CheckedModel(document, job.max_rows, model, answered=True)
+    _solved = record, _CheckedModel(document, job.max_rows, model)
     return record
 
 

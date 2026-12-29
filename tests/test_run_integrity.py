@@ -54,7 +54,7 @@ def test_a_run_writes_the_record_of_the_strict_way(tmp_path, monkeypatch):
     assert _without_times(plain.record) == _without_times(strict.record)
 
 
-def test_a_run_reads_neither_its_answers_nor_its_model_again(tmp_path, monkeypatch):
+def test_a_run_checks_each_answer_once_and_keeps_its_model(tmp_path, monkeypatch):
     calls = []
     for name in ("build_answers", "build_model"):
         used = getattr(nm, name)
@@ -63,12 +63,13 @@ def test_a_run_reads_neither_its_answers_nor_its_model_again(tmp_path, monkeypat
             name,
             lambda *a, used=used, name=name, **k: calls.append(name) or used(*a, **k),
         )
-    _seal(tmp_path, "plain")
+    _, sealed = _seal(tmp_path, "plain")
     ordinary = list(calls)
+    assert ordinary.count("build_answers") == len(sealed.record["questions"])
     calls.clear()
     monkeypatch.setenv("NETLAB_CHECK_EVERY_BUILD", "1")
     _seal(tmp_path, "strict")
-    assert "build_answers" not in ordinary and "build_answers" in calls
+    assert calls.count("build_answers") == ordinary.count("build_answers")
     assert calls.count("build_model") == ordinary.count("build_model") + 1
 
 
@@ -87,6 +88,39 @@ def test_a_wrong_number_of_the_solver_stops_the_question(tmp_path, monkeypatch, 
     _, sealed = _seal(tmp_path, "wrong", "healthy")
     assert sealed.record["status"] == "failed", sealed.record
     assert not sealed.record.get("questions")
+
+
+def _readings(question):
+    (answer,) = question["observation"]["document"]["answers"]
+    return answer["result"]["studies"][0]["cases"][0]["readings"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(
+            lambda q: _readings(q)["demand.delivered_units"].update(values=[9]),
+            id="answer",
+        ),
+        pytest.param(lambda q: q["observation"].update(kind="max_flow"), id="kind"),
+        pytest.param(
+            lambda q: q["expected"].update(answer_sha256="sha256:" + "0" * 64),
+            id="digest",
+        ),
+    ],
+)
+def test_a_mistake_after_the_answers_are_written_is_not_sealed(tmp_path, change):
+    def solve(job, **given):
+        record = jobs._run_job(job, **given)
+        change(record["questions"][0])
+        return record
+
+    job = ModelJob(
+        "late", DIAMOND, tmp_path / "late.json", names=("healthy",), workers=1
+    )
+    sealed = jobs._solve_and_seal(job, solve, None, None, None, None)
+    assert isinstance(sealed, jobs._InvalidPublication), sealed
+    assert not job.output.exists()
 
 
 @pytest.mark.parametrize("path", MODELS, ids=lambda path: str(path.relative_to(ROOT)))
