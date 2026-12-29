@@ -1,6 +1,7 @@
 // Values that differ between the runs of a file. `study.vars` has the comparisons: a list of values for one variable, or
 // named variants that set several. A field that varies has `$name` in place of its value.
 import { free } from "./draft.js";
+import { recordsOf } from "./records.js";
 import { stepOf } from "./steps.js";
 import { equal, written } from "./yaml.js";
 
@@ -117,7 +118,7 @@ export function renameAxis(draft, axis, name) {
 export function addSeeds(draft, seeds) {
   draft.put(["study", "vars", "seed"], seeds);
   (draft.value(["recipe"]) ?? []).forEach((one, i) => { if (one.traffic && !one.traffic.file) draft.put(["recipe", i, "traffic", "seed"], "$seed"); });
-  for (const [name, one] of Object.entries(draft.section("questions"))) if (one?.iterations) draft.put(["questions", name, "seed"], "$seed");
+  for (const { path, value } of recordsOf(draft, "questions")) if (value?.iterations) draft.put([...path, "seed"], "$seed");
   return placesOf(draft, "seed").length > 0;
 }
 

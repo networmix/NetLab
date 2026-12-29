@@ -629,10 +629,11 @@ def _run_job(
         if job.failure_laws:
             from netlab_model import model_document
 
-            written = model_document(model).get("failures", {})
-            assert isinstance(written, Mapping)
+            from ._written import own_record, value_at
+
+            written = model_document(model)
             for name, law in job.failure_laws.items():
-                if written.get(name) != law.policy:
+                if value_at(written, own_record("failures", name)) != law.policy:
                     return {
                         **_refuse_input(
                             job,

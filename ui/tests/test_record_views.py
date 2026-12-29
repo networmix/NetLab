@@ -972,6 +972,18 @@ def test_case_launch_refuses_a_relative_path_that_matches_twice(tmp_path, monkey
         assert case["source"]["id"] == files["nested/network.yaml"]
 
 
+def test_an_added_demand_of_a_family_is_shown_as_the_file_writes_it():
+    before = build_model(_MODEL)
+    family = {"count": 2, "source": "A", "destination": "B"}
+    demands = {**_MODEL["demands"], "f": family, "f[$p]": {"rate": 3}}
+    found = model_changes(before, build_model(_MODEL | {"demands": demands}))
+    assert {
+        row["address"]: row["after"]
+        for row in found["changes"]
+        if row["status"] == "added"
+    } == dict.fromkeys(("f[1]", "f[2]"), {"source": "A", "destination": "B", "rate": 3})
+
+
 def test_a_model_without_times_names_what_it_lacks(tmp_path):
     path = tmp_path / "model.yaml"
     times = {"detection_time": 1, "fib_update_time": 1, "local_repair": True}

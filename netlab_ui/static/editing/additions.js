@@ -1,15 +1,24 @@
 // What a new part of a model says before a person fills it in, for every way to add one from the outline.
 import { anyOne, needDomain, newDomain } from "./changes.js";
 import { free } from "./draft.js";
+import { recordsOf } from "./records.js";
 
 const single = all => new Set(all).size === 1 ? all[0] : null;
 /** The set that all demands of the network belong to, or null if there are several. */
 const demandSet = view => single(view.demands.map(one => one.name.split("/")[0]));
+/** The newest failures of a file that a question can name, or none. */
+export const newestFailures = draft => recordsOf(draft, "failures").filter(one => one.name).at(-1) ?? {};
 
 /** A new part takes the seeds of the comparison when it has them, so that every run draws failures of its own. */
 export function seedOf(draft) {
   return Array.isArray(draft.value(["study", "vars", "seed"])) ? "$seed" : 1;
 }
+
+/** What a field that names failures can have: the records of the file, and what NetLab calls the members of families. */
+export const failureNames = (draft, view) => [...new Set([
+  ...recordsOf(draft, "failures").flatMap(one => one.name ?? []),
+  ...view.failures.filter(name => name.includes("[") && !view.failures.some(other => other.startsWith(`${name}/`))),
+])];
 
 /** Adds an entry to a section under the name `wanted`, or with a number if that is taken. Returns its name. */
 export function addEntry(draft, section, wanted, value) {
@@ -45,8 +54,8 @@ const called = { placement: "lost-traffic", max_scale: "growth", max_flow: "max-
 
 /** A question about the newest failures of the file, if it has any. */
 export function addQuestion(draft, view, type) {
-  const demands = demandSet(view) ?? "**", [failures, value] = Object.entries(draft.section("failures")).at(-1) ?? [];
-  const growth = Object.entries(draft.section("questions")).find(([, one]) => one?.type === "max_scale")?.[0];
+  const demands = demandSet(view) ?? "**", { name: failures, value } = newestFailures(draft);
+  const growth = recordsOf(draft, "questions").find(one => one.name && one.value?.type === "max_scale")?.name;
   const question = { type };
   if (type === "max_flow") {
     const [a, b] = view.nodes;

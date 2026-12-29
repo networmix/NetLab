@@ -13,6 +13,7 @@ from netlab_model import Index, State
 from ._geography import MAP_GROUP_CHORD
 from ._view_attributes import Attributes, geo_location
 from ._view_graph import Frame, Graph
+from ._written import record
 from .topology import _WireTable
 from .views import _coordinate
 
@@ -399,7 +400,16 @@ def describe_drawing(view: dict, topology: Topology, attributes: Attributes) -> 
             [member for member in map(int, selected) if member in shown_nodes]
         )
         view["domains"].append(
-            {"address": name, "nodes": visible, "omitted": len(selected) - len(visible)}
+            {
+                "address": name,
+                "nodes": visible,
+                "omitted": len(selected) - len(visible),
+                "records": {
+                    field: path and list(path)
+                    for field in ("nodes", "forwarding", "meshes")
+                    for path in [record(model, domains, row, field)]
+                },
+            }
         )
     view["omitted"]["domains"] = len(domains) - len(view["domains"])
     wire_rows = dict(zip(wires, map(int, wires._network.link_rows), strict=True))

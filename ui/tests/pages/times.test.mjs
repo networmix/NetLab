@@ -340,3 +340,38 @@ test("every setting that the form writes has a field or a row", async () => {
     assert.deepEqual(fresh.filter(said => !named.includes(said) && !(said === "nodes" && places.includes("**")) && said !== "nodes"), [], `${name}\n${after}`);
   }
 });
+
+const planes = ({ domain = "", failures = "one: {links: '**', any: 1}", more = "" } = {}) => `network:
+  nodes: {plane: {count: 2, nodes: {a: {}, b: {}}}}
+  links: {ab: {count: 2}, 'ab[$p]': {ends: ['plane[$p]/a', 'plane[$p]/b'], capacity: 10}}
+domains:
+  net: {count: 2}
+  'net[$p]': {nodes: 'plane[$p]', forwarding: {routing: shortest_paths, admission: controlled}${domain}}
+demands: {d: {count: 2}, 'd[$p]': {source: 'plane[$p]/a', destination: 'plane[$p]/b', rate: 1}}
+failures: {${failures}}
+questions: {g: {questions: {soon: {type: loss_over_time, demands: '**', horizon: 5}}}}
+${more}`;
+const mesh = ", meshes: {gold: {demands: 'd[$p]', routing: centralized_te, count: 1, admission: controlled}}";
+
+test("domains of one family get their times in the record that the file has for them", async () => {
+  const { start, facts } = await read(planes({ domain: mesh }));
+  assert.deepEqual([start.follow, facts.controlled], ["5", ["net[1]", "net[2]"]]);
+  const draft = await changed(planes({ domain: mesh }), { compute: 8, follow: 7, failures: undefined }), at = ["domains", "net[$p]"];
+  assert.deepEqual(["spf_delay", "controller_period", "forwarding", "meshes"].map(field => draft.value([...at, field])),
+    [8, 30, { routing: "shortest_paths", admission: "none" }, { gold: { demands: "d[$p]", routing: "centralized_te", count: 1, admission: "none" } }]);
+  assert.deepEqual([Object.keys(draft.section("domains")), draft.value(["questions", "g", "questions", "soon", "horizon"])], [["net", "net[$p]"], 7]);
+  assert.deepEqual((await drawing(draft.text)).domains.map(one => [one.address, one.spf_delay, one.admission]), [["net[1]", 8, "none"], ["net[2]", 8, "none"]]);
+});
+
+test("a member with a time of its own keeps it, and the other gets a record", async () => {
+  const more = "rules: [{domains: 'net[1]', set: {spf_delay: 4}}]\n", draft = await changed(planes({ more }), { compute: 4 });
+  assert.deepEqual(draft.value(["domains", "net[2]"]), { spf_delay: 4 });
+  assert.equal(draft.value(["domains", "net[$p]", "spf_delay"]), null);
+  assert.deepEqual((await drawing(draft.text)).domains.map(one => one.spf_delay), [4, 4]);
+});
+
+test("a routing that needs AS numbers gives them to the nodes of every member", async () => {
+  const text = planes(), draft = new Draft(text);
+  changes.routing(draft, { view: modelView(await drawing(text), draft), name: "net[$p]", routing: "bgp" });
+  assert.equal((await drawing(draft.text)).nodes.filter(one => one.is_leaf && one.asn === null).length, 0);
+});

@@ -4,9 +4,10 @@ import json
 from dataclasses import asdict, replace
 from fractions import Fraction
 from itertools import pairwise
+from pathlib import Path
 
 import pytest
-from netlab_model import Refused, ask, build_model, model_document
+from netlab_model import Refused, ask, build_model, model_document, read_model
 
 from netlab import (
     ModelJob,
@@ -71,15 +72,13 @@ def _network(kind):
 
 def _apply(model, proposed):
     document: dict = model_document(model)
-    for edit in proposed.changes:
-        table = document.setdefault(edit.kind, {})
-        *groups, name = edit.address.split("/")
-        for group in groups:
-            table = table[group][edit.kind]
-        if edit.field is None:
-            table[name] = edit.after
-        else:
-            table[name][edit.field] = edit.after
+    for edit, path in zip(proposed.changes, proposed.paths, strict=True):
+        assert path[0] == edit.kind
+        *records, last = path
+        table = document
+        for key in records:
+            table = table.setdefault(key, {})
+        table[last] = edit.after
     return build_model(document)
 
 
@@ -794,3 +793,302 @@ def test_separate_check_still_checks_the_healthy_control():
         Refused, match="has weights but none for its next hop 'ab' at 0 ms"
     ):
         check_failure_over_time(model, proposal)
+
+
+_SPF = {"nodes": "**", "forwarding": {"routing": "shortest_paths", "admission": "none"}}
+
+
+_TIMES = [{"nodes": "**", "set": {"detection_time": 5, "fib_update_time": 7}}]
+
+
+def _planes(domains, **sections):
+    """Two equal planes, with a demand and a cut in each."""
+    links = {
+        name: {
+            name: {"count": 2},
+            f"{name}[$p]": {
+                "ends": [f"plane[$p]/{end}" for end in ends],
+                "capacity": 10,
+                "delay": 1,
+            },
+        }
+        for name, ends in {"ab": "AB", "ax": "AX", "xb": "XB"}.items()
+    }
+    return {
+        "units": {"resolution": 1, "time": "ms"},
+        "network": {
+            "nodes": {"plane": {"count": 2, "nodes": {"A": {}, "B": {}, "X": {}}}},
+            "links": {key: one for pair in links.values() for key, one in pair.items()},
+        },
+        "rules": _TIMES,
+        "domains": domains,
+        "demands": {
+            "d": {"count": 2},
+            "d[$p]": {"source": "plane[$p]/A", "destination": "plane[$p]/B", "rate": 6},
+        },
+        "failures": {"cut": {"links": "ab", "any": 1}},
+        "questions": {"fit": {"type": "placement", "demands": "**", "failures": "cut"}},
+        **sections,
+    }
+
+
+_PLANE = _SPF | {"nodes": "plane[$p]"}
+
+
+@pytest.mark.parametrize(
+    ("domains", "sections", "written"),
+    [
+        ({"c": {"count": 2}, "c[$p]": _PLANE}, {}, [("c[$p]",)]),
+        (
+            {"g": {"domains": {"c": {"count": 2}, "c[$p]": _PLANE}}},
+            {},
+            [("g", "c[$p]")],
+        ),
+        (
+            {"g": {"count": 2}, "g[$p]": {"domains": {"c": _PLANE}}},
+            {},
+            [("g[$p]", "c")],
+        ),
+        # What one member has for itself stays, and the other gets a record of its own.
+        (
+            {"c": {"count": 2}, "c[$p]": _PLANE, "c[1]": {"spf_delay": 11}},
+            {},
+            [("c[2]",)],
+        ),
+        (
+            {"c": {"count": 2}, "c[$p]": _PLANE},
+            {"rules": [*_TIMES, {"domains": "c[1]", "set": {"spf_delay": 11}}]},
+            [("c[2]",)],
+        ),
+        (
+            {"one": {"blueprint": "one"}, "two": {"blueprint": "two"}},
+            {
+                "blueprints": {
+                    "one": _SPF | {"nodes": "plane[1]"},
+                    "two": {"domains": {"c": _SPF | {"nodes": "plane[2]"}}},
+                }
+            },
+            [("one",), ("two", "c")],
+        ),
+    ],
+)
+def test_a_missing_time_goes_into_the_record_as_the_file_writes_it(
+    domains, sections, written
+):
+    model = build_model(_planes(domains, **sections))
+    proposal = failure_over_time(model, "fit")
+    table = model.domains
+    routed = [
+        name
+        for row, name in enumerate(table.addresses)
+        if table.effective_at("forwarding", row) is not None
+    ]
+    before = {name: table.value("spf_delay", table.row(name)) for name in routed}
+    spf = [
+        (change.address, path)
+        for change, path in zip(proposal.changes, proposal.paths, strict=True)
+        if change.field == "spf_delay"
+    ]
+    assert spf == [
+        (
+            "/".join(names),
+            (*(key for n in names for key in ("domains", n)), "spf_delay"),
+        )
+        for names in written
+    ]
+    # The proposal names every domain that gets the time.
+    needed = {fact.target for fact in proposal.times if fact.required}
+    assert needed == {name for name, value in before.items() if value is None}
+    filled = replace(
+        proposal,
+        changes=tuple(
+            replace(one, after=9) if one.field else one for one in proposal.changes
+        ),
+    )
+    edited = _apply(model, filled).domains
+    assert {name: edited.value("spf_delay", edited.row(name)) for name in routed} == {
+        name: value or 9 for name, value in before.items()
+    }
+
+
+_PLACED = {"type": "placement", "demands": "d[$p]", "failures": "cut"}
+_CUTS = {"failures": {"drawn": {"links": "ab", "probability": 0.5}}}
+_UNSEEDED = {
+    "type": "placement",
+    "demands": "**",
+    "failures": "drawn",
+    "iterations": 20,
+}
+_DRAWN = _UNSEEDED | {"seed": 13}
+
+
+@pytest.mark.parametrize(
+    ("questions", "sections", "name", "copied"),
+    [
+        (
+            {"q": {"count": 2}, "q[$p]": _PLACED},
+            {},
+            "q[2]",
+            {"demands": "d[2]", "failures": "cut"},
+        ),
+        (
+            {"g": {"count": 2}, "g[$p]": {"questions": {"q": _PLACED}}},
+            {},
+            "g[1]/q",
+            {"demands": "d[1]", "failures": "cut"},
+        ),
+        # A family and its member state parts of one question.
+        (
+            {
+                "q": {"count": 2, "type": "placement", "failures": "drawn"},
+                "q[$p]": {"demands": "d[$p]"},
+                "q[2]": {"iterations": 20, "seed": 3},
+                "q[1]": {"iterations": 10, "seed": 3},
+            },
+            {"failures": {"drawn": {"links": "ab", "probability": 0.5}}},
+            "q[2]",
+            {"demands": "d[2]", "failures": "drawn", "iterations": 20, "seed": 3},
+        ),
+        (
+            {"q": {"count": 2}, "q[$p]": _PLACED | {"failures": "cuts[$p]"}},
+            {"failures": {"cuts": {"count": 2}, "cuts[$p]": {"links": "ab[$p]"}}},
+            "q[2]",
+            {"demands": "d[2]", "failures": "cuts[2]"},
+        ),
+        (
+            {"q": {"blueprint": "q"}},
+            {
+                "vars": {"all": ["d[1]", "d[2]"]},
+                "blueprints": {"q": _PLACED | {"demands": "$all"}},
+            },
+            "q",
+            {"demands": "$all", "failures": "cut"},
+        ),
+        # A name can be that of a field, and a parameter or a rule can give a value.
+        ({"seed": {"questions": {"fit": _DRAWN}}}, _CUTS, "seed/fit", _DRAWN),
+        (
+            {"iterations": {"questions": {"fit": _DRAWN}}},
+            _CUTS,
+            "iterations/fit",
+            _DRAWN,
+        ),
+        ({"area": {"questions": {"fit": _DRAWN}}}, _CUTS, "area/fit", _DRAWN),
+        ({"seed": _DRAWN}, _CUTS, "seed", _DRAWN),
+        (
+            {"q": {"blueprint": "seed"}},
+            _CUTS | {"blueprints": {"seed": {"questions": {"iterations": _DRAWN}}}},
+            "q/iterations",
+            _DRAWN,
+        ),
+        (
+            {"q": {"blueprint": "b", "params": {"fit.seed": 13}}},
+            _CUTS
+            | {
+                "blueprints": {
+                    "b": {"params": {"fit.seed": 4}, "questions": {"fit": _UNSEEDED}}
+                }
+            },
+            "q/fit",
+            _DRAWN,
+        ),
+        (
+            {"seed": _UNSEEDED},
+            _CUTS
+            | {
+                "rules": [
+                    *_TIMES,
+                    {
+                        "questions": "seed",
+                        "set": {"seed": "$s"},
+                        "expand": {"vars": [{"s": [13]}]},
+                    },
+                ]
+            },
+            "seed",
+            _DRAWN,
+        ),
+    ],
+)
+def test_a_question_of_a_family_or_a_blueprint_is_followed(
+    questions, sections, name, copied
+):
+    domains = {"c": _SPF | {"spf_delay": 10}}
+    model = build_model(_planes(domains, questions=questions, **sections))
+    proposal = failure_over_time(model, name)
+    (added,) = proposal.changes
+    plain = name.replace("[", "-").replace("]", "").replace("/", "-")
+    assert added.address == f"{plain}-over-time"
+    assert {key: added.after[key] for key in copied if key != "type"} == {
+        key: value for key, value in copied.items() if key != "type"
+    }
+    check_failure_over_time(model, proposal)
+    edited = _apply(model, proposal)
+    assert failure_over_time(edited, name).exists
+    causes = ({"effect": "down", "element": {"link": "ab[1]"}},)
+    case = failure_over_time(model, name, causes)
+    assert [change.address for change in case.changes] == [
+        f"{plain}-case",
+        f"{plain}-over-time",
+    ]
+    assert failure_over_time(_apply(model, case), name, causes).exists
+
+
+_MODELS = sorted(
+    path
+    for folder in ("tests/data/models", "netlab_ui/examples", "docs/examples/study")
+    for path in (Path(__file__).parents[1] / folder).glob("*.yaml")
+    if not path.name.endswith(".recipe.yaml")
+)
+
+
+@pytest.mark.parametrize("path", _MODELS, ids=lambda path: path.stem)
+def test_each_example_is_followed_or_refused_in_words(path):
+    """Prepare, check and simulate all failures of each placement, and the first alone."""
+    try:
+        model = _with_times(read_model(path))
+    except Refused:
+        pytest.skip("not a model by itself")
+    table = model.questions
+    for row, name in enumerate(table.addresses):
+        if table.value("type", row) != "placement":
+            continue
+        for causes in (None, *_first_cause(model, name)):
+            try:
+                proposal = failure_over_time(model, name, causes)
+                check_failure_over_time(model, proposal)
+            except Refused as error:
+                assert error.refusals and all(one.message for one in error.refusals)
+                continue
+            if any(fact.required for fact in proposal.times):
+                continue
+            edited = _apply(model, proposal)
+            assert failure_over_time(edited, name, causes).exists
+            if proposal.runs <= 4:
+                answer = run(edited, names=proposal.question)[proposal.question]
+                assert answer.status == "answered"
+
+
+def _with_times(model):
+    """The model with a time to notice and to install a route at each router."""
+    document: dict = model_document(model)
+    nodes = model.nodes
+    document.setdefault("units", {}).setdefault("resolution", 1)
+    for field in ("detection_time", "fib_update_time"):
+        without = [
+            name
+            for row, name in enumerate(nodes.addresses)
+            if nodes.value("is_leaf", row) and nodes.effective_at(field, row) is None
+        ]
+        if without:
+            rule = {"nodes": without, "set": {field: 0.01}}
+            document["rules"] = [*document.get("rules", ()), rule]
+    return build_model(document)
+
+
+def _first_cause(model, question):
+    """The causes of the first failure of a placement that has one."""
+    try:
+        cases = run(model, names=question)[question].cases
+    except Refused:
+        return []
+    return [case.cause_weights[0][0] for case in cases if case.cause_weights][:1]

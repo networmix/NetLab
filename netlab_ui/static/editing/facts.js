@@ -1,6 +1,7 @@
 // A fact of some nodes, such as their AS number, written so that every other statement of the file keeps its reach. The
 // network on the page is one variant of a study, and in another one a family can have more members, or none. So what
 // a statement reaches is read from its address, and never from the nodes that are there now.
+import { familyOf, steps } from "./records.js";
 import { isMap } from "../editor-deps.js";
 import { declare, parameterOf } from "./copies.js";
 import { Draft } from "./draft.js";
@@ -9,10 +10,7 @@ import { flow, written } from "./yaml.js";
 
 // Addresses ------------------------------------------------------------------------------------------------------
 
-const steps = address => address.replace(/^\//, "").match(/(?:[^/[]|\[[^\]]*\])+/g) ?? [];
 const indexed = address => address.includes("[");
-/** The address of all members of the families that an address goes through. */
-const familyOf = address => address.replace(/\[[^\]]*\]/g, "");
 
 /** A step as its name and its indices, each { from, to } or a name. All members have no index. Null for any other form. */
 function read(step) {

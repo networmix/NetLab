@@ -3,6 +3,7 @@ import { tupleKey } from "../../identity.js";
 import { button, changePreview, element, form, input } from "../../frame/controls.js";
 import { changes, common, domainAt, needDomain, sharesTime } from "../../editing/changes.js";
 import { addedLines, Draft } from "../../editing/draft.js";
+import { recordsOf } from "../../editing/records.js";
 import { tip } from "../../frame/tips.js";
 import { changeRows, firstOf } from "./besides.js";
 import { amount, refusal, unused } from "./parts.js";
@@ -25,10 +26,11 @@ export function timesOf(draft, view) {
   const unit = unused(view, "time") && !busy ? overBgp ? "ms" : "s" : view.units.time;
   // A value that some nodes or domains state for themselves stays. The form changes the most common one.
   const now = name => view.times[name] ? common(view.times[name]) : { others: [], paths: [], files: [] };
-  const meshes = ({ name }) => Object.values(draft.value([...domainAt(name), "meshes"]) ?? {}), controlled = routed.filter(one => meshes(one).length).map(one => one.name);
+  const records = Object.fromEntries(view.domains.map(one => [one.name, one.records]));
+  const meshes = ({ name }) => Object.values(draft.value([...domainAt(name, records, "meshes"), "meshes"]) ?? {}), controlled = routed.filter(one => meshes(one).length).map(one => one.name);
   // Links that say nothing about their delay, by their record in the file.
   const undelayed = [...new Map(view.links.filter(link => link.delay === null && link.path).map(link => [tupleKey(link.path), link.path])).values()];
-  const questions = Object.entries(draft.section("questions")), timed = questions.map(([, one]) => one).filter(one => one?.type === "loss_over_time"), horizon = timed.find(one => Number(one.horizon))?.horizon;
+  const questions = recordsOf(draft, "questions"), timed = questions.map(one => one.value).filter(one => one?.type === "loss_over_time"), horizon = timed.find(one => Number(one.horizon))?.horizon;
   const uses = name => name === "delay" ? overBgp && undelayed.length : name === "decide" ? overBgp : ["period", "apply"].includes(name) ? controlled.length : true;
   const start = Object.fromEntries(Object.entries(overBgp ? bgp : plain).filter(([name]) => uses(name))
     .map(([name, seconds]) => [name, String((name === "follow" ? horizon : stated[name] && now(stated[name]).value) ?? Number((seconds * perSecond[unit]).toPrecision(6)))]));
@@ -46,13 +48,13 @@ export function timesOf(draft, view) {
   return {
     unit, start, about,
     /** The questions that get the simulated time of the form: those that have the same one or none. */
-    sharing: questions.filter(([, one]) => sharesTime(one, horizon)).map(([name]) => name),
+    sharing: questions.filter(({ value }) => sharesTime(value, horizon)).map(({ path }) => path.filter((_, n) => n % 2).join("/")),
     /** Whether this is a place whose value a field shows and changes. */
     shows: (name, at) => now(name).paths.some(path => key(path) === at),
     repair: now(stated.repair).value === true,
     setAdmission: routed.some(one => one.admission !== "none" || meshes(one).some(mesh => mesh.admission !== "none")),
     facts: {
-      unit, undelayed, controlled, stated: view.stated, times: view.times, horizon, domains: routed.map(one => one.name), empty: !view.domains.length,
+      unit, undelayed, controlled, records, stated: view.stated, times: view.times, horizon, domains: routed.map(one => one.name), empty: !view.domains.length,
       admitted: routed.filter(one => one.admission === "none").map(one => one.name), routings: Object.fromEntries(routed.map(one => [one.name, one.routing])),
     },
   };
@@ -107,7 +109,7 @@ export function timesForm(draft, view, before = null, { whole = false, unsaved =
       asked(setting, { path, at, before, after }) {
         const name = setting === stated.repair ? "repair" : Object.keys(fields).find(one => (words.fields[one] ?? one) === setting);
         if (!name) return false;
-        if (name === "follow") return whole && path[0] === "questions" && sharing.includes(path[1]);
+        if (name === "follow") return whole && path[0] === "questions" && sharing.includes(path.slice(0, -1).filter((_, n) => n % 2).join("/"));
         if (before !== undefined) return shows(setting, at);
         return name === "repair" ? after === String(local.checked) : Number(after) === amount(fields[name].value);
       },
@@ -150,7 +152,7 @@ const holds = view => (name, { path, who }) => {
   }
   if (name === "admission" && path.includes("meshes")) return [null];
   // A domain states its own values, and one of another file gets them by a rule.
-  const domain = view.domains.find(one => key([...domainAt(one.name), "forwarding", name]) === key(path) || who?.domains === one.name && key(path.slice(2)) === key(["forwarding", name]));
+  const domain = view.domains.find(one => key([...domainAt(one.name, { [one.name]: one.records }, "forwarding"), "forwarding", name]) === key(path) || who?.domains === one.name && key(path.slice(2)) === key(["forwarding", name]));
   return domain && ["routing", "admission"].includes(name) ? [domain[name] ?? null] : undefined;
 };
 

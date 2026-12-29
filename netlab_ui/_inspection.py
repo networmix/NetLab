@@ -407,13 +407,6 @@ def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
     return model, found, about | {"missing": missing}
 
 
-def _place(section: str, address: str, field: str | None) -> list[str]:
-    """Where the document has an element. Its groups have the section inside them."""
-    *groups, name = address.split("/")
-    inner = [step for group in groups for step in (group, section)]
-    return [section, *inner, name, *(field.split(".") if field else ())]
-
-
 def _recorded_changes(model: Any, job: Any, options: dict) -> dict:
     from netlab_model import build_model, read_document
 
@@ -490,10 +483,10 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
         "convergence": _plain(found.convergence),
         "changes": [
             {
-                "path": _place(one.kind, one.address, one.field),
+                "path": list(path),
                 "value": _plain(one.after),
             }
-            for one in found.changes
+            for one, path in zip(found.changes, found.paths, strict=True)
         ],
         "times": [
             {

@@ -1,7 +1,8 @@
 // The list of all parts of the model beside its drawing, in the order in which a person makes a study.
 import { button, choose, element, keepFocus } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
-import { addDemand, addDomain, addFailure, addOther, addQuestion, addRule, addStep } from "../../editing/additions.js";
+import { addDemand, addDomain, addFailure, addOther, addQuestion, addRule, addStep, newestFailures } from "../../editing/additions.js";
+import { familyOf, steps as namesOf } from "../../editing/records.js";
 import { sitesOf, stepOf, steps, stepsOf } from "../../editing/steps.js";
 import { axisOf, variableOf } from "../../editing/vary.js";
 import { nameIn } from "./failures.js";
@@ -43,8 +44,8 @@ export function createOutline(host, desk) {
   }
   /** A question about time needs more than itself, so its form comes first. It is about the newest failures of the file. */
   function recovery() {
-    const failures = Object.keys(read().section("failures"));
-    askTimes(desk, failures.slice(-1));
+    const { name } = newestFailures(read());
+    askTimes(desk, name ? [name] : []);
   }
   async function addRecipeStep(spec) {
     if (spec.name === "geography_from_census") {
@@ -95,8 +96,8 @@ export function createOutline(host, desk) {
   const byKind = all => [...Map.groupBy(all.filter(one => one.kind), one => one.kind)].map(([kind, { length }]) => `${kind} ${brief(length)}`).join(", ") || undefined;
   /** The sets of demands that a step made. They have no lines of their own. */
   function madeSets() {
-    const own = new Set(Object.keys(read().section("demands"))), sets = new Map();
-    for (const { name } of desk.view.demands) { const [set] = name.split("/"); if (name !== set && !own.has(set)) sets.set(set, (sets.get(set) ?? 0) + 1); }
+    const own = new Set(Object.keys(read().section("demands")).map(familyOf)), sets = new Map();
+    for (const { name } of desk.view.demands) { const [set] = namesOf(name); if (name !== set && !own.has(familyOf(set))) sets.set(set, (sets.get(set) ?? 0) + 1); }
     return [...sets].map(([name, n]) => count(name, n, `demands/${name}`, desk.view.omitted.demands ? "+" : ""));
   }
 

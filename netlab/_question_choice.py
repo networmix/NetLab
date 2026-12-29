@@ -5,30 +5,38 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, TypeVar
 
+from ._written import Path, record
+
 if TYPE_CHECKING:
     from .results import Run
 
 Choice = TypeVar("Choice")
 
 
-def _names(section: Mapping, prefix: str = "") -> Iterable[str]:
+def _records(section: Mapping, home: Path = ()) -> Iterable[Path]:
     for name, question in section.items():
-        address = prefix + name
-        yield address
+        path = (*home, "questions", name)
+        yield path
         if isinstance(question, Mapping):
-            yield from _names(question.get("questions", {}), f"{address}/")
+            yield from _records(question.get("questions", {}), path)
 
 
 def written_questions(run: Run) -> tuple[str, ...]:
     """Keep the model's authored order for questions present in the record."""
     from netlab_model import model_document
 
-    if run.model is None:
+    if (model := run.model) is None:
         return tuple(run)
-    section = model_document(run.model).get("questions")
-    authored = _names(section) if isinstance(section, Mapping) else ()
-    names = tuple(name for name in authored if name in run)
-    return tuple(dict.fromkeys((*names, *run)))
+    section = model_document(model).get("questions")
+    authored = _records(section) if isinstance(section, Mapping) else ()
+    order = {path: place for place, path in enumerate(authored)}
+    table = model.questions
+
+    def place(name: str) -> int:
+        path = record(model, table, table.row(name))
+        return len(order) if path is None else order.get(path, len(order))
+
+    return tuple(sorted(run, key=place))
 
 
 def first_question(

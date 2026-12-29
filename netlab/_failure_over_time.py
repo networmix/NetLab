@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import (
     Callable,
@@ -17,6 +18,7 @@ from math import ceil, isfinite
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from ._question_traffic import same_traffic
+from ._written import Path, names_in_use, own_record, record, statement, value_at
 from .simulation import _make_controller
 
 if TYPE_CHECKING:
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
         Model,
         Number,
         Picked,
+        ReferenceColumn,
         Request,
         Table,
         TimedFault,
@@ -35,6 +38,8 @@ NO_TIME_QUESTION = "no-time-question"
 
 Every other refusal is about the model, such as a time that it does not state.
 """
+
+_NOT_IN_NAMES = re.compile(r"[\s/.\[\]$*~,]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,9 +59,13 @@ class TimeQuestion:
     """The question to open or the additions that create it.
 
     Each change uses `Change.kind` for the YAML section, `address` for the
-    element address, the optional `field` for a field, and `after` for the
-    value. A change with `after=None` is a field to fill in before saving.
-    Its timing fact has `required=True`. `times` includes the selected horizon.
+    record as the document writes it, the optional `field` for a field, and
+    `after` for the value. `paths` has the key path of each change in the
+    document. A record such as `net[$p]` can stand for several elements.
+
+    A change with `after=None` is a field to fill in before saving. Each element
+    that it stands for has a timing fact with `required=True`. `times` includes
+    the selected horizon.
 
     `runs` counts the failures that the question follows, each in a run of its
     own. Each failure study adds one run without failures.
@@ -69,6 +78,7 @@ class TimeQuestion:
     question: str
     exists: bool
     changes: tuple[Change, ...]
+    paths: tuple[Path, ...]
     times: tuple[QuestionTime, ...]
     runs: int
     convergence: int | float | None = None
@@ -179,11 +189,79 @@ def _free_name(section: Mapping[str, object], prefix: str) -> str:
     return name
 
 
-def _entry(section: dict, kind: str, address: str) -> dict:
-    *groups, name = address.split("/")
-    for group in groups:
-        section = section[group][kind]
-    return section[name]
+def _write(document: dict, path: Path, value: object) -> None:
+    *records, last = path
+    for key in records:
+        document = document.setdefault(key, {})
+    document[last] = value
+
+
+def _copied(model: Model, document: dict, row: int, field: str) -> Any:
+    """A field of a question as the file writes it, for a question beside it.
+
+    None if the text has a meaning only where it stands, as one with the number of a
+    group member has.
+    """
+    value = statement(model, document, model.questions, row, field)
+    known = document.get("vars", {}).keys()
+    return value if known >= set(names_in_use(value)) else None
+
+
+def _named_demands(model: Model, wanted: Collection[int]) -> str | list[str]:
+    """The fewest sets and demands that hold just these demands, by their addresses."""
+    table = model.demands
+    holders = cast("ReferenceColumn", table.column("holder")).targets.tolist()
+    inside: dict[int, list[int]] = {}
+    for row, above in enumerate(holders):
+        if above >= 0:
+            inside.setdefault(above, []).append(row)
+
+    def whole(row: int) -> bool:
+        return row in wanted or (row in inside and all(map(whole, inside[row])))
+
+    def named(row: int) -> Iterator[str]:
+        if whole(row):
+            yield table.addresses[row]
+        else:
+            for one in inside.get(row, ()):
+                yield from named(one)
+
+    names = [
+        name for row, above in enumerate(holders) if above < 0 for name in named(row)
+    ]
+    return names[0] if len(names) == 1 else names
+
+
+def _missing_spf(model: Model) -> tuple[frozenset[str], list[Path]]:
+    """The routing domains without an SPF delay, and the records to write it in.
+
+    A record that stands for several domains gets the delay if none of them has one.
+    Otherwise each domain without it gets a record of its own, because a second
+    statement for the others would be refused.
+    """
+    from netlab_model import resolved_network
+
+    table = model.domains
+    missing = {}
+    for domain in resolved_network(model).routing_domains:
+        forwarding = table.value("forwarding", domain.row)
+        if isinstance(forwarding, Mapping) and (
+            forwarding.get("routing") == "bgp" and not forwarding.get("igp")
+        ):
+            continue
+        if not _stated(table, domain.row, "spf_delay"):
+            missing[domain.row] = record(model, table, domain.row, "nodes")
+    shared = {
+        record(model, table, row, "nodes")
+        for row in range(len(table))
+        if row not in missing
+    }
+    names = {row: str(table.addresses[row]) for row in missing}
+    paths = (
+        own_record("domains", names[row]) if path is None or path in shared else path
+        for row, path in missing.items()
+    )
+    return frozenset(names.values()), list(dict.fromkeys(paths))
 
 
 def _plain_number(value: Number) -> int | float:
@@ -531,15 +609,9 @@ def failure_over_time(
     is marked for the caller to fill in. Use `check_failure_over_time` to check
     a new question in NetLab-Sim before saving.
     """
-    from netlab_model import (
-        Change,
-        Index,
-        Refused,
-        ask,
-        build_model,
-        model_document,
-        resolved_network,
-    )
+    from netlab_model import Change, Refused, ask, build_model, model_document
+
+    from .jobs import _plain
 
     if horizon is not None and (
         type(horizon) not in (int, float, Fraction)
@@ -573,36 +645,27 @@ def failure_over_time(
         document.setdefault("questions", {}),
         document.setdefault("failures", {}),
     )
-    selection = table.relation("demands")
-    wanted = set(map(int, selection.targets_at(row)))
-    original = _entry(questions, "questions", question)
-    places = int(selection.places[row])
-    written = selection.pool[places] if places >= 0 else ()
-    demands: Any = original.get("demands")
-    if len(written) == 1:
-        path = model.place(written[0]).key_path
-        authored: Any = document
-        try:
-            for key in path:
-                authored = authored[key.position if isinstance(key, Index) else key]
-        except (KeyError, TypeError, IndexError):
-            pass
-        else:
-            if path and path[-1] == "demands":
-                demands = authored
+    wanted = set(map(int, table.relation("demands").targets_at(row)))
+    demands = _copied(model, document, row, "demands")
     if demands is None:
+        demands = _named_demands(model, wanted)
+    if not demands:
         _refuse(
-            "invalid-question", "Cannot copy the written demand selection", question
+            "invalid-question",
+            f"Write which demands {question!r} places, then follow it over time",
+            question,
         )
-    prefix = question.replace("/", "-")
+    prefix = "-".join(filter(None, _NOT_IN_NAMES.split(question)))
     question_name = _free_name(questions, f"{prefix}-over-time")
     changes: list[Change] = []
     if members is None:
-        chosen = {
-            field: original[field]
-            for field in ("failures", "iterations", "seed")
-            if field in original
-        }
+        chosen = {}
+        for field in ("failures", "iterations", "seed"):
+            value = _copied(model, document, row, field)
+            if value is None:
+                value = _plain(table.value(field, row))
+            if value is not None:
+                chosen[field] = value
     else:
         failure_name = _free_name(failures, f"{prefix}-case")
         failure = {"modes": [{"weight": 1, "failures": members}]}
@@ -618,22 +681,13 @@ def failure_over_time(
     }
     questions[question_name] = timed
     changes.append(Change("questions", question_name, "added", after=timed))
-    spf_changes: list[Change] = []
-    for domain in resolved_network(model).routing_domains:
-        domain_row = domain.row
-        if _stated(model.domains, domain_row, "spf_delay"):
-            continue
-        name = model.domains.addresses[domain_row]
-        original_domain = _entry(document["domains"], "domains", name)
-        forwarding = (
-            cast(Mapping, model.domains.column("forwarding").value_at(domain_row))
-            if _stated(model.domains, domain_row, "forwarding")
-            else {}
-        )
-        if forwarding.get("routing") == "bgp" and not forwarding.get("igp"):
-            continue
-        original_domain["spf_delay"] = 0
-        spf_changes.append(Change("domains", name, "changed", field="spf_delay"))
+    paths: list[Path] = [(change.kind, change.address) for change in changes]
+    missing_spf, spf_records = _missing_spf(model)
+    for path in spf_records:
+        address = "/".join(path[1::2])
+        changes.append(Change("domains", address, "changed", field="spf_delay"))
+        paths.append((*path, "spf_delay"))
+        _write(document, paths[-1], 0)
     prepared = ask(build_model(document), question_name)
     assert prepared.time is not None
     if set(map(int, prepared.demands.rows)) != wanted:
@@ -656,7 +710,6 @@ def failure_over_time(
             "The question over time did not give the same failures",
             question,
         )
-    missing_spf = {change.address for change in spf_changes}
     # Model binds the SPF timer when asking an Open/R question. Use the same
     # temporary defaults to recognize a written question with a missing timer.
     lookup = prepared.model if missing_spf else model
@@ -682,6 +735,7 @@ def failure_over_time(
                 other,
                 True,
                 (),
+                (),
                 (
                     *times,
                     QuestionTime(
@@ -704,7 +758,8 @@ def failure_over_time(
     return TimeQuestion(
         question_name,
         False,
-        (*changes, *spf_changes),
+        tuple(changes),
+        tuple(paths),
         (
             *times,
             QuestionTime(
@@ -768,20 +823,15 @@ def check_failure_over_time(
     from netlab_sim.frontend import check_request
 
     document: dict = model_document(model)
-    for edit in proposal.changes:
-        section = document.setdefault(edit.kind, {})
-        if edit.field is None:
-            if edit.address in section:
-                _refuse(
-                    "invalid-question",
-                    "Prepare new changes for the edited model",
-                    edit.address,
-                )
-            section[edit.address] = edit.after
-        else:
-            _entry(section, edit.kind, edit.address)[edit.field] = (
-                0 if edit.after is None else edit.after
+    for edit, path in zip(proposal.changes, proposal.paths, strict=True):
+        if edit.field is None and value_at(document, path) is not None:
+            _refuse(
+                "invalid-question",
+                "Prepare new changes for the edited model",
+                edit.address,
             )
+        filled = edit.field is None or edit.after is not None
+        _write(document, path, edit.after if filled else 0)
     request = ask(build_model(document), proposal.question)
     controller = _make_controller(request) if request.controller is not None else None
     parts, checked = list(_parts(request)), 0

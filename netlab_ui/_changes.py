@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 MAX_CHANGES = 200
 _GROUP_NAMES = 3
+_DEMAND = "source", "destination", "rate"
 
 
 def _plain(value: Any) -> Any:
@@ -36,7 +37,9 @@ def model_changes(
     group_fields: bool = False,
 ) -> dict:
     """List changes between models, optionally grouping equal field transitions."""
-    from netlab_model import changes, model_document
+    from netlab_model import changes
+
+    from netlab.views import written_fields
 
     found = tuple(
         one
@@ -45,9 +48,12 @@ def model_changes(
     )
     rows = _group_fields(found) if group_fields else [(one, 1, []) for one in found]
     rows = rows[:MAX_CHANGES]
-    added_demands = {}
-    if any(one.kind == "demands" and one.status == "added" for one, _, _ in rows):
-        added_demands = model_document(after).get("demands", {})
+    added = [
+        one.address
+        for one, _, _ in rows
+        if one.kind == "demands" and one.status == "added"
+    ]
+    demands = written_fields(after, "demands", added, _DEMAND) if added else {}
     return {
         "total": len(found),
         "counts": dict(sorted(Counter(one.kind for one in found).items())),
@@ -59,7 +65,7 @@ def model_changes(
                 "field": one.field,
                 "before": _plain(one.before),
                 "after": _plain(
-                    _demand(added_demands, one.address)
+                    demands[one.address]
                     if one.kind == "demands" and one.status == "added"
                     else one.after
                 ),
@@ -166,16 +172,3 @@ def _group_fields(found: tuple[Change, ...]) -> list[tuple[Change, int, list[str
             addresses.append(one.address)
         groups[key] = (first, count + 1, addresses)
     return list(groups.values())
-
-
-def _demand(demands: Any, address: str) -> dict | None:
-    for group in address.split("/")[:-1]:
-        demands = demands.get(group, {}).get("demands", {})
-    demand = demands.get(address.rsplit("/", 1)[-1])
-    if not isinstance(demand, Mapping):
-        return None
-    return {
-        field: demand[field]
-        for field in ("source", "destination", "rate")
-        if field in demand
-    }

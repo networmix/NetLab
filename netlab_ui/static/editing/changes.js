@@ -3,6 +3,7 @@
 import { tupleKey } from "../identity.js";
 import { free } from "./draft.js";
 import { giveFact } from "./facts.js";
+import { recordAt, recordsOf } from "./records.js";
 import { flow, number, written } from "./yaml.js";
 
 const spot = value => number(Number(value).toFixed(4));
@@ -66,8 +67,8 @@ export const newDomain = { nodes: "**", forwarding: { routing: "shortest_paths",
 /** Whether a question gets the simulated time of the form: it has the same as the others, or none. */
 export const sharesTime = (one, horizon) => one?.type === "loss_over_time" && (one.horizon == null || horizon !== undefined && Number(one.horizon) === Number(horizon));
 
-/** Where the file has a domain. A group of domains has them in a section of its own. */
-export const domainAt = address => address.split("/").flatMap(one => ["domains", one]);
+/** Where the file writes a field of a domain. `records` of a drawing tells it, and a new domain has one record. */
+export const domainAt = (name, records, field = "nodes") => records?.[name]?.[field] ?? recordAt("domains", name);
 
 /** Demands need a domain that carries them. The first one takes all nodes. */
 export function needDomain(draft) {
@@ -121,7 +122,8 @@ export const changes = {
     }
     if (!draft.pair([...at, "igp"])) draft.put([...at, "igp"], "shortest_paths");
     if (draft.pair([...at, "admission"])) draft.put([...at, "admission"], "none");  // BGP has no other admission.
-    const own = new Set(view.domains.find(one => one.name === name)?.nodes), nodes = view.nodes.filter(node => own.has(node.id));
+    const about = view.domains.filter(({ records }) => Object.values(records).some(path => path && tupleKey(path) === tupleKey(["domains", name])));
+    const own = new Set(about.flatMap(one => one.nodes)), nodes = view.nodes.filter(node => own.has(node.id));
     const without = new Set(nodes.filter(node => node.asn == null));
     const least = nodes.reduce((least, node) => Math.min(least, node.asn ?? least), 65000);
     // Nothing says a number for these nodes, so a record that describes only such nodes can say it for all its nodes.
@@ -179,17 +181,19 @@ export const changes = {
    * model without failures gets one, and without `failures` only the present questions change. Without `follow` the
    * questions stay as they are, and only those with the simulated time `horizon` or none get a new one. `admitted` are
    * the domains that take all traffic already. A domain that no line of the file states, as one from another file of a
-   * recipe, gets its times by a rule, with the routing that `routings` has for it.
+   * recipe, gets its times by a rule, with the routing that `routings` has for it. `records` tells where the file writes
+   * a domain. A record of several domains gets a time that none of them has. Where one has it, the others get a record of
+   * their own, because NetLab refuses a second value.
    */
   times(draft, options) {
     const { unit = "s", notice, compute, decide, period, apply, install, delay, undelayed = [], follow } = options;
-    const { repair, failures, domains, controlled = [], setAdmission, times, admitted = [], routings = {}, horizon, stated = {} } = options;
+    const { repair, failures, domains, controlled = [], setAdmission, times, admitted = [], routings = {}, records, horizon, stated = {} } = options;
     // Another file of the model can state the units too.
     if (stated.time == null && !draft.pair(["units", "time"])) changes.measure(draft, "time", unit);
     if (stated.resolution == null && !draft.pair(["units", "resolution"])) changes.measure(draft, "resolution", "0.0009765625");
     // The delay is a property of a link, so each link gets its own.
     if (delay != null) for (const path of undelayed) draft.set([...path, "delay"], number(delay));
-    const tunnels = domains.some(domain => draft.value([...domainAt(domain), "meshes"]));
+    const tunnels = domains.some(domain => draft.value([...domainAt(domain, records, "meshes"), "meshes"]));
     const facts = { detection_time: number(notice), fib_update_time: number(install), local_repair: repair };
     // The simulator has no tunnel heads that switch over by themselves.
     state(draft, "nodes", { ...facts, ...tunnels ? { switchover: false } : {} }, times);
@@ -199,11 +203,14 @@ export const changes = {
       if (value != null && times?.[field]?.stated.length) restate(draft, times[field], number(value));
     }
     for (const domain of domains) {
-      const at = domainAt(domain), own = draft.pair(at), rule = [];
+      const at = domainAt(domain, records), own = draft.pair(at), rule = [];
+      const beside = domains.filter(one => tupleKey(domainAt(one, records)) === tupleKey(at));
       const say = (field, value) => {
-        const where = times?.[field], stated = where?.stated.length && !where.without.includes(domain);
-        if (value == null || stated) return;
-        if (own) draft.set([...at, field], number(value)); else rule.push(`${field}: ${number(value)}`);
+        const where = times?.[field], lacks = one => !where?.stated.length || where.without.includes(one);
+        if (value == null || !lacks(domain)) return;
+        if (!own) rule.push(`${field}: ${number(value)}`);
+        else if (beside.every(lacks)) draft.set([...at, field], number(value));
+        else draft.put([...recordAt("domains", domain), field], value);
       };
       say("spf_delay", compute);
       say("decision_delay", decide);
@@ -213,21 +220,21 @@ export const changes = {
       }
       if (setAdmission && !admitted.includes(domain)) {
         // NetLab takes no admission in a rule without the routing beside it.
-        if (own) draft.set([...at, "forwarding", "admission"], "none"); else rule.push(`forwarding: {routing: ${routings[domain]}, admission: none}`);
+        if (own) draft.set([...domainAt(domain, records, "forwarding"), "forwarding", "admission"], "none"); else rule.push(`forwarding: {routing: ${routings[domain]}, admission: none}`);
       }
       if (rule.length) draft.addLastRule(`{domains: ${written(domain)}, set: {${rule.join(", ")}}}`);
       if (!setAdmission) continue;
-      for (const [mesh, { admission }] of Object.entries(draft.value([...at, "meshes"]) ?? {})) {
-        if (admission !== "none") draft.set([...at, "meshes", mesh, "admission"], "none");
+      const meshes = [...domainAt(domain, records, "meshes"), "meshes"];
+      for (const [mesh, { admission }] of Object.entries(draft.value(meshes) ?? {})) {
+        if (admission !== "none") draft.set([...meshes, mesh, "admission"], "none");
       }
     }
 
     if (follow === undefined) return;
-    const questions = Object.entries(draft.section("questions")), taken = new Set(questions.map(([name]) => name));
-    const timed = questions.filter(([, one]) => one?.type === "loss_over_time");
-    const followed = new Set(timed.map(([, one]) => one.failures ?? null));
-    for (const [name, one] of timed) {
-      if (sharesTime(one, horizon) && (one.horizon == null || Number(follow) !== Number(horizon))) draft.set(["questions", name, "horizon"], number(follow));
+    const taken = new Set(Object.keys(draft.section("questions"))), timed = recordsOf(draft, "questions").filter(({ value }) => value?.type === "loss_over_time");
+    const followed = new Set(timed.map(({ value }) => value.failures ?? null));
+    for (const { path, value: one } of timed) {
+      if (sharesTime(one, horizon) && (one.horizon == null || Number(follow) !== Number(horizon))) draft.set([...path, "horizon"], number(follow));
     }
     for (const name of failures?.length === 0 ? [null] : failures ?? []) {
       if (followed.has(name)) continue;

@@ -695,6 +695,11 @@ that hold others are not counted, and neither are the matches of a narrower sele
 Numbers and attributes with more than 40 values are left out, so a value that is not
 listed can still be there.
 
+`written_fields(model, "demands", addresses, ["source", "rate"])` gives fields of elements in
+the words of the model document, by address. The members of a family share the records of the
+file, so a value can have variables, as `'plane[$p]/A'` has. A field that a parameter gives has the
+value of the parameter.
+
 The view is a frame, which has either the whole topology or the neighborhood of one
 object. `navigation.mode` is `full` or `neighborhood`. In both, `counts` describes the
 whole topology and `omitted` the objects that are not in the frame, by `physical`,
@@ -760,7 +765,10 @@ of its objects and relations without the limits of a frame:
 - `data_sources` lists each source that the map of the model
   [states](#role-tier-and-geographic-location), once and in alphabetical order, also
   for a part of the network. A program that shows the map gives them as its credits.
-- `domains[].nodes` lists the nodes of each domain.
+- `domains[].nodes` lists the nodes of each domain. `domains[].records` has the key paths of
+  the records that write its `nodes`, `forwarding` and `meshes`, since the members of a
+  family share records such as `net` and `net[$p]`. A path is null if only a blueprint or a
+  rule writes the domain.
 
 `within=(west, south, east, north)` selects a part of the map, also across the
 antimeridian if east is less than west. `focus` with the reference of an object selects

@@ -3,6 +3,7 @@
 import { button, choose, element, focusOn, input } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { changes } from "../../editing/changes.js";
+import { failureNames } from "../../editing/additions.js";
 import { free } from "../../editing/draft.js";
 import { removal } from "../../editing/removal.js";
 import { renameRecord } from "../../editing/rename.js";
@@ -42,8 +43,8 @@ export function createRecord(desk) {
     const all = {
       location: () => view.places.map(one => one.id), nodes, source: nodes, destination: nodes, links: () => [...new Set(view.links.map(one => one.id))],
       physical: () => [...view.places, ...view.cables].map(one => one.id), demands: () => [...new Set(view.demands.map(one => one.name.split("/")[0]))], domains: () => view.domains.map(one => one.name),
-      failures: () => section("failures"), ...Object.fromEntries(["placement", "max_scale", "loss_over_time"].map(type => [type, () => view.questions.filter(one => one.type === type).map(one => one.name)])),
-      ...Object.fromEntries(["failure_study", "max_scale_study", "time_study"].map(one => [one, () => section("failures")])), shared_through: () => ["start", ...(draft.value(["recipe"]) ?? []).map(one => stepOf(one).name)],
+      failures: () => failureNames(draft, view), ...Object.fromEntries(["placement", "max_scale", "loss_over_time"].map(type => [type, () => view.questions.filter(one => one.type === type).map(one => one.name)])),
+      ...Object.fromEntries(["failure_study", "max_scale_study", "time_study"].map(one => [one, () => failureNames(draft, view)])), shared_through: () => ["start", ...(draft.value(["recipe"]) ?? []).map(one => stepOf(one).name)],
       campaign: () => section("campaigns"), maintenance_plan: () => section("maintenance"), health_policy: () => section("health"), component: () => section("components"), blueprint: () => section("blueprints"), campaigns: () => section("campaigns"), maintenance: () => section("maintenance"),
       scale: () => view.questions.filter(one => one.type === "max_scale").map(one => one.name),
     }[name];

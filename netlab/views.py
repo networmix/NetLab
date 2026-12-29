@@ -1523,6 +1523,32 @@ def cable_routes_view(model: Model, *, source: str, destination: str) -> dict:
     }
 
 
+def written_fields(
+    model: Model, kind: str, addresses: Iterable[str], fields: Sequence[str]
+) -> dict[str, dict]:
+    """The given fields of elements as the model document writes them, by address.
+
+    ``kind`` is a section, such as ``demands``. The fields can stand in a record of
+    a family or in a blueprint, so a value can have variables. A field that a
+    parameter gives has its value, and one that nothing states is left out.
+    """
+    from netlab_model import model_document
+
+    from ._written import statement
+
+    table, document = model.tables()[kind], model_document(model)
+    found = {}
+    for address in addresses:
+        row = table.row(address)
+        values = {
+            field: statement(model, document, table, row, field) for field in fields
+        }
+        found[address] = {
+            field: value for field, value in values.items() if value is not None
+        }
+    return found
+
+
 def short_elements(model: Model, *, include_place: bool = False) -> list[dict]:
     """List physical elements shorter than the distance between their ends.
 

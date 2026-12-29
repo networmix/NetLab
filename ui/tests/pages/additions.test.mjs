@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  addDemand, addDomain, addFailure, addOther, addQuestion, addRule, addStep,
+  addDemand, addDomain, addFailure, addOther, addQuestion, addRule, addStep, failureNames,
 } from "../../../netlab_ui/static/editing/additions.js";
 import { changes } from "../../../netlab_ui/static/editing/changes.js";
 import { Draft } from "../../../netlab_ui/static/editing/draft.js";
@@ -55,4 +55,15 @@ test("a step takes its place before the steps that need it, and the only file th
   assert.equal(addStep(draft, view, { spec: steps[2], steps, files }), 1);
   assert.equal(addStep(draft, view, { spec: steps[0], steps, files }), 0);
   assert.deepEqual(draft.value(["recipe"]).slice(0, 3), [{ geography: { file: "map.json" } }, { sites: { pops: 1 } }, { traffic: { seed: "$seed" } }]);
+});
+
+test("a new question names failures and a scale that NetLab knows by that name", async () => {
+  const text = `${two}demands: {d: {source: A, destination: B, rate: 1}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
+failures: {g: {failures: {one: {links: ab}}}, cut: {count: 1}, 'cut[$p]': {links: ab}}
+questions: {q: {count: 1}, 'q[$p]': {type: max_scale, demands: d, resolution: 0.1}}
+`, draft = new Draft(text), view = await accepted(text), name = addQuestion(draft, view, "placement");
+  assert.deepEqual(draft.value(["questions", name]), { type: "placement", demands: "d", failures: "g/one" });
+  assert.deepEqual(failureNames(draft, view), ["g/one", "cut[1]"]);
+  await accepted(draft.text);
 });

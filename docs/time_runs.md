@@ -283,7 +283,8 @@ The third argument is the set of failures that happen together, as `Case.causes`
 If several sets leave the same network, choose one entry of `Case.cause_weights`. The
 failures start at time zero and last through the run. The question copies the demand
 selection of the placement, with its wildcards, and offers these demands at constant
-rates.
+rates. If the selection depends on the member of a family that asks the placement, as
+`'d[$p]'` does, the question lists the demands instead.
 
 Without the third argument, as in `failure_over_time(model, "cut")`, one question follows
 every failure of the placement. It names the same failure policies, and if the placement
@@ -302,9 +303,9 @@ The answer is a `TimeQuestion`:
   has it. An existing question keeps its own times and horizon, unless you pass another
   `horizon`.
 - `changes` has what to add to the model. `kind` is the section of the YAML, `address`
-  the element, `field` a single field of it if there is one, and `after` the value. In a
-  grouped section, each group along the address contains another section of the same
-  kind.
+  the record as the document writes it, `field` a single field of it if there is one, and
+  `after` the value. `paths` has the keys that lead to each change in
+  `model_document(model)`, through the groups around it.
 - `runs` counts the failures that the question follows, each in a run of its own. Each
   failure policy adds one run without failures. If several sets of causes lead to one
   static case, each set has its own run. `timed` in a row of `RunExplorer.failures` is
@@ -325,7 +326,10 @@ the network. A question with several failures runs for the longest estimate. A r
 reaches its horizon before forwarding settles has the status `deadline_exceeded`.
 
 If a routing domain needs an `spf_delay` that the model does not state, the proposal has
-a change with `after=None`, and its entry in `times` has `required=True`. State the
+a change with `after=None`, and its entry in `times` has `required=True`. In a family such
+as `net: {count: 2}` with `'net[$p]'`, one record can stand for several domains. The change
+names that record, and `times` has an entry for each of its domains. If one of them has a
+delay already, the change is a record for each of the others, such as `net[2]`. State the
 delay, then prepare and check the proposal again. Until then `check_failure_over_time`
 checks a new question with a delay of zero and refuses an existing one.
 

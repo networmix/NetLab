@@ -236,7 +236,8 @@ def test_a_static_answer_keeps_the_seeds_of_its_studies(
         read_run(job.output)
 
 
-def test_sampler_pool_is_resolved_against_the_model_that_ran(tmp_path):
+@pytest.mark.parametrize("name", ["mix", "laws/mix"])
+def test_sampler_pool_is_resolved_against_the_model_that_ran(tmp_path, name):
     designs = {"router": _stub(False), "fabric": _stub(True)}
     built = {name: build_model(doc) for name, doc in designs.items()}
     law = build_failure_policies(built, _STUB_MODES, _STUB_RATES)["router"]
@@ -244,23 +245,24 @@ def test_sampler_pool_is_resolved_against_the_model_that_ran(tmp_path):
     # 10+30 and 10+20+10 have the same weight (40) but different pool sizes.
     doc["physical"]["s2"]["length"] = 20
     doc["physical"]["s3"] = {**doc["physical"]["s2"], "length": 10}
-    doc["failures"] = {"mix": law.policy}
+    grouped = {"laws": {"failures": {"mix": law.policy}}}
+    doc["failures"] = {"mix": law.policy} if name == "mix" else grouped
     doc["questions"] = {
         "q": {
             "type": "placement",
             "demands": "d",
-            "failures": ["mix"],
+            "failures": [name],
             "iterations": 7,  # The segment race first picks s3 on draw 6.
             "seed": 11,
         }
     }
     job = ModelJob(
-        "stub", doc, tmp_path / "stub.json", workers=1, failure_laws={"mix": law}
+        "stub", doc, tmp_path / "stub.json", workers=1, failure_laws={name: law}
     )
     run_jobs([job])
     record = json.loads(job.output.read_text())
     assert record["status"] == "completed", record["issues"]
-    first = record["provenance"]["failure_laws"]["mix"]["modes"][0]
+    first = record["provenance"]["failure_laws"][name]["modes"][0]
     assert first == {"name": "segment", "pool_size": 3, "weight": "40", "take": 1}
     assert any(
         cause["element"] == {"physical": "s3"}
