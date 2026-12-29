@@ -934,12 +934,21 @@ def test_a_case_over_its_time_or_memory_is_stopped_and_the_next_one_runs():
 
 
 def test_shrinking_keeps_what_the_failure_needs():
+    # The real search starts from a rate of this size.
+    many = 360360
     case = {
-        "document": {"links": {"a": {"capacity": 40}, "b": {"capacity": 9}}, "x": [1]},
-        "edited": {"links": {"a": {"capacity": 41}}},
+        "document": {
+            "links": {"a": {"capacity": many}, "b": {"capacity": 9}},
+            "x": [1],
+        },
+        "edited": {"links": {"a": {"capacity": many + 1}}},
     }
+    tries = 0
 
     def fails(found):
+        nonlocal tries
+        tries += 1
+        assert tries < 1000, "a number is halved, not counted down"
         links = found["document"].get("links", {})
         return links.get("a", {}).get("capacity", 0) > 6
 
