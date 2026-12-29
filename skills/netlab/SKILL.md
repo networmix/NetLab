@@ -64,7 +64,7 @@ netlab --json build metro.yml --input metro.yaml --output-dir records
 
 After an edit, repeat `netlab run` without `--output-dir` and use the `netlab diff BEFORE AFTER` command that it suggests. BEFORE and AFTER can also be two run records, such as two rows of one study. With `--json` the answer has the paths of the edits, the pairs of coordinates, the rows without a pair and the reasons for missing differences.
 
-`BW@90` and `BAC` count the failures that a question asks about, not time, and the traffic of a site that is itself down as missing, which `max_loss` excuses. Do not report them as uptime or as loss. Before you report a difference, check the healthy delivery behind BAC and the offered load behind shares of loss. A changed set of elements that can fail, or a new draw, can shift an answer even if the failure law looks the same. To judge a study against its pinned baseline, use `compare` instead.
+`BW@90` and `BAC` count the failures that a question asks about, not time, and the traffic of a site that is itself down as missing, which `max_loss` excuses. Do not report them as uptime or as loss. Before you report a difference, check the delivery without failures behind BAC and the offered load behind shares of loss. A changed set of elements that can fail, or a new draw, can shift an answer even if the failure law looks the same. To judge a study against its pinned baseline, use `compare` instead.
 
 ## Reopen a comparison
 

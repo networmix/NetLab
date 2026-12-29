@@ -1,6 +1,7 @@
 """The healthy case is the network with nothing down, whatever its case lists as causes."""
 
 import csv
+import hashlib
 import json
 from fractions import Fraction
 from io import StringIO
@@ -27,6 +28,7 @@ from netlab.views import (
     case_screen_view,
     summary_view,
     table_view,
+    variants_view,
 )
 from tests.test_jobs import DIAMOND, _snap
 
@@ -294,39 +296,105 @@ def test_a_diff_names_the_loss_of_a_network_under_planned_work(tmp_path):
     report = diff(tmp_path / "a", tmp_path / "b")
     text = diff_text(report)
     assert "demand d loss during swap of other  20 Gb/s → 30 Gb/s (+10 Gb/s)" in text
-    assert "healthy loss" not in text
     # The keys of the answer stay.
     answers = report["groups"][0]["pairs"][0]["answers"]
     (alone,) = [one for one in answers if one["question"] == "alone"]
     assert {"healthy.lost", "healthy.delivered"} <= alone["metrics"].keys()
 
+    # Without the work the question is another one, and its loss has no such name.
+    document = _under_work(capacity=30)
+    for question in document["questions"].values():
+        del question["maintenance"]
+    document["demands"]["d"]["rate"] = 70
+    (tmp_path / "c").mkdir()
+    _record(tmp_path / "c", "row", document)
+    text = diff_text(diff(tmp_path / "a", tmp_path / "c"))
+    loss = "demand d loss without failures"
+    assert f"{loss}  20 Gb/s → unavailable" in text
+    assert f"{loss}  unavailable → 10 Gb/s" in text
+    assert "loss during" not in text
 
-def test_the_report_of_a_study_names_planned_work(tmp_path, capsys):
-    source = tmp_path / "study.yaml"
+
+@pytest.mark.parametrize("mixed", [True, False], ids=["mixed", "uniform"])
+def test_a_label_of_several_variants_names_no_planned_work(tmp_path, capsys, mixed):
+    """Work takes ``other`` from the first variant, and from the second if not mixed."""
+    under = _under_work(capacity="$cap")
+    asked = under.pop("questions")
+    intact = {
+        name: {key: value for key, value in one.items() if key != "maintenance"}
+        for name, one in asked.items()
+    }
+    for name, questions in (("under", asked), ("intact", intact)):
+        (tmp_path / f"{name}.yaml").write_text(json.dumps({"questions": questions}))
+    if mixed:
+        values = {"first": {"asked": "under.yaml"}, "second": {"asked": "intact.yaml"}}
+        under |= {"recipe": [{"add": {"file": "$asked"}}]}
+        settings = {"shared_through": "start", **REPORT}
+    else:
+        values = {"first": {"cap": 40}, "second": {"cap": 50}}
+        under |= {"questions": asked}
+        settings = REPORT
     document = {
-        **_under_work(capacity="$cap"),
+        **under,
         "vars": {"cap": 40},
         "study": {
-            "vars": {"design": {"now": {"cap": 40}, "more": {"cap": 50}}},
-            "baseline": {"design": "now"},
-            **REPORT,
+            "vars": {"design": values},
+            "baseline": {"design": "first"},
+            **settings,
         },
     }
+    source = tmp_path / "study.yaml"
     # JSON is YAML without the anchors, which a model must not have.
     source.write_text(json.dumps(document))
-    main(["run", str(source), "--output-dir", str(tmp_path / "out")])
+    out = tmp_path / "out"
+    main(["run", str(source), "--output-dir", str(out)])
     said = capsys.readouterr().out
-    during = "during swap of other"
-    for label in (
-        f"delivery {during}, Gb/s",
-        f"offered {during}, Gb/s",
-        f"delivered {during}, Gb/s",
-        f"scale {during}",
-        f"CAPEX per Gb/s of delivery {during}",
-    ):
-        assert f"  {label}  " in said, label
+    table = said[said.index("  median") :]
+    delivered = 60 if mixed else 50
+    rows = {
+        line[: line.index("  ")].partition(" (")[0]: line.split()[-2:]
+        for line in map(str.strip, table.splitlines())
+        if "without failures" in line
+    }
+    assert rows["delivery without failures, Gb/s"] == ["40", str(delivered)]
+    assert rows["offered without failures, Gb/s"] == ["60", "60"]
+    assert rows["delivered without failures, Gb/s"] == ["40", str(delivered)]
+    assert {
+        "scale without failures",
+        "CAPEX per Gb/s of delivery without failures",
+        "W per Gb/s of delivery without failures",
+    } <= rows.keys()
+    assert "during swap" not in table
     # The added limit is about the network with nothing down, which nobody asked about.
-    assert "healthy" not in said.replace("has no healthy case", "")
+    assert "healthy" not in table.replace("has no healthy case", "")
+
+    (plan,), records = out.glob("*.plan.json"), sorted(out.glob("*.run.json"))
+    digest = hashlib.sha256(plan.read_bytes()).hexdigest()
+    names = ["compare", str(plan), *map(str, records), "--plan-sha256", digest]
+    added = (tmp_path / "under.yaml", tmp_path / "intact.yaml") if mixed else ()
+    inputs = [part for path in (source, *added) for part in ("--input", str(path))]
+    main([*names, *inputs, "--json"])
+    summary = json.loads(capsys.readouterr().out)["data"]["summary"]
+    labels = {one["metric"]: one["label"] for one in summary["metrics"]}
+    assert labels["delivered"] == "delivery without failures, Gb/s"
+    assert labels["alpha_star"] == "scale without failures"
+    price = "cost_power.cost_per_healthy_delivery"
+    assert labels[price] == "CAPEX per Gb/s of delivery without failures"
+    assert "healthy_state" not in summary
+
+    runs = [read_run(path) for path in records]
+    study = ScreenStudy.from_runs(runs, report=json.loads(plan.read_text())["report"])
+    answer = variants_view(study, question="plan", failures="cuts")
+    names = {one["metric"]: one["label"] for one in answer["metrics"]}
+    assert names["delivered"] == "delivery without failures, Gb/s"
+    # The tooltip of a variant is its own, so it names the work of this variant.
+    during, amounts = "during swap of other: ", "60 Gb/s offered"
+    assert [one["healthy_load"]["text"] for one in answer["variants"]] == [
+        f"{during}{amounts}, 40 delivered",
+        f"without failures: {amounts} and delivered"
+        if mixed
+        else f"{during}{amounts}, 50 delivered",
+    ]
 
 
 def test_facts_errors_and_runs_name_planned_work(tmp_path):

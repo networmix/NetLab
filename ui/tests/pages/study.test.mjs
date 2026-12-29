@@ -741,6 +741,26 @@ test("Overview names the axis, the median and an arithmetic mean of paired ratio
   assert.deepEqual(noted[0].find("p").map(one => one.textContent), ["Healthy", "During work of p", "During work of p · Worst"]);
 });
 
+test("variants share the cell of the offered traffic only if one tooltip is true of all", () => {
+  const amount = value => ({ exact: `${value}/1`, approx: value, unit: "Gb/s" }), runs = { used: 1, planned: 1 };
+  const row = (...texts) => {
+    const variants = texts.map((text, i) => ({ variant: { type: "int", value: `${i}` }, label: `${i}`, baseline: i === 0,
+      healthy_load: { text, runs, offered: { low: amount(60), high: amount(60) } } }));
+    const metrics = [{ ...share, variants: variants.map(({ variant }) => ({ variant, runs, median: { approx: 0.5 }, points: [point("first", true)] })) }];
+    const answer = { axis: "design", variants, metrics, point_count: 1, load_comparison: { status: "same_total" } };
+    return [true, false].map(wide => {
+      const { textContent: shown } = comparison(answer, { wide, every: true, overview: true, choose() {} });
+      return shown.split("60 Gb/s").length - 1;
+    });
+  };
+  const work = "during service of spare: 60 Gb/s offered, 40 delivered";
+  assert.deepEqual(row(work, work), [1, 1]);
+  // Another work or none, and another delivery.
+  for (const other of ["without failures: 60 Gb/s offered and delivered", work.replace("40", "50")]) {
+    assert.deepEqual(row(work, other), [2, 2]);
+  }
+});
+
 test("the title of a link names a case by its number, and a run over time by its own", () => {
   const variant = { variant: { type: "str", value: "a" }, label: "a", rows: [{ row: "a1", revision: "r", record: "a1.run.json", point: "seed 17" }] };
   const title = (case_ref, more) => caseLink({ case_ref: { record_revision: "r", ...case_ref }, ...more }, () => "#/case", variant, "design").find("a")[0].attributes.title;

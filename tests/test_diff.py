@@ -202,7 +202,7 @@ questions:
     placement = answers["placed"]
     bac = placement["BAC"]
     assert bac["before"]["exact"] == "9/10" and bac["after"]["exact"] == "54/55"
-    assert bac["delta"] is None and "healthy delivery" in bac["reason"]
+    assert bac["delta"] is None and "delivery without failures" in bac["reason"]
     assert placement["BW@90"]["delta"] is None
     assert placement["mean.delivered"]["delta"]["exact"] == "-36/5"
     assert answers["most"]["scale"]["delta"] is not None

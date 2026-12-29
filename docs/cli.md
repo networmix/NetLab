@@ -290,8 +290,8 @@ of the planned pairs have a difference and how many points the medians share. Fo
 example, with the baseline measured at seeds 1 and 2 and the variant at seeds 2 and 3,
 both medians use only seed 2. A variant without any reading shows `none` and does not
 affect the points of the others. If the other variants have no point in common, no
-median is shown. The healthy load covers all rows that a variant has, with a count such
-as `(2 of 3)` if some are missing. The table does not rank the variants.
+median is shown. The load without failures covers all rows that a variant has, with a
+count such as `(2 of 3)` if some are missing. The table does not rank the variants.
 
 In JSON, each entry of `data.summary.metrics` has `pairs`, with the numbers `usable` and
 `planned`, and `common_points`. The `count` of a variant is its number of values before
@@ -368,9 +368,9 @@ delivered can differ from it.
 If two numbers do not answer the same question, the report shows both and gives the
 reason why it does not subtract them:
 
-- Shares of a loss need the same offer. `BAC` and `BW@X` need the same healthy delivery.
-  All of them also need the same demand matrix, because equal totals can hide traffic
-  that moved to another destination. That is what each flow offered after groups are
+- Shares of a loss need the same offer. `BAC` and `BW@X` need the same
+  delivery without failures. All of them also need the same demand matrix, because equal
+  totals can hide traffic that moved to another destination. That is what each flow offered after groups are
   opened and amounts are rounded to `resolution`, and in a time question at each change
   of the demand. If the traffic is the same and the runs only used different quanta, as
   with `resolution: auto`, the difference stays, and a note gives both quanta and how

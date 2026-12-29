@@ -145,7 +145,7 @@ def apply_offers(
             }
             variants[key]["healthy_load"] = {
                 **view,
-                "text": load_text(view),
+                "text": load_text(view, [entry.state for entry in entries]),
                 "runs": runs_view(len(entries), planned_runs[key]),
             }
         summary = _compare(pairs.values())

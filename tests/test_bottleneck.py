@@ -857,7 +857,7 @@ def test_offers_are_compared_pair_by_pair(studies):
     # The medians of the offers agree, and no pair does.
     assert old["healthy_load"]["text"] == new["healthy_load"]["text"]
     assert new["healthy_load"]["text"] == (
-        "healthy: 10 to 20 Gb/s offered and delivered"
+        "without failures: 10 to 20 Gb/s offered and delivered"
     )
     assert "load_comparison" not in old
     assert new["load_comparison"]["pairs"] == {
@@ -944,13 +944,16 @@ def test_equal_ranges_do_not_say_that_every_row_delivers_its_offer():
         }
 
     short = load_ranges([load(10, 10), load(20, 12), load(30, 30)])
-    assert load_text(short) == "healthy: 10 to 30 Gb/s offered, 10 to 30 delivered"
+    assert (
+        load_text(short)
+        == "without failures: 10 to 30 Gb/s offered, 10 to 30 delivered"
+    )
     assert [row[0] for row in _load_rows([short])] == [
-        "healthy offered, Gb/s",
-        "healthy delivered, Gb/s",
+        "offered without failures, Gb/s",
+        "delivered without failures, Gb/s",
     ]
     full = load_ranges([load(10, 10), load(30, 30)])
-    assert load_text(full) == "healthy: 10 to 30 Gb/s offered and delivered"
+    assert load_text(full) == "without failures: 10 to 30 Gb/s offered and delivered"
 
 
 def test_a_claim_about_reliability_names_the_different_loads(studies):
@@ -983,7 +986,7 @@ def test_a_comparison_shows_the_healthy_loads_and_where_they_differ(batch, studi
     lines = summary_text(summary).splitlines()
     assert lines[0].split() == ["median,", "2", "pairs", "old", "new", "same"]
     assert lines[1].split("  ", 2)[1:] == [
-        "healthy offered and delivered, Gb/s",
+        "offered and delivered without failures, Gb/s",
         "10 to 20  10 to 20  10 to 20",
     ]
     assert lines[2].startswith("  BAC ")
@@ -1021,13 +1024,13 @@ def test_loads_in_a_table_show_a_missing_reading_and_a_shortfall():
     }
     missing = {"offered": None, "delivered": None, "delivered_in_full": None}
     assert _load_rows([short, missing]) == [
-        ["healthy offered, Gb/s", "10 to 20", "none"],
-        ["healthy delivered, Gb/s", "9 to 20", "none"],
+        ["offered without failures, Gb/s", "10 to 20", "none"],
+        ["delivered without failures, Gb/s", "9 to 20", "none"],
     ]
     mixed = full | dict.fromkeys(("offered", "delivered"), load(1, 1, "Tb/s"))
     whole = full | dict.fromkeys(("offered", "delivered"), load(10, 10))
     assert _load_rows([whole, mixed]) == [
-        ["healthy offered and delivered", "10 Gb/s", "1 Tb/s"]
+        ["offered and delivered without failures", "10 Gb/s", "1 Tb/s"]
     ]
 
 

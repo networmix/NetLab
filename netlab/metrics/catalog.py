@@ -46,12 +46,12 @@ class Metric:
 
 
 _RATIOS = {"rate", "stretch", "scale", "price", "power"}
-_PHASES = {"healthy": "healthy", "failure": "failures"}
+_PHASES = {"healthy": "without failures", "failure": "failures"}
 
 _Facts = tuple[str, Quantity, Literal["higher", "lower"] | None]
 _FACTS: dict[str, _Facts] = {
-    "delivered": ("healthy delivery", "rate", "higher"),
-    "alpha_star": ("healthy scale", "scale", "higher"),
+    "delivered": ("delivery without failures", "rate", "higher"),
+    "alpha_star": ("scale without failures", "scale", "higher"),
     "bac.area": ("BAC", "share", "higher"),
     "draw_losses.loss_probability": ("share of draws losing traffic", "share", "lower"),
     "draw_losses.lost_volume_ratio": ("share of the volume lost", "share", "lower"),
@@ -62,12 +62,12 @@ _FACTS: dict[str, _Facts] = {
     ),
     "draw_losses.violation_rate": ("share of draws breaking a limit", "share", "lower"),
     "cost_power.cost_per_healthy_delivery": (
-        "CAPEX per healthy delivery",
+        "CAPEX per delivery without failures",
         "price",
         "lower",
     ),
     "cost_power.power_per_healthy_delivery": (
-        "W per healthy delivery",
+        "W per delivery without failures",
         "power",
         "lower",
     ),

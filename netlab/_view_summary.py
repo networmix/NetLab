@@ -2638,13 +2638,17 @@ def run_summary(run: Run, report: Mapping) -> dict:
 # The load that compared rows offer
 
 
-def load_text(load: Mapping) -> str:
-    """Write what the healthy case of a variant's rows offers and delivers."""
-    state = load.get("state")
-    name = calm_label(state) if state else "healthy"
+def load_text(load: Mapping, states: Iterable[Sequence[_StateTask]] = ()) -> str:
+    """Write what the rows of one variant offer and deliver without failures.
+
+    ``states`` has the planned work of each row. A work that all of them have names the
+    network, which is not whole then.
+    """
+    names = {calm_label(state) if state else "" for state in states}
+    name = (names.pop() if len(names) == 1 else "") or "without failures"
     offered, delivered = load["offered"], load["delivered"]
     if offered is None or delivered is None:
-        return f"{name} load unavailable: the rows use different units"
+        return f"load {name} unavailable: the rows use different units"
     unit = offered["low"]["unit"]
     if load["delivered_in_full"]:
         return f"{name}: {_span(offered)} {unit} offered and delivered"
@@ -2973,28 +2977,6 @@ def _claim_text(name: str, claim: Mapping, label: str) -> str:
     return text
 
 
-def _state_name(result: Mapping, kind: str) -> str | None:
-    """The planned work under which all rows read this metric, if there is any."""
-    names = {states.get(kind) for states in result["states"].values()}
-    if not names or None in names:
-        return None
-    return names.pop() if len(names) == 1 else "during planned work"
-
-
-def _reference_label(result: Mapping, found: Mapping) -> str:
-    """The label of a metric. Under planned work its network is not a healthy one."""
-    metric, label = found["metric"], found["label"]
-    name = _state_name(result, "max_scale" if metric == "alpha_star" else "placement")
-    if name is None or metric not in (
-        "alpha_star",
-        "delivered",
-        "cost_power.cost_per_healthy_delivery",
-        "cost_power.power_per_healthy_delivery",
-    ):
-        return label
-    return f"{label.replace('healthy ', '')} {name}"
-
-
 def _healthy_loads(result: Mapping, groups: Mapping[tuple, Sequence[ModelJob]]) -> dict:
     """What each variant's rows offer and deliver with nothing failed."""
     from ._offers import load_ranges
@@ -3016,8 +2998,7 @@ def _healthy_loads(result: Mapping, groups: Mapping[tuple, Sequence[ModelJob]]) 
                 **load_ranges(loads),
             }
         )
-    name = _state_name(result, "placement")
-    return {"healthy_load": variants, **({"healthy_state": name} if name else {})}
+    return {"healthy_load": variants}
 
 
 def _added_capacity(
@@ -3125,10 +3106,6 @@ def comparison_summary(
         groups.setdefault(keys[job.row][0], []).append(job)
     scalars = _scalar_metrics(report.get("metrics", ()), levels)
     values = _metric_values(plan, result["rows"], scalars, levels)
-    named = [
-        {**found, "label": _reference_label(result, found)}
-        for found in result["metrics"]
-    ]
     metrics = [
         _medians(
             found,
@@ -3138,9 +3115,9 @@ def comparison_summary(
             values,
             report.get("significance"),
         )
-        for found in named
+        for found in result["metrics"]
     ]
-    names = {found["metric"]: found["label"] for found in named}
+    names = {found["metric"]: found["label"] for found in result["metrics"]}
     labels = {item["metric"]: item["label"] for item in metrics}
     for item in metrics:
         _write_times(item, names[item["metric"]])
@@ -3204,13 +3181,8 @@ def _same_model_lines(summary: Mapping) -> list[str]:
     ]
 
 
-def _load_rows(
-    variants: Sequence[Mapping], state: str | None = None
-) -> list[list[str]]:
+def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
     """Write the healthy load of each variant: a range where its rows differ."""
-
-    def named(amounts: str) -> str:
-        return f"{amounts} {state}" if state else f"healthy {amounts}"
 
     def row(label: str, name: str) -> list[str]:
         from netlab_model import read_fraction
@@ -3232,8 +3204,8 @@ def _load_rows(
         return [f"{label}, {units[0]}" if len(units) == 1 else label, *cells]
 
     if all(item["delivered_in_full"] is not False for item in variants):
-        return [row(named("offered and delivered"), "offered")]
-    return [row(named(name), name) for name in ("offered", "delivered")]
+        return [row("offered and delivered without failures", "offered")]
+    return [row(f"{name} without failures", name) for name in ("offered", "delivered")]
 
 
 ADDED_LABELS = {
@@ -3382,9 +3354,7 @@ def _comparison_lines(summary: Mapping) -> list[str]:
         [label(item), *(cell["text"] for cell in item["variants"])] for item in whole
     ]
     if "healthy_load" in summary:
-        rows[first:first] = _load_rows(
-            summary["healthy_load"], summary.get("healthy_state")
-        )
+        rows[first:first] = _load_rows(summary["healthy_load"])
     header = "median" if partial else f"median, {count} pair{'' if count == 1 else 's'}"
     lines = _table([[header, *names], *rows])
     if True in shares:
