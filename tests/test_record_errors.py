@@ -25,7 +25,7 @@ def test_foreign_or_old_schema_is_structured(tmp_path, found, rule):
         assert error.value.issue["rule"] == rule
         assert error.value.issue["args"] == {
             "found": found,
-            "supported": "netlab-run/8",
+            "supported": "netlab-run/10",
         }
 
 

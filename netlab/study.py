@@ -589,12 +589,13 @@ def _measurement(
 
     if metric in ("alpha_star", "delivered"):
         healthy = cases[0]
+        reference = "control" if healthy.kind == "placement" else "healthy reference"
         if healthy.failure is not None:
-            raise ValueError(f"Healthy reference failed: {healthy.failure.message}")
-        if not _takes_nothing(healthy._study, healthy.index):
             raise ValueError(
-                f"Question {outcome.name!r} has no answered healthy reference"
+                f"{reference.capitalize()} failed: {healthy.failure.message}"
             )
+        if not _takes_nothing(healthy._study, healthy.index):
+            raise ValueError(f"Question {outcome.name!r} has no answered {reference}")
         if metric == "delivered":
             return {"amount": _delivered(healthy), "rate_unit": outcome.rate_unit}, None
         scale, stop = healthy.scale, healthy.stop_reason
@@ -613,9 +614,10 @@ def _measurement(
             raise ValueError("Live preview has no published path cost evidence")
         assert isinstance(index, int)
         question = next(q for q in payload["questions"] if q["name"] == outcome.name)
+        assert outcome._inner is not None
         stretch, reason = _placement_latency(
             question["observation"],
-            record._answers[outcome.name],
+            outcome._inner,
             index,
             record.outputs or (),
         )

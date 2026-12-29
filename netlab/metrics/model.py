@@ -346,15 +346,14 @@ DRAWN_DEMAND = (
 
 
 def _healthy_delivery(reference: Case, demands: Collection[str] | None) -> Fraction:
+    label = "Control" if reference.kind == "placement" else "Healthy reference"
     if not _takes_nothing(reference._study, reference.index):
-        raise ValueError("Placement study has no healthy reference")
+        raise ValueError(f"Placement study has no {label.lower()}")
     if reference.failure is not None:
-        raise _UnavailableReading(
-            f"Healthy reference failed: {reference.failure.message}"
-        )
+        raise _UnavailableReading(f"{label} failed: {reference.failure.message}")
     healthy = _delivered(reference, demands)
     if healthy <= 0:
-        raise _UnavailableReading("Healthy reference delivers no traffic")
+        raise _UnavailableReading(f"{label} delivers no traffic")
     return healthy
 
 

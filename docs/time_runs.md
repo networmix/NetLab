@@ -507,7 +507,7 @@ If there is no reading, `status` gives the reason:
 | `unknown` | The source does not say, as with an answers document read on its own. |
 
 `ModelJob.time_outputs` takes the same selection. The record, in the format
-`netlab-run/8`, keeps it in `settings.time_outputs.loads` even if the question is
+`netlab-run/10`, keeps it in `settings.time_outputs.loads` even if the question is
 refused or its loads are too large. A record in another format has to be produced again.
 
 ## Maintenance gates

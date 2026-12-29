@@ -24,8 +24,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   where you had `netlab[sim]`. The new extra `geography` adds what maps from Census data
   and traffic by gravity or random hose need, in place of `netlab-topogen[geography]`.
 - **Saved records and plans**: **BREAKING** Records, plans and answers of 0.11.0 do not
-  open. Only the new formats do: `netlab-run/8`, `netlab-plan/4` and
-  `netlab-answers/8`. Run the models and studies again. A program that reads the answers
+  open. Only the new formats do: `netlab-run/10`, `netlab-plan/4` and
+  `netlab-answers/10`. Run the models and studies again. A program that reads the answers
   itself finds the renamed and added fields under **Answers files** in the [changes of
   NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
 - **Original model text**: a saved run or study plan keeps the original text
@@ -83,6 +83,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   with less, `count: {up_to: N}` is chosen for each pair, and the next priority gets what the
   plans of the older ones leave, not what their traffic leaves. See [how a controller lays
   LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
+- **Failures of controller meshes** take less time to calculate together. Placement
+  questions with one head and one tail per demand, measured traffic and no admission
+  control can now send all failures to the engine in one call. You can keep the same
+  model and compare losses and link loads in the same units.
 - **Meshes in placements**: what a demand loses after a failure can change by a unit of
   `resolution` for each LSP, also with `admission: controlled`, and so can a verdict. See
   [how demands share the LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps).

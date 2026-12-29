@@ -374,8 +374,8 @@ EXAMPLES = [
         "fit",
         [
             [
-                ("Delivered without failures", "22", "Gb/s", None),
-                ("Delivered without failures: of", "23", "Gb/s", None),
+                ("Delivered in the control", "22", "Gb/s", None),
+                ("Delivered in the control: of", "23", "Gb/s", None),
                 ("loss_healthy", "1/23", None, None),
                 ("Largest loss", "11", "Gb/s", "at_least"),
                 ("Largest loss: share", "11/23", None, None),
@@ -686,7 +686,7 @@ def test_a_record_without_an_answer_in_any_case_with_a_failure_says_so(tmp_path)
     run_jobs([ModelJob("none", _model("crossing_tunnels"), path, workers=1)])
     record = read_run(path)
     line = answer_text(record["fit"], REPORT)["studies"][0]["text"][0]
-    assert line["text"].startswith("healthy 2 of 3 Gb/s · 0 of 2 cases answered · no")
+    assert line["text"].startswith("control 2 of 3 Gb/s · 0 of 2 cases answered · no")
     (study,) = summary_view(record)["questions"][0]["studies"]
     assert (study["complete"], study["worst"]) == (False, None)
     (largest,) = [fact for fact in line["facts"] if fact["label"] == "Largest loss"]

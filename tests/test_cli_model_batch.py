@@ -42,7 +42,7 @@ def _cli(cwd, *args):
 
 def _read(path):
     record = json.loads(path.read_text())
-    assert record["schema"] == "netlab-run/8"
+    assert record["schema"] == "netlab-run/10"
     return record
 
 

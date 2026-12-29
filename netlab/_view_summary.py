@@ -342,6 +342,14 @@ def _broken_views(outcome: Outcome, study: StaticStudy) -> list[dict]:
     return views
 
 
+def _placement_reference_label(case: Case) -> str:
+    if case.kind == "placement" and (
+        case.failure is not None or case.state or _lost(case)
+    ):
+        return "control"
+    return "healthy"
+
+
 def _verdict_text(study: StaticStudy) -> str:
     judged, broken = study.judged_cases, study.violated_cases
     verdict = "violated" if broken else "held"
@@ -355,7 +363,9 @@ def _verdict_text(study: StaticStudy) -> str:
                 count = f"{lost} of {draws} draws violated"
             else:
                 count = f"all {draws} draws held"
-            return f"{verdict} in the healthy reference ({count})"
+            label = _placement_reference_label(judged[0])
+            reference = "control" if label == "control" else "healthy reference"
+            return f"{verdict} in the {reference} ({count})"
         return f"{verdict} in {lost if broken else draws} of {draws} draws"
     if len(judged) == 1:
         return verdict
@@ -714,9 +724,14 @@ def _placement_facts(
     if "healthy_reason" in view:
         facts.append(_fact(None, "Not calculated", metric="loss_healthy"))
     elif (healthy := view["healthy"]) is not None:
+        label = _placement_reference_label(study.judged_cases[0])
         facts += [
             _fact(
-                "Delivered without failures", healthy["delivered"], of=whole(healthy)
+                "Delivered in the control"
+                if label == "control"
+                else "Delivered without failures",
+                healthy["delivered"],
+                of=whole(healthy),
             ),
             _fact(None, lost(healthy), metric="loss_healthy"),
         ]
@@ -839,12 +854,14 @@ def _placement_study(
     if reference.failure is not None:
         compared = [] if worst is None else [worst]
         view["healthy_reason"] = reason = reference.failure.message
-        parts.append(f"no healthy delivery: {reason}")
+        label = _placement_reference_label(reference)
+        parts.append(f"no {label} delivery: {reason}")
     elif healthy_state:
         view["healthy"] = healthy = _delivery(reference)
         compared = [healthy] if worst is None else [healthy, worst]
         text = _delivery_texts(compared)[0]
-        parts.append(f"healthy {_delivered_text(healthy, *text)}")
+        label = _placement_reference_label(reference)
+        parts.append(f"{label} {_delivered_text(healthy, *text)}")
     else:
         compared = [] if worst is None else [worst]
     if not counts:

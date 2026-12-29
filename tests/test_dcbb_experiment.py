@@ -344,7 +344,7 @@ def _no_scale(record):
 @pytest.mark.parametrize(
     "change,message",
     [
-        (lambda r: r.clear(), "expected a netlab-run/8 record"),
+        (lambda r: r.clear(), "expected a netlab-run/10 record"),
         (lambda r: r.update(status="failed"), "issues"),
         (_healthy_cut, "Study 'one-wire' has no healthy reference"),
         (

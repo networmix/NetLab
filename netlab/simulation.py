@@ -329,6 +329,8 @@ def _run_questions(
     from ngraph import InputError, Outputs
     from ngraph.frontend import run as run_static
 
+    from ._screen_loads import placement_load_selection
+
     readings = Outputs(**flags)
     solved: _Solved = {}
     for name in ordered:
@@ -377,7 +379,15 @@ def _run_questions(
                     # The evidence lets NetLab-Model project the answer for publication.
                     static = (
                         run_static(
-                            request, workers=workers, outputs=kept, evidence=True
+                            request,
+                            workers=workers,
+                            outputs=kept,
+                            evidence=True,
+                            load_selection=placement_load_selection(request)
+                            if request.type == "placement"
+                            and not request.replays
+                            and not kept.loads
+                            else None,
                         )
                         if publish
                         else run_static(request, workers=workers, outputs=kept)

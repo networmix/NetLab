@@ -545,7 +545,7 @@ def test_the_summary_names_the_largest_gap_of_a_plan(tmp_path):
     run_jobs([ModelJob("gap", path, output, names="fit", outputs=selection)])
     for result in (live, read_run(output)):
         assert answer_text(result, "fit") == [
-            "healthy 20 of 22 Gb/s",
+            "control 20 of 22 Gb/s",
             "plan below demand: one, S1 to T, 13 of 14 Gb/s for the pair, 7 of 8 LSPs up "
             "(largest gap of 2)",
         ]
@@ -571,7 +571,7 @@ def test_the_summary_names_the_largest_gap_of_a_plan(tmp_path):
     run_jobs([ModelJob("plain", path, record, names="fit")])
     for result in (plain, read_run(record)):
         assert answer_text(result, "fit") == [
-            "healthy 20 of 22 Gb/s",
+            "control 20 of 22 Gb/s",
             "plans of the LSPs not recorded: StaticSelection(plan=True) in outputs "
             "shows those below demand",
         ]

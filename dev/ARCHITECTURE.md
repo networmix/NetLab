@@ -142,7 +142,7 @@ and the [study plan](../docs/study_plan.md).
 
 ## Run records
 
-A record is one JSON document with the schema `netlab-run/8`. It has the name
+A record is one JSON document with the schema `netlab-run/10`. It has the name
 of the row, its status and settings, the outcomes of its questions, the model
 that was answered, and enough about the inputs and the installed code to check
 where the answers came from.
@@ -183,7 +183,7 @@ names the versions of the metrics that a report asks for.
 
 ### Answers
 
-`observation.document` of an answered question is the `netlab-answers/8`
+`observation.document` of an answered question is the `netlab-answers/10`
 document that NetLab-Model writes for this one answer. It has the digest of the
 model view and the versions of NetLab-Model and of the engines that answered. A
 placement with limits has its verdict and violations. A case of a maximum-scale

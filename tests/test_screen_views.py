@@ -1983,20 +1983,38 @@ def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):
 
     with monkeypatch.context() as without_loads:
         without_loads.setattr(
-            _screen_loads, "keep_selected_loads", lambda *a, **k: None
+            _screen_loads, "placement_load_selection", lambda request: None
         )
         old_dir = tmp_path / "old"
         old_dir.mkdir()
         _, _, old = publish_study(old_dir)
-    _, _, new = publish_study(tmp_path)
+
+    def not_recomputed(*args, **kwargs):
+        pytest.fail("The run or table repeated a placement to obtain its loads")
+
+    with monkeypatch.context() as without_replay:
+        without_replay.setattr(_screen_loads, "_collect", not_recomputed)
+        _, output, new = publish_study(tmp_path)
+
+    raw = json.loads(output.read_text())
+    (question,) = raw["questions"]
+    (answer,) = question["observation"]["document"]["answers"]
+    (study,) = answer["result"]["studies"]
+    control, failed = study["cases"]
+    assert study["selected_cases"] == [0, 1]
+    (control_scopes,) = control["readings"]["case.selected_loads"]["values"]
+    (failed_scopes,) = failed["readings"]["case.selected_loads"]["values"]
+    assert [scope["loads"] for scope in control_scopes] == [{"ab": {"A": 10}}]
+    assert [scope["loads"] for scope in failed_scopes] == [{}]
+    assert [
+        scope["nonzero_directions"] for scope in (*control_scopes, *failed_scopes)
+    ] == [1, 0]
+
     for run, source in ((old, "recomputed"), (new, "recorded")):
         study = ScreenStudy.from_runs([run])
         selection = {"question": "placed", "study": "cable", "state": []}
         cases = table_view(study, selection=selection)["rows"]
         chosen = next(row["case_ref"] for row in cases if row["healthy"])
-
-        def not_recomputed(*args, **kwargs):
-            pytest.fail("The cross-case table recomputed an unrecorded load")
 
         options = dict(
             selection=selection,

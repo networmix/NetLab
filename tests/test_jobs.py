@@ -92,8 +92,9 @@ def _read(path):
 
 def _cases(record, name):
     assert record["status"] == "completed", record["issues"]
-    (study,) = answer_of(record, name)["result"]["studies"]
-    return study["cases"]
+    answer = answer_of(record, name)
+    (study,) = answer["result"]["studies"]
+    return [nm.unfold_case(answer, 0, case["index"]) for case in study["cases"]]
 
 
 def _deliveries(record, name):
@@ -140,7 +141,7 @@ def test_a_row_past_its_limit_is_stopped_and_publishes_a_timeout(tmp_path, monke
     seal = record.pop("content_sha256")
     assert seal == fingerprint(record)
     assert record == {
-        "schema": "netlab-run/8",
+        "schema": "netlab-run/10",
         "reuse_key": None,
         "row": "late",
         "coordinates": {},

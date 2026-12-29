@@ -1163,7 +1163,7 @@ class Case:
         if self._live is None:
             rows = [
                 (row["demand"], row["expansion"], pair)
-                for row in self._case.get("rows", ())
+                for row in self._case["rows"]
                 if (plan := row["result"].get("plan")) is not None
                 # A demand outside the meshes has a reason in place of its pairs.
                 for pair in plan.get("pairs", ())
@@ -1335,7 +1335,19 @@ class Case:
         if self._live is not None:
             return _live_loads(self._live, self.index, self._unit)
         rows = self._case["scopes"] if selected is None else selected
-        return _scope_loads(rows, self._unit)
+        loads = _scope_loads(rows, self._unit)
+        if selected is not None:
+            from netlab_model import resolved_network
+
+            zero = Quantity(Fraction(0), self._unit)
+            wires = _load_directions(self.model, resolved_network(self.model))
+            for scope, readings in loads.items():
+                loads[scope] = {
+                    direction: readings.get(direction, zero)
+                    for pair in wires
+                    for _, direction in pair
+                }
+        return loads
 
     @property
     def open_capacities(self) -> dict[_Direction, Quantity]:
@@ -3038,7 +3050,7 @@ def _from_record(
     outcomes = {}
     limits = record.get("provenance", {}).get("loads", {}).get("questions", {})
     if model is not None and record["questions"]:
-        from netlab_model import LoadSizeLimit
+        from netlab_model import LoadSizeLimit, answer_view
 
         time_unit = model.units.effective_time
         column = model.questions.column("type")
@@ -3048,7 +3060,8 @@ def _from_record(
             observation = item["observation"]
             inner = None
             if observation is not None:
-                (inner,) = observation["document"]["answers"]
+                (stored,) = observation["document"]["answers"]
+                inner = answer_view(stored)
                 answers[name] = inner
             outcomes[name] = Outcome(
                 name,

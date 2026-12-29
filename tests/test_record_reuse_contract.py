@@ -25,8 +25,10 @@ from netlab.metrics.model import placement_bandwidth
 from tests.record_samples import (
     answer_of,
     cases_of,
+    measured_column,
     reusable,
     units,
+    viewed_cases_of,
     with_wheel_identities,
 )
 from tests.test_failure_law import _STUB_MODES, _STUB_RATES, _stub
@@ -110,11 +112,11 @@ def test_publication_preserves_previous_file_if_worker_evidence_is_incomplete(tm
         broken = deepcopy(complete)
         answer = answer_of(broken, "cut")
         cases = answer["result"]["studies"][0]["cases"]
-        assert [units(x) for x in cases] == [[10], [10]]
+        assert [units(x) for x in viewed_cases_of(broken, "cut")] == [[10], [10]]
         if missing == "quantum":
             del answer["q"]
         elif missing == "delivery":
-            del cases[1]["demands"][0]["delivered_units"]
+            del cases[1]["readings"]["demand.delivered_units"]
         else:
             cases.pop(1)
         with pytest.raises(ValueError, match="Question 'cut': answers "):
@@ -148,7 +150,7 @@ def test_bandwidth_distinguishes_zero_from_missing_delivery_and_missing_draws(tm
     # A run that delivers nothing in the cut case reads as zero delivered.
     isolated = records["isolated"]
     assert read_run(isolated_job.output)["cut"].cases[1].delivered["d"].amount == 0
-    (_, cut) = cases_of(json.loads(isolated_job.output.read_text()), "cut")
+    (_, cut) = viewed_cases_of(json.loads(isolated_job.output.read_text()), "cut")
     (demand,) = cut["demands"]
     assert (
         demand["offered_units"],
@@ -159,11 +161,11 @@ def test_bandwidth_distinguishes_zero_from_missing_delivery_and_missing_draws(tm
     # A delivery changed or removed after publication is refused, never read.
     exact_wire = json.loads(exact_job.output.read_text())
     cases = cases_of(exact_wire, "cut")
-    cases[1]["demands"][0]["delivered_units"] = 0
+    measured_column(answer_of(exact_wire, "cut"), "demand.delivered_units", 1)[0] = 0
     exact_job.output.write_text(json.dumps(exact_wire))
     with pytest.raises(ValueError, match="Question 'cut': "):
         read_run(exact_job.output)
-    del cases[1]["demands"][0]["delivered_units"]
+    del cases[1]["readings"]["demand.delivered_units"]
     exact_job.output.write_text(json.dumps(exact_wire))
     with pytest.raises(ValueError, match="Question 'cut': answers .*delivered_units"):
         read_run(exact_job.output)
@@ -353,7 +355,7 @@ def test_early_setting_refusal_preserves_coordinates_and_other_settings(tmp_path
     valid, rejected, model_refusal = (
         json.loads(job.output.read_text()) for job in (good, bad, late)
     )
-    assert units(cases_of(valid, "healthy")[0]) == [10]
+    assert units(viewed_cases_of(valid, "healthy")[0]) == [10]
     assert rejected["status"] == model_refusal["status"] == "refused"
     assert rejected["coordinates"] == model_refusal["coordinates"] == good.coordinates
     assert rejected["settings"] == {**valid["settings"], "workers": None}
@@ -463,13 +465,13 @@ def test_any_change_to_worker_evidence_preserves_the_published_answer(tmp_path, 
         ]
     elif damage == "cost bins":
         # 5 units over A-B-D at cost 1+1, 3 over A-C-D at cost 2+2.
-        (row,) = healthy["rows"]
-        bins = row["cost_distribution"]["bins"]
+        (cost,) = healthy["readings"]["leaf.cost_distribution"]["values"]
+        bins = cost["bins"]
         assert [(b["physical_path_cost"], b["delivered_units"]) for b in bins] == [
             (2, 5),
             (4, 3),
         ]
-        del row["cost_distribution"]
+        healthy["readings"]["leaf.cost_distribution"] = {"unavailable": "not_recorded"}
         (placement,) = [
             item for item in damaged["questions"] if item["name"] == "placement"
         ]
@@ -477,18 +479,21 @@ def test_any_change_to_worker_evidence_preserves_the_published_answer(tmp_path, 
             placement["observation"]["document"]
         )
     elif damage == "edge flows":
-        assert healthy["edge_flows"]["ab"] == {"A": 5, "B": 0}
-        healthy["edge_flows"]["ab"]["A"] = 4
+        (flows,) = healthy["readings"]["case.edge_flows"]["values"]
+        assert flows["ab"] == {"A": 5, "B": 0}
+        flows["ab"]["A"] = 4
     elif damage == "pair endpoints":
         (case,) = cases_of(damaged, "capacity")[:1]
         assert case["pairs"][0]["sources"] == ["A"]
         case["pairs"][0]["sources"] = []
     elif damage == "row identity":
-        del healthy["rows"][0]["demand"]
+        del answer_of(damaged, "placement")["result"]["studies"][0]["registry"][
+            "leaves"
+        ][0]["demand"]
     elif damage == "accounting":
         del answer_of(damaged, "placement")["result"]["accounting"]
     elif damage == "row loss":
-        del cut["rows"][0]["reference_shortfall_units"]
+        del cut["readings"]["leaf.reference_shortfall_units"]
     elif damage == "reference costs":
         (placement,) = [q for q in damaged["questions"] if q["name"] == "placement"]
         # A to D costs 1+1 over A-B-D.
@@ -506,7 +511,7 @@ def test_any_change_to_worker_evidence_preserves_the_published_answer(tmp_path, 
         cases_of(damaged, "placement").reverse()
     else:
         # The same two bins in the other order: a different answer document.
-        healthy["rows"][0]["cost_distribution"]["bins"].reverse()
+        healthy["readings"]["leaf.cost_distribution"]["values"][0]["bins"].reverse()
     problem = (
         "requested_questions"
         if damage == "question"
