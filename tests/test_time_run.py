@@ -1273,14 +1273,38 @@ def _wait_in_extra_time_range(job, attempt, source, count, bounds):
     return _time_range(job, attempt, source, count, bounds)
 
 
-@pytest.mark.parametrize("case", ["ordinary", "swapped", "timeout", "memory"])
+def _time_range_io_error(job, attempt, source, count, bounds):
+    from netlab._time_ranges import _time_range
+
+    if source is not None:
+        raise TimeoutError("worker IO")
+    return _time_range(job, attempt, source, count, bounds)
+
+
+def _wait_before_acknowledging_time_assembly():
+    from time import sleep
+
+    sleep(30)
+
+
+class _DelayedTimeAssembly:
+    def __reduce__(self):
+        return _wait_before_acknowledging_time_assembly, ()
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["ordinary", "swapped", "timeout", "memory", "pressure", "callback", "io", "ack"],
+)
 def test_time_ranges_keep_their_preparation(
     two_nodes, sim, tmp_path, monkeypatch, case
 ):
     from concurrent.futures import Future
+    from threading import Event
+    from time import sleep
 
     from netlab import jobs as jobs_module
-    from netlab._time_ranges import _Probe, _time_range
+    from netlab._time_ranges import _finish_time, _Probe, _probe_time, _time_range
     from netlab.jobs import _timed
     from netlab.machine import Limits
     from netlab.tasks import TaskQueue
@@ -1312,11 +1336,16 @@ def test_time_ranges_keep_their_preparation(
     assert run_jobs((serial_job,), processes=1)["time"].status == "completed"
 
     def split(probe, places):
+        if case == "pressure":
+            assert places == 1
+            return ((2, probe.count),)
         assert places == 2 and probe.count >= 4
         return (2, 3), (3, probe.count)
 
     started, events = [], []
     range_queues, stopped = set(), set()
+    assembling = set()
+    probed = Event()
     submit = TaskQueue.submit
     kill = TaskQueue.kill
 
@@ -1325,6 +1354,21 @@ def test_time_ranges_keep_their_preparation(
         return kill(queue)
 
     def track(queue, function, *args, **kwargs):
+        if function is _timed and args[0] is _probe_time and case == "callback":
+            future = submit(queue, function, *args, **kwargs)
+            future.add_done_callback(lambda _: probed.set())
+            return future
+        if function is _timed and args[0] is _finish_time and case == "ack":
+            assembling.add(queue)
+            request, attempt, _, *timing = args[1]
+            return submit(
+                queue,
+                function,
+                args[0],
+                (request, attempt, _DelayedTimeAssembly(), *timing),
+                *args[2:],
+                **kwargs,
+            )
         if function is not _timed or args[0] is not _time_range:
             return submit(queue, function, *args, **kwargs)
         bounds = args[1][-1]
@@ -1334,6 +1378,8 @@ def test_time_ranges_keep_their_preparation(
             return submit(
                 queue, function, _wait_in_extra_time_range, *args[1:], **kwargs
             )
+        if case == "io":
+            return submit(queue, function, _time_range_io_error, *args[1:], **kwargs)
         future = submit(queue, function, *args, **kwargs)
         if case != "swapped" or bounds[0] == 2:
             return future
@@ -1357,20 +1403,40 @@ def test_time_ranges_keep_their_preparation(
 
     monkeypatch.setattr(_Probe, "remaining", split)
     monkeypatch.setattr(TaskQueue, "submit", track)
-    if case == "timeout":
+    if case in ("timeout", "callback", "ack", "io"):
         job = replace(job, timeout=5)
+    if case in ("memory", "ack"):
+        monkeypatch.setattr(TaskQueue, "kill", remember_killed)
     if case == "memory":
         limits = replace(limits, processors=3, memory=2**40)
-        monkeypatch.setattr(TaskQueue, "kill", remember_killed)
         monkeypatch.setattr(jobs_module, "_MEMORY_CHECK_SECONDS", 0)
         monkeypatch.setattr(
             jobs_module, "available_memory", lambda: -(len(started) == 2)
         )
-    result = run_jobs((job,), processes=limits, on_event=events.append)["time"]
-    assert len(started) == 2 and started[0] == (2, 3)
-    if case == "timeout":
+    if case == "pressure":
+        limits = replace(limits, processors=3, memory=2**40)
+        monkeypatch.setattr(jobs_module, "available_memory", lambda: -1)
+
+    def on_event(event):
+        events.append(event)
+        if case == "callback" and event.kind == "started":
+            assert probed.wait(4)
+            sleep(5)
+
+    result = run_jobs((job,), processes=limits, on_event=on_event)["time"]
+    if case == "pressure":
+        assert len(started) == 1 and started[0][0] == 2
+    else:
+        assert len(started) == 2 and started[0] == (2, 3)
+    if case in ("ack", "timeout"):
         assert result.status == "timeout"
         assert result.issues[0]["args"]["seconds"] == 5
+        if case == "ack":
+            assert len(assembling) == 1 and stopped == assembling
+        return
+    if case == "io":
+        assert result.status == "failed"
+        assert any("worker IO" in issue["message"] for issue in result.issues)
         return
     if case == "swapped":
         assert result.status == "failed"

@@ -37,6 +37,7 @@ class Limits:
     most: int
     processors: int
     memory: int | None = None
+    _time_ranges: bool = True
 
     def tasks(self, finished: int = 0, peak: int = 0) -> int:
         """How many tasks may run now, if the largest took ``peak`` bytes so far."""

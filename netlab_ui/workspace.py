@@ -4606,10 +4606,13 @@ class Workspace:
                 most=MAX_CONCURRENT_ROWS,
                 need=self._row_memory,
                 reserved=reserved,
-                time_ranges=True,
+                time_ranges=self._row_memory is None,
             )
         else:
             limits = fixed_limits(min(self._rows_at_once, len(jobs)))
+        if self._row_memory is not None:
+            # The worker guard can enforce a row's memory only in one process.
+            limits = replace(limits, _time_ranges=False)
         count = min(limits.first, len(jobs))
         if self._row_memory is None:
             # Leave half of the available memory for readers and other work.
@@ -4628,7 +4631,7 @@ class Workspace:
                     status=413,
                 )
         memory = row_memory * count
-        if limits.most > count:
+        if self._row_memory is None and limits.most > count:
             memory = max(memory, available or 0)
         folder_name = f"results-{token_hex(8)}"
         location = self._project.path / folder_name

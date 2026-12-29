@@ -234,7 +234,11 @@ def _time_range(
 
 
 def _finish_time(
-    job: ModelJob, attempt: _Attempt, parts: tuple[_Part, ...], started: float
+    job: ModelJob,
+    attempt: _Attempt,
+    parts: tuple[_Part, ...],
+    started: float,
+    paused: float = 0.0,
 ) -> _SealedJob | _InvalidPublication:
     from .jobs import _run_job, _solve_and_seal
 
@@ -257,8 +261,10 @@ def _finish_time(
             prepared_time=(
                 prepared.request,
                 lambda: prepared.runs.assemble(tuple(part.runs for part in parts)),
-                prepared.question_started,
+                prepared.question_started + paused,
             ),
         )
 
-    return _solve_and_seal(job, solve, None, None, None, None, row_started=started)
+    return _solve_and_seal(
+        job, solve, None, None, None, None, row_started=started + paused
+    )
