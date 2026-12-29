@@ -7,7 +7,6 @@ import math
 import os
 import stat
 import struct
-from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError, Future
 from contextlib import ExitStack
@@ -1710,7 +1709,7 @@ class _PendingStage:
     started: float | None = None
     preparing: bool = False
     sealing: bool = False
-    lane: int = 0
+    slot: int = 0
     expected: dict | None = None
 
     @property
@@ -1877,7 +1876,7 @@ def _execute_jobs(
     from pebble import ProcessExpired
 
     from .inputs import _init_input_staging
-    from .pipeline import _build_groups
+    from .pipeline import _shared_prefixes
     from .plan import _forget_model, _remember_model
 
     pairs = None
@@ -1891,8 +1890,10 @@ def _execute_jobs(
         pairs = _FilePairs(preparation.report)
 
     count = min(processes, len(ready))
-    shared, lanes = _build_groups(ready, builds, count)
-    width = max(lanes.values(), default=0)
+    shared = _shared_prefixes(ready, builds)
+    waiting = {job.row: job for job in ready}
+    # The shared recipe steps whose model each process keeps for a waiting row.
+    held: list[frozenset[str]] = [frozenset()] * count
     pending: dict[Future, _PendingStage] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
     with (
@@ -1905,19 +1906,14 @@ def _execute_jobs(
             Path, tuple[tuple[Path, _OutputParent], ExitStack, set[str]]
         ] = {}
         staging_parents: dict[str, Path] = {}
-        solve_slots = count - width
-        queues = [
+        # A row builds and solves in one process, and each process has one row.
+        slots = [
             workers.enter_context(
-                TaskQueue(size, initializer=_init_input_staging, initargs=(staging,))
+                TaskQueue(initializer=_init_input_staging, initargs=(staging,))
             )
-            for size in [solve_slots] + [1] * width
+            for _ in range(count)
         ]
         clock_index = 0
-        queued: deque[tuple[Callable, tuple, float | None, _PendingStage]] = deque()
-        active = [0] * len(queues)
-        # Keep the original single builder dedicated until its last submission.
-        # It may hold a custom step that must not be replayed after a solve dies.
-        protected = len(lanes) if width == 1 else 0
 
         def close_remaining_spools() -> None:
             # The worker queues have stopped before this cleanup runs.
@@ -1966,7 +1962,7 @@ def _execute_jobs(
             stage: _PendingStage,
         ) -> None:
             check_cancelled()
-            future = queues[stage.lane].submit(
+            future = slots[stage.slot].submit(
                 _timed,
                 function,
                 arguments,
@@ -1975,28 +1971,31 @@ def _execute_jobs(
                 timeout=limit,
             )
             pending[future] = stage
-            active[stage.lane] += 1
             future.add_done_callback(
                 lambda completed: done.put((completed, perf_counter()))
             )
 
         def submit(
             job: ModelJob,
+            slot: int,
             build: _Build | None = None,
             info: dict | None = None,
             places: dict | None = None,
             expected: dict | None = None,
             source_files: list[dict] | None = None,
         ) -> None:
-            nonlocal clock_index, protected
+            nonlocal clock_index
             check_cancelled()
             building = build is not None and info is None
             preparing = preparation is not None and not building and expected is None
-            prefixes = shared.get(job.row) if building else None
             if build is not None and building:
                 function, arguments, limit = (
                     build.function,
-                    (job, *build.arguments, *((prefixes,) if prefixes else ())),
+                    (
+                        job,
+                        *build.arguments,
+                        *(((shared.get(job.row, {}), held[slot]),) if shared else ()),
+                    ),
                     build.timeout,
                 )
             elif preparing:
@@ -2031,16 +2030,34 @@ def _execute_jobs(
                 info,
                 clock,
                 preparing=preparing,
-                lane=lanes.get(job.row, 0) if building else 0,
+                slot=slot,
                 expected=expected,
             )
-            task = (function, arguments, limit, stage)
-            if protected and stage.lane:
-                protected -= 1
-            if stage.lane or (active[0] < solve_slots and not queued):
-                start_stage(*task)
-            else:
-                queued.append(task)
+            start_stage(function, arguments, limit, stage)
+
+        def start_next(slot: int) -> None:
+            """Give a free process the waiting row that repeats the fewest steps."""
+            others = frozenset().union(
+                *(keys for other, keys in enumerate(held) if other != slot)
+            )
+
+            def reach(row: str, keys: frozenset[str]) -> int:
+                steps = shared.get(row, {}).items()
+                return max((index for index, key in steps if key in keys), default=0)
+
+            # Prefer steps that this process has done, then those that no other has.
+            row = (
+                max(
+                    waiting,
+                    key=lambda row: (reach(row, held[slot]), -reach(row, others)),
+                )
+                if shared
+                else next(iter(waiting))
+            )
+            job = waiting.pop(row)
+            needed = {key for name in waiting for key in shared.get(name, {}).values()}
+            held[slot] = held[slot].union(shared.get(row, {}).values()) & needed
+            submit(job, slot, builds.get(row))
 
         def notice_start(stage: _PendingStage) -> None:
             if stage.started is None and (start := stage.read_start()) is not None:
@@ -2085,6 +2102,7 @@ def _execute_jobs(
                             pairs.check(job, _trace_from_steps(evidence["steps"]))
                         submit(
                             replace(job, model=document),
+                            stage.slot,
                             build,
                             {**metadata, **evidence},
                             places,
@@ -2163,7 +2181,7 @@ def _execute_jobs(
                 assert preparation is not None
                 expected, source_files = value
                 _remember_model(preparation, job, expected)
-                submit(job, expected=expected, source_files=source_files)
+                submit(job, stage.slot, expected=expected, source_files=source_files)
                 return None
 
             if building:
@@ -2193,7 +2211,6 @@ def _execute_jobs(
                 return value
             if stage.expected is not None:
                 _with_prepared_model(reason, stage.expected)
-                # Finalize on the slot just released by this row, ahead of queued work.
                 start_stage(
                     _finish_worker_record,
                     (job, reason, None, project_run)
@@ -2205,35 +2222,11 @@ def _execute_jobs(
                 return None
             return reason
 
-        # A long run of adjacent siblings must not fill the admission window.
-        # Keep FIFO order per worker, including the last use of each prefix.
-        if width > 1:
-            rounds = [0] * len(queues)
-            rank = {}
-            for job in ready:
-                lane = lanes.get(job.row, 0)
-                rank[job.row] = rounds[lane]
-                rounds[lane] += 1
-            ready.sort(key=lambda job: rank[job.row])
-        waiting = iter(ready)
-        for _ in range(count):
-            job = next(waiting)
-            submit(job, builds.get(job.row))
+        for slot in range(count):
+            start_next(slot)
 
-        while pending or queued:
+        while pending:
             check_cancelled()
-            while queued and active[0] < solve_slots:
-                start_stage(*queued.popleft())
-            # Idle build workers can solve rows without losing their prefixes.
-            if queued and not protected:
-                for lane in range(1, len(queues)):
-                    if not active[lane]:
-                        function, arguments, limit, stage = queued.popleft()
-                        start_stage(
-                            function, arguments, limit, replace(stage, lane=lane)
-                        )
-                        if not queued:
-                            break
             if watch_starts:
                 for stage in pending.values():
                     notice_start(stage)
@@ -2245,13 +2238,12 @@ def _execute_jobs(
                 continue
             check_cancelled()
             stage = pending.pop(future)
-            active[stage.lane] -= 1
             result = finish_stage(stage, future, arrived)
             if result is not None:
                 publish(stage.job, result)
                 release_staging(stage.job.row)
-                if job := next(waiting, None):
-                    submit(job, builds.get(job.row))
+                if waiting:
+                    start_next(stage.slot)
 
 
 def _run_jobs(

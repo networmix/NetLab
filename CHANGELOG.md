@@ -155,6 +155,12 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   to date, so a cancelled or killed study opens with the runs that it has. Before, only the
   records were left. In Python pass `plan_path` to `run_jobs`. See [finish an interrupted
   study](docs/study_plan.md#finish-an-interrupted-study).
+- **Rows from recipes**: any free process builds the next row, so `--jobs N` also builds
+  `N` rows at once. Before, one process built all rows that shared their first steps.
+  Each process keeps the shared steps that it has done for the rows that wait.
+  **BREAKING** A shared step of your own can now run in several processes, where 0.11.0
+  ran it once. If it draws, counts or writes files, see [what a step can rely
+  on](docs/python.md#compose-recipe-steps).
 - **Many small rows**: when publishing several rows, NetLab reuses the check of
   installed bytecode against source while the files stay unchanged.
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by

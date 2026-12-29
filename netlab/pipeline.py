@@ -245,7 +245,8 @@ def _check_recipe(
         raise _bad_entry(index, step, str(error), place) from None
 
 
-_SharedPrefixes = dict[int, tuple[str, bool]]
+# The shared steps of this row by their number, and all that waiting rows still need.
+_SharedPrefixes = tuple[Mapping[int, str], frozenset[str]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,15 +259,15 @@ class _RecipePrefix:
     model_inputs: tuple[dict, ...]
 
 
-# Each build worker owns its checkpoints until the last local consumer.
-# Its replacement starts cold if the worker dies or a stage times out.
+# Each process keeps the shared steps that it has done while a waiting row has them.
+# Its replacement starts cold if the process dies or a stage times out.
 _recipe_prefixes: dict[tuple[str, str], _RecipePrefix] = {}
 
 
-def _build_groups(
-    jobs: Sequence[ModelJob], builds: Mapping[str, _Build], processes: int
-) -> tuple[dict[str, _SharedPrefixes], dict[str, int]]:
-    """Pin each branch to one worker. Reserve queue zero for ordinary work."""
+def _shared_prefixes(
+    jobs: Sequence[ModelJob], builds: Mapping[str, _Build]
+) -> dict[str, dict[int, str]]:
+    """The keys of the first steps that a row has in common with other rows."""
 
     def digest(value: object) -> str:
         return _digest(pickle.dumps(value))
@@ -308,7 +309,7 @@ def _build_groups(
             chain.append(key)
         paths[job.row] = chain
         counts.update(chain)
-    branches = {}
+    shared = {}
     for row, chain in paths.items():
         keys = {
             index + 1: key
@@ -317,38 +318,8 @@ def _build_groups(
             and (index + 1 == len(chain) or counts[chain[index + 1]] != counts[key])
         }
         if keys:
-            branches[row] = keys
-
-    # Repeating a custom step on another worker could repeat its side effects.
-    # Check actual definitions, including overrides of built-in names.
-    width = processes - 1
-    if width > 1 and branches:
-        builtins = builtin_steps()
-        for row, keys in branches.items():
-            entries, definitions, *_ = builds[row].arguments
-            if any(
-                definitions[name] is not builtins.get(name)
-                for entry in entries[: max(keys)]
-                for name in entry
-            ):
-                width = 1
-                break
-
-    # The longest shared path groups rows even when their input order is
-    # interleaved. Shorter paths may be common to several such groups.
-    groups: dict[str, int] = {}
-    lanes: dict[str, int] = {}
-    last: dict[tuple[int, str], str] = {}
-    for row, keys in branches.items():
-        branch = keys[max(keys)]
-        lane = groups.setdefault(branch, len(groups) % width + 1) if width else 0
-        lanes[row] = lane
-        for key in keys.values():
-            last[lane, key] = row
-    return {
-        row: {i: (key, last[lanes[row], key] == row) for i, key in keys.items()}
-        for row, keys in branches.items()
-    }, lanes
+            shared[row] = keys
+    return shared
 
 
 def _build_document(
@@ -468,23 +439,22 @@ def _build_document(
         return _stage_recipe(recipe, steps, copies)
 
     package_key = json.dumps(packages, sort_keys=True) if shared else ""
-    checkpoints = {} if shared is None else shared
+    checkpoints, needed = shared or ({}, frozenset())
     resume = None
-    for key, last in checkpoints.values():
-        cached = _recipe_prefixes.get((package_key, key))
-        if cached is not None:
-            resume = cached
-            if last:
-                _recipe_prefixes.pop((package_key, key))
+    for key in checkpoints.values():
+        resume = _recipe_prefixes.get((package_key, key), resume)
+    if shared:
+        for cached in _recipe_prefixes.keys() - {(package_key, key) for key in needed}:
+            del _recipe_prefixes[cached]
 
     def checkpoint(model: Model, trace: list[StepRecord]) -> None:
         if saved is not None:
             saved.save(model, trace)
         if preview_steps is not None:
             preview_steps.emit(len(trace), trace[-1]["name"], "finished")
-        slot = checkpoints.get(len(trace))
-        if slot is not None and not slot[1]:
-            _recipe_prefixes[package_key, slot[0]] = _RecipePrefix(
+        key = checkpoints.get(len(trace))
+        if key in needed:
+            _recipe_prefixes[package_key, key] = _RecipePrefix(
                 model,
                 tuple(step.copy() for step in trace),
                 places,

@@ -127,7 +127,11 @@ row or reuse an earlier result.
 ### Recipes
 
 A recipe is built from a self-contained model in a task of its own, and the
-solve receives the final model as a written document. The files that the recipe
+solve receives the final model as a written document. Both tasks of a row run
+in the same process, which then takes the waiting row that repeats the fewest
+steps. A process keeps the model after shared steps until no waiting row has
+them. Each process has its own copy, because a model is not sent between
+processes. The files that the recipe
 declares are among the inputs checked before execution. Fields that no step
 changed keep their places in the source, and a refused step has places of its
 own.
