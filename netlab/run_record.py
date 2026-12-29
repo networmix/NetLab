@@ -1650,8 +1650,7 @@ def _check_answers(
                         "precision": Fraction(units.precision),
                     },
                     answer_model,
-                    recorded=recorded,
-                fresh_time=name in fresh_time,
+                    fresh_time=name in fresh_time,
                 )
                 _check_loads(
                     question,

@@ -1024,6 +1024,32 @@ def test_a_record_of_time_questions_is_checked_when_opened(two_nodes, sim, tmp_p
         "lost for 2 s, at most 2 Gb/s",
     ]
     record = json.loads(job.output.read_text())
+    from copy import deepcopy
+
+    from netlab.run_record import _content_digest
+
+    changed = deepcopy(record)
+    question = changed["questions"][0]
+    document = question["observation"]["document"]
+    delivery = document["answers"][0]["result"]["studies"][0]["runs"][0]["delivery"]
+    delivery[0].update(offered=3, delivered=3)
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    changed["content_sha256"] = _content_digest(changed)
+    job.output.write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match=r"the request has 2"):
+        read_run(job.output)
+
+    unstamped = deepcopy(record)
+    question = unstamped["questions"][0]
+    document = question["observation"]["document"]
+    snapshots = document["answers"][0]["result"]["studies"][0]["records"]
+    del next(iter(snapshots.values()))["model"]["captured_at"]
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    unstamped["content_sha256"] = _content_digest(unstamped)
+    job.output.write_text(json.dumps(unstamped))
+    with pytest.raises(ValueError, match=r"captured_at: required field is missing"):
+        read_run(job.output)
+
     assert record["provenance"]["time_captures"]
     record["provenance"]["time_captures"] = []
     job.output.write_text(json.dumps(record))
@@ -1048,6 +1074,14 @@ def test_a_record_of_time_questions_is_checked_when_opened(two_nodes, sim, tmp_p
         ("capture_reference", "captured at another offset"),
         ("capture_body", "captured at another offset"),
         ("missing_capture", "No recorded forwarding table"),
+        ("numeric_capture", "must be text"),
+        ("missing_producer", "producer: required field is missing"),
+        ("missing_capture_offset", "captured_at: required field is missing"),
+        ("wrong_capture_case", "capture failures differ"),
+        ("wrong_capture_units", "offered units by source differ"),
+        ("loss_period", "Lost volume must equal"),
+        ("downtime_period", "Downtime must equal"),
+        ("loss_without_delivery", "loss exceeds the integral"),
         ("missing_delivery", "does not match settings.time_outputs"),
         ("missing_loads", "load series"),
     ],
@@ -1106,6 +1140,44 @@ def test_time_result_is_checked_before_the_question_returns(
                 )
             else:
                 del study.records[left]
+        elif fault in {
+            "numeric_capture",
+            "missing_producer",
+            "missing_capture_offset",
+            "wrong_capture_case",
+            "wrong_capture_units",
+        }:
+            first, second = reading.tables_at[:2]
+            snapshot = study.records[first["table"]]
+            if fault == "numeric_capture":
+                first["table"] = 0
+            elif fault == "missing_producer":
+                del snapshot["model"]["producer"]
+            elif fault == "missing_capture_offset":
+                del snapshot["model"]["captured_at"]
+            elif fault == "wrong_capture_case":
+                later = study.records[second["table"]]
+                snapshot.update(case=later["case"], forwarding=later["forwarding"])
+            else:
+                snapshot["offers"]["rows"][0]["sources"][0]["units"] += 1
+        elif fault == "loss_period":
+            reading = replace(
+                reading,
+                loss=(
+                    *reading.loss,
+                    {**reading.loss[0], "period": (0, 1), "volume": 1},
+                ),
+            )
+        elif fault == "downtime_period":
+            reading = replace(
+                reading,
+                downtime=(
+                    *reading.downtime,
+                    {**reading.downtime[0], "period": (0, 1), "duration": 1},
+                ),
+            )
+        elif fault == "loss_without_delivery":
+            reading.loss[0]["volume"] = 999
         elif fault == "missing_delivery":
             reading = replace(reading, delivery=None)
         elif fault == "missing_loads":
@@ -1114,7 +1186,11 @@ def test_time_result_is_checked_before_the_question_returns(
 
     monkeypatch.setattr(sim, "run", planted)
     outputs = TimeSelection(
-        delivery=True, loads=True, recovery=True, fullest=True, tables_at=(0, 1, 3)
+        delivery=fault != "loss_without_delivery",
+        loads=True,
+        recovery=True,
+        fullest=True,
+        tables_at=(0, 1, 3),
     )
     direct = run(nm.build_model(two_nodes), workers=1, time_outputs=outputs)
     assert direct.status == "completed"
@@ -1213,10 +1289,13 @@ def test_time_document_is_checked_once_at_the_output_boundary(
     monkeypatch.delenv("NETLAB_CHECK_EVERY_BUILD", raising=False)
     direct = run(nm.build_model(two_nodes), names="timed", workers=1)
     assert direct["timed"].status == "answered"
+    assert direct["timed"].time_studies
     assert calls == ["timed"]
     calls.clear()
 
-    job = ModelJob("time", two_nodes, tmp_path / "run.json", names=("timed",), workers=1)
+    job = ModelJob(
+        "time", two_nodes, tmp_path / "run.json", names=("timed",), workers=1
+    )
 
     def solve(job, **kwargs):
         record = _run_job(job, **kwargs)
