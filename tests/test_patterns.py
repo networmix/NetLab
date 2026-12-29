@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from netlab_model import build_model
+from netlab_model import Refused, ask, build_model
 
 import netlab
 
@@ -78,3 +78,71 @@ def test_tools_priority_decides_who_loses_the_same_total():
     document["failures"]["cut"] = {"nodes": "B"}
     answer = netlab.run(build_model(document), names="/last")["last"]
     assert answer.verdict == "held"
+
+
+def planes(domain, **changes):
+    """The documented planes without AS numbers, under another routing domain."""
+    document = pattern("planes")
+    nodes = document["network"]["nodes"]
+    for node in nodes.values():
+        del node["asn"]
+    document["domains"]["wan"] = domain
+    return {**document, **changes}
+
+
+def delivered(document):
+    run = netlab.run(build_model(document))
+    return {
+        name: sum(rate.amount for rate in run[name].cases[-1].delivered.values())
+        for name in run
+    }
+
+
+def test_one_controller_over_the_planes_needs_no_bgp():
+    (text,) = re.findall(r"```yaml\n(  wan:\n.*?)```", PAGE, re.DOTALL)
+    document = planes(yaml.safe_load(text)["wan"])
+    assert delivered(document) == {"drained": 160, "plane": 100, "site": 0}
+
+
+def test_a_demand_inside_each_plane_is_refused_as_the_page_says():
+    said = " ".join(re.findall(r"^> (.*)$", PAGE, re.MULTILINE))
+    document = {
+        "network": {
+            "nodes": {"plane": {"count": 2, "nodes": {"S": {}, "T": {}}}},
+            "links": {
+                "long": {"ends": ["plane[$p]/S", "plane[$p]/T"], "capacity": 100}
+            },
+        },
+        "domains": {
+            "wan": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}},
+            "one": {"nodes": "plane[1]", "failure": {}},
+        },
+        "demands": {
+            "plane": {"count": 2, "priority": 0},
+            "plane[$p]": {
+                "demands": {
+                    "S-T": {
+                        "source": "plane[$p]/S",
+                        "destination": "plane[$p]/T",
+                        "rate": 80,
+                    }
+                }
+            },
+        },
+        "failures": {
+            "plane-down": {"domains": "one"},
+            "cut": {
+                "links": {"link": "long", "from": "plane[1]/S", "to": "plane[1]/T"}
+            },
+        },
+        "questions": {
+            name: {"type": "placement", "demands": "**", "failures": name}
+            for name in ("plane-down", "cut")
+        },
+    }
+    document["questions"]["plane"] = document["questions"].pop("plane-down")
+    with pytest.raises(Refused) as caught:
+        ask(build_model(document), "plane")
+    assert [refusal.message for refusal in caught.value.refusals] == [said]
+    del document["questions"]["plane"]
+    assert delivered(document) == {"cut": 80}

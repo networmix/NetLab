@@ -145,8 +145,14 @@ def _static_losses(
         name = row["demand"]
         amounts = {
             field: row[f"{field}_units"] * quantum
-            for field in ("offered", "delivered", "lost_capacity", "lost_path")
-            if not replay or field in ("offered", "delivered")
+            for field in (
+                "offered",
+                "delivered",
+                "lost_capacity",
+                "lost_path",
+                "excused",
+            )
+            if not replay or field in ("offered", "delivered", "excused")
         }
         lost = amounts["offered"] - amounts["delivered"]
         for field, amount in amounts.items():
@@ -178,12 +184,12 @@ def _static_losses(
                 ),
             )
         )
-    offered = totals["offered"]
+    offered, excused = totals["offered"], totals["excused"]
     lost = offered - totals["delivered"]
     if not offered:
         text = "No traffic was offered."
     elif not lost:
-        text = "No traffic is lost"
+        text = "No offered traffic is lost" if excused else "No traffic is lost"
     else:
         text = (
             f"{_traffic_text(lost)} of {_traffic_text(offered)} "
@@ -198,7 +204,8 @@ def _static_losses(
                 ("lost_capacity", "Not enough capacity"),
             )
             if not replay and totals[key]
-        ],
+        ]
+        + ([f"Excused {_traffic_text(excused)} {unit}"] if excused else []),
         lost=_quantity(lost, unit),
         **split(totals),
     )
@@ -563,10 +570,14 @@ def record_case_view(
             )
             if value.amount or name == demand
         ]
+        volume = chosen.excused_volume
+        excused = Fraction(0) if volume is None else volume.amount
+        if excused:
+            details = [*details, f"Excused {_traffic_text(excused)} {unit}"]
         if lost is None:
             text = "Loss over the measured window is unavailable."
         elif not lost.amount:
-            text = "No traffic is lost"
+            text = "No offered traffic is lost" if excused else "No traffic is lost"
         else:
             text = f"{_traffic_text(lost.amount)} {unit} lost over the measured window"
         statement: Object = dict(

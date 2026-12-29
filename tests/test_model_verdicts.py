@@ -540,7 +540,7 @@ def test_most_excused_names_its_own_case(tmp_path):
     assert excused["basis"] == "most_excused"
     assert excused["values"]["excused"] == {**largest["value"], "bound": "exact"}
     assert (
-        f"most excused 30 Gb/s, case {largest['ref']['offset']}"
+        f"most excused 30 of 100 Gb/s, case {largest['ref']['offset']}"
         in answer_text(result, "sites")[0]
     )
 
@@ -563,8 +563,8 @@ def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
         "  no_draws_lost   violated in the control (0 draws): "
         f"max_loss 0 Gb/s · control 100 of 104 Gb/s · {empty}",
         "  reference_lost  violated in the control (all 4 draws held): "
-        "max_loss 0 Gb/s · control 100 of 104 Gb/s · no case loses traffic"
-        " · most excused 104 Gb/s, case 1 · BW@90 0.000 · BAC 0.000",
+        "max_loss 0 Gb/s · control 100 of 104 Gb/s · no case loses offered traffic"
+        " · most excused 104 of 104 Gb/s, case 1 · BW@90 0.000 · BAC 0.000",
         "                  traffic lost in 0% of draws",
         "                  max_loss 0 Gb/s broken in 0% of draws",
     ]

@@ -286,14 +286,30 @@ def placement_excused(study: StaticStudy) -> tuple[Case, Fraction] | None:
     return largest if largest and largest[1] > 0 else None
 
 
-def _excused_amount(value: Mapping, bound: str | None = None) -> str:
+def _excused_view(case: Case, bound: str = "exact") -> dict:
+    """The rate that a case excuses, and what its demands would send without failures."""
+    excused = case._total("excused")
+    whole = case._total("offered") + excused
+    return {
+        "value": _exact(excused, case.rate_unit),
+        "of": _exact(whole, case.rate_unit),
+        "bound": bound,
+    }
+
+
+def _excused_text(view: Mapping) -> str:
+    return _excused_amount(view["value"], view["bound"], view["of"])
+
+
+def _excused_amount(
+    value: Mapping, bound: str | None = None, whole: Mapping | None = None
+) -> str:
     amount = _amount(value)
     shown = _exact_bound_text(amount) if bound == "at_least" else _number(amount)
     prefix = "at least " if bound == "at_least" else ""
     unit = value["unit"]
-    return (
-        f"{prefix}{shown} {_unit_text(tuple(unit) if isinstance(unit, list) else unit)}"
-    )
+    of = "" if whole is None else f" of {_number(_amount(whole))}"
+    return f"{prefix}{shown}{of} {_unit_text(tuple(unit) if isinstance(unit, list) else unit)}"
 
 
 def _delivery(case: Case) -> dict:
@@ -810,6 +826,7 @@ def _placement_facts(
             _fact(
                 None,
                 excused["value"],
+                of=excused["of"],
                 metric="largest_excused",
                 bound=excused["bound"],
                 count=some,
@@ -913,6 +930,13 @@ def _placement_study(
     else:
         compared = [] if worst is None else [worst]
     if not counts:
+        if reference.failure is None and reference._total("excused"):
+            view["excuses_traffic"] = True
+            view["largest_excused"] = largest = {
+                "ref": _case_ref(reference, offsets[id(reference)]),
+                **_excused_view(reference),
+            }
+            parts.append(f"{_excused_text(largest)} excused")
         return view, " · ".join(parts)
 
     if case is not None and worst is not None:
@@ -938,18 +962,16 @@ def _placement_study(
             parts.append(f"{known} {shown} (lost {lost}), case {offset}")
         else:
             answer = "" if complete else "answered "
-            parts.append(f"no {answer}case loses traffic")
+            offered = "" if excused is None else "offered "
+            parts.append(f"no {answer}case loses {offered}traffic")
         if excused is not None:
-            other, amount = excused
-            value = _exact(amount, other.rate_unit)
-            bound = "exact" if complete else "at_least"
+            other, _ = excused
             offset = offsets[id(other)]
-            view["largest_excused"] = {
+            view["largest_excused"] = largest = {
                 "ref": _case_ref(other, offset),
-                "value": value,
-                "bound": bound,
+                **_excused_view(other, "exact" if complete else "at_least"),
             }
-            parts.append(f"most excused {_excused_amount(value, bound)}, case {offset}")
+            parts.append(f"most excused {_excused_text(largest)}, case {offset}")
     elif named and (some := _answered(study)) is not None:
         # The healthy delivery alone would read as the whole answer.
         view["complete"] = False
@@ -3425,7 +3447,10 @@ def answer_lines(case: Case) -> list[str]:
             f"{flow} {pair.flow.unit}"
             for pair, flow in zip(case.pairs, flows, strict=True)
         ]
-    return delivery_lines([_delivery(case)])
+    (line,) = delivery_lines([_delivery(case)])
+    if case._total("excused"):
+        line += f" · {_excused_text(_excused_view(case))} excused"
+    return [line]
 
 
 def case_lines(outcome: Outcome, offset: int) -> list[str]:

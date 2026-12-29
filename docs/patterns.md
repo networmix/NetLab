@@ -42,7 +42,7 @@ netlab run sites.yaml --output-dir build/patterns
 
 ```text
 sites
-  no-site   violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 0 (lost 100%), case 1 · most excused 80 Gb/s, case 1 · BW@90 0.000 · BAC 0.000
+  no-site   violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 0 (lost 100%), case 1 · most excused 80 of 110 Gb/s, case 1 · BW@90 0.000 · BAC 0.000
             traffic lost with chance 100%, 100% of the offered volume · cases with positive demand deliver at least 0% of it with chance 90%
             max_loss 0 Gb/s broken with chance 100%
   one-site  violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 100 (lost 9%), case 1 · BW@90 0.909 · BAC 0.909
@@ -231,7 +231,7 @@ planes
   drained  during work of one-plane[65001] 100 of 160 Gb/s
   plane    healthy 160 Gb/s · worst 100 (lost 38%), case 1 · BW@90 0.625 · BAC 0.625
            traffic lost with chance 100%, 37.5% of the offered volume · cases with positive demand deliver at least 62.5% of it with chance 90%
-  site     healthy 160 Gb/s · no case loses traffic · most excused 160 Gb/s, case 1 · BW@90 0.000 · BAC 0.000
+  site     healthy 160 Gb/s · no case loses offered traffic · most excused 160 of 160 Gb/s, case 1 · BW@90 0.000 · BAC 0.000
   build/patterns/planes.run.json
 plane 0 {'enter[65001][S]': 80, 'enter[65002][S]': 80}
 plane 1 {'enter[65001][S]': 0, 'enter[65002][S]': 160}
@@ -249,11 +249,35 @@ An equal split counts in whole units of `resolution`. Of 161 Gb/s one plane gets
 one whose router comes first by address, so a plane with another name can get the odd unit.
 See [settled BGP](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#settled-bgp).
 
-A backbone can also be written without the sites, with a demand of 80 Gb/s inside each
-plane. The question then asks something else. The failure of a plane takes the ends of its
-demand down, so 80 Gb/s is excused, nothing counts as lost and no traffic moves to the
-other plane. Write the demand between the sites if the planes are to stand in for each
-other.
+If one controller lays the LSPs over all planes, no BGP is needed. Leave out the AS
+numbers and write one mesh over the sites and planes:
+
+```yaml
+  wan:
+    nodes: '**'
+    drain: {soft: {metric: 1000}}
+    meshes: {te: {demands: '**', count: 16, routing: centralized_te, admission: none, prefer_headroom: true}}
+```
+
+The failure of the plane again leaves 100 of 160 Gb/s. The planned work now delivers all
+160 Gb/s, because the controller leaves on the drained plane what the other one cannot
+take. It can also cross from one plane to another at a site, which separate
+controllers cannot.
+
+A demand of 80 Gb/s inside each plane, without the sites, says that the planes are
+separate networks. NetLab-Model refuses a question in which a failure or work can take out
+an end of such a demand. If the failure of plane 1 is `plane-down` and its routers are
+`S` and `T`, the message is:
+
+> Question 'plane' has demands in 2 networks that no link joins, and failures
+> 'plane-down' can take down plane[1]/S, an end of demand 'plane[1]/S-T'. No traffic
+> moves from one network to another. If they carry the same traffic, as backbone
+> planes do, write demands between sites that enter all of them. If they are separate,
+> ask about each in its own question, or write max_excused to judge them together
+
+Failures of links are answered in that form, but a plane that loses its only path between
+two sites then loses its traffic. With an AS for each plane, or one controller, the site
+sends it into the other plane.
 
 The planes have one controller for all, with one period and phase in a time question, but
 each AS has a placement of its own. BGP has no policy here, so a site also carries traffic

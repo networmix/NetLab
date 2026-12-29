@@ -162,6 +162,11 @@ These items are not scheduled. Each entry says what the item is and why it waits
   (`_Search.find` in `netlab/_bottleneck.py`). In 4 of 2,000 random networks of 4 to 8 places with demands between
   groups, another side had a smaller share. The proof holds in all of them. Worth doing if users act on which boundary
   is named: the integer program would have to minimize a share, not a difference, for every answer.
+- **Excused traffic beside a maximum scale**. A site or plane that fails takes its demands with it, so its case can hold
+  a larger scale than the network with traffic moved elsewhere, and the line `scale 1.25 (worst: case 0, no failure)`
+  does not say that a case excused half of the demand. The answer of a `max_scale` question has no excused rate. Worth
+  doing with the next change of the answers format: NetLab-Model would record the excused rate at the scale of each
+  case, and the line, the tables and their CSV would give the largest.
 - **Exact fractions in the pages of a large time run**. For a record of 9,900 demands and 100 failures, with delivery
   and recovery, `read_run` takes 3.3 s of processor time and the first page of its run 1.7 s more. Most of the 1.7 s is
   about a million `Fraction` objects, and the same page costs 1 s again, since a run keeps its rows but not what

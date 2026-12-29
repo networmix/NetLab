@@ -75,7 +75,7 @@ The curve and the verdict of a question read a failed site differently. If a sit
 sends or receives traffic is itself down, `max_loss` [excuses](#verdicts-in-a-model-study)
 this traffic, because no network could deliver it. The curve compares with the healthy
 network and counts it as missing. Suppose a site sends 50 Gb/s to each of two others and
-one of these fails. Then `max_loss: 0` holds and no case loses traffic, but the case
+one of these fails. Then `max_loss: 0` holds and no case loses offered traffic, but the case
 keeps only half of the healthy delivery, so BW@90 and BAC are 0.5. A low BW with a held
 verdict thus does not say that links or routes are missing: look at `excused` in the
 cases. To judge excused traffic, write `max_excused`.

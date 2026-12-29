@@ -398,7 +398,7 @@ def test_a_case_offering_nothing_holds_and_sets_no_worst(small, small_jobs):
         "held in 2 of 2 cases (worst: case 0, no failure; 100 of 100 Gb/s within 6 ms, "
         "at least 95% needed)"
         " · healthy 100 Gb/s"
-        " · no case loses traffic · most excused 100 Gb/s, case 1"
+        " · no case loses offered traffic · most excused 100 of 100 Gb/s, case 1"
         " · BW@90 0.000 · BAC 0.500"
     ]
     assert _seal_record(with_wheel_identities(_wire(small_jobs[1].output))).reuse_key

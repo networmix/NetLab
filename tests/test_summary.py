@@ -750,6 +750,9 @@ def test_each_statement_of_a_placement_line_has_a_field():
     )
     assert (excused["complete"], excused["loses_traffic"]) == (True, False)
     assert excused["excuses_traffic"] is True
+    largest = excused["largest_excused"]
+    whole = {"exact": "104/1", "approx": 104.0, "unit": "Gb/s"}
+    assert (largest["value"], largest["of"]) == (whole, whole)
     (lossy,) = _question(summary, "under_cut")["studies"]
     assert (lossy["verdict"], lossy["loses_traffic"]) == ("violated", True)
     assert lossy["violated"]["healthy_reference"] is False

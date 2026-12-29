@@ -166,7 +166,12 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   into one row, it names the case with the most excused traffic in that row.
   The table and its CSV give that case's amount. The comparison of variants has a row
   for it among the losses, with the largest value of each variant and a link to its case.
-  Excused traffic is taken out of the offer before loss is calculated.
+  Excused traffic is taken out of the offer before loss is calculated. A line in which
+  nothing else is lost says so in one breath, as in `no case loses offered traffic · most
+  excused 80 of 160 Gb/s, case 1`, and planned work and `inspect --case` name it too.
+- **Demands inside separate planes**: **BREAKING** NetLab-Model refuses a question whose
+  demands lie in networks that no link joins if a failure or work can take out an end of
+  one. See [two sites over parallel planes](docs/patterns.md#two-sites-over-parallel-backbone-planes).
 - **A network under planned work** is called by the name of the work, as in `during work of
   plane[1] 100 of 160 Gb/s`. Before, `netlab run` called it `healthy`, also while
   the work had taken a part of the network down. `netlab diff`, the workspace
