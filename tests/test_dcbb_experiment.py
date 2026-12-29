@@ -31,6 +31,8 @@ def _change(rows, directory, change):
     record = json.loads(rows[0].output.read_text())
     change(record)
     if "schema" in record:
+        # Installed wheels give the record a key, which would refuse the change first.
+        record["reuse_key"] = None
         record.pop("content_sha256")
         record["content_sha256"] = fingerprint(record)
     job.output.write_text(json.dumps(record))
