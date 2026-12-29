@@ -56,18 +56,24 @@ test("a number is read as people write it", () => {
 });
 
 test("a whole number that the page would round is refused with the way to the YAML", () => {
-  const bad = ["9007199254740993", "9,007,199,254,740,993", "-9007199254740993", "36893488147419103233"];
+  const bad = ["9007199254740993", "9,007,199,254,740,993", "-9007199254740993", "36893488147419103233", "0x20000000000001", "0X20000000000001", "0o400000000000000001",
+    "9007199254740993.0", "9007199254740993e0", "9.007199254740993e15", "1152921504606846976"];
   for (const said of bad) {
     assert.ok(Number.isNaN(amount(said)), said);
     assert.equal(scaledAmount(said, 6), undefined, said);
     assert.equal(refusal(said, "other"), text.needYaml);
   }
-  assert.equal(loose(bad[0]), undefined);
+  assert.equal(scaledAmount("9007199254.740993", 6), undefined);
+  // YAML has no 0b, and there the text would be a name. A number field would take it as a number.
+  assert.ok(Number.isNaN(amount(`0b1${"0".repeat(52)}1`)));
+  for (const said of ["9007199254740993", "0x20000000000001", "0o400000000000000001", "9007199254740993.0"]) assert.equal(loose(said), undefined, said);
   for (const said of [`1, ${bad[0]}`, `[1, ${bad[0]}]`, `{a: ${bad[0]}}`, `a:\n  - ${bad[0]}`]) assert.equal(refusal(said, "other"), text.needYaml, said);
   assert.equal(listed(`1, ${bad[0]}`), null);
   // What the file would get digit for digit is taken, and a name or an ordinary mistake is none of this.
+  assert.deepEqual(["0x1F", "0o17", "0b11", "1e3", "-0"].map(amount), [31, 15, 3, 1000, -0]);
   assert.deepEqual(["9007199254740991", "9007199254740992", "10000000000000000000000"].map(amount), [2 ** 53 - 1, 2 ** 53, 1e22]);
-  for (const said of ["9007199254740992", "'9007199254740993'", "many", "0.1234567890123456789", "1, 2", "$limit"]) assert.equal(refusal(said, "other"), "other", said);
+  assert.ok(Number.isNaN(amount("1e309")));
+  for (const said of ["9007199254740992", "1e309", "'9007199254740993'", "many", "0.1234567890123456789", "1, 2", "$limit"]) assert.equal(refusal(said, "other"), "other", said);
   assert.equal(loose("'9007199254740993'"), "9007199254740993");
 });
 

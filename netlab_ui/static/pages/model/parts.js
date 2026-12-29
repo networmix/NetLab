@@ -12,14 +12,18 @@ function decimal(value) {
   return /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(said) ? said.replaceAll(",", "") : said.replace(",", ".");
 }
 
-/** Tells whether a whole number in a typed value, or in a list or a map there, would get other digits in the file. */
+/** Tells whether the file would get the whole number that a text stands for, in any notation that `BigInt` reads. Of the others, such as 1e16, none is taken from where whole numbers get rounded. */
+function kept(said) {
+  const value = Number(said);
+  try { return BigInt(said) === BigInt(number(value)); } catch { return Number.isInteger(value) ? Number.isSafeInteger(value) : true; }
+}
+/** Tells whether the page would round a whole number in a typed value, or in a list or a map there. */
 export function rounds(value) {
-  if (!/\d{16}|0x/i.test(value.replaceAll(",", ""))) return false;  // A shorter number has a place of its own.
-  let found = false;
-  const see = (_, one) => { found ||= typeof one === "bigint" && BigInt(number(Number(one))) !== one; return one; };
-  for (const said of [value, decimal(value), `[${value}]`]) {
+  let found = !kept(decimal(value));
+  const see = (_, one) => { found ||= typeof one === "bigint" ? !kept(String(one)) : Number.isInteger(one) && !Number.isSafeInteger(one); return one; };
+  for (const said of [value, `[${value}]`]) {
     const tree = parseDocument(said, { intAsBigInt: true });
-    if (!tree.errors.length && !/^\s*[*&!|>%@`]/.test(said)) tree.toJS({ reviver: see });
+    try { if (!tree.errors.length) tree.toJS({ reviver: see }); } catch { /* An alias without an anchor has no value. */ }
   }
   return found;
 }
@@ -28,8 +32,8 @@ export const refusal = (value, otherwise) => rounds(value) ? text.needYaml : oth
 
 /** A number as a person typed it, such as 12800, 12,800 or 1,5. An empty field is no number, nor is one that the page would round. */
 export function amount(value) {
-  const said = decimal(value);
-  return !said ? undefined : /^[+-]?\d+$/.test(said) && rounds(said) ? Number.NaN : Number(said);
+  const said = decimal(value), read = Number(said);
+  return !said ? undefined : Number.isFinite(read) && kept(said) ? read : Number.NaN;
 }
 
 /** Move the decimal point before parsing the number in the model's unit. */
@@ -37,7 +41,7 @@ export function scaledAmount(value, places) {
   const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:e([+-]?\d+))?$/i.exec(decimal(value));
   if (!match || rounds(value)) return undefined;
   const scaled = Number(`${match[1]}e${Number(match[2] ?? 0) + places}`);
-  return Number.isFinite(scaled) ? scaled : undefined;
+  return Math.abs(scaled) <= Number.MAX_SAFE_INTEGER ? scaled : undefined;
 }
 
 export const unitChoices = { rate: ["Gb/s", "Mb/s", "kb/s", "Tb/s"], time: ["ms", "s"], length: ["km", "m"] };
