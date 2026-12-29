@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,10 @@ _UNMEASURED_MEMORY = 3 * _GIB
 _UNKNOWN_NEED = 12 * _GIB
 _LEAST_NEED = _GIB
 _FIRST_TASKS = 4
+# A 49 MiB Interconnect record peaked at 754 MiB while it was checked and summarized.
+_RECORD_EXPANSION = 20
+# A 497 MiB record peaked at 5.55 GiB, about 11.4 times its size. Allow about 30% more.
+_LARGE_RECORD_EXPANSION = 15
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +89,18 @@ def shared_limits(
         return Limits(top, top, processors)
     first = max(1, min(top, _FIRST_TASKS, memory // _UNKNOWN_NEED))
     return Limits(first, top, processors, memory)
+
+
+def reading_limits(sizes: Collection[int]) -> Limits:
+    """How many saved records of these file sizes to read at once."""
+    need = max(_LEAST_NEED, record_memory(max(sizes, default=0)))
+    return shared_limits(len(sizes), need=need)
+
+
+def record_memory(file_size: int) -> int:
+    """The memory to check a saved record of this size and take its numbers."""
+    small = min(3 * _GIB, max(_GIB // 2, _RECORD_EXPANSION * file_size))
+    return max(small, _LARGE_RECORD_EXPANSION * file_size)
 
 
 def available_processors() -> int:

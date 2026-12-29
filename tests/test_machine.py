@@ -93,3 +93,10 @@ def test_a_known_need_sets_the_number_of_tasks(monkeypatch):
     monkeypatch.setattr(machine, "available_memory", lambda: 20 * GiB)
     counts = [machine.shared_limits(9, need=need * GiB).first for need in (1, 4, 30)]
     assert counts == [9, 2, 1]
+    sizes = [machine.record_memory(size * 1024**2) // 1024**2 for size in (1, 50, 500)]
+    assert sizes == [512, 1000, 7500]
+    counts = [
+        machine.reading_limits([1, size * 1024**2] * 6).first for size in (1, 100, 500)
+    ]
+    assert counts == [10, 5, 1]
+    assert machine.reading_limits([]).first == 1

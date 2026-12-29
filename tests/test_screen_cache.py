@@ -17,6 +17,7 @@ from netlab import (
     read_run,
     run_jobs,
     run_record,
+    tasks,
     write_plan,
 )
 from netlab.cli import main
@@ -94,7 +95,9 @@ def ask(tmp_path, capsys):
     def ask(screen, paths, request=SELECTION, *options):
         file = tmp_path / "request.json"
         file.write_text(json.dumps(request))
-        main(["screens", screen, *map(str, paths), "--request", str(file), *options])
+        # One reader is this process, where a test can count what it reads.
+        command = ["screens", screen, *map(str, paths), "--request", str(file)]
+        main([*command, "--jobs", "1", *options])
         return capsys.readouterr().out
 
     return ask
@@ -388,14 +391,22 @@ def test_jobs_read_in_parallel_what_is_not_stored(
     alone = printed(study_view(direct(plan, paths), **SELECTION))
     parallel = (*options, "--jobs", "2")
     reads.clear()
-    assert ask("study", paths[:1], SELECTION, *options) and len(reads) == 1
-    reads.clear()
     assert ask("study", paths, SELECTION, *parallel) == alone
-    # The worker has stored the other summary.
-    assert ask("study", paths, SELECTION, *options) == alone
+    assert reads == []
+    # The workers have stored the summaries, so that nobody needs a worker again.
+    queue = tasks.TaskQueue
+    monkeypatch.delattr(tasks, "TaskQueue")
+    assert ask("study", paths, SELECTION, *parallel) == alone
+    assert reads == []
+    paths[1].write_bytes(paths[1].read_bytes() + b"\n")
+    assert ask("study", paths, SELECTION, *parallel) == alone
+    assert len(reads) == 1
+    monkeypatch.setattr(tasks, "TaskQueue", queue, raising=False)
+    reads.clear()
     whole = json.loads(alone)["participants"]["rows"][0]
     query = whole["composition_query"] | {"focus": None}
     first = ask("study", paths, query, *parallel)
+    reads.clear()
     assert ask("study", paths, query, *options) == first
     assert reads == []
 

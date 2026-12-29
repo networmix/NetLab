@@ -216,6 +216,8 @@ def check_public_boundary(installed: Distribution) -> None:
             "available_memory",
             "available_processors",
             "fixed_limits",
+            "reading_limits",
+            "record_memory",
             "shared_limits",
         },
         "netlab.study_file": {"recipe_input_names"},

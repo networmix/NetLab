@@ -123,9 +123,9 @@ the plan and the plan against the digest, so keep the digest apart from the resu
 the capacity example, set `PLAN_SHA256` to the printed value and compare again:
 
 ```bash
-netlab run docs/examples/study/capacity.yaml --output-dir out --jobs 2
+netlab run docs/examples/study/capacity.yaml --output-dir out
 netlab compare out/capacity.plan.json out/capacity-*.run.json \
-  --plan-sha256 "$PLAN_SHA256" --input docs/examples/study/capacity.yaml --jobs 2
+  --plan-sha256 "$PLAN_SHA256" --input docs/examples/study/capacity.yaml
 ```
 
 If the steps read files, add an `--input` for each. [Save and reopen a

@@ -365,24 +365,35 @@ def _part(path: Path, part: str, summary: Mapping[str, Any]) -> dict:
 
 def _each(
     read: Callable[..., dict],
+    stored: Callable[..., dict | None],
     tasks: Sequence[tuple[Any, ...]],
     processes: int,
 ) -> Iterator[dict]:
-    """Yield results in order and check each file's bytes on one worker."""
-    if processes == 1:
-        for task in tasks:
-            yield read(*task)
-        return
-    if not tasks:
+    """Yield results in order and check each file's bytes on one worker.
+
+    Workers start only for two or more files that have no entry yet.
+    """
+    found: list[dict | None] = [None] * len(tasks)
+    if processes > 1:
+        for index, (path, *rest) in enumerate(tasks):
+            found[index] = stored(sha256(path.read_bytes()).hexdigest(), *rest)
+    missing = [task for task, value in zip(tasks, found, strict=True) if value is None]
+    if processes == 1 or len(missing) < 2:
+        for task, value in zip(tasks, found, strict=True):
+            yield read(*task) if value is None else value
         return
 
     from pebble import ProcessExpired
 
     from .tasks import TaskQueue
 
-    with TaskQueue(min(processes, len(tasks))) as queue:
-        futures = [queue.submit(read, *task) for task in tasks]
-        for (path, *_), future in zip(tasks, futures, strict=True):
+    with TaskQueue(min(processes, len(missing))) as queue:
+        futures = iter([queue.submit(read, *task) for task in missing])
+        for (path, *_), value in zip(tasks, found, strict=True):
+            if value is not None:
+                yield value
+                continue
+            future = next(futures)
             try:
                 yield future.result()
             except ProcessExpired as error:
@@ -394,7 +405,7 @@ def record_summaries(
 ) -> Iterator[dict]:
     """Summarize records in order for ``ScreenStudy.from_summaries``."""
     tasks = [(path, report) for path in paths]
-    return _each(_summary, tasks, processes)
+    return _each(_summary, read_summary, tasks, processes)
 
 
 def record_parts(
@@ -402,5 +413,9 @@ def record_parts(
 ) -> dict[str, dict]:
     """Read one part of several records, given by revision with their summaries."""
     tasks = [(path, part, summary) for path, summary in rows.values()]
-    found = _each(_part, tasks, processes)
+
+    def stored(file_sha256: str, part: str, summary: Mapping[str, Any]) -> dict | None:
+        return read_part(part, file_sha256, summary["revision"])
+
+    found = _each(_part, stored, tasks, processes)
     return dict(zip(rows, found, strict=True))

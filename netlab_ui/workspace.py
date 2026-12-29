@@ -26,7 +26,12 @@ from threading import Condition, Event, Lock, RLock, Thread, Timer
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
-from netlab.machine import available_memory, fixed_limits, shared_limits
+from netlab.machine import (
+    available_memory,
+    fixed_limits,
+    record_memory,
+    shared_limits,
+)
 
 from ._editor_reply import require_editor_reply
 from ._inspection import (
@@ -50,9 +55,7 @@ from ._project_files import (
 )
 from ._reader_budget import (
     STUDY_BASELINE_MEMORY_ALLOWANCE,
-    record_reader_memory,
     study_reader_limit,
-    study_row_memory,
 )
 from ._screen_networks import ScreenNetworks
 from ._step_build import StepBuild
@@ -971,7 +974,7 @@ class Workspace:
         return max(0, self._screen_rows_memory - sum(busy) - sum(warm[:awaiting]))
 
     def _run_reader_memory(self, file_size: int) -> int:
-        requested = record_reader_memory(file_size, limit=SCREEN_MEMORY)
+        requested = min(SCREEN_MEMORY, record_memory(file_size))
         if requested <= PROCESS_MEMORY or (available := available_memory()) is None:
             return PROCESS_MEMORY
         return max(PROCESS_MEMORY, min(available, requested))
@@ -1799,7 +1802,7 @@ class Workspace:
             key = next(iter(self._screen_row_queue))
             reading = self._screen_reads[key]
             entry = next(iter(reading.pending))
-            memory = study_row_memory(entry.artifact.stamp[2], limit=SCREEN_MEMORY)
+            memory = min(SCREEN_MEMORY, record_memory(entry.artifact.stamp[2]))
             if budget is not None and self._screen_rows_active:
                 available = budget - self._screen_readers_headroom(busy, warm)
                 if self._screen_rows_active < _SCREEN_READERS:

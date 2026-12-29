@@ -983,6 +983,34 @@ def test_run_gives_the_same_answers_whatever_the_machine_has_free(
     assert "at a time" not in capsys.readouterr().err
 
 
+def test_compare_reads_several_records_at_once_by_default(
+    tmp_path, monkeypatch, capsys
+):
+    import netlab.study as study_module
+
+    source = EXAMPLES / "capacity.yaml"
+    main(["run", str(source), "--output-dir", str(tmp_path), "--json"])
+    plan = json.loads(capsys.readouterr().out)["data"]["plan"]
+    records = sorted(map(str, tmp_path.glob("*.run.json")))
+    asked = ["compare", plan["path"], *records, "--plan-sha256", plan["sha256"]]
+    asked += ["--input", str(source), "--json"]
+    sizes, replies = [], []
+    queue = study_module.TaskQueue
+
+    def counted(workers, **options):
+        sizes.append(workers)
+        return queue(workers, **options)
+
+    monkeypatch.setattr(study_module, "TaskQueue", counted)
+    monkeypatch.setattr(machine, "available_processors", lambda: 8)
+    for free, jobs in ((64, []), (4, []), (1, []), (1, ["--jobs", "2"])):
+        monkeypatch.setattr(machine, "available_memory", lambda n=free: n * 1024**3)
+        main([*asked, *jobs])
+        replies.append(capsys.readouterr().out)
+    assert sizes == [3, 2, 1, 2]
+    assert len(set(replies)) == 1
+
+
 def test_cli_refused_question_keeps_the_other_metrics_and_pairs(tmp_path, capsys):
     source = tmp_path / "study.yaml"
     source.write_text(

@@ -308,7 +308,7 @@ suggests the first of these commands:
 
 ```sh
 netlab diff results/capacity-1 results/capacity-2
-netlab diff results/capacity-1 results/capacity-2 --jobs 2 --json
+netlab diff results/capacity-1 results/capacity-2 --json
 ```
 
 The links of 8 and 10 Gb/s were already full, so all of the additional 4 Gb/s is lost
@@ -643,10 +643,10 @@ command warns of it on stderr.
 
 The first request reads and checks each record in full and stores a summary of it in the
 [user's cache](../ui/README.md#limits). Later requests take
-the summary if neither the file nor the code of NetLab has changed. `--jobs N` reads up
-to `N` records at once when they have no summary yet, and each process needs memory for
-one open record. The default is 1. A case, and link loads that are not in the record,
-always need the full record.
+the summary if neither the file nor the code of NetLab has changed. Records without a
+summary are read side by side. `screens`, `compare` and `diff` choose the number from the
+largest file, the free memory and the processors, and `--jobs N` sets it. A case, and
+link loads that are not in the record, always need the full record.
 
 ## Published records and exit codes
 

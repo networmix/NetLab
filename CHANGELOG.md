@@ -763,7 +763,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   each record it has checked and shares it with the workspace. While the record
   and the code stay the same, the next question reads the summary. The recorded
   link loads are kept too.
-- **`netlab screens --jobs N`** reads up to `N` records at once.
+- **Reading many records**: `netlab compare`, `netlab diff` and `netlab screens` read
+  several records at once, as many as free memory and processors allow for the largest of
+  them. Every record is still checked in full. `--jobs N` sets the number.
 - **Opening cases in the workspace**. The workspace keeps the two run records
   used last, so a return to the previous one does not read it again. When a
   failure or a variant is chosen in Study, the workspace starts to read the

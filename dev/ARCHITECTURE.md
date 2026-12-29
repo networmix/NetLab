@@ -73,9 +73,10 @@ as long as the largest process so far leaves room. A process reports its peak wi
 each result. One without a next row is closed, since it would keep its memory. The
 threads of a row are set when it starts to solve: the CPUs divided by the rows that
 may run then, but no more than the other rows leave free and at least one. The
-`workers` setting of a row overrides its share, and a plan has only that setting. The
-grid of a maximum-scale question and the seed of a drawn study come from the
-effective model of the row.
+`workers` setting of a row overrides its share, and a plan has only that setting. The commands
+that read saved records estimate the need of a task from the size of the largest file,
+so they start with their full number. The grid of a maximum-scale question and the seed
+of a drawn study come from the effective model of the row.
 
 ### Outcome of a row
 
