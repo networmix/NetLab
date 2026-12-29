@@ -53,6 +53,8 @@ export async function generated(text) {
 
 /** The rows of a study file as { rows }, or { refused }. */
 export const studied = text => ask({ study: text });
+/** What the first question of a study delivers in each of its rows, or { refused }. */
+export const delivered = text => ask({ delivered: text });
 export const reportChoices = text => ask({ reportChoices: text });
 
 /** What differs between the models of two texts, as netlab_model.changes tells it, or { refused }. */
