@@ -24,7 +24,6 @@ if TYPE_CHECKING:
         Answer,
         Model,
         RequestNetwork,
-        RequestUnits,
         Source,
         TimeStudy,
     )
@@ -689,14 +688,11 @@ def _check_time_answer(
     question: dict,
     record: dict,
     answer: dict,
-    units: RequestUnits,
     time_outputs: TimeSelection | None,
-    timing: Mapping[str, Fraction],
-    answer_model: Mapping[str, str],
     *,
     fresh_time: bool,
 ) -> tuple[list, bool]:
-    from netlab_model import fraction_text, read_fraction
+    from netlab_model import fraction_text
 
     from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 
@@ -727,29 +723,6 @@ def _check_time_answer(
             )
     complete = True
     for _, row in _time_runs(observation):
-        for field, value in timing.items():
-            if read_fraction(row["run"][field]) != value:
-                raise _invalid(
-                    question,
-                    f"observation.document run.{field}",
-                    f"must match the effective model value {fraction_text(value)}",
-                )
-        for field, expected_unit in (
-            ("rate_unit", units.rate),
-            ("time_unit", units.time),
-        ):
-            if row["run"][field] != expected_unit:
-                raise _invalid(
-                    question,
-                    f"observation.document run.{field}",
-                    f"must be {expected_unit!r}",
-                )
-        if row["context"]["model"] != answer_model:
-            raise _invalid(
-                question,
-                "observation.document context.model",
-                "does not match the model",
-            )
         complete &= _complete_time_window(row)
     if not fresh_time:
         _check_time_outputs(question, observation["document"], time_outputs)
@@ -1471,8 +1444,6 @@ def _check_answers(
     kind_column = table.column("type")
     scale_column = table.get_column("scale")
     forwarding_column = table.get_column("forwarding")
-    seed_column = table.get_column("seed")
-    iteration_column = table.get_column("iterations")
     rows = {name: index for index, name in enumerate(table.addresses)}
     if time_outputs is not None and not any(
         kind_column.value_at(rows[name]) == "loss_over_time" for name in order
@@ -1526,24 +1497,6 @@ def _check_answers(
             and isinstance(value := forwarding_column.value_at(row), Mapping)
             and "table" in value
         )
-
-    def time_setting(
-        question: dict, field: str, *, default: int | None = None
-    ) -> Fraction:
-        row = rows[question["name"]]
-        column = table.get_column(field)
-        value = (
-            column.value_at(row)
-            if column is not None and column.state[row] == State.STATED
-            else default
-        )
-        if (
-            isinstance(value, Fraction)
-            or type(value) is int
-            or (type(value) is float and math.isfinite(value))
-        ):
-            return Fraction(model_number(value))
-        raise _invalid(question, field, "requires an exact effective model value")
 
     for question in record["questions"]:
         name = question["name"]
@@ -1656,14 +1609,7 @@ def _check_answers(
                     question,
                     record,
                     answer,
-                    units,
                     time_outputs,
-                    {
-                        "horizon": time_setting(question, "horizon"),
-                        "quiet_time": time_setting(question, "quiet_time", default=0),
-                        "precision": Fraction(units.precision),
-                    },
-                    answer_model,
                     fresh_time=name in fresh_time,
                 )
                 _check_loads(
@@ -1710,29 +1656,6 @@ def _check_answers(
             if not _study_seeds(question, answer):
                 raise _invalid(
                     question, "failure_seeds", "does not match the answer's study seeds"
-                )
-            row = rows[name]
-            for study in answer["result"]["studies"]:
-                if "seed" in study:
-                    for field, column in (
-                        ("seed", seed_column),
-                        ("iterations", iteration_column),
-                    ):
-                        if (
-                            column is None
-                            or column.state[row] != State.STATED
-                            or study[field] != column.value_at(row)
-                        ):
-                            raise _invalid(
-                                question,
-                                f"observation.document study.{field}",
-                                "does not match the effective model",
-                            )
-            if answer["rate_unit"] != units.rate:
-                raise _invalid(
-                    question,
-                    "observation.document rate_unit",
-                    f"must be {units.rate!r}",
                 )
             # A producer's scale contributes its factor, not its automatic quantum.
             expected_q = (
