@@ -208,15 +208,17 @@ def test_worker_that_hangs_at_its_exit_is_stopped(tmp_path):
         os.kill(worker, 0)
 
 
-def _leave_helper(release: Path, finished: Path) -> None:
-    if os.fork() == 0:
+def _leave_helper(folder: Path) -> None:
+    helper = os.fork()
+    if helper == 0:
         try:
             end = time.monotonic() + 25
-            while not release.exists() and time.monotonic() < end:
+            while not (folder / "release").exists() and time.monotonic() < end:
                 time.sleep(0.05)
-            finished.touch()
+            (folder / "finished").touch()
         finally:
             os._exit(0)
+    (folder / "helper").write_text(str(helper))
     os._exit(9)
 
 
@@ -224,20 +226,21 @@ def _leave_helper(release: Path, finished: Path) -> None:
 def test_dead_worker_does_not_wait_for_its_helper(tmp_path):
     from pebble import ProcessExpired
 
-    release, finished = tmp_path / "release", tmp_path / "finished"
     with TaskQueue() as queue:
         try:
-            lost = queue.submit(_leave_helper, release, finished)
+            lost = queue.submit(_leave_helper, tmp_path)
             with pytest.raises(ProcessExpired):
                 lost.result(timeout=25)
             assert queue.submit(pow, 2, 5).result(timeout=25) == 32
-            assert not finished.exists()
+            assert not (tmp_path / "finished").exists()
         finally:
-            release.touch()
+            (tmp_path / "release").touch()
+    # The queue kills the helper if it meets the worker before its last moment.
+    helper = int((tmp_path / "helper").read_text())
     end = time.monotonic() + 20
-    while not finished.exists() and time.monotonic() < end:
+    while _runs(helper) and time.monotonic() < end:
         time.sleep(0.05)
-    assert finished.exists()
+    assert not _runs(helper)
 
 
 def _start_family(folder: Path) -> None:
