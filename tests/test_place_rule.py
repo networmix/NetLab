@@ -150,9 +150,8 @@ def _geography(physical, unit):
     return Geography(Graph(topology(model)))
 
 
-def _differences(network, sources):
+def _differences(network, geography, sources):
     """Compare the places of one network, and count what they rest on."""
-    geography = _geography(network.physical, network.unit)
     rule = Rule(network.physical, network.unit)
     for name in rule.elements:
         steps = geography.course(name)
@@ -183,7 +182,7 @@ def _valid(seeds):
         network = _Network(seed)
         for _ in range(4):
             try:
-                _geography(network.physical, network.unit)
+                geography = _geography(network.physical, network.unit)
             except Refused as error:
                 # A chain can be shorter than its parts, or repeat their sum.
                 refusals = [
@@ -195,7 +194,7 @@ def _valid(seeds):
                     for name in item.elements:
                         network.unstate(name)
             else:
-                yield seed, network
+                yield seed, network, geography
                 break
 
 
@@ -219,10 +218,9 @@ def _renamed(network):
     }
 
 
-@pytest.mark.timeout(240)
-def test_the_names_of_elements_do_not_matter():
-    for seed, network in _valid(range(1000, 1200)):
-        first = _geography(network.physical, network.unit)
+@pytest.mark.parametrize("first_seed", range(1000, 1200, 50))
+def test_the_names_of_elements_do_not_matter(first_seed):
+    for seed, network, first in _valid(range(first_seed, first_seed + 50)):
         second = _geography(_renamed(network), network.unit)
         for name in Rule(network.physical, network.unit).ends_used:
             place, other = first.place(name), second.place(name)
@@ -231,11 +229,14 @@ def test_the_names_of_elements_do_not_matter():
                 assert kilometers(place.point, other.point) < 0.01, seed
 
 
-@pytest.mark.timeout(240)
-def test_random_networks_follow_the_rule():
+@pytest.mark.parametrize(
+    ("first_seed", "at_each_depth"), [(0, 3), (100, 3), (200, 2), (300, 3)]
+)
+def test_random_networks_follow_the_rule(first_seed, at_each_depth):
     sources, depths = Counter(), Counter()
-    for seed, network in _valid(range(400)):
-        assert not list(_differences(network, sources)), f"seed {seed}"
+    for seed, network, geography in _valid(range(first_seed, first_seed + 100)):
+        assert not list(_differences(network, geography, sources)), f"seed {seed}"
         depths[network.depth] += 1
-    assert min(depths[level] for level in range(5)) > 10
-    assert min(sources[kind] for kind in ("known", "estimated", "unplaced")) > 100
+    # Together the batches require at least 11 of each depth and 104 of each kind.
+    assert min(depths[level] for level in range(5)) >= at_each_depth
+    assert min(sources[kind] for kind in ("known", "estimated", "unplaced")) >= 26
