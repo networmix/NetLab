@@ -37,7 +37,7 @@ from netlab.jobs import _publish, _run_job
 from netlab.plan import _remember_model
 from netlab.study_file import read_study_file
 from netlab.views import record_header
-from netlab_ui import _inspection, _job_runner, server
+from netlab_ui import _inspection, _job_runner, _reader_budget, server
 from netlab_ui import workspace as workspace_module
 from netlab_ui._project_files import Artifact, ProjectFiles, digest
 from netlab_ui.workspace import Workspace, WorkspaceError, open_workspace
@@ -114,7 +114,7 @@ def study_entries(project, sizes):
     ],
 )
 def test_study_row_admission(monkeypatch, tmp_path, cores, budget, sizes, started):
-    monkeypatch.setattr(os, "process_cpu_count", lambda: cores, raising=False)
+    monkeypatch.setattr(_reader_budget, "available_processors", lambda: cores)
     monkeypatch.setattr(workspace_module, "available_memory", lambda: budget)
     release = Event()
 
@@ -191,7 +191,7 @@ def test_study_keeps_three_readers_as_they_use_memory(monkeypatch, tmp_path):
         warm.append(busy.pop())
         return {"revision": "checked"}
 
-    monkeypatch.setattr(os, "process_cpu_count", lambda: 4, raising=False)
+    monkeypatch.setattr(_reader_budget, "available_processors", lambda: 4)
     monkeypatch.setattr(workspace_module, "available_memory", budget)
     with closing(ProjectFiles(tmp_path)) as project, closing(Workspace()) as workspace:
         rows = study_entries(project, [50] * 8)

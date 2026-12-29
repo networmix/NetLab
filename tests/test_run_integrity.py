@@ -8,12 +8,14 @@ import netlab_model as nm
 import ngraph.frontend
 import numpy as np
 import pytest
+import yaml
 from netlab_model import _answers_schema
 
 import netlab
 import netlab.jobs as jobs
 from netlab import read_run
 from netlab.artifacts import fingerprint
+from netlab.cli import main
 from netlab.jobs import ModelJob, _SealedJob
 from tests.test_run_model import DIAMOND
 
@@ -188,11 +190,12 @@ def test_an_equipment_total_is_that_of_the_model(tmp_path):
 
 
 @pytest.mark.parametrize("path", MODELS, ids=lambda path: str(path.relative_to(ROOT)))
-def test_the_recorded_text_of_an_example_gives_the_same_model(path):
-    try:
+def test_the_recorded_text_of_an_example_gives_the_same_model(path, tmp_path):
+    if {"study", "recipe"} & yaml.safe_load(path.read_text()).keys():
+        main(["build", str(path), "--output-dir", str(tmp_path)])
+        model = read_run(min(tmp_path.glob("*.run.json"))).model
+    else:
         model = nm.read_model(path)
-    except (nm.Refused, ValueError) as error:
-        pytest.skip(f"not a model by itself: {error}")
     text = nm.write_model(model, compact=True)
     again = nm.build_model(nm.read_document(text.encode(), name="record"))
     assert nm.view_digest(again) == nm.view_digest(model)

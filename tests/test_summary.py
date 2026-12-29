@@ -230,7 +230,7 @@ def test_progress_goes_to_stderr_and_the_answer_to_stdout(tmp_path, capsys):
     assert json.loads(captured.out)["ok"]
     start, rows, *lines, finish = captured.err.splitlines()
     assert start == finish == f"Results: {tmp_path}"
-    assert re.fullmatch(r"rows: [12] at a time( .*)?", rows)
+    assert re.fullmatch(r"rows: [12] at a time\b.*", rows)
     # Rows that run at the same time mix their lines, but each keeps its own order.
     first, second = "[1/2] drawn_time__seed3 seed=3", "[2/2] drawn_time__seed4 seed=4"
     assert {line.partition(" · ")[0] for line in lines} == {first, second}
