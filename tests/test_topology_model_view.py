@@ -129,8 +129,10 @@ def test_topology_shows_resolved_domain_members_and_omissions():
         }
     )
     full = topology_view(model)
-    assert full["domains"] == [{"address": "edge", "nodes": ["A", "B"], "omitted": 0}]
+    records = dict.fromkeys(("nodes", "forwarding", "meshes"), ["domains", "edge"])
+    edge = {"address": "edge", "records": records}
+    assert full["domains"] == [edge | {"nodes": ["A", "B"], "omitted": 0}]
     assert preview_topology_view(model)["topology"]["domains"] == full["domains"]
     assert [node["asn"] for node in full["nodes"]] == [64512, None]
     bounded = topology_view(model, within=(0, 0, 20, 20))
-    assert bounded["domains"] == [{"address": "edge", "nodes": ["A"], "omitted": 1}]
+    assert bounded["domains"] == [edge | {"nodes": ["A"], "omitted": 1}]
