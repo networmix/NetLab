@@ -180,6 +180,8 @@ Follow a number to the rows behind it. On **Cases**, the draw count says whether
 all seeds of the variant or, while some runs have no answer, how many of its runs, and
 timed loss shares name the run period. **Most traffic excused in one case** links to the
 case that supplies that amount. Its case number and source run are also in the CSV.
+**Overview** has the largest such amount of each variant in the row **Most traffic excused**,
+or **Most volume excused** for a question about time.
 **Tables** beside **CSV** opens the source rows
 for the selected question, variant and seed.
 **Tables** has tables for cases, demands, runs and link loads. You can filter and sort a column,

@@ -64,6 +64,7 @@
 .study .study-rows td:has(.screen-bar-scale) { white-space: nowrap; }
 /* The run of a value stands beside it, so that the bar stays on the same line. */
 .study .study-rows td:has(.screen-bar-scale) small { display: inline; margin-inline-start: var(--space-2); }
+.study .study-rows td small:has(.beside) { float: inline-start; margin-inline-end: var(--space-2); line-height: inherit; }
 .study .equipment-totals :is(th, td):not(:first-child) { text-align: end; }
 .study .equipment-reading { display: inline-flex; align-items: center; gap: var(--space-2); justify-content: end; }
 .study .equipment-scale { display: inline-block; inline-size: min(8vw, 6rem); text-align: start; }

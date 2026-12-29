@@ -164,8 +164,15 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   excused rate, or the run with the greatest recorded excused volume over time.
   Study and Python give the same reading. When Study Cases joins several cases
   into one row, it names the case with the most excused traffic in that row.
-  The table and its CSV give that case's amount. Excused traffic is taken out of
-  the offer before loss is calculated.
+  The table and its CSV give that case's amount. The comparison of variants has a row
+  for it among the losses, with the largest value of each variant and a link to its case.
+  Excused traffic is taken out of the offer before loss is calculated.
+- **A network under planned work** is called by the name of the work, as in `during work of
+  plane[1] 100 of 160 Gb/s`. Before, `netlab run` called it `healthy`, also while
+  the work had taken a part of the network down. The workspace and its CSV give the
+  same name, and the map of the case marks what is drained.
+- **Coordinates that look alike**: if a study has both the number `1` and the text `"1"`,
+  `netlab run` prints them as `release=1` and `release="1"`.
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
 - **`BW@90` and `BAC`** describe how much of the healthy delivery remains.

@@ -7775,6 +7775,64 @@ def check_study_metric_limits(
     )
 
 
+# A node takes its own demand away with it, so every variant excuses traffic. Every
+# run of the study has readings of its own, which must not stand above the comparison.
+EXCUSING_STUDY = """\
+units: {rate: Gb/s, time: ms, resolution: 1}
+vars: {cap: 10, seed: 1}
+network:
+  nodes: {a: {}, b: {}, c: {}}
+  links:
+    ab: {ends: [a, b], capacity: $cap}
+    bc: {ends: [b, c], capacity: $cap}
+    ca: {ends: [c, a], capacity: $cap}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: controlled}}
+demands:
+  ab: {source: a, destination: b, rate: 9}
+  bc: {source: b, destination: c, rate: 4}
+failures:
+  one-node: {nodes: '**', any: 1}
+questions:
+  lost:
+    {type: placement, demands: '*', failures: one-node, iterations: 40, seed: $seed}
+study:
+  vars: {design: {small: {cap: 10}, large: {cap: 20}, huge: {cap: 40}}, seed: [1, 2]}
+  metrics: [delivered, bac]
+  bw_levels: [0.9]
+  baseline: {design: small}
+"""
+
+
+def check_study_first_screen(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    plan = publish_study(entrypoint, root / "study-first-screen", EXCUSING_STUDY)
+    for width, height in ((1280, 860), (390, 844)):
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"study-first-screen-{width}",
+            plan.parent,
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": height})
+            screen(page, f"study?record={plan.name}")
+            progress(page, "6 of 6 runs finished")
+            compared = page.locator(".overview table").first
+            expect(compared).to_be_visible()
+            top = compared.evaluate("el => el.getBoundingClientRect().top")
+            assert 0 < top < height / 2, f"the comparison starts at {top}px of {height}"
+            excused = compared.locator('[data-metric="excused"]')
+            expect(excused).to_contain_text("Most traffic excused")
+            cell = excused.locator("td").first
+            expect(cell).to_contain_text(re.compile(r"13 Gb/s\s*Case \d+ · seed [12]"))
+            fits(page)
+            cell.get_by_role("link").click()
+            expect(page.locator(".page.case:not([hidden]) h1")).to_have_text("b fails")
+    print("PASS the comparison of a study stands on the first screen", flush=True)
+
+
 def check_study_price_scope(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -12945,6 +13003,7 @@ SECTIONS = {
     "study-live-link": check_study_live_link,
     "study-seed-picker": check_study_seed_picker,
     "study-metric-limits": check_study_metric_limits,
+    "study-first-screen": check_study_first_screen,
     "study-price-scope": check_study_price_scope,
     "study-comparison-scope": check_study_comparison_scope,
     "study-comparison-labels": check_study_comparison_labels,

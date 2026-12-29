@@ -529,6 +529,7 @@ def _excused_part(entry: Observation, key: str) -> PartReading:
     if reading is None or reading.value is None:
         gap = "calculation_failed" if entry.failure else "not_recorded"
         return PartReading(None, entry.time_gap or ReadingGap(gap))
+    assert reading.unit is not None
     return PartReading(Quantity(reading.value, reading.unit), entry.time_gap)
 
 

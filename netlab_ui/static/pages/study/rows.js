@@ -166,7 +166,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
         ? found.case_records?.[ref.record_revision] : null;
       return {
         text: amount, href: open(ref), title: [tooltipQuantityText(value), record].filter(Boolean).join(" · "),
-        note: [text.timed.caseRecord(ref.case_index), row.excused_point].filter(Boolean).join(" · "),
+        note: element("span", { class: narrow ? null : "beside" }, [text.timed.caseRecord(ref.case_index), row.excused_point].filter(Boolean).join(" · ")),
       };
     }
     if (key === "most" && row.most_case_ref && row.most_case) {
