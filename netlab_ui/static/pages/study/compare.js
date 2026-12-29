@@ -362,6 +362,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   const shared = offered && overview && sharedLoad && answer.load_comparison?.status === "same_total" &&
     variants.every(one => one.healthy_load?.runs.used === sharedLoad.runs.used &&
       one.healthy_load?.runs.planned === sharedLoad.runs.planned &&
+      one.healthy_load?.text === sharedLoad.text &&
       one.healthy_load?.offered.low.exact === sharedLoad.offered.low.exact &&
       one.healthy_load?.offered.high.exact === sharedLoad.offered.high.exact);
 

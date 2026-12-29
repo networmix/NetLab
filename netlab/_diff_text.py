@@ -205,6 +205,20 @@ def _cases(cases):
         yield f"    {len(cases) - 3} more cases. Use --json for all cases and readings."
 
 
+def _loss_label(answer):
+    sides = "before", "after"
+    if answer["study"] or any(answer[side].get("draws") for side in sides):
+        return "mean loss"
+    answered = [side for side in sides if answer[side].get("status") == "answered"]
+    healthy = answer["metrics"].get("healthy.lost", {})
+    if not all(healthy.get(side) for side in answered):
+        return "loss"
+    if answer["state"] and len(answered) == 2:
+        return f"loss {calm_label(answer['state'])}"
+    # With one side alone, the other can have another work or none. The title has the work.
+    return "loss without failures"
+
+
 def _highlights(answer):
     metrics = answer["metrics"]
     offered = metrics.get("healthy.offered")
@@ -227,18 +241,7 @@ def _highlights(answer):
         if item["before"] != item["after"]
     ]
     changes.sort(key=lambda pair: _magnitude(pair[1]), reverse=True)
-    healthy = metrics.get("healthy.lost", {})
-    label = (
-        "mean loss"
-        if answer["study"]
-        or answer["before"].get("draws")
-        or answer["after"].get("draws")
-        else (
-            f"loss {calm_label(answer['state'])}" if answer["state"] else "healthy loss"
-        )
-        if healthy.get("before") and healthy.get("after")
-        else "loss"
-    )
+    label = _loss_label(answer)
     shown = changes if len(changes) <= 3 else changes[:1]
     for name, item in shown:
         (line,) = _readings({f"demand {name} {label}": item})

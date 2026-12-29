@@ -168,7 +168,8 @@ def test_a_comparison_without_claims_gives_medians_only(study):
     assert delivered["post_hoc"] and summary["claims"] == {}
     lines = summary_text(summary).splitlines()
     assert lines[0].split() == ["median,", "3", "pairs", "old", "new"]
-    assert lines[1].split() == ["healthy", "delivery,", "Gb/s", "6", "7"]
+    label = "delivery without failures, Gb/s"
+    assert lines[1].split() == [*label.split(), "6", "7"]
     assert lines[-1] == "  descriptive: no claims were declared"
     assert "interval" not in summary_text(summary)
     assert summary["descriptive"] is True

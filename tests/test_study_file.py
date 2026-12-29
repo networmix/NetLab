@@ -990,8 +990,8 @@ study:
     assert failure.value.code == 1
     text = capsys.readouterr()
     assert "must state demands" in text.err
-    assert "healthy delivery, Gb/s (2 of 2 pairs usable)" in text.out
-    assert "healthy scale (1 of 2 pairs usable)" in text.out
+    assert "delivery without failures, Gb/s (2 of 2 pairs usable)" in text.out
+    assert "scale without failures (1 of 2 pairs usable)" in text.out
     assert "none (0 of 1)" in text.out and "not established" in text.out
     args[3] = str(tmp_path / "machine")
 

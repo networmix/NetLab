@@ -1013,7 +1013,7 @@ def _metrics(
             ):
                 why = why or "incomplete failure population"
         if name in ("BAC", "capex/Gb/s", "power/Gb/s") or name.startswith("BW@"):
-            basis, label = "healthy.delivered", "healthy delivery"
+            basis, label = "healthy.delivered", "delivery without failures"
         elif name.endswith("lost_share"):
             # The largest share is over failures of one offer. A replayed table can come
             # from a network that was never healthy, so its worst case has to tell it.
