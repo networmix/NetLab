@@ -133,10 +133,29 @@ def test_a_mistake_after_the_answers_are_written_is_not_sealed(tmp_path, change)
     assert not job.output.exists()
 
 
+def test_a_mistake_while_a_time_answer_is_put_together_is_not_sealed(
+    tmp_path, monkeypatch
+):
+    put_together = jobs._time_answer
+
+    def wrong(answer, document):
+        run = document["answers"][0]["result"]["studies"][0]["runs"][0]["run"]
+        run["time_unit"] = "ms"
+        return put_together(answer, document)
+
+    monkeypatch.setattr(jobs, "_time_answer", wrong)
+    model = ROOT / "tests/data/models/timed_outage.yaml"
+    _, sealed = _changed(tmp_path, lambda record: None, model, "timed")
+    assert isinstance(sealed, _SealedJob), sealed
+    (question,) = sealed.record["questions"]
+    assert question["status"] == "refused"
+    assert "time_unit" in question["issues"][0]["message"]
+
+
 def test_the_digest_is_of_the_answer_that_is_sealed(tmp_path):
     def remeasure(record):
         (answer,) = record["questions"][0]["observation"]["document"]["answers"]
-        # A bound that only the engine knows, which nothing else in the answer repeats.
+        # A sum that only the engine knows, which nothing else in the answer repeats.
         answer["units_report"]["augmented_cost_sum"] += 1
 
     model = ROOT / "tests/data/models/failover.yaml"
