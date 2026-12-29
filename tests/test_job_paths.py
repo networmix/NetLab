@@ -7,7 +7,15 @@ import numpy as np
 import pytest
 from netlab_topogen import Step
 
-from netlab import ModelJob, read_run, run_jobs
+from netlab import (
+    ModelJob,
+    StudyReport,
+    read_plan,
+    read_run,
+    readings,
+    run_jobs,
+    write_plan,
+)
 from netlab.pipeline import _unchanged
 from tests.test_jobs import DIAMOND, _amounts
 
@@ -66,27 +74,110 @@ def test_output_can_use_a_parent_directory_symlink(tmp_path):
     assert link.is_symlink()
 
 
-def test_a_linked_directory_is_refused_as_the_output_or_the_input(tmp_path):
+@pytest.fixture
+def linked(tmp_path):
+    """A folder and a link to it, as /tmp and /private/tmp are on macOS."""
     actual = tmp_path / "stored"
     actual.mkdir()
     link = tmp_path / "rows"
     link.symlink_to(actual, target_is_directory=True)
-    output = link / "variant.json"
-    with pytest.raises(ValueError) as error:
-        run_jobs([_job(link, output.name, names="healthy")])
-    assert str(error.value) == f"Output {output}: {link} is not a real directory"
+    return actual, link
 
+
+def test_a_batch_writes_new_files_through_a_linked_directory(linked):
+    actual, link = linked
+    folder = link / "new"
+    report = StudyReport(
+        metrics=("delivered",), placement="healthy", axis="cap", baseline=1
+    )
+    rows = [
+        _job(folder, f"{cap}.json", coordinates={"cap": cap}, **readings(report))
+        for cap in (1, 2)
+    ]
+    plan, copy = folder / "study.plan.json", link / "copy.plan.json"
+
+    batch = run_jobs(rows, report=report, plan_path=plan)
+    assert [_amounts(run, "healthy") for run in batch.values()] == [[10], [10]]
+    outputs = tuple(row.output for row in rows)
+    assert batch.study.publications == read_plan(plan).publications == outputs
+    assert write_plan(copy, batch.study) == batch.plan_sha256
+    # The staging folders are gone too.
+    names = {"new", "1.json", "2.json", "study.plan.json", "copy.plan.json"}
+    assert {path.name for path in actual.rglob("*")} == names
+
+    before = {path: path.read_bytes() for path in actual.rglob("*.json")}
+    others = [replace(row, output=link / row.output.name) for row in rows]
+    for again in (
+        lambda: run_jobs(rows),
+        lambda: run_jobs(others, report=report, plan_path=plan),
+        lambda: write_plan(copy, batch.study),
+    ):
+        with pytest.raises(FileExistsError):
+            again()
+    assert {path: path.read_bytes() for path in actual.rglob("*.json")} == before
+
+
+def test_a_link_that_moves_during_a_run_does_not_move_its_files(linked, tmp_path):
+    actual, link = linked
+    other = tmp_path / "other"
+    other.mkdir()
+    row = _job(link, "variant.json", names="healthy")
+
+    def move(event):
+        if event.kind == "finished":
+            link.unlink()
+            link.symlink_to(other, target_is_directory=True)
+
+    run_jobs([row], on_event=move)
+    assert _amounts(read_run(actual / row.output.name), "healthy") == [10]
+    assert not any(other.iterdir())
+
+
+def test_a_new_file_needs_a_directory_even_through_a_link(linked, tmp_path):
+    actual, link = linked
+    dangling = tmp_path / "dangling"
+    dangling.symlink_to(tmp_path / "missing", target_is_directory=True)
+    (actual / "file").write_bytes(b"old")
+    (actual / "leaf.json").symlink_to(tmp_path / "missing.json")
+    for output, problem in (
+        (dangling / "variant.json", f"{dangling}, which is not a directory"),
+        (link / "file" / "variant.json", f"{link / 'file'}, which is not a directory"),
+        (link / "leaf.json", "Output already exists"),
+    ):
+        with pytest.raises((ValueError, FileExistsError)) as error:
+            run_jobs([replace(_job(tmp_path, "variant"), output=output)])
+        assert problem in str(error.value)
+    assert not (tmp_path / "missing").exists()
+    assert not (tmp_path / "missing.json").exists()
+
+
+def test_a_caller_that_names_files_or_the_folder_allows_no_links(linked, tmp_path):
+    actual, link = linked
     source = link / "model.yaml"
     source.write_bytes(DIAMOND.read_bytes())
     row = replace(_job(tmp_path, "variant.json", names="healthy"), model=source)
     with pytest.raises(ValueError) as error:
         run_jobs([row], inputs=[source])
     assert str(error.value) == f"Input {source}: {link} is not a real directory"
-    assert not (actual / output.name).exists()
+
+    output = link / "variant.json"
+    status = actual.stat()
+    for restriction in (
+        {"inputs": [DIAMOND]},
+        {"output_parent": (status.st_dev, status.st_ino)},
+    ):
+        with pytest.raises(ValueError) as error:
+            run_jobs([_job(link, output.name, names="healthy")], **restriction)
+        assert str(error.value) == f"Output {output}: {link} is not a real directory"
+    assert [path.name for path in actual.iterdir()] == ["model.yaml"]
 
 
-@pytest.mark.parametrize("existing", [False, True])
-def test_parent_directory_symlink_does_not_hide_output_alias(tmp_path, existing):
+@pytest.mark.parametrize(
+    ("existing", "overwrite"), [(False, True), (True, True), (False, False)]
+)
+def test_parent_directory_symlink_does_not_hide_output_alias(
+    tmp_path, existing, overwrite
+):
     actual = tmp_path / "stored"
     actual.mkdir()
     link = tmp_path / "rows"
@@ -101,7 +192,7 @@ def test_parent_directory_symlink_does_not_hide_output_alias(tmp_path, existing)
         with pytest.raises(
             ValueError, match="Output overlaps an input or another output"
         ) as caught:
-            run_jobs(plan, overwrite=True)
+            run_jobs(plan, overwrite=overwrite)
         assert str(plain.output) in str(caught.value)
         assert str(alias.output) in str(caught.value)
         if existing:

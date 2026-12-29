@@ -500,9 +500,9 @@ plan](study_plan.md#save-the-study) unusable, because it refers to the old recor
 other value than a boolean raises `ValueError`.
 
 Without `overwrite` the file system of the destination must be able to create a file
-only if it does not exist. If it cannot, the write is refused. No part of the path may
-be a symbolic link. If a temporary directory leads through one, pass
-`Path(directory).resolve()`.
+only if it does not exist. If it cannot, the write is refused. The directory of an
+output may lead through a symbolic link, but not if you pass `inputs` or
+`output_parent`.
 
 A batch keeps the path, the status and the digest of each record, and `batch[name]`
 opens the record. It raises an error if the file was removed or replaced. If you want to

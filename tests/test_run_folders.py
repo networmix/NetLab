@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from netlab import diff
+from netlab import diff, read_plan, read_run
 from netlab.cli import main
 from tests.test_cli_model_batch import DIAMOND, _cli
 
@@ -112,3 +112,36 @@ def test_interrupted_study_keeps_only_committed_rows(tmp_path, monkeypatch, caps
     assert group["after"]["unfinished"] and len(group["pairs"]) == 1
     main(["diff", str(first), str(second)])
     assert "(unfinished, 1 of 3 records)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["run", "build"])
+def test_the_output_directory_may_lead_through_a_link(
+    tmp_path, monkeypatch, capsys, command
+):
+    # /tmp is such a link on macOS.
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "real").mkdir()
+    Path("linked").symlink_to("real", target_is_directory=True)
+    source = DIAMOND.read_text().replace("capacity: 11", "capacity: $cap", 1)
+    Path("s.yaml").write_text(
+        source + "vars: {cap: 11}\nstudy: {vars: {cap: [11, 12]}}\n"
+    )
+    arguments = [command, "s.yaml", "--output-dir", "linked/new"]
+    main(arguments)
+    shown = capsys.readouterr().out
+    plan = read_plan(Path("linked/new/s.plan.json"))
+    for path in plan.publications:
+        assert read_run(path).status == "completed"
+        assert str(path.relative_to(tmp_path)) in shown
+    assert "real/" not in shown
+
+    written = sorted((tmp_path / "real/new").iterdir())
+    before = [path.read_bytes() for path in written]
+    assert len(written) == 3
+    with pytest.raises(SystemExit) as failure:
+        main(arguments)
+    assert failure.value.code == 2
+    assert "linked/new" in (error := capsys.readouterr().err)
+    assert "already exists" in error
+    assert sorted((tmp_path / "real/new").iterdir()) == written
+    assert [path.read_bytes() for path in written] == before

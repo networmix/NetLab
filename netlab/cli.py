@@ -217,13 +217,12 @@ def _progress(jobs: Sequence[ModelJob]) -> Callable[[JobEvent], None]:
 def _new_model_file(path: Path) -> _AtomicTarget:
     """Reserve nothing, but refuse a name in use before any work is done."""
     from .artifacts import _AtomicTarget
+    from .jobs import _resolved_output
 
     if path.suffix not in (".json", ".yaml", ".yml"):
         raise ValueError(f"{path}: --save-model writes .json, .yaml or .yml")
     try:
-        # The target follows no links, so name the folder that the path leads to.
-        folder = path.parent.resolve()
-        return _AtomicTarget.capture(folder / path.name, overwrite=False)
+        return _AtomicTarget.capture(_resolved_output(path), overwrite=False)
     except FileExistsError:
         raise ValueError(
             f"{path}: already exists, and --save-model only writes a new file"

@@ -861,34 +861,52 @@ def _path_location(path: Path) -> tuple[tuple[int, int], Path, tuple[str, ...]]:
             return (status.st_dev, status.st_ino), resolved, tuple(reversed(missing))
 
 
+def _resolved_output(path: Path) -> Path:
+    """Follow the links of the folder once, so that nothing after may follow any."""
+    absolute = path.absolute()
+    _require_folders(path, absolute.parent)
+    return absolute.parent.resolve() / absolute.name
+
+
 def _output_path(path: Path) -> Path:
     """Require directory parents and a regular file if the output exists."""
     absolute = path.absolute()
-    for component in (*reversed(absolute.parents), absolute):
+    _require_folders(path, absolute.parent)
+    try:
+        mode = absolute.lstat().st_mode
+    except FileNotFoundError:
+        return absolute
+    if stat.S_ISLNK(mode):
+        raise ValueError(f"Output {path} is a symlink")
+    if not stat.S_ISREG(mode):
+        raise ValueError(f"Output {path} is not a regular file")
+    return absolute
+
+
+def _require_folders(path: Path, folder: Path) -> None:
+    """Accept links to directories, and refuse a file or a dangling link."""
+    for component in (*reversed(folder.parents), folder):
         try:
             mode = component.lstat().st_mode
         except FileNotFoundError:
             continue
         if stat.S_ISLNK(mode):
-            if component == absolute:
-                raise ValueError(f"Output {path} is a symlink")
             try:
                 mode = component.stat().st_mode
             except FileNotFoundError:
-                pass  # A dangling parent link is not a directory.
-        if component == absolute and not stat.S_ISREG(mode):
-            raise ValueError(f"Output {path} is not a regular file")
-        if component != absolute and not stat.S_ISDIR(mode):
+                pass  # A dangling link is not a directory.
+        if not stat.S_ISDIR(mode):
             raise ValueError(
                 f"Output {path} needs directory {component}, which is not a directory"
             )
-    return absolute
 
 
 @dataclass(slots=True)
 class _OutputCheck:
     parent: _OutputParent | None
     overwrite: bool = True
+    # A caller that names the inputs or the folder allows no link in an output path.
+    restricted: bool = True
     targets: dict[Path, _AtomicTarget] = field(default_factory=dict)
 
 
@@ -908,6 +926,7 @@ def _check_paths(
     anchored = locate_source is not None or output_check is not None
     output_parent = None if output_check is None else output_check.parent
     overwrite = output_check is None or output_check.overwrite
+    restricted = output_check is None or output_check.restricted
     targets = {}
     if anchored:
         paths = tuple(outputs)
@@ -915,7 +934,9 @@ def _check_paths(
             _require_output_parents(paths, output_parent)
         targets = {
             path: _AtomicTarget.capture(
-                path, output_parent=output_parent, overwrite=overwrite
+                path if restricted else _resolved_output(path),
+                output_parent=output_parent,
+                overwrite=overwrite,
             )
             for path in paths
         }
@@ -2132,9 +2153,7 @@ def _execute_jobs(
             if row in staging_parents:
                 return staging_dirs[staging_parents[row]][0]
             target = targets.get(row)
-            parent = (
-                job.output.absolute().parent if target else job.output.parent.resolve()
-            )
+            parent = target.path.parent if target else job.output.parent.resolve()
             if clock_root.parent.parent == parent and target is not None:
                 # The UI supervisor owns this entire tree, including on forced stop.
                 status = clock_root.stat()
@@ -3074,9 +3093,10 @@ def run_jobs(
                 job, model=model, recipe=recipe, build_steps=(), build_input_files=()
             )
         normalized_rows.append(replace(job, row=row))
+    restricted = inputs is not None or output_parent is not None
     output_check = (
-        _OutputCheck(output_parent, overwrite)
-        if inputs is not None or output_parent is not None or not overwrite
+        _OutputCheck(output_parent, overwrite, restricted)
+        if restricted or not overwrite
         else None
     )
     plan_file = None
@@ -3084,7 +3104,9 @@ def run_jobs(
         from .plan import _PlanFile
 
         plan_file = _PlanFile(
-            Path(plan_path), output_parent=output_parent, overwrite=overwrite
+            Path(plan_path) if restricted else _resolved_output(Path(plan_path)),
+            output_parent=output_parent,
+            overwrite=overwrite,
         )
     prior_submission = any(job._inputs is not None for job in normalized_rows)
     normalized, builds, refused = _prepare_jobs(

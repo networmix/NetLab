@@ -34,9 +34,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Where results go**: **BREAKING** Without `--output-dir`, `netlab run` and
   `netlab build` save to a new directory such as `results/fabric-1` and print its name.
   Before, they wrote to the current directory and replaced earlier files. A given
-  `--output-dir` must not hold a record or plan with the same name, and no part of its
-  path may be a symbolic link. On macOS `/tmp` is one, so write `/private/tmp/out` for
-  `/tmp/out`. `build --save-model PATH` writes the model to `PATH`, as before.
+  `--output-dir` must not hold a record or plan with the same name.
+  `build --save-model PATH` writes the model to `PATH`, as before.
 - **Model files**: **BREAKING** Maintenance plans with `drain`, `limits` or a single
   name in `gate`, `mitigation_time`, and a map in `max_loss` or `max_delay` are
   refused. The [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md)
@@ -298,9 +297,7 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 #### Python
 
 - **`overwrite`**: **BREAKING** `run_jobs` and `write_plan` no longer replace existing
-  files. Pass `overwrite=True` to replace them. Without it no part of the path may be a
-  symbolic link. A temporary directory on macOS leads through one, so pass
-  `Path(directory).resolve()`.
+  files. Pass `overwrite=True` to replace them.
 - **Rows without memory**: if a row in `run_jobs` raises `MemoryError`, it can be
   published as `refused` and the other rows can continue. See the [workspace
   limits](ui/README.md#limits) for process and run memory caps.

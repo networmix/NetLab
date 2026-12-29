@@ -20,7 +20,14 @@ from .artifacts import (
     atomic_path,
 )
 from .failure_law import DesignFailurePolicy, ModeRecord
-from .jobs import ModelJob, _check_paths, _input, _job_coordinates, _path_location
+from .jobs import (
+    ModelJob,
+    _check_paths,
+    _input,
+    _job_coordinates,
+    _path_location,
+    _resolved_output,
+)
 from .run_record import (
     _RECORD_DIGEST,
     _SOURCE_DIGEST,
@@ -945,18 +952,24 @@ def write_plan(
         raise ValueError("only a locally produced study plan can be saved")
     plan._require_representable()
     destination = Path(path)
-    restricted = any(
-        job._inputs is not None and job._inputs.allowed is not None
-        for job in plan._jobs
-    )
+    restricted = output_parent is not None or _restricts_files(plan)
     target = (
         _AtomicTarget.capture(
-            destination, output_parent=output_parent, overwrite=overwrite
+            destination if restricted else _resolved_output(destination),
+            output_parent=output_parent,
+            overwrite=overwrite,
         )
-        if restricted or output_parent is not None or not overwrite
+        if restricted or not overwrite
         else None
     )
     return _save_plan(plan, destination, target, output_parent)
+
+
+def _restricts_files(plan: StudyPlan) -> bool:
+    return any(
+        job._inputs is not None and job._inputs.allowed is not None
+        for job in plan._jobs
+    )
 
 
 class _PlanFile:
@@ -1023,7 +1036,9 @@ def _save_plan(
     if target is not None:
         destination = target.path
     protected = (*plan._originals, *destinations)
-    published_runs = _Inputs.from_paths(destinations)
+    # Records of an unrestricted batch may lie in a folder reached by a link.
+    restricted = output_parent is not None or _restricts_files(plan)
+    published_runs = _Inputs.from_paths(destinations if restricted else None)
 
     def locate_source(source: Path):
         binding = plan._originals.get(source, published_runs)
