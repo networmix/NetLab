@@ -649,7 +649,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 - **Lines in refusals of a recipe**: a step that changes or removes something ends what is
   known of its line. Before, a later `add` step that was refused could name the line of a
-  value that was no longer in the model, or of another rule.
+  value that was no longer in the model, or of another rule. The refusal names the step
+  that wrote the value last.
 - NetLab saves large placement runs faster. NetLab-Model now indexes addresses
   when it checks the answer before the run is saved.
 - **Failure domain for one wire**. A domain can name a single wire with
