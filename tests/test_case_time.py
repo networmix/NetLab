@@ -199,7 +199,9 @@ def test_opening_refuses_a_gap_even_when_saved_window_loss_still_agrees(tmp_path
     damaged["content_sha256"] = _content_digest(damaged)
     copy = tmp_path / "damaged.run.json"
     copy.write_text(json.dumps(damaged))
-    with pytest.raises(RecordError, match=r"Delivery (intervals .* without gaps|is missing)"):
+    with pytest.raises(
+        RecordError, match=r"Delivery (intervals .* without gaps|is missing)"
+    ):
         read_run(copy)
 
 

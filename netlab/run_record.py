@@ -380,7 +380,13 @@ def _time_captures(observation: dict) -> list[dict]:
 
 
 def _check_document(
-    question: dict, provenance: dict, solver: str, model: Model, *, recorded: bool, fresh_time: bool
+    question: dict,
+    provenance: dict,
+    solver: str,
+    model: Model,
+    *,
+    recorded: bool,
+    fresh_time: bool,
 ) -> dict:
     """The question's one answer, from its answers document, bound to the record.
 

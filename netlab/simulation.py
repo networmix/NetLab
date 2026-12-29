@@ -484,7 +484,9 @@ def _run_questions(
             _issues=issues,
             _has_loads=readings.loads
             or (readings.edge_flows and question_types[name] == "placement"),
-            _timed=document if time_documents is None and status == "answered" else None,
+            _timed=document
+            if time_documents is None and status == "answered"
+            else None,
         )
     return Run(
         model,
