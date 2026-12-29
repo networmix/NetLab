@@ -1105,6 +1105,21 @@ def _readable_warning(warning: object) -> bool:
             return False
         amount, limit = _exact(warning["amount"]), _exact(warning["limit"])
         return amount is not None and limit is not None and amount > limit >= 0
+    if warning["code"] == "own-as-refused":
+        names = {"record", "neighbour", "destination"} | warning.keys() & {"during"}
+        numbers = {"asn", "occurrences", "allowas_in", "others"}
+        if warning.keys() != {"code", "place", "as_path"} | names | numbers:
+            return False
+        path = warning["as_path"]
+        return (
+            all(_input_name(warning[key]) for key in names)
+            and all(type(warning[key]) is int and warning[key] >= 0 for key in numbers)
+            and isinstance(path, list)
+            and all(type(number) is int for number in path)
+            and path.count(warning["asn"])
+            == warning["occurrences"]
+            > warning["allowas_in"]
+        )
     if (
         warning.keys() != {"code", "place", "record", "variables", "instances", "ends"}
         or warning["code"] != "unpaired-link-ends"

@@ -491,10 +491,17 @@ def _default_horizon(request: Request, times: tuple[QuestionTime, ...]) -> int:
         routing = maxima.get("detection_time", 0) + maxima.get("spf_delay", 0)
     if (bgp := request.bgp) is not None:
         # Asking a question over time has refused a domain without this delay.
-        as_count = len(set(bgp.asn.values()))
+        # A path has each AS number once, and once more for each time that a router of
+        # the AS accepts its own. News can go round until no such path is left.
+        passes: dict[int, int] = {}
+        for node, asn in bgp.asn.items():
+            passes[asn] = max(passes.get(asn, 1), 1 + bgp.allowas_in[node])
+        propagation = maxima.get("delay", 0) * (
+            sum(passes[asn] for asn in bgp.asn.values()) - 1
+        )
         if "link_down_delay" in maxima:
             routing = max(routing, maxima.get("detection_time", 0))
-        routing += max(1, as_count - 1) * maxima["decision_delay"]
+        routing += max(1, sum(passes.values()) - 1) * maxima["decision_delay"]
     second = 1000 if request.model.units.effective_time == "ms" else 1
     quiet = maxima.get("quiet_time", 0)
     return max(second, ceil(2 * (ordinary + routing + propagation) + quiet))

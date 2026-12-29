@@ -262,3 +262,19 @@ could carry traffic from one plane to the other after several failures. If two d
 the same priority then cross two planes in opposite order, a case can have no result,
 because it could settle in more than one state. See [what an AS
 announces](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#what-an-as-announces).
+
+All planes can also have one AS number, with `asn: 65001` in place of `asn: $as` on
+`plane`. No link joins the planes, so each still has an IGP, iBGP and LSPs of its own, and
+the results above stay the same. The difference shows if a third site announces every
+route and joins the planes after several failures. The path from one plane to the other
+then has 65001 twice. The routers of a plane refuse a route with their own number, so the
+traffic is lost, while planes with different numbers carry it. With `allowas_in: 1` on
+`plane` they accept the route and carry it too. If a link joins two planes of one number,
+they are one AS with one IGP.
+
+Sites with one AS number need `allowas_in: 1` on S and T to reach each other at all. A
+soft drain with `as_path_prepend: 2` on a site repeats its number twice more, so during
+that work the other sites reach it only with `allowas_in: 3`. `netlab check` warns about
+a node that has no route for this reason, without a failure and in the maintenance states
+of placements. See [what an AS
+accepts](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#what-an-as-accepts).

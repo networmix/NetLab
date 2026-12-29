@@ -358,9 +358,15 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   on earlier failures, the case has no result, and a work whose gate needs it does not
   start. Backbone planes can thus be AS numbers that share one demand between two sites
   and stand in for each other. With `ebgp_export: own` on the sites, no site carries
-  traffic from one plane to another. The Model page shows it in the card of
-  a node that runs BGP and among the first fields of its record, as **eBGP export**. See [Two sites over parallel backbone
+  traffic from one plane to another. Planes, or sites, can also share one AS number. Sites
+  that do reach each other with `allowas_in: 1`. The Model page shows both fields in the card
+  of a node that runs BGP and among the first fields of its record, as **eBGP export** and
+  **Allowas-in**. See [Two sites over parallel backbone
   planes](docs/patterns.md#two-sites-over-parallel-backbone-planes).
+- **A route refused for its AS number**: `netlab check`, `netlab run` and the workspace warn
+  if a node that a demand needs has no route under BGP because the AS paths it hears have its
+  own number. The [warning](docs/python.md#check-quantities) names the node, the neighbour,
+  the destination and the path.
 - **Drains by a longer AS path**: `as_path_prepend` also moves the traffic of
   `centralized_te` meshes, in placements and over time.
 - **Modelling patterns**: a [page](docs/patterns.md) with complete models for a service

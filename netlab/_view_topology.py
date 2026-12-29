@@ -425,6 +425,7 @@ def describe_drawing(view: dict, topology: Topology, attributes: Attributes) -> 
                 "location",
                 "asn",
                 "ebgp_export",
+                "allowas_in",
                 "attrs.role",
                 "attrs.lat",
                 "attrs.lon",

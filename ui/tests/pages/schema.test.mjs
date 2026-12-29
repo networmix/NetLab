@@ -12,7 +12,7 @@ test("the fields that most models state come first, in the order of the panel", 
   assert.deepEqual(common("demand"), ["source", "destination", "rate", "mode", "priority"]);
   assert.deepEqual(names("demand").slice(0, 3), ["source", "destination", "rate"]);
   assert.ok(names("demand").includes("exclude"));
-  assert.deepEqual(common("node"), ["location", "asn", "ebgp_export"]);
+  assert.deepEqual(common("node"), ["location", "asn", "ebgp_export", "allowas_in"]);
 });
 
 test("a question has the fields of its type", () => {

@@ -580,6 +580,15 @@ the demands. `platform-too-small` compares the `attrs.capacity` that TopoGen wri
 a platform with the capacity of the links attached to it, each counted by its larger
 direction.
 
+`own-as-refused` tells that a node, the `record`, has no route to a `destination` of a
+demand under BGP, although nothing has failed. The `neighbour` announced one, but its
+`as_path` has the node's own `asn` as many times as `occurrences` says, which is more than
+its `allowas_in`. `during` names the planned work in whose state this happens, and is
+missing without one. There is one warning for each AS number and limit, and `others` counts
+the other pairs of a node and a destination that it stands for. The warning reads the
+questions over BGP, and the maintenance states of placements only. Failures are not
+checked, because a loss after one can be intended.
+
 ### Build a recipe prefix and resume it
 
 `preview` can build a part of a recipe and keep completed steps. `upto=2` builds through

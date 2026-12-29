@@ -10,7 +10,7 @@ export const kindOf = section => kinds[section] ?? null;
 
 /** The fields that are always on the screen. The others are one search away. */
 const usual = {
-  node: ["location", "asn", "ebgp_export"], link: ["ends", "capacity", "delay", "metric"], physical: ["ends", "length"],
+  node: ["location", "asn", "ebgp_export", "allowas_in"], link: ["ends", "capacity", "delay", "metric"], physical: ["ends", "length"],
   domain: ["nodes", "forwarding"], forwarding: ["routing", "admission", "allocation", "source_allocation"],
   demand: ["source", "destination", "rate", "mode", "priority"], component: ["capex", "power", "power_max"], units: ["rate", "length", "time"],
   maintenance: ["select", "duration"], campaign: ["select", "set", "start", "stages"], health: ["nodes", "links", "require"],
@@ -19,7 +19,7 @@ const usual = {
   max_flow: ["type", "source", "destination", "mode", "failures"], loss_over_time: ["type", "demands", "failures", "horizon", "iterations", "seed"],
 };
 const labels = {
-  asn: "AS number", ebgp_export: "eBGP export", capex: "Cost", capex_per_length: "Cost per length", power: "Power, typical", power_max: "Power, maximum", count: "Copies", params: "Parameters", match: "Only where", transit: "Transit traffic",
+  asn: "AS number", ebgp_export: "eBGP export", allowas_in: "Allowas-in", capex: "Cost", capex_per_length: "Cost per length", power: "Power, typical", power_max: "Power, maximum", count: "Copies", params: "Parameters", match: "Only where", transit: "Transit traffic",
   resolution: "Step", horizon: "Simulated time", max_loss: "Largest loss", max_loss_ratio: "Largest loss, share", max_excused: "Largest excused loss", max_utilization: "Highest link utilization", max_delay: "Largest delay",
   any: "How many at once", physical: "Cables and places", attrs: "Attributes", rate: "Rate",
 };

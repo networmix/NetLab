@@ -191,6 +191,16 @@ study:
   }
 });
 
+test("nodes change what they accept by the same rules", async () => {
+  const of = view => Object.fromEntries(view.nodes.map(({ id, allowas_in: value }) => [id, value])), fact = "allowas_in";
+  const text = file(["leaf: {count: 3}", "A: {asn: 1}"], ["nodes: [A, leaf], set: {allowas_in: $limit}"]).replace("vars: {", "vars: {limit: 2, ")
+    + "domains: {net: {nodes: A, forwarding: {routing: bgp, igp: shortest_paths, admission: none}}}\n";
+  const draft = new Draft(text);
+  assert.equal(giveFact(draft, { view: await accepted(text), nodes: ["leaf[1]"], fact, value: 0 }), null);
+  assert.deepEqual(of(await accepted(draft.text)), { A: 2, x: null, "leaf[1]": 0, "leaf[2]": 2, "leaf[3]": 2 });
+  assert.match(draft.text, /allowas_in: \$limit/);
+});
+
 test("nodes change what they announce by the same rules", async () => {
   const of = view => Object.fromEntries(view.nodes.map(({ id, ebgp_export: value }) => [id, value])), fact = "ebgp_export";
   const text = file(["leaf: {count: 3}", "A: {asn: 1}"], ["nodes: [A, leaf], set: {ebgp_export: $policy}"]).replace("vars: {", "vars: {policy: own, ")
