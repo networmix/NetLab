@@ -586,8 +586,9 @@ demand under BGP, although nothing has failed. The `neighbour` announced one, bu
 its `allowas_in`. `during` names the planned work in whose state this happens, and is
 missing without one. There is one warning for each AS number and limit, and `others` counts
 the other pairs of a node and a destination that it stands for. The warning reads the
-questions over BGP, and the maintenance states of placements only. Failures are not
-checked, because a loss after one can be intended.
+questions over BGP without their failures, because a loss after one can be intended. A
+placement is read in each of its maintenance states, and a question about time with each
+work alone. Works that go on together in a run are not checked together.
 
 ### Build a recipe prefix and resume it
 

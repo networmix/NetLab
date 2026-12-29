@@ -189,6 +189,28 @@ def test_a_route_with_the_own_as_number_is_a_warning_of_check_and_run(tmp_path, 
             read_run(output)
 
 
+def test_a_work_over_time_alone_gives_the_warning(tmp_path, capsys):
+    document = yaml.safe_load(_SITES)
+    document["vars"]["accepted"] = 1
+    document["units"] |= {"time": "ms", "resolution": 1}
+    document["rules"] = [
+        {"nodes": "**", "set": {"detection_time": 10, "fib_update_time": 20}},
+        {"links": "**", "set": {"delay": 1}},
+        {"nodes": "**", "set": {"local_repair": True, "switchover": False}},
+    ]
+    document["domains"]["wan"]["decision_delay"] = 10
+    timed = {"type": "loss_over_time", "demands": "there", "horizon": 9000}
+    document["questions"] = {"timed": timed | {"maintenance": ["work"]}}
+    document["maintenance"]["work"]["duration"] = 90000
+    source = tmp_path / "sites.yaml"
+    source.write_text(yaml.safe_dump(document, sort_keys=False))
+    main(["check", str(source), "--json"])
+    (checked,) = json.loads(capsys.readouterr().out)["data"]["warnings"]
+    assert "During work of T, node 'S' has no route to 'T'" in checked["message"]
+    main(["run", str(source), "--output-dir", str(tmp_path)])
+    assert list(read_run(tmp_path / "sites.run.json").warnings) == [checked]
+
+
 def test_a_study_compares_the_policies_of_the_sites(tmp_path):
     source = tmp_path / "study.yaml"
     source.write_text(

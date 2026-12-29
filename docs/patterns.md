@@ -299,6 +299,5 @@ they are one AS with one IGP.
 Sites with one AS number need `allowas_in: 1` on S and T to reach each other at all. A
 soft drain with `as_path_prepend: 2` on a site repeats its number twice more, so during
 that work the other sites reach it only with `allowas_in: 3`. `netlab check` warns about
-a node that has no route for this reason, without a failure and in the maintenance states
-of placements. See [what an AS
+a node that has no route for this reason, without a failure and during planned work. See [what an AS
 accepts](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#what-an-as-accepts).
