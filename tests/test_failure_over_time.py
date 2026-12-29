@@ -7,7 +7,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from netlab_model import Refused, ask, build_model, model_document, read_model
+from netlab_model import Refused, ask, build_model, model_document
 
 from netlab import (
     ModelJob,
@@ -19,6 +19,7 @@ from netlab import (
 )
 from netlab.results import _refusal_issues
 from netlab.views import RunExplorer
+from tests.test_run_integrity import example_model
 
 
 def _network(kind):
@@ -1042,12 +1043,9 @@ _MODELS = sorted(
 
 
 @pytest.mark.parametrize("path", _MODELS, ids=lambda path: path.stem)
-def test_each_example_is_followed_or_refused_in_words(path):
+def test_each_example_is_followed_or_refused_in_words(path, tmp_path):
     """Prepare, check and simulate all failures of each placement, and the first alone."""
-    try:
-        model = _with_times(read_model(path))
-    except Refused:
-        pytest.skip("not a model by itself")
+    model = _with_times(example_model(path, tmp_path))
     table = model.questions
     for row, name in enumerate(table.addresses):
         if table.value("type", row) != "placement":

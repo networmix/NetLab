@@ -33,6 +33,14 @@ def ordinary(monkeypatch):
     monkeypatch.delenv("NETLAB_CHECK_EVERY_BUILD", raising=False)
 
 
+def example_model(path, folder):
+    """The model of a file, or that of the first row of a study."""
+    if {"study", "recipe"} & yaml.safe_load(path.read_text()).keys():
+        main(["build", str(path), "--output-dir", str(folder)])
+        return read_run(min(folder.glob("*.run.json"))).model
+    return nm.read_model(path)
+
+
 def _seal(tmp_path, name, *questions):
     job = ModelJob(name, DIAMOND, tmp_path / f"{name}.json", names=questions, workers=1)
     sealed = jobs._solve_and_seal(job, jobs._run_job, None, None, None, None)
@@ -191,11 +199,7 @@ def test_an_equipment_total_is_that_of_the_model(tmp_path):
 
 @pytest.mark.parametrize("path", MODELS, ids=lambda path: str(path.relative_to(ROOT)))
 def test_the_recorded_text_of_an_example_gives_the_same_model(path, tmp_path):
-    if {"study", "recipe"} & yaml.safe_load(path.read_text()).keys():
-        main(["build", str(path), "--output-dir", str(tmp_path)])
-        model = read_run(min(tmp_path.glob("*.run.json"))).model
-    else:
-        model = nm.read_model(path)
+    model = example_model(path, tmp_path)
     text = nm.write_model(model, compact=True)
     again = nm.build_model(nm.read_document(text.encode(), name="record"))
     assert nm.view_digest(again) == nm.view_digest(model)
