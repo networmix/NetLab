@@ -166,12 +166,18 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   step can rely on](docs/python.md#compose-recipe-steps).
 - **Rows at once**: `netlab run`, `netlab build` and the workspace now run several rows
   of a study together without `--jobs` or `--rows-at-once`. Free memory and processors
-  set the number, and the command prints it with the reason. Before, they ran one row at
-  a time. If free memory still runs out, the row that started last is stopped and runs
-  again later. A row that is stopped, also by its deadline or Ctrl-C, takes the processes
-  that it started with it. Use `--jobs 1` if you need the rows one after another. In the
-  workspace a row now uses several solver threads instead of one. In a plan, `workers` is
-  null unless you set it.
+  set the number. In `netlab run` and the workspace, spare workers can share the runs
+  of one long timed question and assemble the same answer in run order. Short
+  questions, a single worker process,
+  an unavailable automatic memory reading or an explicit workspace row memory
+  limit keep a row's runs in one process. The solve deadline covers the whole row,
+  including transfer and assembly. The workspace's explicit memory cap covers one
+  row, and helpers under automatic limits share the batch's total memory budget.
+  If free memory runs low during automatic scheduling, NetLab can stop a row and
+  its helpers and retry the row later. A timeout or Ctrl-C also stops the row's
+  helpers. A workspace row can also use several solver threads. A plan stores
+  `workers` only when explicitly set. See [worker processes and
+  deadlines](docs/cli.md#published-records-and-exit-codes).
 - **Comparison after a run**: `netlab run` prints a study without reading its records
   again, because the process that solves a row also reads what the comparison and the
   summary need. `compare(batch.study, batch)` in Python does the same. `netlab compare`

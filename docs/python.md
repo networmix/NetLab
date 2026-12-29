@@ -349,14 +349,19 @@ JSON, and `reason` has all gaps in one line for a table or a CSV file.
 ## Run model jobs in Python
 
 `run_jobs` runs independent rows, each described by a `ModelJob`, in separate
-processes and saves a record for each. `processes` limits how many rows can run
-at once, one by default. `processes=shared_limits(len(jobs))` from `netlab.machine` lets
-free memory and processors decide, as [`netlab run`](cli.md#published-records-and-exit-codes)
-does. When a row starts to solve, NetLab divides the available CPUs among the rows that can
-run together, rounding down to at least one per row. The record has that number, and the
-plan has none. Set `ModelJob(workers=...)` to give a row
-its own [solver budget](#set-execution-options). Worker processes import your script, so start
-the work under `if __name__ == "__main__"`.
+processes and saves a record for each. `processes` limits the total number of worker
+processes, one by default. With `processes=shared_limits(len(jobs), time_ranges=True)`
+from `netlab.machine`, free memory and processors set the limit and a single row can use
+spare processes, as with [`netlab run`](cli.md#published-records-and-exit-codes).
+A row from a model file with one independent timed question can share its runs across
+these processes if NetLab expects a speedup. Ready rows get first use of free processes.
+Short questions stay in one process, as does each row when only one process is allowed
+or the automatic scheduler has no reading of free memory. NetLab assembles the runs
+in their original order, giving the same answer when the question completes.
+NetLab shares the available CPUs among the active workers. Set `ModelJob(workers=...)`
+to choose the row's [solver threads](#set-execution-options). The record includes the
+applied number, and the plan includes only an explicit setting. Worker processes import
+your script, so start the work under `if __name__ == "__main__"`.
 
 ```python
 from pathlib import Path
@@ -535,10 +540,13 @@ after another on the thread that called `run_jobs`. An event has `kind`, `row`, 
 
 Events are equal if their first four fields are.
 
-`build_timeout` limits the build of each row and `timeout` of a job its solution, in
-positive seconds. The time runs from the moment when a worker starts the stage until its
-result arrives, without the time in the queue or in your callback. Overdue workers are
-stopped at regular checks, so a stage can run slightly longer than its limit.
+`build_timeout` limits each row's build and `ModelJob(timeout=...)` limits its solve,
+both in positive seconds. Time runs from the start in the worker until the result
+arrives, excluding the initial queue wait and any time a callback holds up a ready
+continuation. A timed question split across processes has one solve deadline for the
+row, including preparation, the runs, transfer and assembly of the answer.
+NetLab checks for overdue work at intervals and discards late results. Reporting a
+timeout can also wait for the parent process to finish decoding a reply.
 
 To stop a batch, pass a `threading.Event` as `cancel` and set it. NetLab stops the
 workers, sends `cancelled` for every row that is not saved, in the order of the jobs,

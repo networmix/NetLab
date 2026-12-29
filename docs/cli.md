@@ -655,22 +655,37 @@ input without its extension, followed for a study by a hyphen and the number of 
 starting at 1. A row is saved in one step when it is finished, also if it was refused or
 timed out. A completed row can still have questions without an answer.
 
-Without `--jobs` the command decides how many rows run at the same time and prints it
-before the first row, for example `rows: 4 at a time, then up to 20 as memory allows (27
-processors and 98 GiB to share)`. It leaves one processor and half of the free memory to
-other programs. No one knows how much memory a row needs before it has run, so at most
-four rows start. Each solved row then makes room for one more, while so many rows of the
-largest size so far fit into the memory. If the free memory still falls below 2 GiB, also
-because of another program, the command stops the row that started last, says so on
-stderr and starts it again later, with fewer rows at once from then on. One row always
-goes on. While the system does not say how much memory is free, the rows that run go on
-and no other starts beside them. The [processors are
-shared](python.md#run-model-jobs-in-python) between the rows and the threads of their
-solvers. `--jobs N` runs `N` rows at once without looking at the memory. The answers and
-the order of the output are the same for every number. `--deadline SECONDS` limits the
-build of a row and its solution separately. See [job events and
-limits](python.md#follow-and-cancel-a-batch). While the rows run, stderr shows each step
-with the number of the row, its coordinates, the stage and the time:
+Without `--jobs`, the command uses free memory and processors to set the number of
+workers. With several rows it prints the limit before they start, for example
+`rows: 4 at a time, then up to 20 as memory allows (27 processors and 98 GiB to share)`.
+It leaves one processor and half of the free memory to other programs when running
+several processes. At most four rows start before their memory needs are known.
+Each solved row makes room for one more if the workers' estimated total still
+fits in the budget, using the largest process seen so far for the estimate.
+If free memory falls below 2 GiB while several workers are active, the command
+can stop the most recently started row and its helpers. It reports the stop on
+stderr and retries the row later with fewer workers. When the automatic
+scheduler has no reading of free memory, active work continues and new work
+starts only when a worker can run alone.
+
+`--jobs N` makes up to `N` worker processes available without checking free memory.
+Ready rows get first use of the processes. With spare processes, `netlab run` can
+divide the runs of one independent timed question across them. NetLab estimates
+whether the remaining runs will finish sooner after allowing for the cost of
+starting helpers. Short questions and rows under `--jobs 1` stay in one process.
+The completed answer, its run order and the order of the command's output
+are the same at every process count.
+The [workspace's explicit row memory limit](../ui/README.md#limits) also keeps
+each row's runs in one process, so the limit applies to the whole row. With the
+automatic budget, each process is capped at one row budget and all processes
+share the run's total memory limit. See [how Python shares solver
+threads](python.md#run-model-jobs-in-python).
+
+`--deadline SECONDS` gives each row a separate limit for its build and its solve.
+The solve limit covers all of its runs and the transfer and assembly of their
+answer. See [job events and limits](python.md#follow-and-cancel-a-batch).
+While the rows run, stderr shows each step with the number of the row, its
+coordinates, the stage and the time:
 
 ```console
 [1/2] drawn_time__seed3 seed=3 · solve

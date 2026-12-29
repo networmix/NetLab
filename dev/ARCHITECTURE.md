@@ -25,9 +25,11 @@ Python](../docs/python.md#run-a-netlab-model-model-in-python).
 `netlab.tasks.TaskQueue` runs Python callables in a bounded pool of spawned
 processes. Each dispatcher thread owns one worker, talks to it through a
 private pipe and gives it one task at a time. The timeout of a task starts when
-the worker acknowledges receipt, and a worker that exceeds it is killed. If a
-worker dies, even while it receives a task, only that task fails, with Pebble's
-`ProcessExpired`, and the next call starts a new worker. See [job events and
+the worker acknowledges receipt, and an overdue worker is killed. For a solve
+split into ranges, the job scheduler enforces one deadline from the start of
+the first solve task, including the transfer and assembly of its results. If a
+worker dies, even while it receives a task, its task fails with Pebble's
+`ProcessExpired` and the next call starts a new worker. See [job events and
 cancellation](../docs/python.md#follow-and-cancel-a-batch).
 
 ## Model jobs
@@ -66,22 +68,32 @@ independent pairs gives `unpublishable-output` at `<outputs>`, and
 `engine-refused`.
 
 `netlab/machine.py` is the only module that reads what the machine has free. Its `Limits`
-say how many rows run at once and how many threads each of them has. A number in
-`processes=` is taken as given. `shared_limits`, which the command line and the workspace
-use, starts at most four rows and adds one for each solved row, while so many processes
-of the largest size so far fit into half of the free memory. A process reports its peak
-with each result. One without a next row is closed, since it would keep its memory. Past
-rows do not bound the next one, so the parent also looks at the free memory twice a
-second. When only the reserve is left, it kills the process of the row that started last
-with all that it started, puts the row back into the queue as it was submitted, and
-allows no more rows than are left. It looks once more before a row starts beside others,
-and none starts while the reading is missing. The threads of a row are set when it starts
-to solve: the CPUs divided by the rows that may run then, but no more than the other rows
-leave free and at least one. The `workers` setting of a row overrides its share, and a
-plan has only that setting. The commands that read saved records estimate the need of a
-task from the size of the largest file, so they start with their full number. The grid of
-a maximum-scale question and the seed of a drawn study come from the effective model of
-the row.
+set the number of worker processes and the CPU budget they share. An integer
+`processes=` gives a fixed process limit. The `shared_limits` used by the command line
+and the workspace start at most four rows and add one place for each solved row as
+long as processes the size of the largest seen fit in half of the free memory.
+A process reports its peak with each result. Idle processes close to release memory.
+The parent checks free memory twice a second. When only the reserve is left, it can
+stop the latest row and all its helpers, put the row back in the queue and reduce
+concurrency. Under automatic limits, the scheduler checks the reading again before
+starting another row alongside an active one or starting helpers.
+
+Ready rows get first use of the worker pool. A fresh solve from a model file with one
+time question and no prerequisites can use spare process and CPU slots. The ordinary
+solve handles jobs with external libraries or result tables, recipes, study model
+preparation, a prior record, custom failure laws or a seed override. The first worker
+times the first two runs of an eligible question with at least four runs to estimate
+whether helpers would save enough time to pay for startup and transfer. Short questions,
+single-process execution and an unavailable automatic memory reading keep the work in
+one process. The workspace also disables helpers under an explicit row memory limit,
+so one process accounts for all of the row's work. Under the automatic workspace
+budget, each helper is subject to the same process cap as the first worker and the
+run's total cap covers them all. The first worker assembles the parts in run order
+into one checked answer, preserving the first refusal in that order. The
+`workers` setting controls a row's solver threads and a plan keeps only that explicit
+setting. Commands that read saved records estimate memory from the largest file and can
+start at their full count. The grid of a maximum-scale question and the seed of a
+drawn study come from the effective model of the row.
 
 ### Outcome of a row
 
