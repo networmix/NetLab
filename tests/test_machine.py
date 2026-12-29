@@ -76,6 +76,30 @@ def test_cgroup_budget_excludes_inactive_file_cache(monkeypatch, groups, mounts,
     assert machine.shared_limits(5).most == 1
 
 
+@pytest.mark.parametrize("order", [1, -1])
+def test_the_mount_that_shows_the_group_is_read_whatever_the_order(monkeypatch, order):
+    mounts = [
+        V2.replace(" / ", " /pod/other ").replace("/sys/fs/cgroup", "/elsewhere"),
+        V2.replace(" / ", " /pod/work ").replace("/sys/fs/cgroup", "/inner"),
+        V2.replace(" / ", " /pod ").replace("/sys/fs/cgroup", "/outer"),
+    ]
+    files = {
+        "/proc/self/cgroup": "0::/pod/work\n",
+        "/proc/self/mountinfo": "".join(mounts[::order]),
+        "/elsewhere/memory.max": f"{15 * GiB}\n",
+        "/elsewhere/memory.current": "0\n",
+        "/inner/memory.max": "max\n",
+        "/outer/work/memory.max": "max\n",
+        "/outer/memory.max": f"{6 * GiB}\n",
+        "/outer/memory.current": f"{GiB}\n",
+    }
+    _linux(monkeypatch, files)
+    assert machine.available_memory() == 3 * GiB
+    # No mount shows the group of the process, so a limit can be out of sight.
+    _linux(monkeypatch, files | {"/proc/self/mountinfo": mounts[0]})
+    assert machine.available_memory() is None
+
+
 def test_a_first_version_of_control_groups_limits_the_memory_too(monkeypatch):
     files = {
         "/proc/self/cgroup": "9:memory:/work\n4:cpu,cpuacct:/\n0::/other\n",

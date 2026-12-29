@@ -1004,7 +1004,11 @@ def test_a_shortage_of_memory_puts_rows_back_and_changes_no_answer(
     monkeypatch.setattr(jobs_module, "_MEMORY_CHECK_SECONDS", 0)
     replies, plans = [], []
     for free in (1, -1):
-        monkeypatch.setattr(jobs_module, "available_memory", lambda n=free: n)
+        # Two looks let the second and the third row start.
+        looks = iter([1, 1])
+        monkeypatch.setattr(
+            jobs_module, "available_memory", lambda n=free, ahead=looks: next(ahead, n)
+        )
         folder = tmp_path / f"free{free}"
         main(["run", str(source), "--output-dir", str(folder), "--json"])
         out, err = capsys.readouterr()
@@ -1053,6 +1057,39 @@ study:
     )
     assert len(rows) == 4 and len(built) > 4
     assert {run.status for run in batch.values()} == {"completed"}
+
+
+def test_the_number_of_readers_does_not_change_the_refusal(tmp_path, capsys):
+    source = EXAMPLES / "capacity.yaml"
+    main(["run", str(source), "--output-dir", str(tmp_path / "a"), "--json"])
+    plan = json.loads(capsys.readouterr().out)["data"]["plan"]
+    first, second, third = sorted((tmp_path / "a").glob("*.run.json"))
+    compared = ["compare", plan["path"], *map(str, (first, second, third))]
+    compared += ["--plan-sha256", plan["sha256"], "--input", str(source)]
+    folders = ["diff", str(tmp_path / "a"), str(tmp_path / "a")]
+    records = ["diff", str(first), str(second)]
+    first.write_text("{}")
+    second.write_text("[]")
+    # `diff` looks for both named records before it reads one.
+    for command, present, named in (
+        (compared, True, first),
+        (folders, True, first),
+        (records, True, first),
+        (compared, False, first),
+        (records, False, second),
+    ):
+        if not present:
+            second.unlink(missing_ok=True)
+        errors = set()
+        for jobs in ([], ["--jobs", "1"], ["--jobs", "3"]):
+            with pytest.raises(SystemExit) as refused:
+                main([*command, *jobs])
+            assert refused.value.code == 2
+            errors.add(capsys.readouterr().err)
+        (error,) = errors
+        assert [one.name for one in (first, second) if one.name in error] == [
+            named.name
+        ]
 
 
 def test_a_variant_that_is_built_again_before_its_base_is_one_pair(monkeypatch):

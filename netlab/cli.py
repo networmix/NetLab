@@ -871,7 +871,12 @@ def _readers(args: argparse.Namespace, paths: Iterable[Path]) -> int:
 
     if args.jobs is not None:
         return args.jobs
-    sizes = [path.stat().st_size if path.is_file() else 0 for path in paths]
+    sizes = []
+    for path in paths:
+        try:
+            sizes.append(path.stat().st_size)
+        except OSError:
+            sizes.append(0)  # Its reader reports the error in its turn.
     return reading_limits(sizes).first
 
 
@@ -882,7 +887,7 @@ def _cmd_diff(args: argparse.Namespace, machine: bool) -> _Reply:
     paths = [
         path
         for side in (args.before, args.after)
-        for path in (side.glob("*.run.json") if side.is_dir() else [side])
+        for path in (list(side.glob("*.run.json")) or [side])
     ]
     report = diff(args.before, args.after, processes=_readers(args, paths))
     return _Reply(data=report, text="" if machine else diff_text(report))
