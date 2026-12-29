@@ -55,7 +55,8 @@ class _Probe:
         # A new process prepares the same question and warms its own network.
         # Charge one additional preparation for startup and transferring the data.
         startup = 2 * self.prepare_seconds + max(0.0, cold - warm)
-        best = remaining * warm
+        serial = remaining * warm
+        best = serial
         runs_per_place = (remaining,)
         for n in range(2, min(places, remaining) + 1):
             # Leave more runs with the process that is already warm.
@@ -70,7 +71,7 @@ class _Probe:
                 continue
             primary = remaining - (n - 1) * others
             cost = max(primary * warm, startup + others * warm)
-            if cost < best:
+            if cost < best and serial - cost > startup:
                 best = cost
                 runs_per_place = (primary, *((others,) * (n - 1)))
         bounds = []

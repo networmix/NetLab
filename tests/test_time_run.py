@@ -1245,6 +1245,24 @@ def test_live_time_answer_owns_the_sequence_of_load_series(two_nodes, sim, monke
     assert len(reading.loads) == 1
 
 
+def test_time_range_split_saves_more_than_another_preparation():
+    from types import SimpleNamespace
+
+    from netlab._time_ranges import _Probe
+
+    tor = SimpleNamespace(
+        runs=SimpleNamespace(stop=2, refused=False, seconds=(1.78, 1.73))
+    )
+    assert _Probe(tor, b"", 5, 1.07).remaining(4) == ((2, 5),)
+
+    openr = SimpleNamespace(
+        runs=SimpleNamespace(stop=2, refused=False, seconds=(0.086, 0.041))
+    )
+    bounds = _Probe(openr, b"", 716, 0.29).remaining(4)
+    assert len(bounds) == 4
+    assert bounds[0][0] == 2 and bounds[-1][1] == 716
+
+
 def _wait_in_extra_time_range(job, attempt, source, count, bounds):
     from time import sleep
 
