@@ -22,7 +22,14 @@ from netlab_topogen import Step
 
 import netlab.jobs as jobs
 import netlab.pipeline as pipeline
-from netlab import ModelJob, StaticSelection, check_row, read_run, run_jobs
+from netlab import (
+    ModelJob,
+    StaticSelection,
+    check_row,
+    machine,
+    read_run,
+    run_jobs,
+)
 from netlab.artifacts import atomic_path
 from netlab.jobs import _run_job
 from tests.record_samples import answer_of, units
@@ -547,7 +554,7 @@ def _check_engine_budget(job):
 def test_cpu_budget_is_divided_over_the_pool_and_passed_to_the_engine(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(jobs, "_available_cpus", lambda: 10, raising=False)
+    monkeypatch.setattr(machine, "available_processors", lambda: 10)
     monkeypatch.setattr(jobs, "_run_job", _check_engine_budget)
     rows = [_row(tmp_path, row) for row in ("a", "b", "c")] + [
         _row(tmp_path, "explicit", workers=3)
@@ -557,6 +564,33 @@ def test_cpu_budget_is_divided_over_the_pool_and_passed_to_the_engine(
         rec = result[job.row]
         assert _amounts(rec, "healthy") == [10]
         assert rec.workers == (3 if job.row == "explicit" else 2)
+
+
+@pytest.mark.parametrize(
+    ("memory", "processors", "most"), [(2**40, 4, 3), (1, 4, 1), (2**40, 1, 1)]
+)
+def test_rows_and_their_threads_stay_within_the_limits(
+    tmp_path, memory, processors, most
+):
+    rows = [_row(tmp_path, str(number)) for number in range(6)]
+    limits = machine.Limits(1, 3, processors, memory)
+    running, seen = set(), []
+
+    def observe(event):
+        if event.kind == "started":
+            running.add(event.row)
+            seen.append(len(running))
+        elif event.kind == "finished":
+            running.discard(event.row)
+
+    batch = run_jobs(rows, processes=limits, on_event=observe)
+    assert list(batch) == [job.row for job in rows]
+    assert max(seen) <= most
+    for run in batch.values():
+        assert _amounts(run, "healthy") == [10]
+        assert 1 <= run.workers <= processors
+    # The number depends on the machine, so the plan does not have it.
+    assert {job.workers for job in batch.plan} == {None}
 
 
 def _identity(model):

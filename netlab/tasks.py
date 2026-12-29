@@ -176,11 +176,19 @@ class TaskQueue:
         if exc is not None:
             self._stop(exc)
             return
+        self.close()
+
+    def close(self) -> None:
+        """Stop the workers when their tasks are done. It can be called again."""
         try:
             self._shutdown(False)
         except BaseException as error:
             self._stop(error)
             raise
+
+    def kill(self) -> None:
+        """Stop the workers at once. Their tasks fail, and the queue takes no others."""
+        self._shutdown(True)
 
     def _shutdown(self, cancel: bool) -> None:
         if cancel:
@@ -190,7 +198,8 @@ class TaskQueue:
                     if process.is_alive():
                         process.kill()
         self._executor.shutdown(cancel_futures=cancel)
-        for process, channel in self._workers.values():
+        while self._workers:
+            _, (process, channel) = self._workers.popitem()
             channel.close()
             process.join(1)
             if process.is_alive():

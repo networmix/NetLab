@@ -22,6 +22,7 @@ from netlab import (
     ModelJob,
     PublicationError,
     compare,
+    machine,
     read_plan,
     read_run,
     readings,
@@ -241,6 +242,25 @@ def test_the_numbers_of_a_row_do_not_count_for_its_time_limit(tmp_path):
     batch = run_jobs([job], project_run=_slow, on_event=seen.append)
     assert batch["a"].status == "completed"
     assert seen[-1].projection == {"status": "completed"}
+
+
+def test_a_shortage_after_the_solve_costs_a_row_only_its_numbers(tmp_path, monkeypatch):
+    rows = [_job(tmp_path, name) for name in "ab"]
+    solved, seen = [], []
+
+    def observe(event):
+        seen.append((event.row, event.kind))
+        if event.kind == "finished":
+            solved.append(event.row)
+
+    monkeypatch.setattr(jobs, "_MEMORY_CHECK_SECONDS", 0)
+    monkeypatch.setattr(jobs, "available_memory", lambda: -(len(solved) == 2))
+    limits = machine.Limits(2, 2, 4, 2**40)
+    batch = run_jobs(rows, processes=limits, project_run=_slow, on_event=observe)
+    # Both rows are solved, so the one that is stopped does not start again.
+    assert sorted(solved) == ["a", "b"]
+    assert [kind for _, kind in seen].count("queued") == 2
+    assert {run.status for run in batch.values()} == {"completed"}
 
 
 def test_a_solved_row_is_published_if_its_process_dies_later(tmp_path, monkeypatch):

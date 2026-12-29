@@ -211,6 +211,15 @@ def check_public_boundary(installed: Distribution) -> None:
         "netlab_model": set(model.__all__),
         "netlab_topogen": set(topogen.__all__),
         "netlab.artifacts": {"publication_staging_directory"},
+        "netlab.machine": {
+            "Limits",
+            "available_memory",
+            "available_processors",
+            "fixed_limits",
+            "reading_limits",
+            "record_memory",
+            "shared_limits",
+        },
         "netlab.study_file": {"recipe_input_names"},
         "netlab.views": {name for name in vars(views) if not name.startswith("_")},
     }

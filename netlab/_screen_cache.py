@@ -272,10 +272,28 @@ def read_network(digest: str, staging: Path) -> dict | None:
     return _unpack_network(digest, b64decode(kept["packed"]))
 
 
+def keep_run(run: Run, file_sha256: str, report: Mapping[str, Any]) -> None:
+    """Store what Study reads from a record, in the process that made and checked it.
+
+    ``report`` has the settings of the plan, and is empty for a row without a study.
+    """
+    from ._screen_study import screen_report
+    from .views import screen_summary
+
+    settings = screen_report(report)
+    with record_allocations():
+        summary = screen_summary(run, report=settings)
+        write_summary(file_sha256, settings, summary)
+        digest, model = summary.get("model_digest"), run.model
+        if digest is None or model is None:
+            return
+        if read_part("network", digest, digest) is None:
+            _keep_network(digest, _pack_network(digest, network_facts(model)))
+
+
 def write_network(digest: str, staging: Path, value: Mapping[str, Any]) -> None:
     """Keep the network of a checked model for this server, and for later ones."""
-    body = compress(_encode(value), level=1)
-    packed = _network_header(digest, body) + b"\n" + body
+    packed = _pack_network(digest, value)
     draft = staging / token_hex(16)
     try:
         with draft.open("xb") as file:
@@ -283,6 +301,15 @@ def write_network(digest: str, staging: Path, value: Mapping[str, Any]) -> None:
         draft.replace(staging / digest)
     finally:
         draft.unlink(missing_ok=True)
+    _keep_network(digest, packed)
+
+
+def _pack_network(digest: str, value: Mapping[str, Any]) -> bytes:
+    body = compress(_encode(value), level=1)
+    return _network_header(digest, body) + b"\n" + body
+
+
+def _keep_network(digest: str, packed: bytes) -> None:
     entry = {"packed": b64encode(packed).decode("ascii")}
     write_part("network", digest, digest, entry)
 
@@ -386,24 +413,35 @@ def _part(path: Path, part: str, summary: Mapping[str, Any]) -> dict:
 
 def _each(
     read: Callable[..., dict],
+    stored: Callable[..., dict | None],
     tasks: Sequence[tuple[Any, ...]],
     processes: int,
 ) -> Iterator[dict]:
-    """Yield results in order and check each file's bytes on one worker."""
-    if processes == 1:
-        for task in tasks:
-            yield read(*task)
-        return
-    if not tasks:
+    """Yield results in order and check each file's bytes on one worker.
+
+    Workers start only for two or more files that have no entry yet.
+    """
+    found: list[dict | None] = [None] * len(tasks)
+    if processes > 1:
+        for index, (path, *rest) in enumerate(tasks):
+            found[index] = stored(sha256(path.read_bytes()).hexdigest(), *rest)
+    missing = [task for task, value in zip(tasks, found, strict=True) if value is None]
+    if processes == 1 or len(missing) < 2:
+        for task, value in zip(tasks, found, strict=True):
+            yield read(*task) if value is None else value
         return
 
     from pebble import ProcessExpired
 
     from .tasks import TaskQueue
 
-    with TaskQueue(min(processes, len(tasks))) as queue:
-        futures = [queue.submit(read, *task) for task in tasks]
-        for (path, *_), future in zip(tasks, futures, strict=True):
+    with TaskQueue(min(processes, len(missing))) as queue:
+        futures = iter([queue.submit(read, *task) for task in missing])
+        for (path, *_), value in zip(tasks, found, strict=True):
+            if value is not None:
+                yield value
+                continue
+            future = next(futures)
             try:
                 yield future.result()
             except ProcessExpired as error:
@@ -415,7 +453,7 @@ def record_summaries(
 ) -> Iterator[dict]:
     """Summarize records in order for ``ScreenStudy.from_summaries``."""
     tasks = [(path, report) for path in paths]
-    return _each(_summary, tasks, processes)
+    return _each(_summary, read_summary, tasks, processes)
 
 
 def record_parts(
@@ -423,5 +461,9 @@ def record_parts(
 ) -> dict[str, dict]:
     """Read one part of several records, given by revision with their summaries."""
     tasks = [(path, part, summary) for path, summary in rows.values()]
-    found = _each(_part, tasks, processes)
+
+    def stored(file_sha256: str, part: str, summary: Mapping[str, Any]) -> dict | None:
+        return read_part(part, file_sha256, summary["revision"])
+
+    found = _each(_part, stored, tasks, processes)
     return dict(zip(rows, found, strict=True))

@@ -9,7 +9,7 @@ import math
 import os
 import shlex
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -190,10 +190,16 @@ def _progress(jobs: Sequence[ModelJob]) -> Callable[[JobEvent], None]:
         for index, job in enumerate(jobs, 1)
     }
     since: dict[str, float] = {}
+    queued = set()
 
     def show(event: JobEvent) -> None:
         now = perf_counter()
-        if event.kind == "started":
+        if event.kind == "queued" and event.row in queued:
+            text = "stopped because free memory ran out, will start again"
+        elif event.kind == "queued":
+            queued.add(event.row)
+            return
+        elif event.kind == "started":
             text = str(event.stage)
         elif event.kind in ("finished", "published"):
             step = event.stage or "record"
@@ -523,9 +529,13 @@ def _run_files(
     from netlab_model import BuildMismatch, Refused
 
     from .jobs import run_jobs
+    from .machine import shared_limits
     from .run_record import PublicationError
     from .views import summary_text, summary_view
 
+    processes = shared_limits(len(jobs)) if args.jobs is None else args.jobs
+    if args.jobs is None and len(jobs) > 1:
+        _write(f"rows: {processes}", sys.stderr)
     published: dict[str, str | None] = {}
     plan_path = args.output_dir / f"{source.stem}.plan.json"
     progress = _progress(jobs)
@@ -559,7 +569,7 @@ def _run_files(
     try:
         batch = run_jobs(
             jobs,
-            processes=args.jobs,
+            processes=processes,
             build_timeout=args.deadline,
             inputs=grants,
             on_event=on_event,
@@ -605,7 +615,7 @@ def _run_files(
         started = perf_counter()
         _write("compare started", sys.stderr)
         try:
-            comparison = compare(plan, batch, processes=args.jobs)
+            comparison = compare(plan, batch, processes=args.jobs or 1)
         except (OSError, ValueError) as error:
             # The plan and records are already published. Read them as for
             # a study without a baseline, keeping each row's own diagnostics.
@@ -855,11 +865,26 @@ def _cmd_inspect(args: argparse.Namespace, _machine: bool) -> _Reply:
     return _Reply(data=data, text=text, warnings=messages)
 
 
+def _readers(args: argparse.Namespace, paths: Iterable[Path]) -> int:
+    """How many of these records to read at once."""
+    from .machine import reading_limits
+
+    if args.jobs is not None:
+        return args.jobs
+    sizes = [path.stat().st_size if path.is_file() else 0 for path in paths]
+    return reading_limits(sizes).first
+
+
 def _cmd_diff(args: argparse.Namespace, machine: bool) -> _Reply:
     from ._diff import diff
     from ._diff_text import diff_text
 
-    report = diff(args.before, args.after, processes=args.jobs)
+    paths = [
+        path
+        for side in (args.before, args.after)
+        for path in (side.glob("*.run.json") if side.is_dir() else [side])
+    ]
+    report = diff(args.before, args.after, processes=_readers(args, paths))
     return _Reply(data=report, text="" if machine else diff_text(report))
 
 
@@ -871,7 +896,7 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
     plan = read_plan(
         args.plan, inputs=tuple(args.input), expected_sha256=args.plan_sha256
     )
-    result = compare(plan, args.runs, processes=args.jobs)
+    result = compare(plan, args.runs, processes=_readers(args, args.runs))
     data = comparison_report(result, plan=plan)
     return _Reply(data=data, text=summary_text(data["summary"]))
 
@@ -920,7 +945,9 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         records: dict[str, tuple[Path, dict]] = {}
 
         def summaries() -> Iterator[dict]:
-            found = screen_cache.record_summaries(paths, readings, processes=args.jobs)
+            found = screen_cache.record_summaries(
+                paths, readings, processes=_readers(args, paths)
+            )
             for path, summary in zip(paths, found, strict=True):
                 revision = summary["revision"]
                 if receipts is not None and receipts.get(summary["row"]) != revision:
@@ -951,7 +978,8 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
 
     def parts(part: str, revisions: set[str]) -> dict[str, dict]:
         rows = {key: row for key, row in records.items() if key in revisions}
-        return screen_cache.record_parts(part, rows, processes=args.jobs)
+        paths = [path for path, _ in rows.values()]
+        return screen_cache.record_parts(part, rows, processes=_readers(args, paths))
 
     missing: list[dict] = []
     if args.screen == "study":
@@ -1079,8 +1107,9 @@ def _parser() -> _Parser:
         child.add_argument(
             "--jobs",
             type=int,
-            default=1,
-            help="Rows to run at the same time (default: 1)",
+            metavar="N",
+            help="Rows to run at the same time (default: based on free memory and "
+            "processors)",
         )
         limits(
             child,
@@ -1172,8 +1201,8 @@ def _parser() -> _Parser:
     difference.add_argument(
         "--jobs",
         type=int,
-        default=1,
-        help="Records to read at once (default: 1)",
+        metavar="N",
+        help="Records to read at once (default: based on free memory and processors)",
     )
 
     comparison = command(
@@ -1196,7 +1225,10 @@ def _parser() -> _Parser:
         help="SHA-256 that the plan must have, kept apart from the plan",
     )
     comparison.add_argument(
-        "--jobs", type=int, default=1, help="Records to read at once (default: 1)"
+        "--jobs",
+        type=int,
+        metavar="N",
+        help="Records to read at once (default: based on free memory and processors)",
     )
     inputs(comparison)
 
@@ -1239,7 +1271,10 @@ def _parser() -> _Parser:
         help="Plan of the reference records, if available",
     )
     screens.add_argument(
-        "--jobs", type=int, default=1, help="Records to read at once (default: 1)"
+        "--jobs",
+        type=int,
+        metavar="N",
+        help="Records to read at once (default: based on free memory and processors)",
     )
 
     ui = command("ui", _cmd_ui, "Open models and saved results in the local workspace")
@@ -1272,9 +1307,8 @@ def _parser() -> _Parser:
     ui.add_argument(
         "--rows-at-once",
         type=int,
-        default=1,
         metavar="COUNT",
-        help="Rows to run at once (1–6, default: 1)",
+        help="Rows to run at once (1–6, default: based on free memory and processors)",
     )
     return parser
 
@@ -1303,7 +1337,7 @@ def main(argv: list[str] | None = None) -> None:
         command = args.command
         if unknown:
             args.parser.error(f"unrecognized arguments: {' '.join(unknown)}")
-        if getattr(args, "jobs", 1) < 1:
+        if (jobs := getattr(args, "jobs", None)) is not None and jobs < 1:
             args.parser.error("--jobs requires a positive integer")
         deadline = getattr(args, "deadline", None)
         if deadline is not None and (not math.isfinite(deadline) or deadline <= 0):

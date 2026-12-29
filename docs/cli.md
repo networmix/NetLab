@@ -308,7 +308,7 @@ suggests the first of these commands:
 
 ```sh
 netlab diff results/capacity-1 results/capacity-2
-netlab diff results/capacity-1 results/capacity-2 --jobs 2 --json
+netlab diff results/capacity-1 results/capacity-2 --json
 ```
 
 The links of 8 and 10 Gb/s were already full, so all of the additional 4 Gb/s is lost
@@ -643,10 +643,10 @@ command warns of it on stderr.
 
 The first request reads and checks each record in full and stores a summary of it in the
 [user's cache](../ui/README.md#limits). Later requests take
-the summary if neither the file nor the code of NetLab has changed. `--jobs N` reads up
-to `N` records at once when they have no summary yet, and each process needs memory for
-one open record. The default is 1. A case, and link loads that are not in the record,
-always need the full record.
+the summary if neither the file nor the code of NetLab has changed. Records without a
+summary are read side by side. `screens`, `compare` and `diff` choose the number from the
+largest file, the free memory and the processors, and `--jobs N` sets it. A case, and
+link loads that are not in the record, always need the full record.
 
 ## Published records and exit codes
 
@@ -655,10 +655,19 @@ input without its extension, followed for a study by a hyphen and the number of 
 starting at 1. A row is saved in one step when it is finished, also if it was refused or
 timed out. A completed row can still have questions without an answer.
 
-`--jobs N` limits how many rows run at the same time, one by default. NetLab
-[divides the available CPUs among those rows](python.md#run-model-jobs-in-python)
-to set their solver worker budgets. `--deadline SECONDS` limits the build of a
-row and its solution separately. See [job events and
+Without `--jobs` the command decides how many rows run at the same time and prints it
+before the first row, for example `rows: 4 at a time, then up to 20 as memory allows (27
+processors and 98 GiB to share)`. It leaves one processor and half of the free memory to
+other programs. No one knows how much memory a row needs before it has run, so at most
+four rows start. Each solved row then makes room for one more, while so many rows of the
+largest size so far fit into the memory. If the free memory still falls below 2 GiB, also
+because of another program, the command stops the row that started last, says so on stderr
+and starts it again later, with fewer rows at once from then on. One row always goes on,
+and it is the only one if the system does not say how much memory is free. The [processors
+are shared](python.md#run-model-jobs-in-python) between the rows and the threads of their
+solvers. `--jobs N` runs `N` rows at once without looking at the memory. The answers and
+the order of the output are the same for every number. `--deadline SECONDS` limits the
+build of a row and its solution separately. See [job events and
 limits](python.md#follow-and-cancel-a-batch). While the rows run, stderr shows each step
 with the number of the row, its coordinates, the stage and the time:
 

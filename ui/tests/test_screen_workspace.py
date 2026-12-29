@@ -115,7 +115,7 @@ def study_entries(project, sizes):
 )
 def test_study_row_admission(monkeypatch, tmp_path, cores, budget, sizes, started):
     monkeypatch.setattr(os, "process_cpu_count", lambda: cores, raising=False)
-    monkeypatch.setattr(workspace_module, "study_memory_budget", lambda: budget)
+    monkeypatch.setattr(workspace_module, "available_memory", lambda: budget)
     release = Event()
 
     def read_row(_entry, _report):
@@ -144,7 +144,7 @@ def test_study_reader_progresses_with_large_record_open(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
     gib = 1024**3
-    monkeypatch.setattr(workspace_module, "study_memory_budget", lambda: 8 * gib)
+    monkeypatch.setattr(workspace_module, "available_memory", lambda: 8 * gib)
     release = Event()
 
     def read_row(_entry, _report):
@@ -192,7 +192,7 @@ def test_study_keeps_three_readers_as_they_use_memory(monkeypatch, tmp_path):
         return {"revision": "checked"}
 
     monkeypatch.setattr(os, "process_cpu_count", lambda: 4, raising=False)
-    monkeypatch.setattr(workspace_module, "study_memory_budget", budget)
+    monkeypatch.setattr(workspace_module, "available_memory", budget)
     with closing(ProjectFiles(tmp_path)) as project, closing(Workspace()) as workspace:
         rows = study_entries(project, [50] * 8)
         reading = workspace_module._ScreenRead({})
@@ -768,7 +768,7 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
 """.rstrip(),
         )
     )
-    workspace = open_workspace(tmp_path)
+    workspace = open_workspace(tmp_path, rows_at_once=1)
     started, published = Event(), Event()
     begin, finish = Event(), get_context("spawn").Event()
     original_run, original_event = workspace._run, workspace._job_event
@@ -1056,7 +1056,7 @@ def test_studies_with_different_reports_finish_in_alternating_tabs(
 
     release = Event()
     monkeypatch.setattr(workspace_module, "study_reader_limit", lambda: 3)
-    monkeypatch.setattr(workspace_module, "study_memory_budget", lambda: 5 * 1024**3)
+    monkeypatch.setattr(workspace_module, "available_memory", lambda: 5 * 1024**3)
     with closing(open_workspace(tmp_path)) as workspace:
         read = workspace._read_screen_row
 
@@ -1272,7 +1272,7 @@ def test_screen_cache_trims_after_grace_without_another_request(
 
 def test_opening_a_plan_can_start_with_all_row_readers_held(three_records, monkeypatch):
     workspace, paths, _ = three_records
-    monkeypatch.setattr(workspace_module, "study_memory_budget", lambda: 5 * 1024**3)
+    monkeypatch.setattr(workspace_module, "available_memory", lambda: 5 * 1024**3)
     workers = min(3, workspace._screen_row_limit)
     monkeypatch.setattr(workspace, "_screen_row_limit", workers)
     plan = paths["a"].parent / "study.plan.json"
