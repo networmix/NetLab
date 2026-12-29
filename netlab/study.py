@@ -1588,12 +1588,12 @@ def _solved_readings(
 ) -> dict[str, _FileReadings]:
     """The readings from the workers of a batch, for the files that are still theirs."""
     found = {}
-    cache: dict[tuple[Path, bool], bytes] = {}
     for row in plan:
         _check_comparison_cancelled(cancel)
         file = files[row.row]
         if file.readings is not None:
-            _verify_inputs(row, cache)
+            # Read the inputs again for each row, since a file can change between them.
+            _verify_inputs(row, {})
             if file.unchanged():
                 found[row.row] = deepcopy(file.readings)
     return found

@@ -404,6 +404,26 @@ def test_comparison_of_a_batch_uses_what_its_workers_read(study, monkeypatch):
         compare(batch.study, batch)
 
 
+def test_a_batch_comparison_reads_a_shared_input_again_for_each_row(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "capacity.yaml"
+    source.write_bytes(Path("docs/examples/study/capacity.yaml").read_bytes())
+    jobs = list(read_study_file(source, output_dir=tmp_path).jobs)
+    batch = run_jobs(jobs, inputs=[source])
+    compare(batch.study, batch)
+    verify = study_module._verify_inputs
+
+    def change_after_the_first(row, cache):
+        verify(row, cache)
+        if row.row == jobs[0].row:
+            source.write_text(source.read_text().replace("rate: 12", "rate: 7"))
+
+    monkeypatch.setattr(study_module, "_verify_inputs", change_after_the_first)
+    with pytest.raises(ValueError, match=f"{jobs[1].row}.*planned input files"):
+        compare(batch.study, batch)
+
+
 @pytest.mark.parametrize("alias", ["nested/../base.yaml", "hardlink.yaml"])
 def test_comparison_rejects_conflicting_versions_before_opening_runs(
     study, monkeypatch, alias
