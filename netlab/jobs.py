@@ -2847,7 +2847,7 @@ def _run_jobs(
     def publish(
         job: ModelJob,
         record: _JobRecord | _SealedJob,
-        notify: Callable[[JobEvent], None],
+        notify: Callable[[JobEvent], None] = emit,
     ) -> None:
         nonlocal unsaved
         check_cancelled()

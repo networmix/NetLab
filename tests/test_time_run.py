@@ -1327,6 +1327,7 @@ def test_time_ranges_keep_their_preparation(
         tmp_path / "parallel.json",
         names="timed",
         workers=1,
+        timeout=5 if case in ("timeout", "callback", "ack", "io") else None,
         time_outputs=TimeSelection(
             delivery=True, recovery=True, fullest=True, tables_at=(0,)
         ),
@@ -1403,8 +1404,6 @@ def test_time_ranges_keep_their_preparation(
 
     monkeypatch.setattr(_Probe, "remaining", split)
     monkeypatch.setattr(TaskQueue, "submit", track)
-    if case in ("timeout", "callback", "ack", "io"):
-        job = replace(job, timeout=5)
     if case in ("memory", "ack"):
         monkeypatch.setattr(TaskQueue, "kill", remember_killed)
     if case == "memory":
