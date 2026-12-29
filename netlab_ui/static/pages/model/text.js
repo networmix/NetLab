@@ -70,6 +70,10 @@ export const text = {
     needPlace: "Choose a city or an empty place.", occupied: name => `${name} already has nodes.`, obstacle: "This place cannot be copied here, but a blueprint in the text can.",
   },
   as: { title: "AS", name: asn => `AS ${asn}`, none: "No AS", several: "Several", add: "New AS", number: "AS number", need: "Enter a whole number from 1 to 4294967295.", assign: "Assign nodes", done: "Done", hint: asn => `Click nodes or places on the map to put them in AS ${asn}.` },
+  fact: {
+    rule: ({ line, file, nodes, fact }) => `${line ? `The rule on line ${line}${file ? ` of ${file}` : ""}` : `A rule of ${file ?? "the recipe"}`} gives ${fact} to ${nodes}${file ? "" : " and to other nodes"}, so write ${fact} in the records of its nodes instead.`,
+    record: ({ line, file, nodes, fact }) => file ? `${line ? `Line ${line} of ${file}` : file} gives ${fact} to ${nodes}, so change it in that file.` : `Line ${line} gives ${fact} to several nodes, so change it in the text.`,
+  },
   outline: {
     censusUnavailable: "To build a map from Census data, run pip install 'netlab[geography]' in NetLab's Python environment, then choose Census again.",
     title: "Outline", recipe: "Generation", compare: "Compare", metrics: "Metrics", network: "Network", domains: "Routing", demands: "Traffic", failures: "Failures", questions: "Questions", components: "Equipment", units: "Units", vars: "Variables", blueprints: "Blueprints",

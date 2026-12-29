@@ -114,7 +114,7 @@ for (const file of files) {
     }
     for (const { id: node } of some(view.nodes)) {
       await only(text, draft => {
-        changes.asn(draft, { view, ids: new Set([node]), asn: 64999 });
+        assert.equal(changes.asn(draft, { view, nodes: [node], asn: 64999 }), null);
         return (kind, address, field) => kind === "nodes" && address === node && field === "asn";
       }, `AS of ${node}`);
     }

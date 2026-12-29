@@ -16,9 +16,10 @@ from tempfile import TemporaryDirectory
 
 import netlab_model
 from netlab_model import build_model, changes, read_document
-from netlab_topogen import builtin_steps, run
+from netlab_topogen import builtin_steps
+from netlab_topogen import run as build
 
-from netlab import ModelJob, cable_routes
+from netlab import ModelJob, cable_routes, run
 from netlab.study_file import read_study_file
 from netlab.views import study_metric_choices_view
 from netlab_ui._drawing import drawing
@@ -42,7 +43,7 @@ def generated(text):
     """The network that the steps of a recipe make of the rest of its text."""
     data = read_document(text, name="model.yaml").data()
     recipe = data.pop("recipe")
-    model, _ = run(recipe, steps=builtin_steps(), start=build_model(data))
+    model, _ = build(recipe, steps=builtin_steps(), start=build_model(data))
     return drawing(model)
 
 
@@ -58,6 +59,19 @@ def studied(text):
     return {"rows": rows}
 
 
+def delivered(text):
+    """What the first question of a study delivers in each of its rows."""
+    found = []
+    with TemporaryDirectory() as folder:
+        path = Path(folder, "study.yaml")
+        path.write_text(text, encoding="utf-8")
+        study = read_study_file(path, output_dir=Path(folder))
+        for job in study.jobs:
+            [result] = run(study.preview(job), workers=1).values()
+            found += result.answer.studies[0].leaf_value("delivered", 0)
+    return [float(rate) for rate in found]
+
+
 def report_choices(text):
     with TemporaryDirectory() as folder:
         path = Path(folder, "study.yaml")
@@ -70,6 +84,17 @@ def report_choices(text):
                 job, None, source, None, None, None
             ),
         )
+
+
+def joined(text, files):
+    """The drawing of a recipe or a study beside the files that it adds."""
+    with TemporaryDirectory() as folder:
+        for name, said in {"model.yaml": text, **files}.items():
+            Path(folder, name).write_text(said, encoding="utf-8")
+        path, added = Path(folder, "model.yaml"), {}
+        job = next(iter(read_study_file(path, output_dir=Path(folder)).jobs))
+        model = _draft_model(job, None, None, None, None, None, added)
+        return drawing(model, added=added)
 
 
 def routes(question):
@@ -97,8 +122,12 @@ def answer(question):
         return census()
     if "study" in question:
         return studied(question["study"])
+    if "delivered" in question:
+        return delivered(question["delivered"])
     if "reportChoices" in question:
         return report_choices(question["reportChoices"])
+    if "files" in question:
+        return joined(question["text"], question["files"])
     if "recipe" in question:
         return generated(question["recipe"])
     return changed(*question)

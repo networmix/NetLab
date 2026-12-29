@@ -11,7 +11,7 @@ from itertools import product
 from json import dumps
 from math import prod
 from pathlib import Path
-from typing import Any, Never, cast
+from typing import Any, NamedTuple, Never, cast
 
 from netlab_model import (
     Document,
@@ -35,6 +35,7 @@ from .inputs import _AccessError, _Fact, _Grant, _Inputs, _located
 from .jobs import Coordinate, ModelJob, _plain
 from .pipeline import (
     _MAPPING_SOURCE,
+    _MISSING,
     InputError,
     _check_recipe,
     _field,
@@ -499,6 +500,19 @@ class StudyFile:
         return _resolve_report(self.document, self.settings, model)
 
 
+def _single(items: list) -> list[bool]:
+    """Tell of each item whether no other one equals it."""
+    # Equal items have the same characters in their text, whatever the order of keys.
+    groups: dict[str, list] = {}
+    alike = [groups.setdefault("".join(sorted(repr(item))), []) for item in items]
+    for item, group in zip(items, alike, strict=True):
+        group.append(item)
+    return [
+        sum(_same_typed(item, one) for one in group) == 1
+        for item, group in zip(items, alike, strict=True)
+    ]
+
+
 def _kept(value: object, final: object, path: _Path = ()) -> Iterator[_Path]:
     """List the paths of a value that are unchanged in another document."""
     same = value is final or _same_typed(value, final)
@@ -509,92 +523,170 @@ def _kept(value: object, final: object, path: _Path = ()) -> Iterator[_Path]:
         for key in value.keys() & final.keys():
             yield from _kept(value[key], final[key], (*path, key))
     elif isinstance(value, list) and isinstance(final, list):
+        # Entries have no names, so of two equal ones nobody knows which has gone.
+        appended = _same_typed(value, final[: len(value)])
+        single = [True] * len(value) if appended else _single(value)
         for index, (item, other) in enumerate(zip(value, final, strict=False)):
-            yield from _kept(item, other, (*path, Index(index)))
+            if single[index] and _same_typed(item, other):
+                yield from _kept(item, item, (*path, Index(index)))
+
+
+def _records(document: Mapping) -> Iterator[tuple[_Path, object]]:
+    """List the named records and the rules of a model with their paths."""
+    for section, table in document.items():
+        if section == "network":
+            for kind, records in table.items():
+                for name, record in records.items():
+                    yield (section, kind, name), record
+        elif section == "rules":
+            for index, rule in enumerate(table):
+                yield (section, Index(index)), rule
+        elif isinstance(table, dict):
+            for name, record in table.items():
+                yield (section, name), record
+
+
+class _Origin(NamedTuple):
+    """Where a record of the model comes from.
+
+    `source` is the file or the step that declared it, or None for the start. `path` is
+    the record in that file or in the recipe, or None if a step made it. `kept` has the
+    paths in the record that no later step has changed, or None if that is all of them.
+    """
+
+    source: Place | Document | None
+    path: _Path | None
+    kept: frozenset[_Path] | None = None
 
 
 class _StudyOrigins(Origins):
     """Recover the declarations of added records, in errors and in the final model.
 
-    A recipe given as Python steps has no document. Only records that its steps
-    add from a file have a line then.
+    What a step changes or removes has no known place from then on, also if a later
+    step writes the same value again. A recipe given as Python steps has no document.
+    Only records that its steps add from a file have a line then.
     """
 
     def __init__(self, start: Model, doc: Document | None):
         super().__init__(start)
         self.doc = doc
-        self.added: dict[tuple, tuple[Place | Document, tuple, object]] = {}
+        # The model after the last step, and the origin of each record in it.
+        self.current: Mapping | None = None
+        self.known: dict[tuple, _Origin] = {}
 
     def copy(self) -> _StudyOrigins:
         other = cast(_StudyOrigins, super().copy())
-        other.added = self.added.copy()
+        other.known = self.known.copy()
         return other
 
     def remember(
         self, before: Mapping, after: Mapping, step: Place, file: object
     ) -> None:
-        known = set(self.places)
         super().remember(before, after, step, file)
-        offset = len(before.get("rules", ()))
-        for i in range(offset, len(after.get("rules", ()))):
-            path = ("rules", Index(i - offset))
-            self.places["rules", Index(i)] = (
-                file.place(*path)
-                if isinstance(file, Document)
-                else replace(step, key_path=(*step.key_path, *path))
-            )
-        if step.key_path[-1] == "add":
-            origin = file if isinstance(file, Document) else step
-            for record in self.places.keys() - known:
-                path = record
-                if record[0] == "rules":
-                    path = ("rules", Index(record[1].position - offset))
-                self.added[record] = origin, path, _field(after, record)
+        earlier = dict(_records(before))
+        if self.current is None:
+            self.known = {path: _Origin(None, path) for path in earlier}
+        self.current = after
+        rules, later = before.get("rules", []), after.get("rules", [])
+        appended = _same_typed(rules, later[: len(rules)])
+        steady = {path for path in _kept(rules, later) if len(path) == 1}
+        added = step.key_path[-1] == "add"
+        known = {}
+        for path, record in _records(after):
+            origin, was = self.known.get(path), earlier.get(path, _MISSING)
+            here = path
+            if isinstance(path[1], Index):
+                if path[1:] in steady:
+                    if origin is not None:
+                        known[path] = origin
+                    continue
+                if not appended:
+                    continue
+                here = ("rules", Index(path[1].position - len(rules)))
+                was = _MISSING
+            if was is _MISSING:
+                if not added:
+                    known[path] = _Origin(step, None)
+                elif isinstance(file, Document):
+                    known[path] = _Origin(file, here)
+                else:
+                    known[path] = _Origin(step, (*step.key_path, *here))
+            elif origin is not None:
+                if not _same_typed(was, record):
+                    kept = frozenset(_kept(was, record))
+                    if origin.kept is not None:
+                        kept &= origin.kept
+                    origin = origin._replace(kept=kept)
+                known[path] = origin
+        self.known = known
 
     def declared(self, model: Model) -> Iterator[tuple[_Path, Place]]:
         """Pair paths of the final model with the declarations that added them.
 
         A value that a later step changed has no declaration.
         """
-        if not self.added:
+        if all(one.source is None or one.path is None for one in self.known.values()):
             return
-        final = model_document(model)
-        for key, (origin, record, value) in self.added.items():
-            if isinstance(origin, Document):
-                doc, start = origin, record
-            elif self.doc is not None:
-                doc, start = self.doc, (*origin.key_path, *record)
-            else:
+        final = dict(_records(model_document(model)))
+        for key, (source, path, kept) in self.known.items():
+            if source is None or path is None:
                 continue
-            for rest in _kept(value, _field(final, key)):
-                yield (*key, *rest), _place(doc, (*start, *rest))
+            doc = source if isinstance(source, Document) else self.doc
+            if doc is None:
+                continue
+            for rest in _kept(final[key], final[key]) if kept is None else kept:
+                yield (*key, *rest), _place(doc, (*path, *rest))
+
+    def _original(self, path: _Path, current: Place, rules: int) -> Place | None:
+        """Where a refused model has a path from, or None if a step has changed it.
+
+        `current` is the place in the step that was refused.
+        """
+        doc = self.doc
+        assert doc is not None
+        n = 3 if path[0] == "network" else 2
+        record, rest = path[:n], path[n:]
+        if self.current is None:
+            origin = _Origin(None, record)
+        elif isinstance(record[1], Index) and record[1].position < rules:
+            origin = self.known.get(record)
+        elif (origin := self.known.get(record)) is None:
+            return current
+        if origin is None or (
+            rest
+            and origin.kept is not None
+            and rest not in origin.kept
+            and _field(self.current, path) is not _MISSING
+        ):
+            return None
+        if isinstance(origin.source, Document):
+            assert origin.path is not None
+            return origin.source.place(*origin.path)
+        if origin.source is None:
+            try:
+                return doc.place(*path)
+            except KeyError:
+                return current
+        if origin.path is None:
+            return _place(doc, origin.source.key_path)
+        return _place(doc, (*origin.path, *rest))
 
     def locate(
         self, error: Refused, step: Place, file: object, skip_rules: int
     ) -> Refused:
         located = super().locate(error, step, file, skip_rules)
-        doc = self.doc
-        if doc is None:
+        if self.doc is None:
             return located
-
-        def original(raw: Place, current: Place) -> Place:
-            path = raw.key_path
-            if raw.source != _MAPPING_SOURCE or len(path) < 2:
-                return current
-            n = 3 if path[0] == "network" else 2
-            if prior := self.places.get(path[:n]):
-                if prior.source == "<recipe>":
-                    return _place(doc, (*prior.key_path, *path[n:]))
-                return prior
-            try:
-                return doc.place(*path)
-            except KeyError:
-                return current
-
         issues = []
         for raw, issue in zip(error.refusals, located.refusals, strict=True):
             places = tuple(
-                original(a, b) for a, b in zip(raw.places, issue.places, strict=True)
+                place
+                for a, b in zip(raw.places, issue.places, strict=True)
+                if (
+                    place := self._original(a.key_path, b, skip_rules)
+                    if a.source == _MAPPING_SOURCE and len(a.key_path) >= 2
+                    else b
+                )
             )
             message = issue.message
             if isinstance(file, Document) and issue.rule == "unbound-variable":

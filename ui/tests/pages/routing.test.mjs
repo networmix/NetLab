@@ -41,9 +41,9 @@ test("BGP gives every node a number, and goes back to shortest paths", async () 
 
 test("nodes change their AS one by one, also inside a family", async () => {
   let text = await change(plain, "routing", { name: "net", routing: "bgp" });
-  for (const [ids, asn] of [[["B"], 65010], [["leaf[2]"], 65010], [["leaf[3]"], 65020], [["leaf[2]"], 65020]]) text = await change(text, "asn", { ids: new Set(ids), asn });
+  for (const [ids, asn] of [[["B"], 65010], [["leaf[2]"], 65010], [["leaf[3]"], 65020], [["leaf[2]"], 65020]]) text = await change(text, "asn", { nodes: ids, asn });
   assert.deepEqual(numbers(await accepted(text)), { A: 65000, B: 65010, "leaf[1]": 65000, "leaf[2]": 65020, "leaf[3]": 65020 });
-  text = await change(text, "asn", { ids: new Set(["leaf[1]", "leaf[2]", "leaf[3]"]), asn: 7 });
+  text = await change(text, "asn", { nodes: ["leaf[1]", "leaf[2]", "leaf[3]"], asn: 7 });
   assert.deepEqual(numbers(await accepted(text)), { A: 65000, B: 65010, "leaf[1]": 7, "leaf[2]": 7, "leaf[3]": 7 });
   assert.ok(!text.includes("rules:"), text);
 });
@@ -51,8 +51,8 @@ test("nodes change their AS one by one, also inside a family", async () => {
 test("copies of a place can stand in different AS", async () => {
   const sites = model("sites"), view = await accepted(sites);
   const first = view.nodes.filter(node => node.place === view.nodes[0].place).map(node => node.id);
-  let text = await change(sites, "asn", { ids: new Set(view.nodes.map(node => node.id)), asn: 65000 });
-  text = await change(text, "asn", { ids: new Set(first), asn: 65001 });
+  let text = await change(sites, "asn", { nodes: view.nodes.map(node => node.id), asn: 65000 });
+  text = await change(text, "asn", { nodes: first, asn: 65001 });
   const now = numbers(await accepted(text));
   for (const [id, asn] of Object.entries(now)) assert.equal(asn, first.includes(id) ? 65001 : 65000, id);
 });
@@ -117,14 +117,14 @@ test("a delay that a rule gives to all domains changes in the rule", async () =>
   assert.match(text, /set: \{spf_delay: 2\}/);
 });
 
-test("a node leaves an AS that a rule gives to a family, a range or every node", async () => {
+test("a node leaves an AS that a rule gives to a family, a range or a list", async () => {
   const rules = {
     "nodes: leaf, set: {asn: 7}": { "leaf[1]": 7, "leaf[2]": 9, "leaf[3]": 7 },
     "nodes: 'leaf[2..3]', set: {asn: 7}": { "leaf[1]": undefined, "leaf[2]": 9, "leaf[3]": 7 },
-    "nodes: '**', set: {asn: 7, attrs.core: true}": { A: 7, B: 7, "leaf[1]": 7, "leaf[2]": 9, "leaf[3]": 7 },
+    "nodes: [A, leaf], set: {asn: 7, attrs.core: true}": { A: 7, "leaf[1]": 7, "leaf[2]": 9, "leaf[3]": 7 },
   };
   for (const [rule, expected] of Object.entries(rules)) {
-    const text = await change(`${plain}rules:\n  - {${rule}}   # kept\n`, "asn", { ids: new Set(["leaf[2]"]), asn: 9 });
+    const text = await change(`${plain}rules:\n  - {${rule}}   # kept\n`, "asn", { nodes: ["leaf[2]"], asn: 9 });
     const now = numbers(await accepted(text));
     for (const [id, asn] of Object.entries(expected)) assert.equal(now[id] ?? undefined, asn, `${rule}: ${id}\n${text}`);
     assert.equal(text.includes("attrs.core: true"), rule.includes("attrs.core"));

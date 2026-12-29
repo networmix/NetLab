@@ -283,10 +283,13 @@ export function createWork(host, app) {
   // The AS that a person puts nodes in by picking them on the map, or null, and what they picked and the text does not have yet.
   let assigning = null, toAssign = [], setting = false;
   let fabricKey = null;
+  const rootOf = ({ location, launch_file: launch }) => launch ? location.slice(0, -launch.name.length) : `${location.replace(/\/$/, "")}/`;
   /** Tells whether an issue of NetLab is about the part of the text at a path. */
   const about = (path, { places }) => places?.some(({ key_path: keys }) => keys?.length && path.every((step, i) => String(keys[i]?.position ?? keys[i]?.value ?? keys[i]) === String(step)));
   const desk = {
     app, source, side, page, schema: null, partial: false, cities: null, view: modelView(emptyAnswer(), new Draft("")),
+    /** The name of a file as the project lists it. */
+    fileName: path => { const root = rootOf(files.project); return path.startsWith(root) ? path.slice(root.length) : path.split("/").at(-1); },
     /** The files that a step can read. */
     files: () => files.beside(draft.file).filter(one => one.id !== draft.id && ["model", "input"].includes(one.kind)),
     get editable() { return !readOnly(); },
@@ -515,7 +518,7 @@ export function createWork(host, app) {
       onEmpty: ({ spot }) => { if (assigning !== null) return; if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); },
       assigning: () => assigning,
       onPart: () => { if (assigning !== null) assign(null); },
-      onAssign: ({ nodes }) => { if (valid && !readOnly()) { toAssign.push({ asn: assigning, ids: nodes.map(one => one.id) }); assignNext(); } },
+      onAssign: item => { if (valid && !readOnly()) { toAssign.push({ asn: assigning, item }); assignNext(); } },
       legendAction: (layer, part) => layer === "as" && valid && !readOnly() && map.level.items.some(one => one.nodes.length) ? [
         assigning !== null ? tip(button(text.as.done, () => finishAssigning(), { class: "done" }), text.as.hint(assigning))
           : typeof part === "number" ? tip(button(text.as.assign, () => { desk.assign(part); }, { class: "assign" }), text.as.hint(part)) : "",
@@ -537,10 +540,10 @@ export function createWork(host, app) {
   /** Changes the text for the next mark that a person has picked, so that each has its own Undo. It waits while NetLab checks the one before. */
   async function assignNext() {
     if (setting || check.waiting || !toAssign.length) return;
-    const { asn, ids } = toAssign.shift(), nodes = desk.view.nodes.filter(one => ids.includes(one.id) && one.asn !== asn);
-    if (nodes.length) {
+    const { asn, item } = toAssign.shift(), ids = new Set(item.nodes.map(one => one.id));
+    if (desk.view.nodes.some(one => ids.has(one.id) && one.asn !== asn)) {
       setting = true;
-      const said = await forms.setSystem(nodes, asn).finally(() => { setting = false; });
+      const said = await forms.setSystem(item, asn).finally(() => { setting = false; });
       if (typeof said === "string") { toAssign = []; if (onModel()) forms.refused(said); }
     }
     assignNext();
@@ -787,8 +790,7 @@ export function createWork(host, app) {
   }
 
   const problem = ({ message, places = [] }) => {
-    const { location, launch_file: launch, new_model_prefix: folder, inventory } = files.project;
-    const root = launch ? location.slice(0, -launch.name.length) : `${location.replace(/\/$/, "")}/`;
+    const { new_model_prefix: folder, inventory } = files.project, root = rootOf(files.project);
     const own = draft.file ? root + draft.file : `${folder ?? root}model.yaml`;
     const known = places.filter(place => place.source && (place.line > 0 || place.source !== own));
     const distinct = new Map(known.map(place => [JSON.stringify([place.source, place.line, place.column]), place]));
@@ -796,8 +798,7 @@ export function createWork(host, app) {
       const position = line > 0 ? text.status.line(line) : "";
       const coordinates = { "data-column": column };
       if (path === own) return button(position, () => app.move({ left: "yaml", line, column }, { replace: true }), coordinates);
-      const relative = path.startsWith(root) ? path.slice(root.length) : null;
-      const name = relative ?? path.split("/").at(-1);
+      const relative = path.startsWith(root) ? path.slice(root.length) : null, name = desk.fileName(path);
       const label = [name, position].filter(Boolean).join(" · ");
       const target = inventory.find(file => file.name === relative && ["model", "recipe"].includes(file.kind));
       return target && position
