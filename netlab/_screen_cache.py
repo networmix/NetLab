@@ -429,12 +429,14 @@ def _each(
 ) -> Iterator[dict]:
     """Yield results in order and check each file's bytes on one worker.
 
-    Workers start only for two or more files that have no entry yet.
+    Workers start only for two or more files that have no entry yet. A file that
+    cannot be read counts as one of them, so its error comes in its turn.
     """
     found: list[dict | None] = [None] * len(tasks)
     if processes > 1:
         for index, (path, *rest) in enumerate(tasks):
-            found[index] = stored(sha256(path.read_bytes()).hexdigest(), *rest)
+            with suppress(OSError):
+                found[index] = stored(sha256(path.read_bytes()).hexdigest(), *rest)
     missing = [task for task, value in zip(tasks, found, strict=True) if value is None]
     if processes == 1 or len(missing) < 2:
         for task, value in zip(tasks, found, strict=True):

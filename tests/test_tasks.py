@@ -2,7 +2,10 @@
 
 import gc
 import os
+import subprocess
+import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -124,6 +127,63 @@ def test_dead_worker_does_not_wait_for_its_helper(tmp_path):
     while not finished.exists() and time.monotonic() < end:
         time.sleep(0.05)
     assert finished.exists()
+
+
+def _start_family(folder: Path) -> None:
+    """Start a child with a child of its own, and go on with them."""
+    inner = (
+        "import os, sys, time;"
+        "print(os.getpid(), file=open(sys.argv[1], 'w'), flush=True); time.sleep(60)"
+    )
+    outer = (
+        "import subprocess, sys, time;"
+        "subprocess.Popen([sys.executable, '-c', *sys.argv[1:]]); time.sleep(60)"
+    )
+    command = [sys.executable, "-c", outer, inner, str(folder / "inner")]
+    child = subprocess.Popen(command)
+    (folder / "child").write_text(str(child.pid))
+    time.sleep(60)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires process signals")
+@pytest.mark.parametrize("ending", ["deadline", "kill", "interrupt"])
+def test_a_stopped_task_takes_the_processes_that_it_started_with_it(tmp_path, ending):
+    own = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    pids = [tmp_path / "child", tmp_path / "inner"]
+    try:
+        with suppress(KeyboardInterrupt), TaskQueue(2) as queue:
+            beside = queue.submit(time.sleep, 0.1)
+            limit = 5 if ending == "deadline" else None
+            task = queue.submit(_start_family, tmp_path, timeout=limit)
+            until = time.monotonic() + 20
+            while time.monotonic() < until and not all(
+                path.exists() and path.read_text() for path in pids
+            ):
+                time.sleep(0.02)
+            family = [int(path.read_text()) for path in pids]
+            beside.result(timeout=20)
+            if ending == "interrupt":
+                raise KeyboardInterrupt
+            if ending == "kill":
+                queue.kill()
+            assert task.exception(timeout=20) is not None
+        until = time.monotonic() + 10
+        for pid in family:
+            while _runs(pid) and time.monotonic() < until:
+                time.sleep(0.02)
+            assert not _runs(pid)
+        assert own.poll() is None
+    finally:
+        own.kill()
+        own.wait()
+
+
+def _runs(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def _fail_in_worker() -> None:

@@ -65,21 +65,23 @@ independent pairs gives `unpublishable-output` at `<outputs>`, and
 `cost_distribution` for a replay of installed forwarding gives
 `engine-refused`.
 
-`netlab/machine.py` is the only module that reads what the machine has free. Its
-`Limits` say how many rows run at once and how many threads each of them has. A
-number in `processes=` is taken as given. `shared_limits`, which the command line
-and the workspace use, starts at most four rows and adds one for each solved row,
-while so many processes of the largest size so far fit into half of the free memory. A
-process reports its peak with each result. One without a next row is closed, since it
-would keep its memory. Past rows do not bound the next one, so the parent also looks at
-the free memory twice a second. When only the reserve is left, it kills the process of
-the row that started last, puts the row back into the queue as it was submitted, and
-allows no more rows than are left. The threads of a row are set when it starts to solve: the CPUs divided by the rows that
-may run then, but no more than the other rows leave free and at least one. The
-`workers` setting of a row overrides its share, and a plan has only that setting. The commands
-that read saved records estimate the need of a task from the size of the largest file,
-so they start with their full number. The grid of a maximum-scale question and the seed
-of a drawn study come from the effective model of the row.
+`netlab/machine.py` is the only module that reads what the machine has free. Its `Limits`
+say how many rows run at once and how many threads each of them has. A number in
+`processes=` is taken as given. `shared_limits`, which the command line and the workspace
+use, starts at most four rows and adds one for each solved row, while so many processes
+of the largest size so far fit into half of the free memory. A process reports its peak
+with each result. One without a next row is closed, since it would keep its memory. Past
+rows do not bound the next one, so the parent also looks at the free memory twice a
+second. When only the reserve is left, it kills the process of the row that started last
+with all that it started, puts the row back into the queue as it was submitted, and
+allows no more rows than are left. It looks once more before a row starts beside others,
+and none starts while the reading is missing. The threads of a row are set when it starts
+to solve: the CPUs divided by the rows that may run then, but no more than the other rows
+leave free and at least one. The `workers` setting of a row overrides its share, and a
+plan has only that setting. The commands that read saved records estimate the need of a
+task from the size of the largest file, so they start with their full number. The grid of
+a maximum-scale question and the seed of a drawn study come from the effective model of
+the row.
 
 ### Outcome of a row
 

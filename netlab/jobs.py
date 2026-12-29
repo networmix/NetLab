@@ -2099,6 +2099,11 @@ def _execute_jobs(
                     limits.processors
                 ):
                     break
+                if limits.memory is not None and busy:
+                    # Look once more, since the last look can be long ago.
+                    spare = available_memory()
+                    if spare is None or spare < 0:
+                        break
                 if free is None:
                     slot = next(slot_numbers)
                     slots[slot] = workers.enter_context(
@@ -2350,12 +2355,15 @@ def _execute_jobs(
         looked = perf_counter()
         while pending:
             check_cancelled()
-            guarded = limits.memory is not None and len(busy) > 1
+            room = bool(waiting) and len(busy) < limits.tasks(solved, peak)
+            guarded = limits.memory is not None and (room or len(busy) > 1)
             if guarded and perf_counter() - looked >= _MEMORY_CHECK_SECONDS:
                 looked = perf_counter()
-                free = available_memory()
-                if free is not None and free < 0:
+                spare = available_memory()
+                if spare is not None and spare < 0 and len(busy) > 1:
                     put_back_last_row()
+                elif room:
+                    start_rows()
             if watch_starts:
                 for stage in pending.values():
                     notice_start(stage)

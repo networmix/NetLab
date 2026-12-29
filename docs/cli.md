@@ -661,10 +661,11 @@ processors and 98 GiB to share)`. It leaves one processor and half of the free m
 other programs. No one knows how much memory a row needs before it has run, so at most
 four rows start. Each solved row then makes room for one more, while so many rows of the
 largest size so far fit into the memory. If the free memory still falls below 2 GiB, also
-because of another program, the command stops the row that started last, says so on stderr
-and starts it again later, with fewer rows at once from then on. One row always goes on,
-and it is the only one if the system does not say how much memory is free. The [processors
-are shared](python.md#run-model-jobs-in-python) between the rows and the threads of their
+because of another program, the command stops the row that started last, says so on
+stderr and starts it again later, with fewer rows at once from then on. One row always
+goes on. While the system does not say how much memory is free, the rows that run go on
+and no other starts beside them. The [processors are
+shared](python.md#run-model-jobs-in-python) between the rows and the threads of their
 solvers. `--jobs N` runs `N` rows at once without looking at the memory. The answers and
 the order of the output are the same for every number. `--deadline SECONDS` limits the
 build of a row and its solution separately. See [job events and

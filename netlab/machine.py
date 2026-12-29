@@ -29,7 +29,8 @@ class Limits:
 
     ``first`` tasks start. With a ``memory`` to share, each finished task makes room
     for one more, up to ``most``, while so many tasks of the largest size seen fit into
-    it. The threads of all tasks stay within ``processors``.
+    it. That needs no margin of its own: ``memory`` is half of what was free at the start,
+    and the other half is the margin. The threads of all tasks stay within ``processors``.
     """
 
     first: int
@@ -163,6 +164,7 @@ def _memory_groups() -> tuple[bool, list[Path]]:
         return False, []
     old, path = place
     inner = PurePosixPath(path)
+    mounts = []
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
         fields, _, system = line.partition(" - ")
         kind, _, options = system.split(" ", 2)
@@ -175,13 +177,14 @@ def _memory_groups() -> tuple[bool, list[Path]]:
             re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), field)
             for field in fields.split()[3:5]
         )
-        top = Path(mount)
-        # Inside a container the mount can start at the group of the container.
-        group = top
+        # A mount can show only a part of the groups, as in a container.
         if ".." not in inner.parts and inner.is_relative_to(root):
-            group = top / inner.relative_to(root)
-        return old, [group, *(one for one in group.parents if one.is_relative_to(top))]
-    raise LookupError("The memory groups of this process are not mounted")
+            mounts.append((len(root), Path(mount), inner.relative_to(root)))
+    if not mounts:
+        raise LookupError("The memory group of this process is not in sight")
+    # The mount that starts nearest to the top shows the most limits.
+    _, top, group = min(mounts)
+    return old, [top / group, *(top / one for one in group.parents)]
 
 
 def _group_memory(old: bool, group: Path) -> int | None:
