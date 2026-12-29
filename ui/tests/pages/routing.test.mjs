@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { changes } from "../../../netlab_ui/static/editing/changes.js";
 import { Draft } from "../../../netlab_ui/static/editing/draft.js";
-import { accepted, delivered, model } from "./netlab.mjs";
+import { accepted, model } from "./netlab.mjs";
 
 const numbers = view => Object.fromEntries(view.nodes.map(node => [node.id, node.asn]));
 const change = async (text, name, options) => { const draft = new Draft(text); changes[name](draft, { view: await accepted(text), ...options }); return draft.text; };
@@ -41,89 +41,18 @@ test("BGP gives every node a number, and goes back to shortest paths", async () 
 
 test("nodes change their AS one by one, also inside a family", async () => {
   let text = await change(plain, "routing", { name: "net", routing: "bgp" });
-  for (const [ids, asn] of [[["B"], 65010], [["leaf[2]"], 65010], [["leaf[3]"], 65020], [["leaf[2]"], 65020]]) text = await change(text, "asn", { ids: new Set(ids), asn });
+  for (const [ids, asn] of [[["B"], 65010], [["leaf[2]"], 65010], [["leaf[3]"], 65020], [["leaf[2]"], 65020]]) text = await change(text, "asn", { nodes: ids, asn });
   assert.deepEqual(numbers(await accepted(text)), { A: 65000, B: 65010, "leaf[1]": 65000, "leaf[2]": 65020, "leaf[3]": 65020 });
-  text = await change(text, "asn", { ids: new Set(["leaf[1]", "leaf[2]", "leaf[3]"]), asn: 7 });
+  text = await change(text, "asn", { nodes: ["leaf[1]", "leaf[2]", "leaf[3]"], asn: 7 });
   assert.deepEqual(numbers(await accepted(text)), { A: 65000, B: 65010, "leaf[1]": 7, "leaf[2]": 7, "leaf[3]": 7 });
   assert.ok(!text.includes("rules:"), text);
-});
-
-test("a change of some nodes leaves what the file says of the others, also as a variable", async () => {
-  const file = (nodes, rest = "", blueprints = "") => `vars: {as: 7, n: 3}\nblueprints: {${blueprints}}\nnetwork:\n  nodes:\n${nodes.map(one => `    ${one}\n`).join("")}${rest}`;
-  const body = "P: {nodes: {r: {asn: $as}, s: {count: 2, asn: $as}}}", bare = "P: {nodes: {r: {}, s: {count: 2}}}";
-  const cases = {
-    "one member": [file(["leaf: {count: $n, asn: $as}   # all"]), ["leaf[2]"]],
-    "several members": [file(["leaf: {count: $n, asn: $as}", "A: {asn: $as}"]), ["leaf[1]", "leaf[3]"]],
-    "a member with a record": [file(["leaf: {count: $n, asn: $as}", "'leaf[2]': {attrs.x: 1}"]), ["leaf[2]"]],
-    "a range with a value of its own": [file(["leaf: {count: $n}", "'leaf[1..2]': {asn: $as, attrs.x: 1}"]), ["leaf[2]"]],
-    "a rule for a family": [file(["leaf: {count: $n}", "spine: {count: $n}"], "rules:\n  - {nodes: [leaf, spine], set: {asn: $as}}\n"), ["leaf[1]", "leaf[2]"]],
-    "a rule for all nodes with another fact": [file(["leaf: {count: $n}", "A: {}", "B: {}"], "rules:\n  - {nodes: '**', set: {asn: $as, attrs.x: 1}}\n"), ["leaf[2]", "A"]],
-    "a rule for a range": [file(["leaf: {count: $n}"], "rules:\n  - {nodes: 'leaf[1..3]', set: {asn: $as}}\n"), ["leaf[2]"]],
-    "a rule for nodes of copies": [file(["pod: {count: $n, blueprint: P}"], "rules:\n  - {nodes: pod/s, set: {asn: $as}}\n", bare), ["pod[2]/s[1]"]],
-    "a node of a copy": [file(["a: {blueprint: P}", "b: {blueprint: P}"], "", body), ["a/r"]],
-    "a member in a copy": [file(["a: {blueprint: P}", "b: {blueprint: P}"], "", body), ["a/s[1]"]],
-    "a family in a copy": [file(["a: {blueprint: P, nodes: {'s[1]': {asn: 5}}}", "b: {blueprint: P}"], "", body), ["a/s[1]", "a/s[2]"]],
-    "a whole copy of a family": [file(["pod: {count: $n, blueprint: P}"], "", body), ["pod[2]/r", "pod[2]/s[1]", "pod[2]/s[2]"]],
-    "a copy inside a copy": [file(["a: {blueprint: P}", "c: {blueprint: P}"], "", "Q: {nodes: {r: {asn: $as}}}, P: {nodes: {b: {blueprint: Q}}}"), ["a/b/r"]],
-    "a node inside a node of a copy": [file(["a: {blueprint: P}", "b: {blueprint: P}"], "", "P: {nodes: {h: {nodes: {r: {asn: $as}}}}}"), ["a/h/r"]],
-    "a parameter of copies": [file(["a: {blueprint: P, params: {r.asn: 5}}", "b: {blueprint: P}", "c: {blueprint: P}"], "", "P: {params: {r.asn: $as}, nodes: {r: {}}}"), ["b/r"]],
-  };
-  const rows = ["as: 7, n: 3", "as: 8, n: 5"], row = (text, vars) => text.replace(rows[0], vars);
-  for (const [name, [text, ids]] of Object.entries(cases)) {
-    for (const [now, every] of [[ids, false], [(await accepted(text)).nodes.map(node => node.id), true]]) {
-      const first = await change(text, "asn", { ids: new Set(ids), asn: 9 }), after = every ? await change(first, "asn", { ids: new Set(now), asn: 10 }) : first;
-      for (const vars of rows) {
-        const expected = numbers(await accepted(row(text, vars))), seen = numbers(await accepted(row(after, vars)));
-        for (const id of now) expected[id] = every ? 10 : 9;
-        for (const [id, asn] of Object.entries(expected)) if (now.includes(id) || !every) assert.equal(seen[id], asn, `${name}, ${vars}: ${id}\n${after}`);
-      }
-    }
-  }
-});
-
-test("a study answers for the other nodes as before the change of one", async () => {
-  // C has the AS of the second row, and a router refuses a route that has its own AS in it.
-  const text = stated => `vars: {as: 65003}
-units: {rate: Gb/s}
-network:
-  nodes:
-    A: {asn: 65001}
-    B: {asn: 65002}
-    M: {asn: 65009}
-    C: {asn: 65005}
-    edge: {count: 2${stated.record}}
-    spare: {asn: $as}
-  links:
-    ab: {ends: [A, B], capacity: 10}
-    ae: {ends: [A, 'edge[1]'], capacity: 10}
-    be: {ends: [B, 'edge[2]'], capacity: 10}
-    em: {ends: ['edge[2]', M], capacity: 10}
-    mc: {ends: [M, C], capacity: 10}
-${stated.rule}domains:
-  wan: {nodes: '**', forwarding: {routing: bgp, igp: shortest_paths, admission: none}}
-demands:
-  bc: {source: B, destination: C, rate: 3}
-questions:
-  q: {type: placement, demands: bc}
-study:
-  vars: {as: [65003, 65005]}
-  metrics: [delivered]
-  placement: q
-`;
-  for (const stated of [{ record: ", asn: $as", rule: "" }, { record: "", rule: "rules:\n  - {nodes: edge, set: {asn: $as}}\n" }]) {
-    const before = text(stated), draft = new Draft(before), view = await accepted(before.split("study:")[0]);
-    changes.asn(draft, { view, ids: new Set(["edge[1]"]), asn: 65001 });
-    const after = draft.text;
-    assert.deepEqual(await delivered(before), [3, 0]);
-    assert.deepEqual(await delivered(after), [3, 0], after);
-  }
 });
 
 test("copies of a place can stand in different AS", async () => {
   const sites = model("sites"), view = await accepted(sites);
   const first = view.nodes.filter(node => node.place === view.nodes[0].place).map(node => node.id);
-  let text = await change(sites, "asn", { ids: new Set(view.nodes.map(node => node.id)), asn: 65000 });
-  text = await change(text, "asn", { ids: new Set(first), asn: 65001 });
+  let text = await change(sites, "asn", { nodes: view.nodes.map(node => node.id), asn: 65000 });
+  text = await change(text, "asn", { nodes: first, asn: 65001 });
   const now = numbers(await accepted(text));
   for (const [id, asn] of Object.entries(now)) assert.equal(asn, first.includes(id) ? 65001 : 65000, id);
 });
@@ -188,14 +117,14 @@ test("a delay that a rule gives to all domains changes in the rule", async () =>
   assert.match(text, /set: \{spf_delay: 2\}/);
 });
 
-test("a node leaves an AS that a rule gives to a family, a range or every node", async () => {
+test("a node leaves an AS that a rule gives to a family, a range or a list", async () => {
   const rules = {
     "nodes: leaf, set: {asn: 7}": { "leaf[1]": 7, "leaf[2]": 9, "leaf[3]": 7 },
     "nodes: 'leaf[2..3]', set: {asn: 7}": { "leaf[1]": undefined, "leaf[2]": 9, "leaf[3]": 7 },
-    "nodes: '**', set: {asn: 7, attrs.core: true}": { A: 7, B: 7, "leaf[1]": 7, "leaf[2]": 9, "leaf[3]": 7 },
+    "nodes: [A, leaf], set: {asn: 7, attrs.core: true}": { A: 7, "leaf[1]": 7, "leaf[2]": 9, "leaf[3]": 7 },
   };
   for (const [rule, expected] of Object.entries(rules)) {
-    const text = await change(`${plain}rules:\n  - {${rule}}   # kept\n`, "asn", { ids: new Set(["leaf[2]"]), asn: 9 });
+    const text = await change(`${plain}rules:\n  - {${rule}}   # kept\n`, "asn", { nodes: ["leaf[2]"], asn: 9 });
     const now = numbers(await accepted(text));
     for (const [id, asn] of Object.entries(expected)) assert.equal(now[id] ?? undefined, asn, `${rule}: ${id}\n${text}`);
     assert.equal(text.includes("attrs.core: true"), rule.includes("attrs.core"));

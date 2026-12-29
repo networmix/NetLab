@@ -6,6 +6,7 @@ import { changes } from "../../editing/changes.js";
 import { addCopy, copyOf, keepers, obstacle, patterns, reached, separate, setInCopy, share } from "../../editing/copies.js";
 import { kilometres } from "../../editing/levels.js";
 import { addCable, cableName, setRoute } from "../../editing/routes.js";
+import { addressesOf } from "../../editing/facts.js";
 import { number } from "../../editing/yaml.js";
 import { findPlaces } from "../../map/cities.js";
 import { drawingAddress } from "../../map/path.js";
@@ -387,14 +388,18 @@ export function createForms(desk) {
     card(words.title(item.name), body, { about: words.help });
   }
 
-  const setSystem = (nodes, asn) => desk.change(draft => { changes.asn(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), asn }); });
+  /** Puts what some marks of the drawing stand for in an AS. */
+  const setSystem = (item, asn) => desk.change(draft => {
+    const refused = changes.asn(draft, { view: desk.view, nodes: addressesOf(draft, item), asn });
+    return refused && { problem: text.fact[refused.reason]({ ...refused.about, fact: "asn" }) };
+  });
   /** Asks for the number of a new AS, for some nodes or for those that a person then picks on the map. */
-  function newSystem(nodes) {
+  function newSystem(item) {
     const words = text.as, asn = input({ value: String(Math.max(64999, ...systems(desk.view)) + 1), inputmode: "numeric", "data-first": "" });
     return show(popup(words.add, [field(words.number, asn)], text.add, () => {
       const value = amount(asn.value);
       if (!Number.isInteger(value) || value < 1 || value > 4294967295) return words.need;
-      if (nodes) return setSystem(nodes, value);
+      if (item) return setSystem(item, value);
       close(null);
       desk.assign(value);
       return null;
