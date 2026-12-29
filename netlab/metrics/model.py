@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Any
 
+from .._demand_columns import demand_reader
 from .._draws import draws_demand
 from ..results import Quantity, _takes_nothing
 from ..run_record import priced_totals
@@ -308,11 +309,18 @@ def placement_bandwidth(
     )
 
 
-def _delivered(case: Case, demands: Collection[str] | None = None) -> Fraction:
-    """A case's exact total delivered rate over these demands, or over all."""
-    rates = case.delivered
-    chosen = rates.values() if demands is None else (rates[name] for name in demands)
-    return sum((rate.amount for rate in chosen), Fraction(0))
+def _delivery_of(demands: Collection[str] | None) -> Callable[[Case], Fraction]:
+    """Read a case's exact total delivered rate over these demands, or over all."""
+    if demands is None:
+        return lambda case: case._total("delivered")
+
+    def total(
+        unit: Fraction, names: Sequence[str], delivered: Sequence[int | Fraction]
+    ) -> Fraction:
+        amounts = dict(zip(names, delivered, strict=True))
+        return unit * sum(amounts[name] for name in demands)
+
+    return demand_reader(total, "delivered")
 
 
 def _case_counts(study: dict) -> list[int]:
@@ -351,7 +359,7 @@ def _healthy_delivery(reference: Case, demands: Collection[str] | None) -> Fract
         raise ValueError(f"Placement study has no {label.lower()}")
     if reference.failure is not None:
         raise _UnavailableReading(f"{label} failed: {reference.failure.message}")
-    healthy = _delivered(reference, demands)
+    healthy = _delivery_of(demands)(reference)
     if healthy <= 0:
         raise _UnavailableReading(f"{label} delivers no traffic")
     return healthy
@@ -383,8 +391,9 @@ def _placement_availability(
     weighted = Fraction(0)
     multiplier = 1
     draws = []
+    delivered = _delivery_of(demands)
     for case, weight in _weighted(cases):
-        volume = healthy if case is reference else _delivered(case, demands)
+        volume = healthy if case is reference else delivered(case)
         share = min(Fraction(1), volume / healthy)
         total += weight
         weighted += share * weight
@@ -412,7 +421,7 @@ def mean_delivery(cases: Sequence[Case]) -> Quantity:
     total = weighted = Fraction(0)
     for case, weight in _weighted(cases):
         total += weight
-        weighted += weight * _delivered(case)
+        weighted += weight * case._total("delivered")
     if not total:
         raise _UnavailableReading("Failure study has no positively weighted cases")
     return Quantity(weighted / total, cases[0].rate_unit)

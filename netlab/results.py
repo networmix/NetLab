@@ -25,13 +25,16 @@ from typing import (
     overload,
 )
 
+from ._demand_columns import DemandName, demand_column, demand_names
 from ._limits import limit_label, limits_by_key, named_gate, named_violation
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from netlab_model import (
+        ActionTargets,
         Answer,
+        CaseRows,
         ForwardingFailure,
         LoadSizeLimit,
         Model,
@@ -1016,52 +1019,57 @@ class Case:
     def _rate(self, counts: int) -> Quantity:
         return Quantity(self._q * int(counts), self._unit)
 
-    def _demand_rates(
-        self,
-        name: Literal["offered", "delivered", "excused", "lost_capacity", "lost_path"],
-        *kinds: str,
-    ) -> dict[str, Quantity]:
+    def _check_demands(self, *names: DemandName) -> None:
+        for name in names:
+            known = () if name.startswith("lost_") else ("replay",)
+            self._check(name, "placement", *known)
+
+    def _live_rates(self, name: DemandName) -> list[Fraction]:
         from netlab_model import read_fraction
 
-        self._check(name, *kinds)
-        if self._live is None:
-            return {
-                row["demand"]: self._rate(row[f"{name}_units"])
-                for row in self._case["demands"]
-            }
-        values = self._live.study.value(name, self.index)
+        assert self._live is not None
+        return list(map(read_fraction, self._live.study.value(name, self.index)))
+
+    def _demand_rates(self, name: DemandName) -> dict[str, Quantity]:
+        self._check_demands(name)
+        if self._live is not None:
+            names, rates = self._live.demands, self._live_rates(name)
+        else:
+            names = demand_names(self._study, self._case)
+            rates = [self._q * units for units in demand_column(self._case, name)]
         return {
-            demand: Quantity(read_fraction(amount), self._unit)
-            for demand, amount in zip(self._live.demands, values, strict=True)
+            demand: Quantity(rate, self._unit)
+            for demand, rate in zip(names, rates, strict=True)
         }
+
+    def _total(self, name: DemandName) -> Fraction:
+        """The rate of all demands together."""
+        self._check_demands(name)
+        if self._live is not None:
+            return sum(self._live_rates(name), Fraction(0))
+        return self._q * sum(demand_column(self._case, name))
 
     @property
     def offered(self) -> dict[str, Quantity]:
-        return self._demand_rates("offered", "placement", "replay")
+        return self._demand_rates("offered")
 
     @property
     def delivered(self) -> dict[str, Quantity]:
-        return self._demand_rates("delivered", "placement", "replay")
+        return self._demand_rates("delivered")
 
     @property
     def excused(self) -> dict[str, Quantity]:
-        return self._demand_rates("excused", "placement", "replay")
-
-    def _excused_rate(self) -> Fraction:
-        """Sum the saved units before converting to the model's rate."""
-        if self._live is None:
-            return sum(row["excused_units"] for row in self._case["demands"]) * self._q
-        return sum((rate.amount for rate in self.excused.values()), Fraction(0))
+        return self._demand_rates("excused")
 
     @property
     def lost_capacity(self) -> dict[str, Quantity]:
         """Read each placement demand's rate lost to insufficient capacity."""
-        return self._demand_rates("lost_capacity", "placement")
+        return self._demand_rates("lost_capacity")
 
     @property
     def lost_path(self) -> dict[str, Quantity]:
         """Read each placement demand's rate lost for lack of a forwarding path."""
-        return self._demand_rates("lost_path", "placement")
+        return self._demand_rates("lost_path")
 
     @property
     def table(self) -> str | None:
@@ -1121,49 +1129,15 @@ class Case:
             for row in self._case["rows"]
         )
 
-    def _traffic_units(
-        self, by_leaf: bool
-    ) -> Iterator[tuple[str, tuple[str, ...], tuple[str, ...], Mapping[str, int]]]:
-        """Read what each demand, or each leaf with its ends, offers and loses.
-
-        A demand of a placement also has its loss by reason.
-        """
-        from netlab_model import read_fraction
-
-        if by_leaf:
-            for leaf in self.leaves:
-                yield (
-                    leaf.demand,
-                    leaf.sources,
-                    leaf.destinations,
-                    {
-                        "offered": int(leaf.offered.amount / self._q),
-                        "delivered": int(leaf.delivered.amount / self._q),
-                    },
-                )
-            return
-        self._check("delivery", "placement", "replay")
-        names = ("offered", "delivered")
-        if self._kind == "placement":
-            names += ("lost_capacity", "lost_path")
-        if self._live is None:
-            for row in self._case["demands"]:
-                units = {name: row[f"{name}_units"] for name in names}
-                yield row["demand"], (), (), units
-            return
-        columns = [self._live.study.value(name, self.index) for name in names]
-        for demand, *amounts in zip(self._live.demands, *columns, strict=True):
-            units = [int(read_fraction(amount) / self._q) for amount in amounts]
-            yield demand, (), (), dict(zip(names, units, strict=True))
-
     @property
     def lsp_plans(self) -> tuple[LspPlan, ...]:
         """The plan of each mesh demand, if the run kept `plan`."""
         self._check("lsp_plans", "placement")
         if self._live is None:
+            kept = self._case["rows"]
             rows = [
                 (row["demand"], row["expansion"], pair)
-                for row in self._case["rows"]
+                for row in (kept if kept.column("plan", delivery=True) else ())
                 if (plan := row["result"].get("plan")) is not None
                 # A demand outside the meshes has a reason in place of its pairs.
                 for pair in plan.get("pairs", ())
@@ -1475,8 +1449,17 @@ def _remaining(
     q: Fraction,
     capacities: Iterable[tuple[int, Fraction]] = (),
 ) -> tuple[tuple[int | Fraction, int | Fraction], ...]:
+    from netlab_model import open_capacities
+
+    case, drained = _case_rows(model, held)
+    return open_capacities(
+        model, network, case, q, drained=drained, capacities=capacities
+    )
+
+
+def _case_rows(model: Model, held: Mapping[str, Any]) -> tuple[CaseRows, ActionTargets]:
     """Resolve the recorded failures and hard drain to the rows Model takes."""
-    from netlab_model import ActionTargets, CaseRows, open_capacities
+    from netlab_model import ActionTargets, CaseRows
 
     nodes = model.nodes
     link_row = partial(_link_row, model)
@@ -1511,14 +1494,7 @@ def _remaining(
         drop_links=dropped.links,
         drop_edges=dropped.edges,
     )
-    return open_capacities(
-        model,
-        network,
-        case,
-        q,
-        drained=rows(held["drained"]["hard"]),
-        capacities=capacities,
-    )
+    return case, rows(held["drained"]["hard"])
 
 
 def _load_directions(

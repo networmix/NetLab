@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
 from functools import cache
@@ -18,6 +18,7 @@ from ._comparison import (
     scalar_facts,
     unpack_scalar,
 )
+from ._demand_columns import column_reader, demand_column
 from ._run_course import NEEDS_DELIVERY, NEEDS_RECOVERY
 from ._scale_stop import scale_message, scale_stop
 from ._screen_groups import FailureGroups, failure_kind_facts, object_key
@@ -724,27 +725,33 @@ def demand_address(question: str, study: int, case: int) -> str:
     return object_key([question, study, case])
 
 
-def demand_units(case: Object) -> list:
+def demand_units(study: Object) -> Callable[[Object], list]:
+    """Read the ends, the offer and the delivery of each demand of a study's cases.
+
+    A replay does not say between which ends its demands go.
+    """
     endpoints: dict[str, tuple[set[str], set[str]]] = defaultdict(
         lambda: (set(), set())
     )
-    if "failed" in case or "demands" not in case:
-        return []
-    for leaf in () if "pairs" in case else case["rows"]:
+    for leaf in study["registry"]["leaves"] if "registry" in study else ():
         left, right = endpoints[leaf["demand"]]
         left.update(leaf["sources"])
         right.update(leaf["destinations"])
-    return [
-        [
-            name,
-            ", ".join(sorted(endpoints[name][0])),
-            ", ".join(sorted(endpoints[name][1])),
-            demand["offered_units"],
-            demand["delivered_units"],
+    ends = {
+        name: tuple(", ".join(sorted(side)) for side in sides)
+        for name, sides in endpoints.items()
+    }
+
+    def units(
+        names: Sequence[str], offered: Sequence[int], delivered: Sequence[int]
+    ) -> list:
+        return [
+            [name, *ends.get(name, ("", "")), *amounts]
+            for name, *amounts in zip(names, offered, delivered, strict=True)
         ]
-        for demand in case["demands"]
-        for name in (demand["demand"],)
-    ]
+
+    read = column_reader(study, units, "offered", "delivered")
+    return lambda case: [] if "demands" not in case else read(case)
 
 
 def _p99(
@@ -791,8 +798,8 @@ def _static(
     weight = read_fraction(case[weight_kind])
     reading: dict[str, Reading] = {}
     if "demands" in case:
-        offered = sum(row["offered_units"] for row in case["demands"])
-        delivered = sum(row["delivered_units"] for row in case["demands"])
+        offered = sum(demand_column(case, "offered"))
+        delivered = sum(demand_column(case, "delivered"))
         reading = {
             "offered_rate": Reading(
                 offered * read_fraction(answer["q"]), answer["rate_unit"]
@@ -801,15 +808,13 @@ def _static(
                 delivered * read_fraction(answer["q"]), answer["rate_unit"]
             ),
             "excused": Reading(
-                sum(row["excused_units"] for row in case["demands"])
-                * read_fraction(answer["q"]),
+                sum(demand_column(case, "excused")) * read_fraction(answer["q"]),
                 answer["rate_unit"],
             ),
             "path": Reading(None, answer["rate_unit"], reason="replay-loss")
             if answer["result"]["kind"] == "replay"
             else Reading(
-                sum(row["lost_path_units"] for row in case["demands"])
-                * read_fraction(answer["q"]),
+                sum(demand_column(case, "lost_path")) * read_fraction(answer["q"]),
                 answer["rate_unit"],
             ),
             "delivery": Reading(
@@ -1119,6 +1124,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
             time_runs = run[question["name"]].time_studies[index].runs if timed else ()
             several = any(len(steps(each)) > 1 for each in time_runs)
             placed = placed_losses(lists, question["name"], index) if timed else {}
+            units = None if timed else demand_units(study)
             for i in range(len(study["runs" if timed else "cases"])):
                 ref = CaseRef(revision, question["name"], index, i, timed)
                 if timed:
@@ -1155,11 +1161,11 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
                         ),
                     )
                 observations.append(replace(entry, several_events=several))
-                if not timed:
+                if units is not None:
                     demands[demand_address(ref.question, index, i)] = [
                         answer["rate_unit"],
                         answer["q"],
-                        demand_units(study["cases"][i]),
+                        units(study["cases"][i]),
                     ]
     return ScreenRow(
         doc["row"],

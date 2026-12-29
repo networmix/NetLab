@@ -6,11 +6,12 @@ from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 from netlab_model import fraction_text, read_fraction
 
-from .results import _load_directions, _remaining
+from .results import _case_rows, _load_directions
 
 if TYPE_CHECKING:
     from netlab_model import Answer, Request
@@ -193,7 +194,7 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
     A case outside the recorded load selection has an empty load map. Only an
     explicit case reference allows replay.
     """
-    from netlab_model import Refused, resolved_network
+    from netlab_model import OpenCapacities, Refused, resolved_network
 
     from ._link_label import LinkLabels
     from ._screen_data import demand_address
@@ -219,6 +220,7 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
         key: str(index)
         for index, key in enumerate(key for pair in pairs for _, key in pair)
     }
+    text = cache(fraction_text)
     states: dict[str, int] = {}
     capacities: list[list[str | None]] = []
     cases: Object = {}
@@ -228,6 +230,7 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
         if answer is None or answer["result"]["kind"] not in {"placement", "max_scale"}:
             continue
         studies = answer["result"]["studies"]
+        remaining = OpenCapacities(model, network, read_fraction(answer["q"]))
         study_indices = range(len(studies)) if ref is None else (ref["study_index"],)
         for index in study_indices:
             study = studies[index]
@@ -241,14 +244,13 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
                 if state not in states:
                     states[state] = len(capacities)
                     try:
-                        left = _remaining(
-                            model, network, held, read_fraction(answer["q"])
-                        )
+                        rows, drained = _case_rows(model, held)
+                        left = remaining.left(rows, drained=drained)
                     except Refused:
                         capacities.append([None] * len(directions))
                     else:
                         capacities.append(
-                            [fraction_text(amount) for side in left for amount in side]
+                            [text(amount) for side in left for amount in side]
                         )
                 readings = case
                 if ref is not None:

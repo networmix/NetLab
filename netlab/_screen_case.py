@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from netlab_model import read_fraction
 
 from ._case_time import static_case
+from ._demand_columns import demand_column
 from ._screen_data import (
     CaseRef,
     Object,
@@ -97,13 +98,6 @@ def _page(items: Sequence[Object], options: Object, context: str) -> Object:
         total=len(items),
         next=f"{tag}:{stop}" if stop < len(items) else None,
     )
-
-
-def _volumes(case: Object, quantum: Fraction) -> tuple[Fraction, Fraction]:
-    demands = case["demands"]
-    offered = sum((row["offered_units"] for row in demands), 0) * quantum
-    delivered = sum((row["delivered_units"] for row in demands), 0) * quantum
-    return offered, delivered
 
 
 def _static_losses(
@@ -611,8 +605,10 @@ def record_case_view(
             kind = "occurrences" if "occurrences" in row else "chance"
             lost = None
             if "demands" in row:
-                offered, delivered = _volumes(row, quantum)
-                lost = Quantity(offered - delivered, unit)
+                offered, delivered = (
+                    sum(demand_column(row, name)) for name in ("offered", "delivered")
+                )
+                lost = Quantity((offered - delivered) * quantum, unit)
             healthy = i == 0 and _takes_nothing(study)
             case_data.append((healthy, kind, read_fraction(row[kind]), lost, False))
         selection = dict(question=question, study=study["name"], state=study["state"])

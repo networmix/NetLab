@@ -9,6 +9,7 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Literal, cast
 
+from .._demand_columns import demand_reader
 from .._limits import delay_percentile, limit_unit
 from .._losses import WeightedLoss
 from .bandwidth import Availability, _availability
@@ -161,7 +162,7 @@ def demand_classes(model: Model, names: Sequence[str]) -> dict[int, tuple[str, .
 
 def _class_losses(
     study: Sequence[Case],
-    amounts: Sequence[tuple[Case, Mapping[str, Fraction], Mapping[str, Fraction]]],
+    amounts: Sequence[tuple[Case, Fraction, Fraction]],
     priority: int | None,
     names: tuple[str, ...],
     rate: Callable[[Fraction | int], EventShare],
@@ -171,10 +172,8 @@ def _class_losses(
     multiplier = lcm(*(Fraction(case.weight).denominator for case, *_ in amounts))
     satisfied: dict[int, Fraction | None] = {}
     weights: list[tuple[Fraction, int]] = []
-    for case, offers, deliveries in amounts:
+    for case, offer, delivery in amounts:
         weight = case.weight
-        offer = sum((offers[name] for name in names), Fraction(0))
-        delivery = sum((deliveries[name] for name in names), Fraction(0))
         total.add(weight, offer, offer - delivery)
         share = delivery / offer if offer else None
         satisfied[case.index] = share
@@ -221,17 +220,25 @@ def study_losses(
             return draw_share(int(weight), draws, significance)
         return CaseShare(Fraction(weight))
 
-    amounts = [
-        (
-            case,
-            {name: rate.amount for name, rate in case.offered.items()},
-            {name: rate.amount for name, rate in case.delivered.items()},
-        )
-        for case in drawn
-    ]
     first = drawn[0]
-    names = tuple(amounts[0][1])
+    names = tuple(first.offered)
     classes = [(None, names), *demand_classes(first.model, names).items()]
+
+    def volumes(
+        unit: Fraction, names: Sequence[str], *columns: Sequence[int | Fraction]
+    ) -> list[tuple[Fraction, Fraction]]:
+        """What each class offers in a case, and what arrives."""
+        offers, deliveries = (dict(zip(names, one, strict=True)) for one in columns)
+        return [
+            (
+                unit * sum(offers[name] for name in members),
+                unit * sum(deliveries[name] for name in members),
+            )
+            for _, members in classes
+        ]
+
+    read = demand_reader(volumes, "offered", "delivered")
+    amounts = [(case, read(case)) for case in drawn]
 
     weights = {case.index: case.weight for case in drawn}
     broken: dict[tuple[str, int | None], set[int]] = defaultdict(set)
@@ -249,8 +256,14 @@ def study_losses(
         draws or None,
         significance,
         tuple(
-            _class_losses(study.judged_cases, amounts, priority, members, rate)
-            for priority, members in classes
+            _class_losses(
+                study.judged_cases,
+                [(case, *classes_of[place]) for case, classes_of in amounts],
+                priority,
+                members,
+                rate,
+            )
+            for place, (priority, members) in enumerate(classes)
         ),
         tuple(
             LimitLosses(

@@ -160,6 +160,10 @@ class Moment:
             total[row.demand] = total.get(row.demand, Fraction(0)) + amount
         return {key: Quantity(value, self.rate_unit) for key, value in total.items()}
 
+    def _total(self, name: str) -> Fraction:
+        """The rate of all demands together, as a case gives it."""
+        return sum((getattr(row, name).amount for row in self.rows), Fraction(0))
+
     @property
     def offered(self) -> dict[str, Quantity]:
         return self._rates("offered")
