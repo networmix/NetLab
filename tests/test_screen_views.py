@@ -1825,6 +1825,7 @@ def test_case_sentence_rounds_without_changing_loss_amounts():
         "delivered_units": offered,
         "lost_path_units": 0,
         "lost_capacity_units": 0,
+        "excused_units": 0,
     }
     affected = {
         **healthy,
