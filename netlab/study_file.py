@@ -638,9 +638,10 @@ class _StudyOrigins(Origins):
                 yield (*key, *rest), _place(doc, (*path, *rest))
 
     def _original(self, path: _Path, current: Place, rules: int) -> Place | None:
-        """Where a refused model has a path from, or None if a step has changed it.
+        """Where a refused model has a path from, or None if that is unknown.
 
-        `current` is the place in the step that was refused.
+        `current` is the place that the recipe knows: the step that was refused, or
+        the earlier step that wrote the value.
         """
         doc = self.doc
         assert doc is not None
@@ -652,13 +653,15 @@ class _StudyOrigins(Origins):
             origin = self.known.get(record)
         elif (origin := self.known.get(record)) is None:
             return current
-        if origin is None or (
+        if origin is None:
+            return None
+        if (
             rest
             and origin.kept is not None
             and rest not in origin.kept
             and _field(self.current, path) is not _MISSING
         ):
-            return None
+            return current
         if isinstance(origin.source, Document):
             assert origin.path is not None
             return origin.source.place(*origin.path)

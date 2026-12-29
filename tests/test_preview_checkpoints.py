@@ -240,13 +240,13 @@ def test_places_describe_the_last_call(tmp_path):
     (
         # The value of the first step is still there.
         ((NODES, "A"), "", [5, 7]),
-        ((NODES, "  - edit: {kind: 17}\n", "A"), "", [8]),
+        ((NODES, "  - edit: {kind: 17}\n", "A"), "", [7, 8]),
         ((RULES, "  - edit: {kind: rule}\n", "B"), "", [8]),
         ((SWAPPED, "  - edit: {kind: rule}\n", "A"), "", [8]),
         (
             ("  - edit: {kind: 17}\n", "A"),
             "network:\n  nodes: {A: {asn: 7}, B: {}}\n",
-            [5],
+            [4, 5],
         ),
         (
             (
@@ -259,7 +259,7 @@ def test_places_describe_the_last_call(tmp_path):
         ),
     ),
 )
-def test_a_refusal_names_no_line_that_a_step_has_changed(
+def test_a_refusal_names_the_step_that_changed_a_value_and_not_its_old_line(
     tmp_path, entries, start, lines
 ):
     *before, node = entries
