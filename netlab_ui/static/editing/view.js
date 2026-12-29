@@ -5,8 +5,10 @@ import { networkOf } from "../map/network.js";
 const step = one => one !== null && typeof one === "object" ? one.position ?? one.value : one;
 /** A path without the step of a recipe that adds this part of the model, as a Draft wants it. */
 const inner = path => path[0] === "recipe" && path[2] === "add" ? path.slice(3) : path;
-/** The path of a place that NetLab names in a file, as a Draft wants it. */
-export const pathOfPlace = ({ key_path: keys }) => inner(keys.map(step));
+/** The path of a place that NetLab names in a file, with the step of a recipe around it. */
+export const pathInFile = ({ key_path: keys }) => keys.map(step);
+/** The same as a Draft wants it. */
+export const pathOfPlace = place => inner(pathInFile(place));
 
 /** Tells whether a record describes one object by its name, and not a family or the copies of a blueprint. */
 function alone({ id, path, others }) {

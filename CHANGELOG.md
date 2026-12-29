@@ -208,7 +208,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   through Undo or Redo resumes any pending check for that text.
   A change of the AS or the eBGP export of one member of a family, or of one copy of a
   blueprint, is written for that node. What the file says of the others stays as it is written, so a variable
-  there, such as `asn: $as`, still changes them in a study.
+  there, such as `asn: $as`, still changes them in a study. A rule that reaches other nodes
+  too, such as one on `'**'`, is not taken apart: the page names its line and tells what to
+  write instead.
   The YAML editor uses shorter labels for search and line navigation.
   A diagnostic in another file names that file and opens it at the line when available.
 - **Run and edit status**: **Run** and **Stop** share a place in the header across the

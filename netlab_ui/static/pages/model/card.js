@@ -147,12 +147,13 @@ export function createCard(desk) {
   }
 
   /** What the nodes announce to other AS. Nothing where BGP does not run, unless a node has the policy all the same. */
-  function exportField(nodes) {
+  function exportField(item) {
+    const { nodes } = item;
     const speakers = new Set(desk.view.domains.filter(one => one.routing === "bgp").flatMap(one => one.nodes));
     if (!nodes.some(({ id, ebgp_export: value }) => speakers.has(id) || value === "own")) return "";
     const held = [...new Set(nodes.map(one => one.ebgp_export ?? "all"))], key = tupleKey(["ebgp_export", ...nodes.map(({ id }) => id)]);
     const choice = select([...held.length > 1 ? [["", text.as.several]] : [], ...["all", "own"].map(one => [one, readable(one)])], held.length > 1 ? "" : held[0]);
-    entry(choice, current(() => desk.choose(key, () => forms.setExport(nodes, choice.value))));
+    entry(choice, current(() => desk.choose(key, () => forms.setFact(item, "ebgp_export", choice.value))));
     desk.waitWith(key, choice);
     return tip(field(text.as.export, choice), text.as.exportTip);
   }
@@ -170,10 +171,10 @@ export function createCard(desk) {
       const held = [...new Set(item.nodes.map(one => one.asn ?? null))], one = held.length === 1 ? held[0] : null, known = forms.systems();
       const choice = select([...one === null ? [["", held.length > 1 ? text.as.several : text.as.none]] : [], ...known.map(asn => [String(asn), text.as.name(asn)]), ["new", `${text.as.add}…`]], one === null ? "" : String(one));
       const key = tupleKey(["asn", ...item.nodes.map(({ id }) => id)]);
-      entry(choice, current(() => choice.value === "new" ? forms.newSystem(item.nodes) : desk.choose(key, () => forms.setSystem(item.nodes, Number(choice.value)))));
+      entry(choice, current(() => choice.value === "new" ? forms.newSystem(item) : desk.choose(key, () => forms.setSystem(item, Number(choice.value)))));
       desk.waitWith(key, choice);
       made.push(field(text.as.title, choice));
-      made.push(exportField(item.nodes));
+      made.push(exportField(item));
     }
     const path = item.kind !== "place" && new Set(item.nodes.map(one => tupleKey(one.path))).size === 1 ? node.path : null;
     if (path?.length >= 3 && path.at(-2) === "nodes" && (item.copies > 1 || item.kind === "node" && !/\]$/.test(node.id)) && !String(path.at(-1)).includes("[")) {

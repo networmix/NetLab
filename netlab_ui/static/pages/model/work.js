@@ -515,7 +515,7 @@ export function createWork(host, app) {
       onEmpty: ({ spot }) => { if (assigning !== null) return; if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); },
       assigning: () => assigning,
       onPart: () => { if (assigning !== null) assign(null); },
-      onAssign: ({ nodes }) => { if (valid && !readOnly()) { toAssign.push({ asn: assigning, ids: nodes.map(one => one.id) }); assignNext(); } },
+      onAssign: item => { if (valid && !readOnly()) { toAssign.push({ asn: assigning, item }); assignNext(); } },
       legendAction: (layer, part) => layer === "as" && valid && !readOnly() && map.level.items.some(one => one.nodes.length) ? [
         assigning !== null ? tip(button(text.as.done, () => finishAssigning(), { class: "done" }), text.as.hint(assigning))
           : typeof part === "number" ? tip(button(text.as.assign, () => { desk.assign(part); }, { class: "assign" }), text.as.hint(part)) : "",
@@ -537,10 +537,10 @@ export function createWork(host, app) {
   /** Changes the text for the next mark that a person has picked, so that each has its own Undo. It waits while NetLab checks the one before. */
   async function assignNext() {
     if (setting || check.waiting || !toAssign.length) return;
-    const { asn, ids } = toAssign.shift(), nodes = desk.view.nodes.filter(one => ids.includes(one.id) && one.asn !== asn);
-    if (nodes.length) {
+    const { asn, item } = toAssign.shift(), ids = new Set(item.nodes.map(one => one.id));
+    if (desk.view.nodes.some(one => ids.has(one.id) && one.asn !== asn)) {
       setting = true;
-      const said = await forms.setSystem(nodes, asn).finally(() => { setting = false; });
+      const said = await forms.setSystem(item, asn).finally(() => { setting = false; });
       if (typeof said === "string") { toAssign = []; if (onModel()) forms.refused(said); }
     }
     assignNext();
