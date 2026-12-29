@@ -181,6 +181,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   bytecode, which took more than a second in each command. A package updated during a run
   is still noticed, but a file edited in place is not. See [what identifies a
   package](docs/run_record_identity.md#what-identifies-a-package).
+- **Earlier start of a worker**: `netlab run` and `netlab build` start their first worker process
+  at once, so it loads Python and the packages while the command reads the files.
 - **One check of each answer**: a run checks a finished answer once, as it writes the document,
   and no longer builds the model again from its text or checks the answer again to seal the
   record. Opening a record checks it in full, as before. `NETLAB_CHECK_EVERY_BUILD=1` makes a

@@ -317,6 +317,17 @@ def _cmd_model(args: argparse.Namespace, _machine: bool) -> _Reply:
 
 
 def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
+    from .tasks import early_worker
+
+    solvers = (
+        () if args.command == "build" else ("ngraph.frontend", "netlab_sim.frontend")
+    )
+    # Python and the packages load there while this process reads the files.
+    with early_worker("netlab.jobs", *solvers):
+        return _run_rows(args, _machine)
+
+
+def _run_rows(args: argparse.Namespace, _machine: bool) -> _Reply:
     from netlab_model import Refused
 
     from .jobs import ModelJob, _check_paths

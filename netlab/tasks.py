@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import ctypes
 import gc
+import importlib
 import math
 import multiprocessing
 import os
 import signal
 import sys
+from collections.abc import Iterator
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from functools import cache
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
@@ -36,24 +38,91 @@ def _respond(
         channel.send((False, RemoteException(error, format_exc())))
 
 
-def _serve(channel: Connection, initializer: Callable | None, initargs: tuple) -> None:
+def _serve(channel: Connection, modules: tuple[str, ...]) -> None:
     # Large model tables survive many young collections. Scan the oldest
     # generation less often in this spawned worker, leaving the caller alone.
     gc.set_threshold(*gc.get_threshold()[:2], 200)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    if hasattr(signal, "pthread_sigmask"):
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, (signal.SIGINT,))
     if hasattr(os, "register_at_fork"):
         # A fork during a task must not keep a partial reply open in recv().
         os.register_at_fork(after_in_child=channel.close)
     with channel:
-        if initializer is not None:
-            initializer(*initargs)
+        for name in modules:
+            # A task that needs a broken module reports it with its own row.
+            with suppress(Exception):
+                importlib.import_module(name)
         while True:
             try:
-                request = channel.recv()
+                setup, *request = channel.recv()
             except EOFError:
                 return
+            for initializer, arguments in setup:
+                initializer(*arguments)
             _respond(channel, *request)
             del request
+
+
+_Worker = tuple[BaseProcess, Connection]
+
+
+def _start_worker(modules: tuple[str, ...] = ()) -> _Worker:
+    context = multiprocessing.get_context("spawn")
+    channel, child = context.Pipe()
+    process = context.Process(target=_serve, args=(child, modules))
+    try:
+        with child, _quiet_start():
+            process.start()
+    except BaseException:
+        # A worker that has started ends when its channel closes.
+        channel.close()
+        raise
+    return process, channel
+
+
+@contextmanager
+def _quiet_start() -> Iterator[None]:
+    """Keep Ctrl-C from a new process until it ignores the signal by itself.
+
+    The signal reaches the whole process group, and a new process inherits what its
+    parent blocks. The parent gets a signal of this time at the end.
+    """
+    if not hasattr(signal, "pthread_sigmask"):
+        yield
+        return
+    from multiprocessing import resource_tracker
+
+    # The start of the tracker can lift the block, so it comes before.
+    resource_tracker.ensure_running()
+    blocked = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGINT,))
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+
+
+# Workers that no queue has taken yet.
+_early: list[_Worker] = []
+
+
+@contextmanager
+def early_worker(*modules: str) -> Iterator[None]:
+    """Start a worker that imports `modules` while the caller prepares its first task.
+
+    The next queue takes the worker. One that no queue took is stopped at the end.
+    """
+    worker = _start_worker(modules)
+    try:
+        _early.append(worker)
+        yield
+    finally:
+        if worker in _early:
+            _early.remove(worker)
+            process, channel = worker
+            channel.close()
+            process.kill()
+            process.join()
 
 
 def _wait_for_message(
@@ -145,7 +214,7 @@ class TaskQueue:
         self._executor = ThreadPoolExecutor(max_workers=workers)
         self._initializer = initializer
         self._initargs = initargs
-        self._workers: dict[int, tuple[BaseProcess, Connection]] = {}
+        self._workers: dict[int, _Worker] = {}
         self._lock = Lock()
         self._stopping = False
 
@@ -163,7 +232,8 @@ class TaskQueue:
             raise ValueError("timeout must be positive or None")
         return self._executor.submit(self._call, function, args, kwargs, timeout)
 
-    def _worker(self) -> tuple[BaseProcess, Connection]:
+    def _worker(self) -> tuple[_Worker, tuple]:
+        """The process of this thread, and what a new one has to run before its first task."""
         with self._lock:
             if self._stopping:
                 raise CancelledError
@@ -171,19 +241,15 @@ class TaskQueue:
             if key in self._workers:
                 process, channel = self._workers[key]
                 if process.is_alive():
-                    return process, channel
+                    return (process, channel), ()
                 channel.close()
                 process.join()
                 del self._workers[key]
-            context = multiprocessing.get_context("spawn")
-            channel, child = context.Pipe()
-            with child:
-                process = context.Process(
-                    target=_serve, args=(child, self._initializer, self._initargs)
-                )
-                process.start()
-            self._workers[key] = process, channel
-            return process, channel
+            worker = _early.pop() if _early else _start_worker()
+            self._workers[key] = worker
+            if self._initializer is None:
+                return worker, ()
+            return worker, ((self._initializer, self._initargs),)
 
     def _call(
         self,
@@ -192,9 +258,9 @@ class TaskQueue:
         kwargs: dict,
         timeout: float | None,
     ) -> R:
-        process, channel = self._worker()
+        (process, channel), setup = self._worker()
         try:
-            channel.send((function, args, kwargs))
+            channel.send((setup, function, args, kwargs))
             _wait_for_message(process, channel)
             channel.recv_bytes()
             _wait_for_message(process, channel, timeout)

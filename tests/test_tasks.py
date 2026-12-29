@@ -2,6 +2,7 @@
 
 import gc
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -10,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from netlab.tasks import TaskQueue
+import netlab.tasks as tasks
+from netlab.tasks import TaskQueue, early_worker
 
 
 def _late_write(path: Path) -> None:
@@ -29,6 +31,54 @@ def test_old_generation_threshold_is_local_to_worker():
         assert threshold[2] == 200
         assert gc.get_threshold() == original
     assert gc.get_threshold() == original
+
+
+def _imported(name: str) -> tuple[int, bool]:
+    return os.getpid(), name in sys.modules
+
+
+def test_next_queue_takes_an_early_worker():
+    with early_worker("no_such_module", "colorsys"):
+        with TaskQueue() as queue:
+            first, imported = queue.submit(_imported, "colorsys").result(timeout=25)
+            assert imported
+            assert queue.submit(os.getpid).result(timeout=25) == first
+        with TaskQueue() as queue:
+            assert queue.submit(os.getpid).result(timeout=25) != first
+
+
+def test_unused_early_worker_stops_with_its_caller():
+    with pytest.raises(ValueError, match="mistake"), early_worker("colorsys"):
+        (worker,) = tasks._early
+        raise ValueError("mistake")
+    assert not tasks._early and worker[0].exitcode == -signal.SIGKILL
+
+
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs process groups")
+def test_interrupt_during_an_early_start_is_quiet(tmp_path):
+    script = tmp_path / "early.py"
+    script.write_text(
+        """import os, signal, time
+from netlab.tasks import early_worker
+if __name__ == "__main__":
+    try:
+        with early_worker("netlab.jobs"):
+            os.killpg(0, signal.SIGINT)
+            time.sleep(20)
+    except KeyboardInterrupt:
+        print("interrupted")
+"""
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        start_new_session=True,
+        # A shell can start a job in the background with the signal ignored.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler),
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (0, "interrupted\n", "")
 
 
 def test_timeout_stops_work_and_queue_recovers(tmp_path):
