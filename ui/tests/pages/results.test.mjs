@@ -653,6 +653,18 @@ test("a network under planned work is named by the work, on its tab and in the a
   assert.deepEqual([links.includes("During work of plane"), links.includes("No failure")], [true, true]);
 });
 
+test("the count of failures says how many of the rows had no traffic", async () => {
+  const idle = read(0, 2, { gaps: [{ kind: "no_traffic", count: 1 }] }), one = list("lost", "node", 3);
+  const summary = { ...one.summary, after: idle }, volume = { value: { approx: 6600, exact: "6600", unit: ["Gb/s", "s"] }, bound: "exact", at_case: lost("a", 0) };
+  const shown = async more => { const each = { ...one, summary: { ...summary, ...more } }; return (await results({ questions: [question("lost")], lists: [each], list: { ...each, rows: [lost("a", 0)], found: 1 } })).host; };
+  const host = await shown({ excused_volume: volume });
+  const metric = id => classed(host, "metric").find(node => node.attributes["data-metric"] === id);
+  assert.match(metric("loss_after").textContent, /0 of 2 failures · no traffic in 1 of 3/);
+  // The excused volume stands among the other figures and not in a row above them.
+  assert.equal(classed(host, "figures").length, 1);
+  assert.match(metric("largest_excused_volume").textContent, /6,600 Gb/);
+});
+
 test("two losses of one failure have one decimal place each", async () => {
   const row = (address, after, during) => { const one = lost(address, after); return { ...one, during: { share: during, interval: null }, readings: { ...one.readings, during: exact(during) } }; };
   const one = list("cut", "link", 3);

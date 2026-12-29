@@ -6,6 +6,7 @@ either one shows the same answer.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Context, Decimal
@@ -255,7 +256,16 @@ def _time_run_label(run: TimeRun) -> str:
 
 def row_label(row: str | None, coordinates: Mapping[str, object]) -> str:
     """Name a row and its place in the study."""
-    places = [f"{name}={value}" for name, value in coordinates.items()]
+
+    def said(value: object) -> str:
+        """A text that reads as a number, as true or as null stands in quotes."""
+        try:
+            json.loads(value if isinstance(value, str) else "-")
+        except ValueError:
+            return str(value)
+        return f'"{value}"'
+
+    places = [f"{name}={said(value)}" for name, value in coordinates.items()]
     return " ".join([row or "run", *places])
 
 

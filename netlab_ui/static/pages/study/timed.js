@@ -2,10 +2,10 @@ import { svgElement as svg } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
-import { apart, exactEnd, exactShares, greatest, lacking, lackingTip } from "../../metrics/reading.js";
+import { apart, exactEnd, exactShares, lacking, lackingTip } from "../../metrics/reading.js";
 import { axisPercent, momentText, quantityReadingTexts, readableQuantities, readableReadingFormatter, tooltipQuantityText, tooltipShareText } from "../../quantity.js";
 import { amountTip, studyClock } from "./amounts.js";
-import { overviewTable } from "./compare.js";
+import { caseLink, excusedCells, excusedName, maximumText, overviewTable } from "./compare.js";
 import { swatch } from "./marks.js";
 import { over, same, stateTip, variantHeading } from "./names.js";
 import { text } from "./text.js";
@@ -51,20 +51,6 @@ function rankedLoss(series, width, comparison) {
         name ? `${name} · ${words.phase[phase]}` : words.phase[phase]))));
 }
 
-function caseLink({ case_ref: ref, several_events }, link, variant, axis, label = null, exact = null) {
-  const words = text.timed;
-  const caption = label ?? (several_events ? words.run : words.case);
-  if (!ref) return tip(element("span", { title: exact }, caption), exact);
-  const run = variant?.rows.find(one => one.revision === ref.record_revision);
-  const name = run?.point;
-  const href = link(ref, several_events ? { several_events } : null);
-  const index = (several_events ? words.runRecord : words.caseRecord)(ref.run_index);
-  const title = [exact, variant && variantHeading(axis, variant), name, run?.record ?? run?.row, index].filter(Boolean).join(" · ");
-  const target = element(href ? "a" : "span", { href, title }, caption);
-  if (exact) tip(target, title, { tapFirst: true });
-  return name ? element("span", {}, target, element("small", {}, name)) : target;
-}
-
 function stoppedRuns(rows, variants, link, axis) {
   const words = text.timed;
   return rows.flatMap(row => {
@@ -92,11 +78,6 @@ const isPhase = key => key.startsWith("loss_");
 function maximumTexts(key, readings) {
   if (isPhase(key)) return quantityReadingTexts(readings, { display: "percent" });
   return readableReadingFormatter(readings.map(reading => reading?.value))(readings);
-}
-
-function maximumText(reading, value, largest = true) {
-  if (reading.bound === "at_least") return text.timed.atLeast(value);
-  return largest ? greatest(value, reading.value.approx) : value;
 }
 
 function referenceReading(key, own, peer, value, other, runs) {
@@ -184,7 +165,7 @@ function worstCases(rows, variants, link, axis) {
   });
 }
 
-export function timedComparison(rows, variants, chosen, choose, axis, width, link, more, comparison, other) {
+export function timedComparison(rows, variants, chosen, choose, axis, width, link, more, comparison, other, excused = null) {
   const words = text.timed, byVariant = new Map(rows.map(row => [row.variant_key, row]));
   const table = element("table", { class: "compare", "aria-label": words.title });
   const minimum = 128 + 112 * variants.length;
@@ -221,6 +202,11 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
     const name = key === "loss_simulated" || key === "loss_at_end" ? metricName(key) : words[key];
     return element("tr", {}, element("th", { scope: "row" }, name), ...cells);
   });
+  if (excused) {
+    const cells = excusedCells(excused, variants, link, axis);
+    body.push(element("tr", { "data-metric": excused.key }, element("th", { scope: "row" }, metricName(excusedName[excused.key])),
+      ...variants.map((variant, i) => element("td", { class: column(variant) }, element("span", { class: "timed-reading" }, cells[i].linked, cells[i].partial)))));
+  }
   table.append(element("tbody", {}, ...body));
   const current = byVariant.get(chosen?.variant_key);
   const chart = current && rankedLoss(current.series, Math.max(280, Math.floor(width)), comparison);

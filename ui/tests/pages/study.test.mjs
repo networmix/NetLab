@@ -741,6 +741,28 @@ test("Overview names the axis, the median and an arithmetic mean of paired ratio
   assert.deepEqual(noted[0].find("p").map(one => one.textContent), ["Healthy", "During work of p", "During work of p · Worst"]);
 });
 
+test("the most excused traffic is one row among the losses, with the case and seed of each value", () => {
+  const variants = ["a", "b", "c"].map((label, i) => ({ variant: { type: "str", value: label }, variant_key: label, label, baseline: !i,
+    rows: [{ row: `${label}1`, revision: `${label}1`, point: "seed 7" }, { row: `${label}2`, revision: `${label}2`, point: "seed 8" }] }));
+  const rate = approx => ({ approx, exact: `${approx}/1`, unit: "Gb/s" }), runs = { used: 2, planned: 2 };
+  const read = (variant_key, value, more) => ({ variant_key, value: value === null ? null : rate(value), bound: value === null ? null : "exact", known: 2, total: 2, gaps: [], runs, points: [0, value ?? 0].map(one => ({ value: rate(one), included: true })), ...more });
+  const case_ref = { record_revision: "a2", question: "ask", study_index: 0, case_index: 31 };
+  const missing = { known: 0, gaps: [{ kind: "not_recorded", state: "Not recorded", message: "Why.", count: 2 }], points: [], runs: { used: 0, planned: 2 } };
+  const excused = { key: "excused", question: "ask", variants: [read("a", 875, { case_ref }), read("b", 0, { case_ref }), read("c", null, missing)] };
+  const answer = { axis: null, variants, metrics: [], point_count: 2, descriptive: { question: "ask" } };
+  const link = ref => `#/case=${ref.case_index}`, drawn = more => comparison(answer, { wide: true, overview: true, choose() {}, link, ...more });
+  for (const wide of [true, false]) {
+    const table = drawn({ wide, excused }), text = table.textContent;
+    assert.match(text, /Loss.*Most traffic excused/);
+    assert.match(text, /875 Gb\/s Case 31 · seed 8/);
+    assert.match(text, /Not recorded/);
+    // Nothing excused is 0 and leads to no case.
+    assert.match(text, /0 Gb\/s/);
+    assert.deepEqual(table.find("a").map(one => one.attributes.href), ["#/case=31"]);
+  }
+  assert.equal(drawn({}), null);
+});
+
 test("a comparable median says once how the rows rounded their traffic", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 2, planned: 2 };
   const cell = { variant, median: { approx: 1 }, text: "1", points: [point("first", true)], runs };
@@ -1033,7 +1055,7 @@ test("Study Cases names a different record in the most excused cell", () => {
     case_records: { loss: "study/loss.run.json", excused: "study/other.run.json" },
     sort: [], total: 2, offset: 0, runs: { used: 2, planned: 2 },
     rows: [other, loss].map(ref => ({
-      case_ref: loss, excused_case_ref: ref, excused: { approx: 40, exact: "40/1", unit: "Gb/s" },
+      case_ref: loss, excused_case_ref: ref, excused: { approx: 40, exact: "40/1", unit: "Gb/s" }, excused_point: "seed 12",
     })),
   };
   const table = narrow => rowsPanel(found, { tab: "cases" }, { narrow, find() {}, move() {}, open: ref => ref.record_revision })
@@ -1044,4 +1066,5 @@ test("Study Cases names a different record in the most excused cell", () => {
   assert.equal(crossRecord.attributes.title, "40 Gb/s · study/other.run.json");
   assert.equal(sameRecord.attributes.title, "40 Gb/s");
   assert.equal(crossRecord.find("a")[0].attributes.href, "excused");
+  assert.equal(crossRecord.find("small")[0].textContent, "Case 3 · seed 12");
 });

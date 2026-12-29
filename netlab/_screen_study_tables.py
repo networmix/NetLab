@@ -715,6 +715,8 @@ def study_table(
         }
         if point := point_names.get(_source_row(row)):
             result["point"] = point
+        if (source := row.get("excused_row")) and (point := point_names.get(source)):
+            result["excused_point"] = point
         if table == "case_summary":
             result["runs_planned"] = planned_runs[_key(row["variant"])]
         if stop := row.get("time_stop"):

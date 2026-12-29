@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from netlab import ModelJob, answer_readings, read_run, run_jobs
-from netlab._view_summary import _study_label
+from netlab._view_summary import _study_label, row_label
 from netlab.artifacts import fingerprint
 from netlab.cli import main
 from netlab.metrics import model
@@ -450,6 +450,9 @@ def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
     assert answer_text(failover, "healthy") == ["healthy 100 Gb/s"]
     # A list of maintenance records also asks with none of them done.
     assert _study_label(None, []) == " with no maintenance"
+    # Two variants whose values look alike are told apart by their types.
+    assert row_label("r", {"release": 1, "seed": 3}) == "r release=1 seed=3"
+    assert row_label("r", {"release": "1", "cut": "a b"}) == 'r release="1" cut=a b'
 
 
 def test_a_line_checks_the_answer_once(tmp_path):

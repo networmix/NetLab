@@ -384,6 +384,9 @@ export function mount(host, app) {
     };
     const loss = (id, found, counts) => {
       const count = counts && numberOf(found) !== null ? [found.base?.approx !== 0 ? text.change(found.higher, found.lower, found.total, one) : text.lossIn(found.losing, found.total, one)] : [];
+      // A failure that leaves nothing to deliver is a row without a loss, and the count above does not have it.
+      const idle = count.length ? found.gaps.reduce((sum, gap) => sum + (gap.kind === "no_traffic" ? gap.count : 0), 0) : 0;
+      if (idle) count.push(text.idleIn(idle, found.total + idle));
       const lines = id === "loss_after" ? exactEnd(found, simulated) : [];
       const below = [...count, ...unknown(found)].join(" · ");
       return metric(id, atCase(lossText(found), found.at_case, lines, found), { below: below || null });
@@ -405,7 +408,7 @@ export function mount(host, app) {
       ...spared ? [metric("excused",
         readable({ ...spared, at_case: summary.excused_case }, { largest: true, beside: beside.excused }),
         { label: excusedMetric.name, description: `${excusedMetric.shows} ${excusedMetric.computed}`,
-          below: summary.excused_case ? element("a", { href: opens(list, summary.excused_case) }, caseName(summary.excused_case)) : null })] : []);
+          below: summary.excused_case ? element("a", { href: opens(list, summary.excused_case) }, caseName(summary.excused_case)) : null })] : [], ...excusedVolume(list));
   }
 
   /** A link by its two nodes, and by its own name too where several links join them. */
@@ -413,12 +416,11 @@ export function mount(host, app) {
 
   function excusedVolume(list) {
     const reading = list?.summary?.excused_volume;
-    if (!reading) return "";
+    if (!reading) return [];
     const witness = reading.at_case;
     const href = placeOf(list.question, [list])({ study: list.study, run: witness.case });
     const below = element("a", { href }, `${runName(witness)} · ${caseName(witness)}`);
-    return element("div", { class: "figures" }, plainMetric("largest_excused_volume",
-      readable(reading), { below }));
+    return [plainMetric("largest_excused_volume", readable(reading), { below })];
   }
   /** The fullest link of a failure. Others as full are counted by direction, so the arrow gives the direction of this one. */
   const fullestLink = link => !link.share ? "–" : link.ties ? text.tied(named(text.flow(link.from, link.to), link), link.ties) : named(text.between(link.from, link.to), link);
@@ -539,7 +541,9 @@ export function mount(host, app) {
       : [comparison(chosen, other), figures(chosen, chosen.units, view, other), ...chosen.failures ? [search(list, chosen), ...table(list, chosen, other)]
         : [element("p", {}, element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.map))]];
     const below = [warnings([...view.warnings, ...view.notice ? [] : view.issues]), view.questions.length && !view.notice?.empty ? more("answers", text.answers, questions(view)) : ""];
-    const drawn = [head(tabs, shown, tables, compares), excusedVolume(chosen), ...body(), ...below];
+    // The page of one run and the list of runs have no figures that it could join.
+    const volume = chosen && (single || chosen.several_events) ? excusedVolume(chosen) : [];
+    const drawn = [head(tabs, shown, tables, compares), ...body(), volume.length ? element("div", { class: "figures" }, ...volume) : "", ...below];
     places.unfold(drawn);
     host.replaceChildren(recordNotice(app, view.notice), ...told, ...drawn);
     // On a narrow screen the tabs scroll, and the chosen one may stand outside.

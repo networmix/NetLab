@@ -118,8 +118,9 @@ export function placeTip(trigger, box, selector, previous) {
       shorter = rect(room.left, top, room.width, clear, room.fromBottom, room.side);
     }
   }
-  // When every full-sized position covers a control, stop before a control if enough text will still fit.
-  if (least && shorter) best = shorter;
+  // When every full-sized position covers a control, stop before a control if enough text will still fit. The button of
+  // an explanation is its last line, so such a box keeps its height.
+  if (least && shorter && !box.querySelector("button")) best = shorter;
   style.width = `${best.width}px`;
   style.maxHeight = `${best.height}px`;
   move(best);
