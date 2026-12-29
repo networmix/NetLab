@@ -119,21 +119,17 @@ def test_cli_reports_a_publication_error_and_keeps_previous_bytes(
     capsys.readouterr()
     publish = jobs._publish
 
-    def incomplete(job, worker, **kwargs):
-        assert worker.file is not None
-        staged = worker.file.path
-        record = _read(staged)
-        del answer_of(record, "healthy")["q"]
-        staged.write_text(json.dumps(record))
+    def another_row(job, worker, **kwargs):
+        worker.record["row"] = "another"
         return publish(job, worker, **kwargs)
 
     next_output = tmp_path / "next"
     arguments[-1] = str(next_output)
-    monkeypatch.setattr(jobs, "_publish", incomplete)
+    monkeypatch.setattr(jobs, "_publish", another_row)
     with pytest.raises(SystemExit) as failure:
         main(arguments)
     assert failure.value.code == 1
-    assert "Temporary output changed" in capsys.readouterr().err
+    assert "does not match its row and coordinates" in capsys.readouterr().err
     assert not (next_output / path.name).exists()
     assert path.read_bytes() == previous
 

@@ -275,7 +275,6 @@ class _AtomicTarget:
         *,
         validate: Callable[[], None] | None = None,
         before_replace: Callable[[], None] | None = None,
-        expected_digest: str | None = None,
     ) -> Iterator[BinaryIO]:
         with ExitStack() as opened:
             with _publication_errors():
@@ -307,14 +306,6 @@ class _AtomicTarget:
                         self._check_destination(directory)
                         validate()
                     self._check_destination(directory)
-                    if expected_digest is not None:
-                        read_fd = os.open(
-                            temporary, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory
-                        )
-                        with os.fdopen(read_fd, "rb") as stream:
-                            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                        if digest != expected_digest:
-                            raise OSError(f"Temporary output changed: {self.path}")
                     if _destination_identity(directory, temporary) != _file_revision(
                         written
                     ):

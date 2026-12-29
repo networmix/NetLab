@@ -49,7 +49,6 @@ from .run_record import (
     _check_build_steps,
     _checked_model,
     _CheckedModel,
-    _content_digest,
     _digest,
     _has_load_series,
     _row_limit,
@@ -261,14 +260,19 @@ def _question_kind(model: Model, answer: Answer) -> str:
     return str(table.value("type", table.row(answer.question)))
 
 
-def _projected(model: Model, answer: Answer, engines: tuple[str, ...]) -> dict:
+def _projected(
+    model: Model, answer: Answer, engines: tuple[str, ...], *, worst_loads: bool = False
+) -> dict:
     """The module's answers document of one attached answer, with its engines' versions."""
     from importlib.metadata import version
 
     from netlab_model import project_answers
 
     return project_answers(
-        model, (answer,), versions={name: version(name) for name in engines}
+        model,
+        (answer,),
+        versions={name: version(name) for name in engines},
+        worst_loads=worst_loads,
     )
 
 
@@ -282,12 +286,10 @@ def _static_answer(
     separate digests cover the answer document and the cost list.
     """
     kind = _question_kind(model, answer)
-    document = _projected(model, answer, ("ngraph", "netgraph-core"))
+    document = _projected(
+        model, answer, ("ngraph", "netgraph-core"), worst_loads=not all_loads
+    )
     (projected,) = document["answers"]
-    if kind == "max_scale" and not all_loads:
-        from ._screen_loads import trim_scale_loads
-
-        trim_scale_loads(projected)
     expected = {"kind": kind, "answer_sha256": fingerprint(document)}
     observation = {"kind": kind, "document": document}
     if reference_cost and projected["result"]["kind"] == "placement":
@@ -563,6 +565,7 @@ def _run_job(
 ) -> _JobRecord:
     from .inputs import _AccessError, _located
 
+    global _solved
     start = perf_counter()
     provenance: dict = {}
     names: dict[str, str] = {}
@@ -660,6 +663,7 @@ def _run_job(
             )
             if earlier is not None:
                 _price_model(job, model, earlier["provenance"])
+                _solved = earlier, _CheckedModel(document, job.max_rows, model)
                 return earlier
         outputs = _normalize_static_outputs(job.outputs)
         run = _run_questions(
@@ -734,12 +738,14 @@ def _run_job(
     record = _record(job, "completed", duration=perf_counter() - start)
     if limits and not _has_load_series(questions):
         record["reuse_refusal"] = "load series exceeded their size limit"
-    return {
+    record = {
         **record,
         "questions": questions,
         "requested_questions": requested,
         "provenance": provenance,
     }
+    _solved = record, _CheckedModel(document, job.max_rows, model, answered=True)
+    return record
 
 
 class _InputError(ValueError):
@@ -1436,6 +1442,9 @@ class _InvalidPublication:
     message: str
 
 
+# The record that this process solved, until it is sealed, with the model behind it.
+_solved: tuple[_JobRecord, _CheckedModel] | None = None
+
 # The run that this process sealed, until the next task reads its numbers.
 _sealed_run: Run | None = None
 
@@ -1480,10 +1489,6 @@ def _stage_record(
     from .inputs import _parent
 
     record = result.record
-    if record["content_sha256"] != _content_digest(record):
-        return _InvalidPublication(
-            f"Worker result for row {record['row']!r} does not match its content_sha256"
-        )
     data = _record_bytes(record)
     folder, identity = staging
     path = folder / f"{uuid4().hex}.run.json"
@@ -1541,6 +1546,7 @@ def _solve_and_seal(
 ) -> _SealedJob | _InvalidPublication:
     from .pipeline import _MAPPING_SOURCE, _restore_places
 
+    global _solved
     start = perf_counter()
     checked = None
     given = (
@@ -1552,6 +1558,7 @@ def _solve_and_seal(
             ),
         }
     )
+    prepared = expected is not None and source_files is not None
     if expected is not None and source_files is not None:
         name = str(job.model) if isinstance(job.model, Path) else _MAPPING_SOURCE
         model = _checked_model({"model": expected}, job.max_rows, name=name)
@@ -1559,6 +1566,9 @@ def _solve_and_seal(
         record = solve(job, checked=checked, source_files=source_files, **given)
     else:
         record = solve(job, **given)
+    solved, _solved = _solved, None
+    if solved is not None and solved[0] is record:
+        checked = solved[1]
     record["duration"] = perf_counter() - start
     placed = [
         *record["issues"],
@@ -1572,7 +1582,7 @@ def _solve_and_seal(
     ]
     if info is not None:
         record["build"] = {**info, "status": "completed"}
-        _restore_places(placed, places or {}, generated=checked is not None)
+        _restore_places(placed, places or {}, generated=prepared)
     if job._document is not None:
         from .study_file import _locate
 
@@ -1598,8 +1608,6 @@ def _publish(
     project_run: Callable[[Run], dict] | None = None,
     publication: bool = False,
 ) -> Run | _PublishedRow:
-    from hashlib import file_digest
-
     from .results import _PublishedRow
 
     worker_sealed = isinstance(result, _SealedJob)
@@ -1615,10 +1623,6 @@ def _publish(
             f"Worker result for row {job.row!r} does not match its row and coordinates"
         )
     digest = record["content_sha256"]
-    if worker_sealed and staged is None and digest != _content_digest(record):
-        raise PublicationError(
-            f"Worker result for row {job.row!r} does not match its content_sha256"
-        )
 
     def verify() -> None:
         if record["status"] == "completed" and (worker_sealed or target is not None):
@@ -1683,9 +1687,6 @@ def _publish(
 
         def check() -> None:
             verify()
-            with temporary.open("rb") as stream:
-                if file_digest(stream, "sha256").hexdigest() != bytes_digest:
-                    raise PublicationError(f"Temporary output changed: {job.output}")
             if before_replace is not None:
                 before_replace()
 
@@ -1693,11 +1694,7 @@ def _publish(
             with temporary.open("wb") as stream:
                 write(stream)
     else:
-        with target.open(
-            validate=verify,
-            before_replace=before_replace,
-            expected_digest=bytes_digest,
-        ) as file:
+        with target.open(validate=verify, before_replace=before_replace) as file:
             write(file)
     if staged is not None:
         staged.path.unlink()

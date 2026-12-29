@@ -181,6 +181,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   bytecode, which took more than a second in each command. A package updated during a run
   is still noticed, but a file edited in place is not. See [what identifies a
   package](docs/run_record_identity.md#what-identifies-a-package).
+- **One check of each answer**: a run checks a finished answer once, as it writes the document,
+  and no longer builds the model again from its text or checks the answer again to seal the
+  record. Opening a record checks it in full, as before. `NETLAB_CHECK_EVERY_BUILD=1` makes a
+  run check its records in full as well.
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by
   what failed, and links to the source rows. The loss overview says when it combines all runs.
 - **Excused traffic** appears in `run` and `inspect` even when every

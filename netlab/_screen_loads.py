@@ -46,12 +46,6 @@ _LEAF = (
 )
 
 
-def _weight(case: Object) -> Fraction:
-    return read_fraction(
-        case["occurrences"] if "occurrences" in case else case["chance"]
-    )
-
-
 def placement_load_selection(
     request: Request,
 ) -> tuple[list[int], list[int], list[int]]:
@@ -67,29 +61,6 @@ def placement_load_selection(
             groups.append(group)
             candidates.append(int(case == 0 or weight > 0))
     return required, groups, candidates
-
-
-def _scale_selection(cases: list[Object]) -> list[int]:
-    reference = cases[0]
-    if reference.get("scale") is None:
-        return []
-    eligible = [
-        case
-        for case in cases[1:]
-        if _weight(case) and "scale" in case and case.get("stop_reason") != "unbounded"
-    ]
-    if any(case["scale"] is None for case in eligible):
-        return [0]
-    worst = min(
-        (read_fraction(case["scale"]) for case in eligible),
-        default=read_fraction(reference["scale"]),
-    )
-    if worst >= read_fraction(reference["scale"]):
-        return [0]
-    return [
-        0,
-        *(case["index"] for case in eligible if read_fraction(case["scale"]) == worst),
-    ]
 
 
 def _amounts(row: Object, fields: Sequence[str], q: Fraction) -> tuple:
@@ -171,20 +142,6 @@ def _collect(
     return [
         dict(scope=row["scope"], loads=row["loads"]) for row in recomputed["scopes"]
     ]
-
-
-def trim_scale_loads(answer: Object) -> None:
-    retained = False
-    for study in answer["result"]["studies"]:
-        cases = study["cases"]
-        keep = set(_scale_selection(cases))
-        for case in cases:
-            if case["index"] not in keep:
-                case.pop("scopes", None)
-            elif case.get("scopes"):
-                retained = True
-    if not retained:
-        answer.pop("load_basis", None)
 
 
 def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object:

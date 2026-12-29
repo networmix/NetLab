@@ -1,0 +1,110 @@
+"""An ordinary run checks each answer once, and the strict one writes the same record."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import netlab_model as nm
+import ngraph.frontend
+import numpy as np
+import pytest
+
+import netlab.jobs as jobs
+from netlab import read_run
+from netlab.jobs import ModelJob, _SealedJob
+from tests.test_run_model import DIAMOND
+
+ROOT = Path(__file__).parents[1]
+MODELS = sorted(
+    path
+    for folder in ("tests/data/models", "docs/examples", "netlab_ui/examples")
+    for path in (ROOT / folder).rglob("*.yaml")
+    if ".recipe." not in path.name
+)
+
+
+@pytest.fixture(autouse=True)
+def ordinary(monkeypatch):
+    monkeypatch.delenv("NETLAB_CHECK_EVERY_BUILD", raising=False)
+
+
+def _seal(tmp_path, name, *questions):
+    job = ModelJob(name, DIAMOND, tmp_path / f"{name}.json", names=questions, workers=1)
+    sealed = jobs._solve_and_seal(job, jobs._run_job, None, None, None, None)
+    assert isinstance(sealed, _SealedJob), sealed
+    return job, sealed
+
+
+def _without_times(value):
+    if isinstance(value, dict):
+        return {
+            key: _without_times(item)
+            for key, item in value.items()
+            if key not in ("duration", "content_sha256", "row", "created_at")
+        }
+    return (
+        [_without_times(item) for item in value] if isinstance(value, list) else value
+    )
+
+
+def test_a_run_writes_the_record_of_the_strict_way(tmp_path, monkeypatch):
+    _, plain = _seal(tmp_path, "plain")
+    monkeypatch.setenv("NETLAB_CHECK_EVERY_BUILD", "1")
+    _, strict = _seal(tmp_path, "strict")
+    assert _without_times(plain.record) == _without_times(strict.record)
+
+
+def test_a_run_reads_neither_its_answers_nor_its_model_again(tmp_path, monkeypatch):
+    calls = []
+    for name in ("build_answers", "build_model"):
+        used = getattr(nm, name)
+        monkeypatch.setattr(
+            nm,
+            name,
+            lambda *a, used=used, name=name, **k: calls.append(name) or used(*a, **k),
+        )
+    _seal(tmp_path, "plain")
+    ordinary = list(calls)
+    calls.clear()
+    monkeypatch.setenv("NETLAB_CHECK_EVERY_BUILD", "1")
+    _seal(tmp_path, "strict")
+    assert "build_answers" not in ordinary and "build_answers" in calls
+    assert calls.count("build_model") == ordinary.count("build_model") + 1
+
+
+@pytest.mark.parametrize("field", ["offered", "delivered"])
+def test_a_wrong_number_of_the_solver_stops_the_question(tmp_path, monkeypatch, field):
+    solve = ngraph.frontend.run
+
+    def wrong(*args, **kwargs):
+        result = solve(*args, **kwargs)
+        study = result.studies[0]
+        amounts = np.array(getattr(study, field))
+        amounts.flat[0] += 1
+        return replace(result, studies=(replace(study, **{field: amounts}),))
+
+    monkeypatch.setattr(ngraph.frontend, "run", wrong)
+    _, sealed = _seal(tmp_path, "wrong", "healthy")
+    assert sealed.record["status"] == "failed", sealed.record
+    assert not sealed.record.get("questions")
+
+
+@pytest.mark.parametrize("path", MODELS, ids=lambda path: str(path.relative_to(ROOT)))
+def test_the_recorded_text_of_an_example_gives_the_same_model(path):
+    try:
+        model = nm.read_model(path)
+    except (nm.Refused, ValueError) as error:
+        pytest.skip(f"not a model by itself: {error}")
+    text = nm.write_model(model, compact=True)
+    again = nm.build_model(nm.read_document(text.encode(), name="record"))
+    assert nm.view_digest(again) == nm.view_digest(model)
+    assert nm.write_model(again, compact=True) == text
+
+
+def test_a_published_row_opens_with_the_full_check(tmp_path):
+    job, sealed = _seal(tmp_path, "row", "healthy")
+    row = jobs._publish(job, sealed)
+    assert row.status == "completed"
+    assert read_run(job.output)["healthy"].cases[0].delivered["d"].amount == 10
+    record = json.loads(job.output.read_text())
+    assert record["content_sha256"] == sealed.record["content_sha256"]
