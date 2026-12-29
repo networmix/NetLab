@@ -305,7 +305,9 @@ export function mount(host, app) {
     const count = list.ask_runs, at = app.state, visit = shownBy;
     const start = () => simulate(app, { ask: list.ask, source: view.source, still: () => app.state === at && !visit.signal.aborted, started: redraw }, text.simulate(count), visit)
       .catch(error => { if (error.name !== "AbortError") app.say(error.message); });
-    return [button(text.overTime, start, { disabled: simulated(view) === list.question ? "" : null }), text.count(count)];
+    // A list has one row for its failures that leave the same network, and each of these has a run of its own.
+    const merged = view.lists.filter(one => one.question === list.question).reduce((sum, one) => sum + one.runs.total - one.failures, 0);
+    return [button(text.overTime, start, { disabled: simulated(view) === list.question ? "" : null }), merged > 0 ? note(text.merged(count, count - merged), text.mergedHelp) : text.count(count)];
   }
 
   /** What the second record has for the list that is shown. */

@@ -956,6 +956,10 @@ test("a list that nobody followed over time offers to simulate all failures of i
   const answer = { questions: [question("lost")], lists: both, list: { ...both[0], rows: [], found: 0, rest: null } };
   const { host } = await results(answer), [figure] = all(host, one => one.attributes?.["data-metric"] === "loss_before");
   assert.deepEqual([tagged(figure, "button")[0].textContent, tagged(figure, "small")[0].textContent], ["Simulate", "41 failures"]);
+  // The rows of a list are fewer than its runs where some failures leave the same network.
+  const merged = both.map((one, i) => ({ ...one, ask_runs: 45, runs: { timed: 0, total: [25, 20][i] } }));
+  const { host: fewer } = await results({ ...answer, lists: merged, list: { ...merged[0], rows: [], found: 0, rest: null } });
+  assert.equal(tagged(all(fewer, one => one.attributes?.["data-metric"] === "loss_before")[0], "small")[0].textContent, "45 failures, joined in 40 rows");
   const { host: without } = await results({ ...answer, lists: both.map(one => ({ ...one, ask: null })) });
   assert.deepEqual(tagged(all(without, one => one.attributes?.["data-metric"] === "loss_before")[0], "button"), []);
 });

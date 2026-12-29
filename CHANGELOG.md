@@ -162,10 +162,11 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   of a study together, as many as free memory and processors allow. Before, they ran one
   at a time unless you set `--jobs` or `--rows-at-once`; `--jobs 1` still does that. If
   free memory runs low, NetLab can stop a row and run it again later. In `netlab run` and
-  the workspace, idle worker processes also take over some runs of a long timed question.
-  The answer is the same for any number of processes. A deadline covers the whole row,
-  with all processes that work on it. A workspace row can also use several solver threads.
-  In a plan, `workers` is null unless you set it. See [worker processes and
+  the workspace, idle worker processes also take over some runs of a long timed question,
+  but only if the row asks one timed question of a model file and that question needs no
+  other answer. The answer is the same for any number of processes. A deadline covers the
+  whole row, with all processes that work on it. A workspace row can also use several
+  solver threads. In a plan, `workers` is null unless you set it. See [worker processes and
   deadlines](docs/cli.md#published-records-and-exit-codes).
 - **Reading many records**: `netlab compare` and `netlab screens` read several records
   at once, as many as free memory and processors allow for the largest of them. Before,
@@ -560,7 +561,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   the calculation. The file menu gives the source and the save time of each result.
 - **Tables** pages through large studies, sets any axis of the study as columns and says
   how each total was calculated and which readings or records are missing. **Link loads** has
-  the traffic and the open capacity of each direction in each case.
+  the traffic and the open capacity of each direction in each case. Tables and their CSV
+  order a number in a name as a number, so case 2 stands before case 10.
 - **Demand losses**: Study and Tables mark the largest loss as a lower bound when cases
   lack answers. Tables shows how many cases answered and gives the coverage of the average.
   CSV reports completeness alongside the largest and average losses.

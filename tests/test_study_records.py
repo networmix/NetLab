@@ -123,6 +123,17 @@ def test_study_accepts_renames_and_keeps_unassigned_and_duplicate_files(study):
     assert absent.status == "missing"
 
 
+def test_a_folder_without_a_plan_lists_run_10_after_run_2(tmp_path):
+    for name in ("s-10", "s-2", "s-1"):
+        (tmp_path / f"{name}.run.json").write_text("{")
+    found = read_study(tmp_path)
+    assert [row.path.name for row in found.rows] == [
+        "s-1.run.json",
+        "s-2.run.json",
+        "s-10.run.json",
+    ]
+
+
 def test_compare_study_excludes_only_unavailable_pairs(study):
     plan_path, digest = study
     folder = plan_path.parent

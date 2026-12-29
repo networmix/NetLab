@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 
 from ._diff_answers import Object, _digest, _key, answers, compare_answers, reading
+from ._order import by_number
 from ._screen_cost import summarize_cost
 from ._screen_data import screen_record_identity, screen_source_fact
 from ._screen_study import check_screen_records
@@ -314,7 +315,7 @@ def _folder(
 
     info = folder.stat()
     parent = info.st_dev, info.st_ino
-    entries = sorted(folder.iterdir())
+    entries = sorted(folder.iterdir(), key=lambda entry: by_number(entry.name))
     plans, unpublished = _plans(
         folder,
         [p for p in entries if p.name.endswith(".plan.json") or p.name == "plan.json"],

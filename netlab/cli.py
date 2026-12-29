@@ -114,12 +114,17 @@ def _problem(code: int, rule: str, message: str, *, data: dict | None = None) ->
 def _model_inputs(source: Path, *, directory: bool) -> list[Path]:
     if not directory:
         return [source]
+    from ._order import by_number
+
     paths = sorted(
-        path
-        for path in source.iterdir()
-        if path.suffix in {".yaml", ".yml", ".json"}
-        and not path.name.endswith((".run.json", ".plan.json"))
-        and path.is_file()
+        (
+            path
+            for path in source.iterdir()
+            if path.suffix in {".yaml", ".yml", ".json"}
+            and not path.name.endswith((".run.json", ".plan.json"))
+            and path.is_file()
+        ),
+        key=lambda path: by_number(path.name),
     )
     if not paths:
         raise ValueError(f"No model files in {source}")

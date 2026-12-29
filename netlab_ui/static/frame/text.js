@@ -5,6 +5,7 @@ export const text = {
   file: { none: "Untitled model", unknownModel: "Unknown model", menu: "Files", fresh: "New model", empty: "No files", browse: "Browse files and folders", models: "Models and results", truncated: "More files", examples: "Examples", refresh: "Read the folder again", changedElsewhere: "Project changed elsewhere", changedElsewhereHelp: "Keep editing opens your draft as a new model in the project opened by another tab." },
   missing: { page: page => `There is no page “${page}”.`, file: path => `There is no file ${path} in this project.`,
     record: path => `The file ${path} is missing from this project, so choose another record in Files.` },
+  damaged: "The record is damaged, so run the model again.",
   theme: { title: "Theme", system: "System", light: "Light", dark: "Dark" },
   leave: { title: "Unsaved changes", stay: "Keep editing", go: "Discard them", meanwhile: "The open model changed while the other file was read." },
   changed: "Not done, because the model has changed since it was checked.",

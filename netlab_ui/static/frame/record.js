@@ -32,6 +32,8 @@ export const isRecordChange = error => error.code === "record_changed" || error.
 const unreadable = ["record-damaged", "record-version", "not-a-record"];
 /** Whether the file of a record is there, but cannot be read. */
 export const isUnreadable = error => unreadable.includes(error.code);
+/** What to say of an error: for a damaged record first what to do, because its reason names only the file and a place in it. */
+export const refusalOf = error => error.code === "record-damaged" ? [text.damaged, error.message] : [error.message];
 
 const short = sha256 => sha256.slice("sha256:".length, "sha256:".length + 8);
 const versions = ({ file, change, paired }) => [

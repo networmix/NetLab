@@ -18,6 +18,7 @@ from typing import Any, cast
 
 from ._combined import PartReading, ReadingGap, combine_readings
 from ._link_label import link_label
+from ._order import by_address, by_number, by_value
 from ._screen_data import (
     _READING_REASONS,
     DISPLAY,
@@ -754,7 +755,7 @@ def _affected(causes: Sequence[Object]) -> list[str]:
             addresses.update(
                 value for value in element.values() if isinstance(value, str)
             )
-    return sorted(addresses)
+    return sorted(addresses, key=by_number)
 
 
 def _base_rows(
@@ -1067,12 +1068,12 @@ def _demand_page(cases: Sequence[DemandCase], offset: int, limit: int) -> list[O
     # in that order, then expand only the demands returned on this page.
     selected = []
     for base, unit, quantum, demands in sorted(
-        cases, key=lambda case: _key(case[0]["id"])
+        cases, key=lambda case: by_address(case[0]["id"])
     ):
         if offset >= len(demands):
             offset -= len(demands)
             continue
-        page = sorted(demands, key=lambda demand: _key(demand[0]))[
+        page = sorted(demands, key=lambda demand: by_address(demand[0]))[
             offset : offset + limit
         ]
         selected.extend(_demand_rows([(base, unit, quantum, page)]))
@@ -1247,7 +1248,7 @@ class _LoadSelection:
             if case.revision not in ordered:
                 ordered[case.revision] = sorted(
                     self.positions[case.revision],
-                    key=lambda pos: _key(case.directions[pos]),
+                    key=lambda pos: tuple(map(by_address, case.directions[pos])),
                 )
         return ordered
 
@@ -1256,7 +1257,7 @@ class _LoadSelection:
     ) -> list[Object]:
         # Row IDs are JSON tuples with the encoded case ID first.
         result = []
-        for case in sorted(self.cases, key=lambda case: _key(case.base["id"])):
+        for case in sorted(self.cases, key=lambda case: by_address(case.base["id"])):
             positions = ordered[case.revision]
             if offset >= len(positions):
                 offset -= len(positions)
@@ -2100,8 +2101,8 @@ def _sort_value(value: object) -> tuple[bool, Any]:
     if type(value) in {int, float}:
         return False, ("number", value)
     if isinstance(value, str):
-        return False, ("text", value)
-    return value is None, ("other", _key(value))
+        return False, ("text", by_number(value))
+    return value is None, ("other", by_value(value))
 
 
 def table_runs(study: ScreenStudy, selection: Object) -> Object:
@@ -2616,7 +2617,7 @@ def table_view(
         and all("run_index" in row["case_ref"] for row in raw_rows)
     ):
         sort = ({"key": "loss", "order": "desc"},)
-    rows.sort(key=lambda row: row["id"])
+    rows.sort(key=lambda row: by_address(row["id"]))
     by_key = {column.key: column for column in columns}
     for item in reversed(sort):
         key, order = item["key"], item.get("order", "asc")

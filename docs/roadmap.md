@@ -62,6 +62,10 @@ available until its row says so.
 
 These items are not scheduled. Each entry says what the item is and why it waits, or what would make it worth doing.
 
+- **Say how many rows a study solves at once.** While a study runs, the workspace shows only how many runs have
+  finished. NetLab now chooses the number of rows itself, and it can change during the run, so a slow study
+  does not tell whether memory holds it back. `netlab run` already prints the number at the start.
+
 - **Carry the checked model from a recipe to its solver.** In a 20-row interconnect study, `_checked_model`
   took 39.4 of 548 command CPU seconds with one row at a time. At most 7.2% could be saved. Publication
   already reuses the model, but `_solve_and_seal` in `netlab/jobs.py` reads it back from the text produced

@@ -10,7 +10,7 @@ import { acts, leaveLevel, watchFocus } from "./focus.js";
 import { createHelp } from "./help.js";
 import { active, createJobs, jobMessage, outcome, shownBy, tellsHowMuch } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
-import { createInputVersions, currentRecord, isRecordChange, isUnreadable, readRecord, recordAddress } from "./record.js";
+import { createInputVersions, currentRecord, isRecordChange, isUnreadable, readRecord, recordAddress, refusalOf } from "./record.js";
 import { createRecordRun } from "./record-run.js";
 import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
@@ -347,8 +347,9 @@ export async function openFrame(root, { transport, files, pages }) {
           if (!visit.signal.aborted && error.name !== "AbortError") refuse();
           if (state.record && (back || stage.shown === target) && isUnreadable(error)) {
             // The record on the screen cannot be read any more, so what is drawn of it does not stay.
-            if (notice.firstChild?.textContent === error.message) clearNotice();
-            problem(element("p", {}, error.message), button(text.file.menu, () => fileMenu()));
+            const words = refusalOf(error);
+            if (notice.firstChild?.textContent === words.join(" ")) clearNotice();
+            problem(...words.map(one => element("p", {}, one)), button(text.file.menu, () => fileMenu()));
             return;
           }
           if (!isRecordChange(error)) throw error;
@@ -363,7 +364,7 @@ export async function openFrame(root, { transport, files, pages }) {
       }, remember);
       if (!done) return;
     } catch (error) {
-      if (error.name !== "AbortError") say(error.message);
+      if (error.name !== "AbortError") say(refusalOf(error).join(" "));
       if (error.name !== "AbortError" && stage.shown && stage.shown !== target && !back) {
         history.replaceState(pageEntry, "", stage.shown.address);
         follow({ back: true });

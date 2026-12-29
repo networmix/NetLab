@@ -1935,6 +1935,64 @@ def test_paged_link_loads_match_the_complete_table(tmp_path):
     assert mixed["summary"]["utilization"]["exact"] == "9/8"
 
 
+def test_tables_order_the_numbers_in_names_as_numbers(tmp_path):
+    model = yaml.safe_load(STATIC)
+    model.pop("study")
+    names = [f"r{i}" for i in range(1, 12)]
+    model["network"]["links"] = {
+        name: {"ends": ["A", "B"], "capacity": 10} for name in names
+    }
+    model["demands"] = {
+        name: {"source": "A", "destination": "B", "rate": 1} for name in names
+    }
+    model["questions"]["placed"]["demands"] = "*"
+    model["failures"] = {"cable": {"links": "*", "any": 1}}
+    jobs = [
+        ModelJob(f"s-{i}", model, tmp_path / f"s-{i}.run.json", workers=1)
+        for i in (10, 2, 1)
+    ]
+    batch = run_jobs(jobs)
+    runs = [batch[job.row] for job in jobs]
+    assert [run.status for run in runs] == ["completed"] * 3, runs[0].issues
+    study = ScreenStudy.from_runs(runs)
+    options = dict(
+        selection={"question": "placed"},
+        limit=500,
+        load=lambda ref: next(run for run in runs if run.content_sha256 == ref),
+    )
+    records = ["s-1", "s-2", "s-10"]
+    cases = [(row, case) for row in records for case in range(len(names) + 1)]
+
+    rows = table_view(study, table="cases", **options)["rows"]
+    assert [(row["row"], row["case"]) for row in rows] == cases
+    exported = table_view(study, table="cases", format="csv", **options)
+    lines = list(csv.DictReader(StringIO(exported)))
+    assert [int(line["case"]) for line in lines] == [case for _, case in cases]
+
+    # A page of demands or link loads has a path of its own to the same order.
+    whole = [{"any": [{"key": "case", "op": "ge", "value": 0}]}]
+    for table, key, order in (
+        ("demands", "demand", names),
+        ("link_loads", "link", [name for name in names for _ in range(2)]),
+    ):
+        expected = [(row, case, name) for row, case in cases for name in order]
+        for filters in ([], whole):
+            view = table_view(study, table=table, filters=filters, **options)
+            shown = [(row["row"], row["case"], row[key]) for row in view["rows"]]
+            assert shown == expected[: len(shown)] and len(shown) > 300
+
+    one = [{"key": "case", "op": "eq", "value": 0}]
+    for order, wanted in (("asc", names), ("desc", names[::-1])):
+        view = table_view(
+            ScreenStudy.from_runs(runs[:1]),
+            table="demands",
+            filters=one,
+            sort=[{"key": "demand", "order": order}],
+            **options,
+        )
+        assert [row["demand"] for row in view["rows"]] == wanted
+
+
 def test_parallel_links_keep_distinct_labels_in_link_loads(tmp_path):
     model = yaml.safe_load(STATIC)
     model.pop("study")

@@ -9,6 +9,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
+from ._order import by_number
 from .plan import StudyPlan, read_plan
 from .results import Issue
 from .run_record import RecordError, read_run
@@ -58,6 +59,10 @@ class StudyRecords:
     rows: tuple[StudyRecord, ...]
     plan: StudyPlan | None = None
     unassigned: tuple[StudyRecord, ...] = ()
+
+
+def _in_order(paths: Collection[Path]) -> list[Path]:
+    return sorted(paths, key=lambda path: by_number(str(path)))
 
 
 def _read(path: Path, *, sibling: bool) -> StudyRecord:
@@ -134,7 +139,7 @@ def _inventory(
         discovered = set(paths.values()) if sibling or authored else set()
         if folder is not None:
             discovered.update(folder.glob("*.run.json"))
-        choices = tuple((None, path) for path in sorted(discovered))
+        choices = tuple((None, path) for path in _in_order(discovered))
 
     absolute = {name: path.absolute() for name, path in paths.items()}
     counts = Counter(absolute.values())

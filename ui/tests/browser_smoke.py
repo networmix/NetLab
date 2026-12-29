@@ -6398,7 +6398,9 @@ def check_refused(page: Page, name: str) -> None:
     """The page says why a record cannot be read, and shows nothing of it."""
     main = page.get_by_role("main")
     expect(page.locator("main.opening")).to_have_count(0)
-    expect(main.get_by_role("alert")).to_contain_text(name)
+    alert = main.get_by_role("alert")
+    expect(alert).to_contain_text("The record is damaged, so run the model again.")
+    expect(alert).to_contain_text(name)
     expect(main.get_by_role("button", name="Files")).to_be_visible()
     expect(main.get_by_role("table")).to_have_count(0)
     expect(page.locator(".notice")).to_be_hidden()
