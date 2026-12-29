@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import errno
 import hashlib
 import json
@@ -11,7 +10,7 @@ import stat
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
-from importlib.metadata import Distribution, PackageNotFoundError, distribution
+from importlib.metadata import PackageNotFoundError, distribution
 from importlib.util import find_spec
 from pathlib import Path
 from shutil import rmtree
@@ -362,11 +361,8 @@ def fingerprint(data: Any) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
-def _record_path(dist: Distribution) -> Path | None:
-    record = next(
-        (p for p in dist.files or () if str(p).endswith(".dist-info/RECORD")), None
-    )
-    return None if record is None else Path(record.locate())
+def _record_digest(record: str | None) -> str | None:
+    return None if record is None else hashlib.sha256(record.encode()).hexdigest()
 
 
 def _capture_installation() -> dict[str, str | None]:
@@ -374,16 +370,8 @@ def _capture_installation() -> dict[str, str | None]:
     digests: dict[str, str | None] = {}
     for package in _RUN_MODULES:
         try:
-            path = _record_path(distribution(package))
-            digests[package] = None if path is None else sha256_file(path)
-        except (
-            PackageNotFoundError,
-            csv.Error,
-            OSError,
-            TypeError,
-            ValueError,
-            AttributeError,
-        ):
+            digests[package] = _record_digest(distribution(package).read_text("RECORD"))
+        except (PackageNotFoundError, OSError, ValueError):
             digests[package] = None
     return digests
 
@@ -409,8 +397,8 @@ def _installed_identity(
     try:
         dist = distribution(package)
         identity["version"] = dist.version
-        record = _record_path(dist)
-        digest = None if record is None else sha256_file(record)
+        record = dist.read_text("RECORD")
+        digest = _record_digest(record)
         origin = json.loads(dist.read_text("direct_url.json") or "{}")
         if expected is not None and digest != expected[package]:
             identity["reuse_refusal"] = _INSTALLATION_CHANGED
@@ -424,10 +412,11 @@ def _installed_identity(
         elif not (loaded := _loaded_files(package)):
             identity["reuse_refusal"] = "package import location is unknown"
         else:
-            root = record.parent.parent
-            installed = {os.path.abspath(root / name) for name in dist.files or ()}
+            root = os.path.abspath(str(dist.locate_file("")))
             for path in loaded:
-                if os.path.abspath(path) not in installed:
+                name = Path(os.path.relpath(os.path.abspath(path), root)).as_posix()
+                # Each line of RECORD starts with the name of a file.
+                if f"\n{name}," not in f"\n{record}":
                     # Such as a source tree that PYTHONPATH puts before the package.
                     identity["reuse_refusal"] = f"{path}: missing from RECORD"
                     break
@@ -440,7 +429,6 @@ def _installed_identity(
             else "installed RECORD identity is unavailable"
         )
     except (
-        csv.Error,
         ImportError,
         OSError,
         TypeError,

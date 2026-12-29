@@ -7,7 +7,7 @@ find such a reason or build tools on the key.
 
 ## What identifies a package
 
-A package is identified by its version and the digest of the `RECORD` file that its wheel
+A package is identified by its version and the digest of the text of the `RECORD` file that its wheel
 installs. NetLab reads both when a process first imports it, and compares them again when
 a row starts and just before its record is published. If a package is updated in between, a
 row that has not been solved yet gives the reason `installation changed during the run`,

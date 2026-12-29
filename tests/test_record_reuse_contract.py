@@ -730,7 +730,7 @@ def solve(label):
 
 
 if __name__ == "__main__":
-    old_record = sha256(RECORD.read_bytes()).hexdigest()
+    old_record = sha256(RECORD.read_text().encode()).hexdigest()
     clean_path, clean, original = solve("clean")
     assert not original and clean["reuse_key"]
     assert clean["provenance"]["packages"]["netlab"]["record_sha256"] == old_record
@@ -747,7 +747,7 @@ if __name__ == "__main__":
     assert old_path.read_bytes() == old_bytes
     new_path, fresh, after = solve("fresh")
     assert after
-    latest = sha256(RECORD.read_bytes()).hexdigest()
+    latest = sha256(RECORD.read_text().encode()).hexdigest()
     assert fresh["reuse_key"] and fresh["reuse_key"] != clean["reuse_key"]
     assert fresh["provenance"]["packages"]["netlab"]["record_sha256"] == latest != old_record
     assert json.loads(new_path.read_text()) == fresh and read_run(new_path).reuse_key == fresh["reuse_key"]
