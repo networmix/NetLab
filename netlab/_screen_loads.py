@@ -304,7 +304,6 @@ def _request(record: Run, name: str) -> Request:
                         scalar=read_fraction(scale),
                         request=request,
                         view_digest=provenance["view_digest"],
-                        document_digest=provenance["sha256"],
                     )
 
     return prepare(name)

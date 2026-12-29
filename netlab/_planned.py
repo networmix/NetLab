@@ -122,7 +122,6 @@ def demand_flows(
                         scalar=Fraction(1),
                         request=ask(model, name),
                         view_digest="",
-                        document_digest="",
                     )
     except Refused as error:
         raise _UnavailableDemand(str(error)) from None
