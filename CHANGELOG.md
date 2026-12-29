@@ -165,18 +165,13 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   counter. A file or cache that it writes must stand several calls at once. See [what a
   step can rely on](docs/python.md#compose-recipe-steps).
 - **Rows at once**: `netlab run`, `netlab build` and the workspace now run several rows
-  of a study together without `--jobs` or `--rows-at-once`. Free memory and processors
-  set the number. In `netlab run` and the workspace, spare workers can share the runs
-  of one long timed question and assemble the same answer in run order. Short
-  questions, a single worker process,
-  an unavailable automatic memory reading or an explicit workspace row memory
-  limit keep a row's runs in one process. The solve deadline covers the whole row,
-  including transfer and assembly. The workspace's explicit memory cap covers one
-  row, and helpers under automatic limits share the batch's total memory budget.
-  If free memory runs low during automatic scheduling, NetLab can stop a row and
-  its helpers and retry the row later. A timeout or Ctrl-C also stops the row's
-  helpers. A workspace row can also use several solver threads. A plan stores
-  `workers` only when explicitly set. See [worker processes and
+  of a study together, as many as free memory and processors allow. Before, they ran one
+  at a time unless you set `--jobs` or `--rows-at-once`; `--jobs 1` still does that. If
+  free memory runs low, NetLab can stop a row and run it again later. In `netlab run` and
+  the workspace, idle worker processes also take over some runs of a long timed question.
+  The answer is the same for any number of processes. A deadline covers the whole row,
+  with all processes that work on it. A workspace row can also use several solver threads.
+  In a plan, `workers` is null unless you set it. See [worker processes and
   deadlines](docs/cli.md#published-records-and-exit-codes).
 - **Comparison after a run**: `netlab run` prints a study without reading its records
   again, because the process that solves a row also reads what the comparison and the
