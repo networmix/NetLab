@@ -213,6 +213,12 @@ def drawing(
         for field in ("routing", "igp", "admission"):
             domain[field] = _value(domains, f"forwarding.{field}", row)
         domain.update({field: _value(domains, field, row) for field in _DOMAIN_TIMES})
+    if model.nodes.get_column("ebgp_export") is not None:
+        rows = {name: row for row, name in enumerate(model.nodes.addresses)}
+        for node in view["nodes"]:
+            node["ebgp_export"] = _value(
+                model.nodes, "ebgp_export", rows[node["address"]]
+            )
     stones = {name: row for row, name in enumerate(model.physical.addresses)}
     for item in view["physical"]:
         row = stones[item["address"]]

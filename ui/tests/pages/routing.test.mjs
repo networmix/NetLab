@@ -105,6 +105,20 @@ test("times written at single nodes stay, and the others get the value of the fo
   assert.equal(again.split("\n").length, text.split("\n").length);
 });
 
+test("nodes change what they announce, also those that a rule for a study gives it to", async () => {
+  const policies = view => Object.fromEntries(view.nodes.map(node => [node.id, node.ebgp_export]));
+  const bgp = await change(plain, "routing", { name: "net", routing: "bgp" }), fact = "ebgp_export";
+  assert.deepEqual(Object.values(policies(await accepted(bgp))), Array(5).fill(null));
+  let text = await change(bgp, "nodeFact", { ids: new Set(["A", "leaf[2]"]), fact, value: "own" });
+  assert.deepEqual(policies(await accepted(text)), { A: "own", B: null, "leaf[1]": null, "leaf[2]": "own", "leaf[3]": null });
+  text = await change(text, "nodeFact", { ids: new Set(["leaf[2]"]), fact, value: "all" });
+  assert.deepEqual(policies(await accepted(text)), { A: "own", B: null, "leaf[1]": null, "leaf[2]": "all", "leaf[3]": null });
+  const ruled = `vars: {policy: own}\n${bgp}rules:\n  - {nodes: [A, leaf], set: {ebgp_export: $policy}}\n`;
+  text = await change(ruled, "nodeFact", { ids: new Set(["leaf[1]"]), fact, value: "all" });
+  assert.deepEqual(policies(await accepted(text)), { A: "own", B: null, "leaf[1]": "all", "leaf[2]": "own", "leaf[3]": "own" });
+  assert.match(text, /ebgp_export: \$policy/);
+});
+
 test("two statements about one node change together", async () => {
   const both = `${plain.replace("    A: {}", "    A: {detection_time: 1}")}rules:\n  - {nodes: '**', set: {detection_time: 1}}\n`;
   assert.deepEqual(await detection(await change(both, "times", { ...all, notice: 4, times: (await accepted(both)).times })), [{ 4: 5 }, []]);

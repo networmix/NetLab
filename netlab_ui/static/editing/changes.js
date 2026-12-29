@@ -58,15 +58,15 @@ function restate(draft, where, value, all = false) {
   for (const path of paths) if (draft.pair(path)) draft.set(path, value);
 }
 
-/** The addresses in a rule that gives nodes an AS number and has no other condition, or null. */
-function numbered(rule) {
-  if (!rule?.nodes || Object.keys(rule).length !== 2 || rule.set?.asn === undefined) return null;
+/** The addresses in a rule that gives nodes this fact and has no other condition, or null. */
+function giving(rule, fact) {
+  if (!rule?.nodes || Object.keys(rule).length !== 2 || rule.set?.[fact] === undefined) return null;
   const names = [rule.nodes].flat();
   return names.every(name => typeof name === "string") ? names : null;
 }
-/** The same for a rule that only lists single nodes with their number. */
-const listing = rule =>
-  Object.keys(rule?.set ?? {}).length === 1 && numbered(rule)?.every(name => !/[*]|\.\./.test(name));
+/** The same for a rule that only lists single nodes with this fact. */
+const listing = (rule, fact) =>
+  Object.keys(rule?.set ?? {}).length === 1 && giving(rule, fact)?.every(name => !/[*]|\.\./.test(name));
 
 const steps = address => address.replace(/^\//, "").match(/(?:[^/[]|\[[^\]]*\])+/g) ?? [];
 
@@ -89,18 +89,18 @@ function means(address, id) {
   return walk(steps(address), steps(id));
 }
 
-/** Takes nodes out of the rules that give them an AS number. The other nodes of a rule keep theirs. */
-function unlist(draft, view, ids) {
+/** Takes nodes out of the rules that give them this fact. The other nodes of a rule keep theirs. */
+function unlist(draft, view, ids, fact) {
   for (let i = draft.rules.length - 1; i >= 0; i -= 1) {
-    const rule = draft.rules[i], names = numbered(rule) ?? [];
+    const rule = draft.rules[i], names = giving(rule, fact) ?? [];
     const chosen = names.map(name => view.nodes.map(node => node.id).filter(id => means(name, id)));
     const loses = all => all.some(id => ids.has(id));
     if (!chosen.some(loses)) continue;
     // A name that means none of these nodes stays, and a pattern becomes the nodes that it still means.
     const left = [...new Set(names.flatMap((name, n) => loses(chosen[n]) ? chosen[n].filter(id => !ids.has(id)) : [name]))];
     if (Object.keys(rule.set).length > 1) {
-      draft.remove(["rules", i, "set", "asn"]);
-      if (left.length) draft.insert(["rules"], i + 1, { nodes: left, set: { asn: rule.set.asn } });
+      draft.remove(["rules", i, "set", fact]);
+      if (left.length) draft.insert(["rules"], i + 1, { nodes: left, set: { [fact]: rule.set[fact] } });
     } else if (left.length) draft.put(["rules", i, "nodes"], left);
     else draft.remove(["rules", i]);
   }
@@ -152,30 +152,35 @@ export const changes = {
     draft.add(["network", "nodes"], name, flow(facts));
   },
 
-  /**
-   * Puts nodes in an AS. A record that describes only these nodes states the number. A rule gives it to a part of
-   * a family or of the copies of a blueprint.
-   */
+  /** Puts nodes in an AS. */
   asn(draft, { view, ids, asn }) {
+    changes.nodeFact(draft, { view, ids, fact: "asn", value: asn });
+  },
+
+  /**
+   * Gives nodes a fact, such as their AS number. A record that describes only these nodes states it. A rule gives it
+   * to a part of a family or of the copies of a blueprint.
+   */
+  nodeFact(draft, { view, ids, fact, value }) {
     const listed = new Map();
-    unlist(draft, view, ids);
+    unlist(draft, view, ids, fact);
     for (const nodes of Map.groupBy(view.nodes, node => tupleKey(node.path ?? [])).values()) {
       if (!nodes.some(node => ids.has(node.id))) continue;
-      const { path } = nodes[0], stated = path && draft.value([...path, "asn"]) !== null;
+      const { path } = nodes[0], stated = path && draft.value([...path, fact]) !== null;
       if (path && path[0] !== "rules" && nodes.every(node => ids.has(node.id)) && draft.pair(path)) {
-        draft.set([...path, "asn"], String(asn));
+        draft.set([...path, fact], String(value));
         continue;
       }
-      if (stated) draft.clear([...path, "asn"]);
+      if (stated) draft.clear([...path, fact]);
       for (const node of nodes) {
-        const own = ids.has(node.id) ? asn : stated ? node.asn : null;
+        const own = ids.has(node.id) ? value : stated ? node[fact] : null;
         if (own != null) listed.set(own, [...listed.get(own) ?? [], node.id]);
       }
     }
     for (const [own, names] of listed) {
-      const at = draft.rules.findIndex(rule => listing(rule) && rule.set.asn === own);
-      if (at < 0) draft.addRule(`{nodes: ${list(names)}, set: {asn: ${own}}}`);
-      else draft.put(["rules", at, "nodes"], [...numbered(draft.rules[at]), ...names]);
+      const at = draft.rules.findIndex(rule => listing(rule, fact) && rule.set[fact] === own);
+      if (at < 0) draft.addRule(`{nodes: ${list(names)}, set: {${fact}: ${own}}}`);
+      else draft.put(["rules", at, "nodes"], [...giving(draft.rules[at], fact), ...names]);
     }
   },
 

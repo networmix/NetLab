@@ -388,6 +388,7 @@ export function createForms(desk) {
   }
 
   const setSystem = (nodes, asn) => desk.change(draft => { changes.asn(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), asn }); });
+  const setExport = (nodes, value) => desk.change(draft => { changes.nodeFact(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), fact: "ebgp_export", value }); });
   /** Asks for the number of a new AS, for some nodes or for those that a person then picks on the map. */
   function newSystem(nodes) {
     const words = text.as, asn = input({ value: String(Math.max(64999, ...systems(desk.view)) + 1), inputmode: "numeric", "data-first": "" });
@@ -401,5 +402,5 @@ export function createForms(desk) {
     }));
   }
 
-  return { close, leave, depart, look, position, card, changeCard, get open() { return open !== null; }, get cardOpen() { return activeCard !== null; }, refused, remove, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
+  return { close, leave, depart, look, position, card, changeCard, get open() { return open !== null; }, get cardOpen() { return activeCard !== null; }, refused, remove, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, setExport, newSystem, systems: () => systems(desk.view) };
 }
