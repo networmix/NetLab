@@ -82,6 +82,45 @@ if __name__ == "__main__":
     assert (result.returncode, result.stdout, result.stderr) == (0, "interrupted\n", "")
 
 
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs process groups")
+def test_interrupt_right_after_an_early_start_stops_a_worker_that_still_imports(
+    tmp_path,
+):
+    (tmp_path / "held.py").write_text("import time\ntime.sleep(60)\n")
+    script = tmp_path / "early.py"
+    script.write_text(
+        """import os, signal
+from multiprocessing.context import SpawnProcess
+from netlab.tasks import early_worker
+start = SpawnProcess.start
+def interrupted(process):
+    start(process)
+    print(process.pid, flush=True)
+    os.killpg(0, signal.SIGINT)
+if __name__ == "__main__":
+    SpawnProcess.start = interrupted
+    try:
+        with early_worker("held"):
+            print("not interrupted")
+    except KeyboardInterrupt:
+        print("interrupted")
+"""
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        start_new_session=True,
+        # A shell can start a job in the background with the signal ignored.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler),
+    )
+    pid, outcome = result.stdout.split()
+    assert (result.returncode, outcome, result.stderr) == (0, "interrupted", "")
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid), 0)
+
+
 def test_timeout_stops_work_and_queue_recovers(tmp_path):
     marker = tmp_path / "late"
     with TaskQueue() as queue:

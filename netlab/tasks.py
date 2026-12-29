@@ -77,8 +77,10 @@ def _start_worker(modules: tuple[str, ...] = ()) -> _Worker:
         with child, _quiet_start():
             process.start()
     except BaseException:
-        # A worker that has started ends when its channel closes.
         channel.close()
+        if process.pid is not None:
+            process.kill()
+            process.join()
         raise
     return process, channel
 
@@ -114,9 +116,12 @@ def early_worker(*modules: str) -> Iterator[None]:
 
     The next queue takes the worker. One that no queue took is stopped at the end.
     """
-    worker = _start_worker(modules)
+    worker = None
     try:
-        _early.append(worker)
+        # An interrupt must not come between the start and the list of what to stop.
+        with _quiet_start():
+            worker = _start_worker(modules)
+            _early.append(worker)
         yield
     finally:
         if worker in _early:
