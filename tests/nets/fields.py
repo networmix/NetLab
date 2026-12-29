@@ -56,6 +56,7 @@ NOT_WRITTEN = {
         domain.fastinit_hello_time domain.hello_time domain.hold_time
         domain.link_down_delay domain.link_up_delay domain.linkflap_initial_backoff
         domain.linkflap_max_backoff domain.route_delete_delay node.asn
+        node.ebgp_export node.allowas_in
         question.controller_phase""",
     "the reference does not count a wait for quiet": "question.quiet_time",
     "the reference does not count random times": " ".join(

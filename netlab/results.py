@@ -306,10 +306,18 @@ def _warning_records(
 ) -> list[_Data]:
     from netlab_model import QuantityWarning, number_text
 
-    from ._model_warnings import platform_warnings
+    from ._model_warnings import (
+        RefusedRouteWarning,
+        platform_warnings,
+        route_warnings,
+    )
 
     records = []
-    for warning in (*model.warnings, *platform_warnings(model)):
+    for warning in (
+        *model.warnings,
+        *platform_warnings(model),
+        *route_warnings(model),
+    ):
         warning = replace(warning, place=locate(warning.place))
         if isinstance(warning, QuantityWarning):
             row = {
@@ -322,6 +330,23 @@ def _warning_records(
             }
             if warning.question is not None:
                 row["question"] = warning.question
+            records.append(row)
+            continue
+        if isinstance(warning, RefusedRouteWarning):
+            row = {
+                "code": warning.code,
+                "place": _issue_place(warning.place, warning.code),
+                "record": warning.record,
+                "neighbour": warning.neighbour,
+                "destination": warning.destination,
+                "as_path": list(warning.as_path),
+                "asn": warning.asn,
+                "occurrences": warning.occurrences,
+                "allowas_in": warning.allowas_in,
+                "others": warning.others,
+            }
+            if warning.during is not None:
+                row["during"] = warning.during
             records.append(row)
             continue
         records.append(
@@ -355,6 +380,8 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
         read_fraction,
     )
 
+    from ._model_warnings import RefusedRouteWarning
+
     place = record["place"]
     location = Place(
         place["source"],
@@ -365,7 +392,7 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
             for step in place["key_path"]
         ),
     )
-    warning: QuantityWarning | UnpairedLinkEnds
+    warning: QuantityWarning | UnpairedLinkEnds | RefusedRouteWarning
     if record["code"] == "unpaired-link-ends":
         ends = tuple(
             UnpairedEnd(
@@ -379,6 +406,13 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
             tuple(record["variables"]),
             record["instances"],
             ends,
+        )
+    elif record["code"] == RefusedRouteWarning.code:
+        facts = {
+            key: value for key, value in record.items() if key not in ("code", "place")
+        }
+        warning = RefusedRouteWarning(
+            place=location, **{**facts, "as_path": tuple(record["as_path"])}
         )
     else:
         warning = QuantityWarning(
@@ -2497,7 +2531,7 @@ class Outcome:
             return tuple({**row, "sigma": read_fraction(row["sigma"])} for row in rows)
         assert self.answer is not None and self.answer.request is not None
         request = self.answer.request
-        names = request.model.demands.address(request.demands.rows)
+        names = request.demand_names
         return tuple(
             {
                 "address": scale.address,
@@ -2595,7 +2629,7 @@ class Outcome:
         assert answer is not None and answer.request is not None
         request = answer.request
         kind = "replay" if request.replays else cast(_CaseKind, self.type)
-        demands = tuple(request.model.demands.address(request.demands.rows))
+        demands = request.demand_names
         bounds = self._delay_bounds(request.model) if request.delay_bounds else ()
         cases = []
         for study_index, study in enumerate(cast("tuple[Study, ...]", answer.studies)):

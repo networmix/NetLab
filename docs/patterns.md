@@ -186,8 +186,8 @@ cat > planes.yaml <<'YAML'
 units: {rate: Gb/s, time: ms, resolution: 1}
 network:
   nodes:
-    S: {asn: 65101}
-    T: {asn: 65102}
+    S: {asn: 65101, ebgp_export: own}
+    T: {asn: 65102, ebgp_export: own}
     plane: {expand: {vars: [{as: [65001, 65002]}, {at: [S, T]}]}, asn: $as}
   links:
     enter: {expand: {vars: [{as: [65001, 65002]}, {at: [S, T]}]}, ends: ['$at', 'plane[$as][$at]'], capacity: 400}
@@ -280,8 +280,25 @@ two sites then loses its traffic. With an AS for each plane, or one controller, 
 sends it into the other plane.
 
 The planes have one controller for all, with one period and phase in a time question, but
-each AS has a placement of its own. BGP has no policy here, so a site also carries traffic
-from one plane to the other if no plane alone connects two sites. The
-[limits](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/limits.md#routing-and-demands)
-say how to see that. If two demands of the same priority cross two planes in opposite
-order, a case can have no result, because it could then settle in more than one state.
+each AS has a placement of its own. With `ebgp_export: own` a site announces only its own
+address, as a data center does that carries no traffic of others. Without it, a third site
+could carry traffic from one plane to the other after several failures. If two demands of
+the same priority then cross two planes in opposite order, a case can have no result,
+because it could settle in more than one state. See [what an AS
+announces](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#what-an-as-announces).
+
+All planes can also have one AS number, with `asn: 65001` in place of `asn: $as` on
+`plane`. No link joins the planes, so each still has an IGP, iBGP and LSPs of its own, and
+the results above stay the same. The difference shows if a third site announces every
+route and joins the planes after several failures. The path from one plane to the other
+then has 65001 twice. The routers of a plane refuse a route with their own number, so the
+traffic is lost, while planes with different numbers carry it. With `allowas_in: 1` on
+`plane` they accept the route and carry it too. If a link joins two planes of one number,
+they are one AS with one IGP.
+
+Sites with one AS number need `allowas_in: 1` on S and T to reach each other at all. A
+soft drain with `as_path_prepend: 2` on a site repeats its number twice more, so during
+that work the other sites reach it only with `allowas_in: 3`. `netlab check` warns about
+a node that has no route for this reason, without a failure and in the maintenance states
+of placements. See [what an AS
+accepts](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#what-an-as-accepts).

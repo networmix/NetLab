@@ -224,13 +224,18 @@ def _state_names(case: Case) -> list[str]:
     ]
 
 
-def _study_label(name: str | None, state: Sequence[_StateTask]) -> str:
-    tasks = ", ".join(
+def state_text(state: Sequence[_StateTask]) -> str:
+    """Name the planned work that goes on in a state."""
+    return ", ".join(
         f"{task} of "
         + (target if isinstance(target, str) else _element_text(target))
         + (f" ({effect[0]})" if effect else "")
         for task, _, target, *effect in state
     )
+
+
+def _study_label(name: str | None, state: Sequence[_StateTask]) -> str:
+    tasks = state_text(state)
     label = (f" under {name}" if name else "") + (f" during {tasks}" if tasks else "")
     return label or " with no maintenance"
 

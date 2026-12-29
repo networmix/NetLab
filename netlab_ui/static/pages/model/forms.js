@@ -6,7 +6,7 @@ import { changes } from "../../editing/changes.js";
 import { addCopy, copyOf, keepers, obstacle, patterns, reached, separate, setInCopy, share } from "../../editing/copies.js";
 import { kilometres } from "../../editing/levels.js";
 import { addCable, cableName, setRoute } from "../../editing/routes.js";
-import { addressesOf } from "../../editing/facts.js";
+import { addressesOf, giveFact } from "../../editing/facts.js";
 import { number } from "../../editing/yaml.js";
 import { findPlaces } from "../../map/cities.js";
 import { drawingAddress } from "../../map/path.js";
@@ -388,11 +388,12 @@ export function createForms(desk) {
     card(words.title(item.name), body, { about: words.help });
   }
 
-  /** Puts what some marks of the drawing stand for in an AS. */
-  const setSystem = (item, asn) => desk.change(draft => {
-    const refused = changes.asn(draft, { view: desk.view, nodes: addressesOf(draft, item), asn });
-    return refused && { problem: text.fact[refused.reason]({ ...refused.about, file: refused.about.file && desk.fileName(refused.about.file), fact: "asn" }) };
+  /** Gives what a mark of the drawing stands for a fact. */
+  const setFact = (item, fact, value) => desk.change(draft => {
+    const refused = giveFact(draft, { view: desk.view, nodes: addressesOf(draft, item), fact, value });
+    return refused && { problem: text.fact[refused.reason]({ ...refused.about, file: refused.about.file && desk.fileName(refused.about.file), fact }) };
   });
+  const setSystem = (item, asn) => setFact(item, "asn", asn);
   /** Asks for the number of a new AS, for some nodes or for those that a person then picks on the map. */
   function newSystem(item) {
     const words = text.as, asn = input({ value: String(Math.max(64999, ...systems(desk.view)) + 1), inputmode: "numeric", "data-first": "" });
@@ -406,5 +407,5 @@ export function createForms(desk) {
     }));
   }
 
-  return { close, leave, depart, look, position, card, changeCard, get open() { return open !== null; }, get cardOpen() { return activeCard !== null; }, refused, remove, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
+  return { close, leave, depart, look, position, card, changeCard, get open() { return open !== null; }, get cardOpen() { return activeCard !== null; }, refused, remove, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, setFact, newSystem, systems: () => systems(desk.view) };
 }

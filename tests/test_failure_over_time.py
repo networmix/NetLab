@@ -3,6 +3,7 @@
 import json
 from dataclasses import asdict, replace
 from fractions import Fraction
+from itertools import pairwise
 
 import pytest
 from netlab_model import Refused, ask, build_model, model_document
@@ -500,6 +501,36 @@ def test_invalid_open_r_timers_are_refused_in_the_check():
     )
     with pytest.raises(Refused, match="fastinit_hello_time"):
         check_failure_over_time(model, proposal)
+
+
+@pytest.mark.parametrize("limit", [0, 1, 5])
+def test_bgp_horizon_lasts_until_the_longest_accepted_path_is_gone(limit):
+    """Two AS numbers alternate on a chain. After the cut, news of T goes to and fro."""
+    routers = "SABCDT"
+    raw = _network("link")
+    raw["network"]["nodes"] = {
+        node: {"asn": 65000 + i % 2, "allowas_in": limit, "local_repair": False}
+        for i, node in enumerate(routers)
+    }
+    raw["network"]["links"] = {
+        a + b: {"ends": [a, b], "delay": 1, "capacity": 10}
+        for a, b in pairwise(routers)
+    }
+    raw["rules"][0]["set"] = {"detection_time": 20, "fib_update_time": 50}
+    domain = raw["domains"]["net"]
+    domain["spf_delay"], domain["decision_delay"] = 0, 500
+    domain["forwarding"].update(routing="bgp", igp="shortest_paths", multipath=False)
+    raw["demands"] = {"d": {"source": "S", "destination": "T", "rate": 6}}
+    raw["failures"]["cut"]["links"] = "DT"
+    raw.pop("physical")
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "DT"}},)
+    proposal = failure_over_time(model, "fit", causes)
+    result = run(_apply(model, proposal), names=proposal.question)[proposal.question]
+    (fault,) = [
+        row for study in result.time_studies for row in study.runs if not row.control
+    ]
+    assert fault.status == "converged"
 
 
 def test_bgp_horizon_allows_decisions_at_successive_as_hops():

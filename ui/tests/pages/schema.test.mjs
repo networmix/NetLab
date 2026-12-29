@@ -12,6 +12,7 @@ test("the fields that most models state come first, in the order of the panel", 
   assert.deepEqual(common("demand"), ["source", "destination", "rate", "mode", "priority"]);
   assert.deepEqual(names("demand").slice(0, 3), ["source", "destination", "rate"]);
   assert.ok(names("demand").includes("exclude"));
+  assert.deepEqual(common("node"), ["location", "asn", "ebgp_export", "allowas_in"]);
 });
 
 test("a question has the fields of its type", () => {
@@ -35,6 +36,8 @@ test("a path of the model leads to the description of its field", () => {
   assert.equal(specOf(["demands", "all-pairs", "rate"]).unit, "rate");
   assert.deepEqual(specOf(["domains", "net", "forwarding", "admission"]).allowed, ["controlled", "none"]);
   assert.equal(specOf(["network", "nodes", "pod", "nodes", "leaf", "asn"]).label, "AS number");
+  const announced = specOf(["network", "nodes", "S", "ebgp_export"]);
+  assert.deepEqual([announced.label, announced.allowed, announced.standard], ["eBGP export", ["all", "own"], "all"]);
   assert.equal(specOf(["failures", "mix", "modes", 0, "weight"]).name, "weight");
   assert.equal(specOf(["units", "rate"]).allowed.includes("kb/s"), true);
   assert.equal(specOf(["rules", 0, "set"]).name, "set");

@@ -6,7 +6,10 @@ import netlab_model as nm
 import pytest
 import yaml
 
-from netlab import ModelJob, TimeSelection, read_run, run, run_jobs
+from netlab import ModelJob, TimeSelection, read_run, run, run_jobs, warnings
+from netlab.cli import main
+from netlab.run_record import _content_digest
+from netlab.study_file import read_study_file
 from tests.record_samples import answer_text, cases_of
 from tests.test_loss_line import MODELS
 
@@ -101,3 +104,110 @@ def test_settled_failure_is_published_with_its_reason(tmp_path):
     assert all(
         value == {"unavailable": "failed"} for value in control["readings"].values()
     )
+
+
+_SITES = """vars: {accepted: 0, policy: all}
+units: {rate: Gb/s}
+network:
+  nodes:
+    S: {asn: 65100, allowas_in: $accepted, ebgp_export: $policy}
+    T: {asn: 65100, allowas_in: $accepted, ebgp_export: $policy}
+    P: {asn: 65001}
+  links:
+    in: {ends: [S, P], capacity: 100}
+    out: {ends: [P, T], capacity: 100}
+domains:
+  wan:
+    nodes: '**'
+    forwarding: {routing: bgp, admission: none}
+    drain: {soft: {as_path_prepend: 2}}
+demands:
+  there: {source: S, destination: T, rate: 80}
+  back: {source: T, destination: S, rate: 80}
+maintenance:
+  work: {select: {nodes: T}, phases: [{drain: soft}], duration: 9}
+questions:
+  calm: {type: placement, demands: '**'}
+  drained: {type: placement, demands: '**', maintenance: {work: {any: 1}}}
+"""
+
+
+def test_a_route_with_the_own_as_number_is_a_warning_of_check_and_run(tmp_path, capsys):
+    source = tmp_path / "sites.yaml"
+    source.write_text(_SITES)
+    (seen,) = warnings(nm.read_model(source))
+    place = seen.pop("place")
+    assert place["key_path"] == ["network", "nodes", "T", "allowas_in"]
+    lead = f"{source}:{place['line']}:{place['column']}: "
+    assert seen.pop("message") == (
+        lead + "Node 'T' has no route to 'S'. The AS path from 'P', 65001 65100, has "
+        "the AS number of 'T' once, and its allowas_in is 0. The same leaves 1 more pair "
+        "of a node and a destination without a route"
+    )
+    assert seen == {
+        "code": "own-as-refused",
+        "record": "T",
+        "neighbour": "P",
+        "destination": "S",
+        "as_path": [65001, 65100],
+        "asn": 65100,
+        "occurrences": 1,
+        "allowas_in": 0,
+        "others": 1,
+    }
+    # With 1 the sites reach each other until the drain repeats the number of T.
+    source.write_text(_SITES.replace("accepted: 0", "accepted: 1"))
+    (drained,) = warnings(nm.read_model(source), include_place=False)
+    assert drained["message"] == (
+        "During work of T, node 'S' has no route to 'T'. The AS path from 'P', 65001 "
+        "65100 65100 65100, has the AS number of 'S' 3 times, and its allowas_in is 1"
+    )
+    main(["check", str(source), "--json"])
+    (checked,) = json.loads(capsys.readouterr().out)["data"]["warnings"]
+    main(["run", str(source), "--output-dir", str(tmp_path), "--json"])
+    (row,) = json.loads(capsys.readouterr().out)["data"]["rows"]
+    output = tmp_path / "sites.run.json"
+    assert row["warnings"] == [checked] == list(read_run(output).warnings)
+    source.write_text(_SITES.replace("accepted: 0", "accepted: 3"))
+    assert not warnings(nm.read_model(source))
+
+    record = json.loads(output.read_text())
+    ((stored,), kept) = record["provenance"]["model"]["warnings"], dict(checked)
+    assert "message" not in stored and stored["during"] == "work of T" and kept
+    for wrong in (
+        {"occurrences": 2},
+        {"allowas_in": 3},
+        {"as_path": "65001"},
+        {"others": -1},
+        {"during": ""},
+        {"more": 1},
+    ):
+        record["provenance"]["model"]["warnings"] = [stored | wrong]
+        record["content_sha256"] = _content_digest(record)
+        output.write_text(json.dumps(record))
+        with pytest.raises(ValueError, match=r"provenance\.model\.warnings"):
+            read_run(output)
+
+
+def test_a_study_compares_the_policies_of_the_sites(tmp_path):
+    source = tmp_path / "study.yaml"
+    source.write_text(
+        _SITES
+        + """study:
+  vars: {accepted: [0, 1, 3], policy: [all, own]}
+"""
+    )
+    file = read_study_file(source, output_dir=tmp_path)
+    delivered = {}
+    for job in file.jobs:
+        result = run(file.preview(job), workers=1)
+        delivered[job.coordinates["accepted"], job.coordinates["policy"]] = [
+            sum(result[name].answer.studies[0].leaf_value("delivered", 0))
+            for name in ("calm", "drained")
+        ]
+    # `own` changes nothing here, as no site is on the way between two others.
+    assert delivered == {
+        (accepted, policy): amounts
+        for accepted, amounts in {0: [0, 0], 1: [160, 80], 3: [160, 160]}.items()
+        for policy in ("all", "own")
+    }

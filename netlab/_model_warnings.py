@@ -1,14 +1,87 @@
-"""Diagnostics for TopoGen's platform capacity convention."""
+"""Diagnostics that NetLab-Model does not give: of TopoGen's platforms and of BGP routes."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterator
+from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
-    from netlab_model import Model, QuantityWarning
+    from netlab_model import Model, Place, QuantityWarning
+
+
+@dataclass(frozen=True, slots=True)
+class RefusedRouteWarning:
+    """A node that traffic comes to has no route, as the AS paths it hears have its own AS number."""
+
+    code: ClassVar[str] = "own-as-refused"
+    place: Place
+    record: str
+    neighbour: str
+    destination: str
+    as_path: tuple[int, ...]
+    asn: int
+    occurrences: int
+    allowas_in: int
+    others: int
+    during: str | None = None
+    """The planned work that goes on, if any."""
+
+    @property
+    def message(self) -> str:
+        lead = f"During {self.during}, node" if self.during else "Node"
+        times = "once" if self.occurrences == 1 else f"{self.occurrences} times"
+        more = (
+            f". The same leaves {self.others} more pair{'s' * (self.others > 1)} of a "
+            "node and a destination without a route"
+            if self.others
+            else ""
+        )
+        return (
+            f"{lead} {self.record!r} has no route to {self.destination!r}. The AS path "
+            f"from {self.neighbour!r}, {' '.join(map(str, self.as_path))}, has the AS "
+            f"number of {self.record!r} {times}, and its allowas_in is {self.allowas_in}"
+            f"{more}"
+        )
+
+    def __str__(self) -> str:
+        return f"{self.place}: {self.message}"
+
+
+def route_warnings(model: Model) -> Iterator[RefusedRouteWarning]:
+    """The routes over BGP that nodes refuse although a demand needs them, without a failure."""
+    from netlab_model import State
+
+    domains = model.domains
+    if not any(
+        domains.value("forwarding.routing", row) == "bgp" for row in range(len(domains))
+    ):
+        return
+    from ngraph.frontend import refused_routes
+
+    from ._view_summary import state_text
+
+    nodes = model.nodes
+    rows = {name: row for row, name in enumerate(nodes.addresses)}
+    for route in refused_routes(model):
+        row = rows[route.node]
+        column = nodes.get_column("allowas_in")
+        if column is None or column.state[row] != State.STATED:
+            column = nodes.column("asn")
+        yield RefusedRouteWarning(
+            model.place(int(column.place[row])),
+            route.node,
+            route.neighbour,
+            route.destination,
+            route.as_path,
+            route.asn,
+            route.occurrences,
+            route.allowas_in,
+            route.others,
+            state_text(route.state.tasks) or None,
+        )
 
 
 def platform_warnings(model: Model) -> Iterator[QuantityWarning]:
