@@ -81,11 +81,12 @@ def test_tools_priority_decides_who_loses_the_same_total():
 
 
 def planes(domain, **changes):
-    """The documented planes without AS numbers, under another routing domain."""
+    """The documented planes without the fields for BGP, under another routing domain."""
     document = pattern("planes")
     nodes = document["network"]["nodes"]
     for node in nodes.values():
         del node["asn"]
+        node.pop("ebgp_export", None)
     document["domains"]["wan"] = domain
     return {**document, **changes}
 

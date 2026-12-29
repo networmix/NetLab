@@ -249,8 +249,8 @@ An equal split counts in whole units of `resolution`. Of 161 Gb/s one plane gets
 one whose router comes first by address, so a plane with another name can get the odd unit.
 See [settled BGP](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#settled-bgp).
 
-If one controller lays the LSPs over all planes, no BGP is needed. Leave out the AS
-numbers and write one mesh over the sites and planes:
+If one controller lays the LSPs over all planes, no BGP is needed. Leave out `asn` and
+`ebgp_export` on the nodes and write one mesh over the sites and planes:
 
 ```yaml
   wan:
