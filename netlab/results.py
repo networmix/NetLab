@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     from .jobs import ModelJob
     from .metrics.model import StaticStudy
     from .plan import StudyPlan
+    from .study import _FileReadings
 
 _Data = dict[str, Any]
 _Amount = int | str | Fraction
@@ -2945,11 +2946,22 @@ class _PublishedRow:
     file_sha256: str
     file_size: int
     projection: dict | None = None
+    readings: _FileReadings | None = None
 
     def open(self) -> Run:
         from .run_record import _read_published
 
         return _read_published(self.path, self.row, self.content_sha256)
+
+    def unchanged(self) -> bool:
+        """Whether the file still has the bytes that the worker wrote."""
+        from hashlib import file_digest
+
+        try:
+            with self.path.open("rb") as stream:
+                return file_digest(stream, "sha256").hexdigest() == self.file_sha256
+        except OSError:
+            return False
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -3002,6 +3014,14 @@ class Batch(Mapping[str, Run]):
             else job
             for job in rows
         )
+
+    def _files(self) -> dict[str, _PublishedRow]:
+        """The published rows, without opening their records."""
+        return {
+            name: run
+            for name, run in self._runs.items()
+            if isinstance(run, _PublishedRow)
+        }
 
     def __getitem__(self, name: str) -> Run:
         run = self._runs[name]

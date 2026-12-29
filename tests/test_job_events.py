@@ -146,10 +146,10 @@ def _die_in_solve(job, *args):
     return _SOLVE_AND_SEAL(job, *args)
 
 
-def _die_sealing_timeout(job, record):
+def _die_sealing_timeout(job, record, *args):
     if job.row == "a" and record["status"] == "timeout":
         os.kill(os.getpid(), signal.SIGKILL)
-    return _SEAL(job, record)
+    return _SEAL(job, record, *args)
 
 
 @pytest.mark.parametrize("death", ["generated-solve", "timeout-seal"])
@@ -192,6 +192,37 @@ def test_worker_death_after_model_preparation_finishes_study(
     digest = write_plan(archive, batch.study)
     plan = read_plan(archive, inputs=(original.model,), expected_sha256=digest)
     assert set(compare(plan, batch)["rows"]) == {"a", "b"}
+
+
+def _status(run):
+    return {"status": run.status}
+
+
+def test_a_row_refused_before_its_solve_has_its_projection(tmp_path):
+    report = {
+        "metrics": ["delivered"],
+        "placement": "healthy",
+        "axis": "design",
+        "baseline": "a",
+    }
+    good = replace(_job(tmp_path), coordinates={"design": "a"}, **readings(report))
+    source = tmp_path / "bad.yaml"
+    source.write_text(good.model.read_text().replace("rate: 10", "rate: -10"))
+    bad = replace(
+        good,
+        row="b",
+        model=source,
+        output=tmp_path / "b.run.json",
+        coordinates={"design": "b"},
+    )
+    seen = {}
+
+    def observe(event):
+        if event.kind == "published":
+            seen[event.row] = event.projection
+
+    run_jobs([good, bad], report=report, project_run=_status, on_event=observe)
+    assert seen == {"a": {"status": "completed"}, "b": {"status": "refused"}}
 
 
 def test_recipe_file_without_retained_inline_start_refuses_study_replay(tmp_path):

@@ -161,6 +161,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   **BREAKING** A shared step of your own can now run in several processes, where 0.11.0
   ran it once. If it draws, counts or writes files, see [what a step can rely
   on](docs/python.md#compose-recipe-steps).
+- **Comparison after a run**: `netlab run` prints a study without reading its records
+  again, because the process that solves a row also reads what the comparison and the
+  summary need. `compare(batch.study, batch)` in Python does the same. `netlab compare`
+  still checks every record in full.
 - **Many small rows**: when publishing several rows, NetLab reuses the check of
   installed bytecode against source while the files stay unchanged.
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by

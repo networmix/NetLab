@@ -370,6 +370,40 @@ def test_compare_reads_each_named_source_once_per_row(study, monkeypatch):
     ]
 
 
+def _no_pool(*_, **__):
+    raise AssertionError("the comparison opened a record")
+
+
+def test_comparison_of_a_batch_uses_what_its_workers_read(study, monkeypatch):
+    target, jobs, grants, batch, digest = study
+    paths = [job.output for job in jobs]
+    reopened = read_plan(target, inputs=grants, expected_sha256=digest)
+    expected = compare(reopened, paths)
+    assert expected["claims"]["gain"]["estimate"] == -3
+    with monkeypatch.context() as patch:
+        patch.setattr(study_module, "TaskQueue", _no_pool)
+        first = compare(batch.study, batch)
+        assert repr(first) == repr(expected)
+        first["rows"]["base"].clear()
+        assert repr(compare(batch.study, batch)) == repr(expected)
+        with pytest.raises(AssertionError, match="opened a record"):
+            compare(batch.study, paths)
+
+    # The same record in other bytes is read in full, and another one is refused.
+    original = paths[0].read_bytes()
+    paths[0].write_text(json.dumps(json.loads(original), indent=1))
+    assert repr(compare(batch.study, batch)) == repr(expected)
+    paths[0].write_bytes(
+        original.replace(b'"status":"completed"', b'"status":"failed"')
+    )
+    with pytest.raises(ValueError, match="base.run.json"):
+        compare(batch.study, batch)
+    paths[0].write_bytes(original)
+    jobs[0].model.write_bytes(jobs[0].model.read_bytes() + b"# later\n")
+    with pytest.raises(ValueError, match="cannot verify its planned input files"):
+        compare(batch.study, batch)
+
+
 @pytest.mark.parametrize("alias", ["nested/../base.yaml", "hardlink.yaml"])
 def test_comparison_rejects_conflicting_versions_before_opening_runs(
     study, monkeypatch, alias

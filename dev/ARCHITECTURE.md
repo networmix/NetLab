@@ -112,7 +112,11 @@ times that they were drawn and, if that is not zero, a `trace` with the first
 
 ### Publication
 
-The worker of the row checks and seals the result. The parent writes it to a
+The worker of the row checks and seals the result. For a declared study it then
+checks the row against the plan and takes the readings of the comparison from the
+same checked run, before it writes the bytes and their digest. The readings stay
+with the batch and count only while the published file has that digest. This work is
+part of the time limit of the solve. The parent writes the result to a
 temporary file in the destination directory, closes the file and commits it
 atomically. If the commit fails, the temporary file is removed. The caller
 chooses whether a commit may [replace an existing

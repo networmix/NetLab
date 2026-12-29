@@ -142,12 +142,10 @@ def _source(job: ModelJob) -> Path | None:
     return path if isinstance(path, Path) else None
 
 
-def _row_diagnostics(
-    job: ModelJob, result: Run, *, include_windows: bool = False
-) -> Iterator[_Diagnostic]:
-    source = _source(job)
+def _row_issues(result: Run) -> Iterator[tuple[Issue, str | None, dict | None]]:
+    """The issues of a run, each with its question and its time window, if any."""
     for issue in result.issues:
-        yield _Diagnostic(issue, job, source=source)
+        yield issue, None, None
     for name in result:
         outcome = result[name]
         if outcome.status != "answered":
@@ -159,32 +157,28 @@ def _row_diagnostics(
                 },
             )
             for issue in issues:
-                yield _Diagnostic(issue, job, name, source)
+                yield issue, name, None
         elif outcome.type == "loss_over_time":
             detail = None
             for study_index, study in enumerate(outcome.time_studies):
                 for run_index, run in enumerate(study.runs):
                     if run.complete:
                         continue
-                    window = None
-                    if include_windows:
-                        from .views import json_value, outcome_view
+                    from .views import json_value, outcome_view
 
-                        if detail is None:
-                            detail = outcome_view(outcome, detail=True)["time_studies"]
-                        header = detail[study_index]
-                        window = {
-                            **header["runs"][run_index],
-                            "seed": header["seed"],
-                            "lost": json_value(run.lost),
-                        }
-                    yield _Diagnostic(
-                        {"rule": "incomplete-window", "message": run.status},
-                        job,
-                        name,
-                        source,
-                        window,
-                    )
+                    if detail is None:
+                        detail = outcome_view(outcome, detail=True)["time_studies"]
+                    header = detail[study_index]
+                    window = {
+                        **header["runs"][run_index],
+                        "seed": header["seed"],
+                        "lost": json_value(run.lost),
+                    }
+                    issue: Issue = {
+                        "rule": "incomplete-window",
+                        "message": run.status,
+                    }
+                    yield issue, name, window
 
 
 def _progress(jobs: Sequence[ModelJob]) -> Callable[[JobEvent], None]:
@@ -504,17 +498,18 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
     return _Reply(code, data, issues, "\n".join(lines), warnings)
 
 
-def _present_row(
-    job: ModelJob, run: Run, *, machine: bool, report: StudyReport | None
-) -> tuple[list[_Diagnostic], dict, dict, list[str]]:
+def _present_row(run: Run, *, machine: bool, report: StudyReport | None) -> dict:
+    """What the command prints of a row. The worker that solved the row makes it."""
+    from .study import _model_digest
     from .views import run_view, summary_view
 
-    return (
-        list(_row_diagnostics(job, run, include_windows=True)),
-        summary_view(run, report=report),
-        run_view(run) if machine else {},
-        [warning["message"] for warning in run.warnings],
-    )
+    return {
+        "issues": list(_row_issues(run)),
+        "summary": summary_view(run, report=report),
+        "view": run_view(run) if machine else {},
+        "warnings": [warning["message"] for warning in run.warnings],
+        "model_digest": _model_digest(run),
+    }
 
 
 def _run_files(
@@ -534,6 +529,12 @@ def _run_files(
     published: dict[str, str | None] = {}
     plan_path = args.output_dir / f"{source.stem}.plan.json"
     progress = _progress(jobs)
+    study = jobs[0]._study if jobs[0]._declares_study() else None
+    present = partial(
+        _present_row,
+        machine=_machine,
+        report=None if study is None else study["settings"],
+    )
 
     def on_event(event: JobEvent) -> None:
         progress(event)
@@ -562,8 +563,9 @@ def _run_files(
             build_timeout=args.deadline,
             inputs=grants,
             on_event=on_event,
+            project_run=present,
             output_parent=args.output_parent,
-            plan_path=plan_path if jobs[0]._declares_study() else None,
+            plan_path=None if study is None else plan_path,
         )
     except Refused as error:
         return replace(_file_error(error, source), data=committed())
@@ -574,7 +576,7 @@ def _run_files(
     except (OSError, PublicationError) as error:
         return _problem(1, "publication", str(error), data=committed())
 
-    from .study import _compare, _model_digest, _same_model_rows
+    from .study import _same_model_rows, compare
     from .views import comparison_view, plan_view
 
     issues = []
@@ -592,7 +594,6 @@ def _run_files(
         }
     comparison = None
     comparison_issues = []
-    projections = {}
     digests = {}
     if (
         plan is not None
@@ -601,17 +602,10 @@ def _run_files(
         and "completed" in published.values()
         and plan.receipts.keys() == published.keys() == {job.row for job in jobs}
     ):
-        # The comparison workers verify each receipt before reading its metrics
-        # and CLI fields. Do not reopen every run or keep its full model here.
         started = perf_counter()
         _write("compare started", sys.stderr)
         try:
-            comparison = _compare(
-                plan,
-                [j.output for j in jobs],
-                processes=args.jobs,
-                project=partial(_present_row, machine=_machine, report=plan.report),
-            )
+            comparison = compare(plan, batch, processes=args.jobs)
         except (OSError, ValueError) as error:
             # The plan and records are already published. Read them as for
             # a study without a baseline, keeping each row's own diagnostics.
@@ -621,19 +615,19 @@ def _run_files(
                 )
             )
         else:
-            projections = comparison.pop("projections")
             _write(f"compare completed · {perf_counter() - started:.3f} s", sys.stderr)
+    files = batch._files()
     for job in jobs:
-        if comparison is not None:
-            diagnostics, summary, view, messages = projections[job.row]
-        else:
+        row = files[job.row]
+        assert row.projection is not None
+        if not row.unchanged():
             try:
-                run = batch[job.row]
+                row.open()
             except (OSError, ValueError):
                 if not comparison_issues:
                     raise
                 # A missing or replaced publication may itself have stopped
-                # the comparison. Keep the other receipt-checked answers.
+                # the comparison. Keep the other published answers.
                 failed |= published[job.row] != "completed"
                 comparison_issues.append(
                     _Diagnostic(
@@ -646,38 +640,43 @@ def _run_files(
                     )
                 )
                 continue
+        summary, view = row.projection["summary"], row.projection["view"]
+        if comparison is None:
             if job._study is not None:
-                digests.setdefault(job._study["path"], {})[job.row] = _model_digest(run)
-            diagnostics, summary, view, messages = _present_row(
-                job,
-                run,
-                machine=_machine,
-                report=None if plan is None else plan.report,
-            )
+                digest = row.projection["model_digest"]
+                digests.setdefault(job._study["path"], {})[job.row] = digest
             if (
                 _machine
                 and plan is not None
                 and "metrics" in plan.report
                 and "axis" not in plan.report
-                and run.status == "completed"
+                and row.status == "completed"
             ):
                 from .study import measure
                 from .views import _measurement_view
 
+                values = (
+                    measure(row.open(), report=plan.report)
+                    if row.readings is None
+                    else row.readings.values
+                )
                 view["readings"] = {
                     metric: _measurement_view(metric, value)
-                    for metric, value in measure(run, report=plan.report).items()
+                    for metric, value in values.items()
                 }
             if saved is not None:
                 try:
-                    _save_model(saved, run)
+                    _save_model(saved, row.open())
                 except ValueError as error:
                     issues.append(
                         _Diagnostic({"rule": "save-model", "message": str(error)})
                     )
         failed |= summary["status"] != "completed"
-        issues.extend(diagnostics)
-        warnings.extend(messages)
+        issues.extend(
+            _Diagnostic(issue, job, question, _source(job), window)
+            for issue, question, window in row.projection["issues"]
+        )
+        warnings.extend(row.projection["warnings"])
         if _machine:
             rendered.append({**view, "summary": summary, "output": str(job.output)})
         lines.append(f"{summary_text(summary)}\n  {job.output}")

@@ -91,7 +91,7 @@ if TYPE_CHECKING:
     from ._offers import Load
     from .metrics.paired import Normalization
     from .plan import StudyPlan
-    from .results import Case, Outcome, TimeRun, TimeSelection
+    from .results import Case, Outcome, TimeRun, TimeSelection, _PublishedRow
     from .study_file import StudyFile
 
 
@@ -1098,6 +1098,16 @@ def check_row(row: ModelJob, record: Run) -> None:
     _check_row(row, record)
 
 
+def _verify_inputs(row: ModelJob, cache: dict[tuple[Path, bool], bytes]) -> None:
+    if row._inputs is not None:
+        try:
+            row._inputs.verify(cache)
+        except (ValueError, OSError) as error:
+            raise ValueError(
+                f"Record {row.row!r} cannot verify its planned input files: {error}"
+            ) from error
+
+
 def _check_row(
     row: ModelJob,
     record: Run,
@@ -1109,6 +1119,7 @@ def _check_row(
     from netlab_model import model_document, view_digest
 
     payload = _published(record)
+    cache = {} if cache is None else cache
     if not isinstance(row, ModelJob):
         raise ValueError("A planned row must be a ModelJob")
     name = _input(row.row, "row name")
@@ -1125,13 +1136,7 @@ def _check_row(
     label = f"Record {name!r}"
     if receipt is not None and record.content_sha256 != receipt:
         raise ValueError(f"{label} does not match its planned publication receipt")
-    if row._inputs is not None:
-        try:
-            row._inputs.verify(cache)
-        except (ValueError, OSError) as error:
-            raise ValueError(
-                f"{label} cannot verify its planned input files: {error}"
-            ) from error
+    _verify_inputs(row, cache)
     provenance = payload.get("provenance", {})
     if not _same_typed(payload.get("study"), row._study):
         raise ValueError(f"{label} has different study source or settings")
@@ -1538,12 +1543,60 @@ class _FileReadings:
     healthy_load: Load | None = None
     draws: Draws | None = None
     capacity: dict[str, Any] | None = None
-    projection: Any = None
 
 
-_Project = Callable[["ModelJob", "Run"], Any]
 _ModelEvidence = tuple[tuple[str, str] | None, float | None]
 _ExpectedRows = dict[str, tuple[ModelJob, str, _ModelEvidence | None]]
+
+
+def _read_values(
+    record: Run,
+    checks: dict[str, _Target],
+    report: StudyReport,
+    probabilities: tuple[float, ...],
+) -> _FileReadings:
+    return _FileReadings(
+        _model_digest(record),
+        _build_trace(record),
+        _reading_units(checks),
+        _measurements(record, checks, report, probabilities),
+        _healthy_load(checks),
+        _draws(checks),
+        _capacity(record, report),
+    )
+
+
+def _read_solved_row(
+    record: Run, row: ModelJob, evidence: _ModelEvidence, report: StudyReport
+) -> _FileReadings | None:
+    """What a comparison by the declared report reads from the run just solved.
+
+    A run that the report or the plan does not accept is still published. The
+    comparison then reads its file and says what is wrong.
+    """
+    try:
+        selected, levels = _validate(report)
+        _check_row(row, record, evidence=evidence)
+        checks = _check_run(record, report, selected, formal=True)
+        return _read_values(record, checks, report, tuple(levels.values()))
+    except (ValueError, OSError, MemoryError):
+        return None
+
+
+def _solved_readings(
+    files: Mapping[str, _PublishedRow], plan: Sequence[ModelJob], cancel: Event | None
+) -> dict[str, _FileReadings]:
+    """The readings from the workers of a batch, for the files that are still theirs."""
+    found = {}
+    cache: dict[tuple[Path, bool], bytes] = {}
+    for row in plan:
+        _check_comparison_cancelled(cancel)
+        file = files[row.row]
+        if file.readings is not None:
+            _verify_inputs(row, cache)
+            if file.unchanged():
+                found[row.row] = deepcopy(file.readings)
+    return found
 
 
 def _check_source_versions(rows: Iterable[ModelJob]) -> None:
@@ -1569,7 +1622,6 @@ def _read_comparison_row(
     report: StudyReport,
     selected: StudyReadings,
     probabilities: tuple[float, ...],
-    project: _Project | None = None,
     verify_plan: bool = True,
     expected_row: str | None = None,
 ) -> tuple[str | None, _FileReadings | ValueError | None]:
@@ -1594,16 +1646,7 @@ def _read_comparison_row(
         # The parent validates the inventory first, then reports row errors in
         # plan order. Omit the traceback and any objects retained by it.
         return name, ValueError(str(error))
-    return name, _FileReadings(
-        _model_digest(record),
-        _build_trace(record),
-        _reading_units(checks),
-        _measurements(record, checks, report, probabilities),
-        _healthy_load(checks),
-        _draws(checks),
-        _capacity(record, report),
-        project(row, record) if project is not None else None,
-    )
+    return name, _read_values(record, checks, report, probabilities)
 
 
 def _require_record_names(expected: Collection[str], found: Collection[str]) -> None:
@@ -1627,7 +1670,6 @@ def _read_comparison_files(
     probabilities: tuple[float, ...],
     processes: int,
     cancel: Event | None,
-    project: _Project | None,
     *,
     verify_plan: bool = True,
 ) -> dict[str, _FileReadings]:
@@ -1656,7 +1698,6 @@ def _read_comparison_files(
                         report,
                         selected,
                         probabilities,
-                        project,
                         verify_plan,
                         expected_row,
                     )
@@ -1754,7 +1795,10 @@ def compare(
 
     ``records`` is a mapping of opened runs by row name or, for a ``StudyPlan``, a
     sequence of record paths. Paths are opened and checked in up to ``processes``
-    workers, and the name of each row is read from its record. Setting ``cancel``
+    workers, and the name of each row is read from its record. The ``Batch`` of the
+    plan already has what its report reads from each row. The worker took it from
+    the run that it checked and published, and NetLab opens only the files whose
+    digest has changed since. Setting ``cancel``
     stops the comparison and raises ``concurrent.futures.CancelledError``.
 
     With ``StudyRecords``, give no separate ``records``. Missing or refused rows
@@ -1762,22 +1806,10 @@ def compare(
     with no plan needs an explicit report and named records with coordinates.
     Comparisons from an unpinned plan or from records alone are descriptive.
     """
-    return _compare(rows, records, report=report, processes=processes, cancel=cancel)
-
-
-def _compare(
-    rows: StudyRecords | StudyPlan | Iterable[ModelJob],
-    records: Mapping[str, Run] | Sequence[str | Path] | None,
-    *,
-    report: StudyReport | None = None,
-    processes: int = 1,
-    cancel: Event | None = None,
-    project: _Project | None = None,
-) -> dict[str, Any]:
-    """Optionally project checked publications in the same workers that measure them."""
     from ._comparison import compared_metrics, scalar_reading
     from .metrics.paired import PairedClaim, compare_claims
     from .plan import StudyPlan
+    from .results import Batch
 
     if type(processes) is not int or processes < 1:
         raise ValueError("processes must be a positive integer")
@@ -1856,7 +1888,11 @@ def _compare(
     if trusted:
         _check_source_versions(plan)
     probabilities = tuple(levels.values())
-    projections = {}
+    solved: dict[str, _FileReadings] = {}
+    if isinstance(records, Batch) and records.study is study and formal:
+        files = records._files()
+        solved = _solved_readings(files, plan, cancel)
+        records = [file.path for name, file in files.items() if name not in solved]
     if isinstance(records, Mapping):
         _require_record_names(keys, records)
         records = {name: records[name] for name in keys}
@@ -1897,8 +1933,6 @@ def _compare(
         loads = {name: _healthy_load(checks[name]) for name in keys}
         draws = {name: _draws(checks[name]) for name in keys}
         capacity = {name: _capacity(records[name], report) for name in keys}
-        if project is not None:
-            projections = {row.row: project(row, records[row.row]) for row in plan}
     elif inventory is not None or (
         study is not None
         and receipts is not None
@@ -1920,8 +1954,9 @@ def _compare(
             expected = {
                 row.row: (row, receipts[row.row], study._row_evidence(row.row))
                 for row in plan
+                if row.row not in solved
             }
-            paths, omitted = tuple(records), {}
+            paths, omitted = tuple(records), solved
         observed = _read_comparison_files(
             paths,
             expected,
@@ -1930,7 +1965,6 @@ def _compare(
             probabilities,
             processes,
             cancel,
-            project,
             verify_plan=trusted,
         )
         observed.update(omitted)
@@ -1952,8 +1986,6 @@ def _compare(
         loads = {name: result.healthy_load for name, result in observed.items()}
         draws = {name: result.draws for name, result in observed.items()}
         capacity = {name: result.capacity for name, result in observed.items()}
-        if project is not None:
-            projections = {name: result.projection for name, result in observed.items()}
     else:
         raise ValueError(
             "Comparison requires a mapping of row names to published Runs "
@@ -2032,5 +2064,4 @@ def _compare(
         ),
         **_added_capacity(pairs, capacity, report),
         **_same_model_rows(digests),
-        **({"projections": projections} if project is not None else {}),
     }

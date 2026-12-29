@@ -935,13 +935,11 @@ study:
 def test_missing_record_keeps_the_other_answers_without_a_table(
     tmp_path, capsys, monkeypatch
 ):
-    from netlab.study import _compare
+    def remove_first(plan, batch, **kwargs):
+        plan.publications[0].rename(tmp_path / "held.run.json")
+        return compare(plan, batch, **kwargs)
 
-    def remove_first(plan, paths, **kwargs):
-        paths[0].rename(tmp_path / "held.run.json")
-        return _compare(plan, paths, **kwargs)
-
-    monkeypatch.setattr("netlab.study._compare", remove_first)
+    monkeypatch.setattr("netlab.study.compare", remove_first)
     with pytest.raises(SystemExit) as failure:
         main(
             [
