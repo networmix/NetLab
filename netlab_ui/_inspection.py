@@ -227,6 +227,7 @@ def _draft(
     check_report: bool = False,
     metric_choices: bool = False,
     expanded_inputs: dict | None = None,
+    places: dict | None = None,
 ) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
@@ -243,6 +244,7 @@ def _draft(
         build_timeout,
         upto,
         built,
+        places,
     )
     report = {}
     if check_report and upto is None:
@@ -274,6 +276,7 @@ def _draft_model(
     build_timeout: int | None,
     upto: int | None,
     built: str | None,
+    places: dict | None = None,
 ) -> Any:
     netlab = import_module("netlab")
     with _built_steps(_uses_census(job.recipe), built) as reuse:
@@ -285,6 +288,7 @@ def _draft_model(
             build_timeout=build_timeout,
             upto=upto,
             reuse=reuse,
+            places=places,
         )
 
 
@@ -582,6 +586,7 @@ def _render(operation: str, values: tuple) -> dict:
         row = options.pop("row", 0)
         upto = options.pop("upto", None)
         metric_choices = options.pop("metric_choices", False)
+        added: dict = {}
         model, rows = _draft(
             job,
             inputs,
@@ -593,6 +598,7 @@ def _render(operation: str, values: tuple) -> dict:
             check_report=operation in {"drawing", "validate_row"},
             metric_choices=operation == "drawing" or metric_choices,
             expanded_inputs=options.pop("expanded_inputs", None),
+            places=added,
         )
         if operation == "validate":
             return {
@@ -626,6 +632,7 @@ def _render(operation: str, values: tuple) -> dict:
                 **drawing(
                     model,
                     names,
+                    added=added,
                     compare_capacity=options.pop("compare_capacity", False),
                 ),
                 **rows,

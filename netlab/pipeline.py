@@ -627,16 +627,20 @@ def _build_document(
             )
         return None, record, step, {}, {"input_files": inputs, "step_timings": timings}
     authored_places = _place_index(places)
+    added = {}
     if origins is not None:
         for path, declared in origins.declared(model):
             source = names.get(declared.source, declared.source)
-            authored_places[repr(_plain(path))] = _plain(
-                replace(declared, source=source)
-            )
+            added[path] = replace(declared, source=source)
+            authored_places[repr(_plain(path))] = _plain(added[path])
     if preview_model:
         from .study import _trace_from_steps, _unused_names
 
-        evidence = {"trace": _trace_from_steps(build), "unused": _unused_names(build)}
+        evidence = {
+            "trace": _trace_from_steps(build),
+            "unused": _unused_names(build),
+            "added": added,
+        }
         return model, None, None, authored_places, evidence
     assert start_digest is not None and packages is not None
     step_paths = {} if binding is None else dict(binding._step_paths)
@@ -1170,7 +1174,14 @@ def _preview_job(
     options: _Options | None = None,
     partial: bool = False,
     locate_coordinates: bool = True,
-) -> tuple[Model | None, _JobRecord | None, _Trace | None, _Unused | None, list[dict]]:
+) -> tuple[
+    Model | None,
+    _JobRecord | None,
+    _Trace | None,
+    _Unused | None,
+    list[dict],
+    dict[tuple, Place],
+]:
     from netlab_model import (
         Model,
         Refused,
@@ -1182,6 +1193,7 @@ def _preview_job(
 
     trace = unused = None
     places = {}
+    added: dict[tuple, Place] = {}
     names: dict[str, str] = {}
     try:
         if build is not None:
@@ -1194,10 +1206,11 @@ def _preview_job(
                 locate_coordinates=locate_coordinates,
             )
             if failed is not None:
-                return None, failed, None, None, []
+                return None, failed, None, None, [], {}
             assert isinstance(model, Model)
             trace = cast("_Trace", evidence["trace"])
             unused = cast("_Unused", evidence["unused"])
+            added = cast("dict[tuple, Place]", evidence["added"])
             if job.max_rows is not None:
                 # Steps build with the default limit. The run rebuilds with the job's.
                 model = build_model(model_document(model), **_row_limit(job.max_rows))
@@ -1232,16 +1245,16 @@ def _preview_job(
             _locate(job._document, job, placed, coordinates=False)
         if archive is not None:
             save_model(model, archive)
-            return None, None, trace, unused, warnings
+            return None, None, trace, unused, warnings, added
     except _AccessError as error:
         failed = _error(job, _located(error.path, "input-access", str(error)))
-        return None, failed, None, None, []
+        return None, failed, None, None, [], {}
     except Refused as error:
         record = _error(job, error)
         record["issues"] = _located_issues(record["issues"], names)
         _restore_places(record["issues"], places)
-        return None, record, None, None, []
-    return model, None, trace, unused, warnings
+        return None, record, None, None, [], {}
+    return model, None, trace, unused, warnings, added
 
 
 def preview(
@@ -1256,6 +1269,7 @@ def preview(
     inputs: _Grant | None = None,
     input_max_bytes: int | None = None,
     source: bytes | None = None,
+    places: dict[tuple, Place] | None = None,
     _traces: dict[str, _Trace] | None = None,
     _unused: list[_Unused] | None = None,
     _warnings: list[dict] | None = None,
@@ -1273,6 +1287,10 @@ def preview(
     enabled, a Census cache miss requires ``upto`` and a deadline of at most
     600 seconds. Progress callbacks run in the calling process. Setting
     ``cancel`` stops a running build and raises ``concurrent.futures.CancelledError``.
+
+    ``places`` is a dictionary to fill with the places of what the ``add`` steps of a
+    recipe wrote, in the recipe or in the file that a step names. Its keys are the
+    paths in the model. A value that a later step changed is not there.
     """
     from netlab_model import Refused, load_model
 
@@ -1328,7 +1346,7 @@ def preview(
     model_overlay = None if recipe_overlay else source
     background = limit is not None or on_step is not None or cancel is not None
     if not background and reuse is None:
-        model, failed, trace, unused, warnings = _preview_job(
+        model, failed, trace, unused, warnings, added = _preview_job(
             prepared,
             build,
             model_overlay,
@@ -1368,7 +1386,7 @@ def preview(
                     )
                     watch.wait(future)
                     try:
-                        model, failed, trace, unused, warnings = future.result()
+                        model, failed, trace, unused, warnings, added = future.result()
                     except TimeoutError:
                         assert limit is not None
                         where = (
@@ -1390,7 +1408,7 @@ def preview(
                 if failed is None:
                     model = load_model(archive)
             else:
-                model, failed, trace, unused, warnings = _preview_job(
+                model, failed, trace, unused, warnings, added = _preview_job(
                     prepared,
                     build,
                     model_overlay,
@@ -1409,4 +1427,6 @@ def preview(
         _unused.append(unused)
     if _warnings is not None:
         _warnings.extend(warnings)
+    if places is not None:
+        places.update(added)
     return model

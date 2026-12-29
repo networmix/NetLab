@@ -51,6 +51,12 @@ export async function generated(text) {
   return answer.refused ? answer : modelView(answer, new Draft(text));
 }
 
+/** The network of a recipe or a study that adds other files, { name: text }, or { refused }. */
+export async function joined(text, files) {
+  const answer = await ask({ text, files });
+  return answer.refused ? answer : modelView(answer, new Draft(text));
+}
+
 /** The rows of a study file as { rows }, or { refused }. */
 export const studied = text => ask({ study: text });
 /** What the first question of a study delivers in each of its rows, or { refused }. */

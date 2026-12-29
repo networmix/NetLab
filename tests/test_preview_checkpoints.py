@@ -6,6 +6,7 @@ from threading import Event
 from time import sleep
 
 import pytest
+from netlab_model import Index
 from netlab_topogen import Step
 
 from netlab import InputError, ModelJob, PreviewStep, preview
@@ -134,3 +135,27 @@ def test_cancel_running_step_and_report_timed_out_step(tmp_path):
         preview(job, steps=definitions, build_timeout=2)
     assert error.value.issues[0]["rule"] == "timeout"
     assert error.value.issues[0]["args"] == {"step": "slow", "seconds": 2}
+
+
+@pytest.mark.parametrize("limit", (None, 30))
+def test_preview_tells_where_the_steps_of_a_recipe_add_from(tmp_path, limit):
+    part = tmp_path / "part.yaml"
+    part.write_text(
+        "network: {nodes: {A: {}}}\nrules:\n  - {nodes: A, set: {asn: 7}}\n"
+    )
+    recipe = tmp_path / "model.yaml"
+    recipe.write_text(
+        "recipe:\n  - add: {file: part.yaml}\n"
+        "  - add:\n      network: {nodes: {B: {}}}\n"
+        "      rules:\n        - {nodes: B, set: {asn: 8}}\n"
+    )
+    job = ModelJob("draft", {}, tmp_path / "out", recipe=recipe)
+    places: dict = {}
+    model = preview(job, places=places, build_timeout=limit)
+    assert tuple(model.nodes.addresses) == ("A", "B")
+    found = [places["rules", Index(i), "set", "asn"] for i in range(2)]
+    assert [(place.source, place.line) for place in found] == [
+        (str(part), 3),
+        (str(recipe), 6),
+    ]
+    assert found[1].key_path[:3] == ("recipe", Index(1), "add")

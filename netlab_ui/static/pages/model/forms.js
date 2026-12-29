@@ -391,7 +391,7 @@ export function createForms(desk) {
   /** Puts what some marks of the drawing stand for in an AS. */
   const setSystem = (item, asn) => desk.change(draft => {
     const refused = changes.asn(draft, { view: desk.view, nodes: addressesOf(draft, item), asn });
-    return refused && { problem: text.fact[refused.reason]({ ...refused.about, fact: "asn" }) };
+    return refused && { problem: text.fact[refused.reason]({ ...refused.about, file: refused.about.file && desk.fileName(refused.about.file), fact: "asn" }) };
   });
   /** Asks for the number of a new AS, for some nodes or for those that a person then picks on the map. */
   function newSystem(item) {

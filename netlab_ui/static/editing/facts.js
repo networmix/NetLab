@@ -4,7 +4,7 @@
 import { isMap } from "../editor-deps.js";
 import { declare, parameterOf } from "./copies.js";
 import { Draft } from "./draft.js";
-import { pathInFile } from "./view.js";
+import { pathInFile, pathOfPlace } from "./view.js";
 import { flow, written } from "./yaml.js";
 
 // Addresses ------------------------------------------------------------------------------------------------------
@@ -101,17 +101,20 @@ const sure = (draft, address) => steps(address).every((step, i, all) => {
   return record && !record.expand && (record.count === undefined || Number.isInteger(record.count) && record.count > 0);
 });
 
-/** Refuses the edit when a rule that names its nodes in another way than by plain addresses gives them the fact. */
-function checkRules(draft, view, targets, fact) {
+/**
+ * Refuses the edit when a statement that it cannot change gives the nodes the fact: a line of another file, or a rule
+ * that names them in another way than by plain addresses.
+ */
+function checkStatements(draft, view, targets, fact) {
   const home = draft.home(["rules"]) ?? ["rules"], plain = new Set(draft.rules.flatMap((rule, i) => namesOf(rule, fact) ? [[...home, i, "set", fact].join("\n")] : []));
   for (const target of targets) {
     for (const { id, fields } of view.nodes) {
       for (const place of common(target, id) && fields[fact]?.places || []) {
-        const path = pathInFile(place), ours = place.source === view.source;
-        if (!path.includes("rules") || ours && plain.has(path.join("\n"))) continue;
+        const path = pathInFile(place), ours = place.source === view.source, rule = pathOfPlace(place)[0] === "rules";
+        if (ours && (!rule || plain.has(path.join("\n")))) continue;
         // In a study no place has a line, so the text tells it.
         const pair = ours && draft.exact(path);
-        throw new Refusal("rule", { line: pair ? draft.lineOf(pair.value.range[0]) : place.line, file: ours ? null : place.source, nodes: target });
+        throw new Refusal(rule ? "rule" : "record", { line: pair ? draft.lineOf(pair.value.range[0]) : place.line, file: ours ? null : place.source, nodes: target });
       }
     }
   }
@@ -247,7 +250,7 @@ function standsTogether(draft, address) {
 export function giveFact(draft, { view, nodes, fact, value }) {
   const targets = byFamily(draft, view, nodes), text = String(value), listed = [], before = new Draft(draft.text);
   try {
-    checkRules(draft, view, targets, fact);
+    checkStatements(draft, view, targets, fact);
     unlist(draft, targets, fact);
     for (const target of targets) {
       const paths = new Map(view.nodes.filter(node => common(target, node.id)).map(({ path }) => [String(path), path]));
