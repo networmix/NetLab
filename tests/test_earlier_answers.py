@@ -204,9 +204,7 @@ def test_answers_that_do_not_hold_are_solved(solve, tmp_path, monkeypatch):
     job = ModelJob(
         "row", priced(capex=9), tmp_path / "x.json", names=("cut",), workers=1
     )
-    sealed = jobs._solve_and_seal(
-        job, jobs._run_job, None, None, None, None, None, first
-    )
+    sealed = jobs._solve_and_seal(job, jobs._run_job, None, None, None, None, first)
     assert isinstance(sealed, jobs._SealedJob), sealed
     assert sealed.record["status"] == "completed"
     assert "answers_from" not in sealed.record["provenance"]

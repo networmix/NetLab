@@ -112,11 +112,12 @@ times that they were drawn and, if that is not zero, a `trace` with the first
 
 ### Publication
 
-The worker of the row checks and seals the result. For a declared study it then
+The worker of the row checks and seals the result, and writes the bytes and their
+digest. The time limit of the solve ends here. For a declared study the worker then
 checks the row against the plan and takes the readings of the comparison from the
-same checked run, before it writes the bytes and their digest. The readings stay
-with the batch and count only while the published file has that digest. This work is
-part of the time limit of the solve. The parent writes the result to a
+run that it sealed. The readings stay with the batch and count only while the
+published file has that digest. If the worker dies while it takes them, the row is
+published all the same and its file is read later. The parent writes the result to a
 temporary file in the destination directory, closes the file and commits it
 atomically. If the commit fails, the temporary file is removed. The caller
 chooses whether a commit may [replace an existing

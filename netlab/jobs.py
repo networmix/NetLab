@@ -1433,21 +1433,32 @@ class _InvalidPublication:
     message: str
 
 
+# The run that this process sealed, until the next task reads its numbers.
+_sealed_run: Run | None = None
+
+
 def _finish_worker_record(
-    job: ModelJob,
-    record: _JobRecord,
-    checked: _CheckedModel | None = None,
-    readings: _WorkerReadings | None = None,
+    job: ModelJob, record: _JobRecord, checked: _CheckedModel | None = None
 ) -> _SealedJob | _InvalidPublication:
+    global _sealed_run
     try:
         run = _seal_job(job, record, checked=checked)
     except PublicationError as error:
         return _InvalidPublication(str(error))
     if run.reuse_key is None and "answers_from" in record.get("provenance", {}):
         return _InvalidPublication("The reused answers lost their package evidence")
-    if readings is None:
-        return _SealedJob(record)
-    return _SealedJob(record, readings.project(run), readings=readings.compare(run))
+    _sealed_run = run
+    return _SealedJob(record)
+
+
+def _read_sealed_run(
+    readings: _WorkerReadings,
+) -> tuple[dict | None, _FileReadings | None]:
+    """Take the numbers from the run just sealed, after the time limit of its solve."""
+    global _sealed_run
+    run, _sealed_run = _sealed_run, None
+    assert run is not None
+    return readings.project(run), readings.compare(run)
 
 
 def _record_bytes(record: _JobRecord) -> bytes:
@@ -1521,7 +1532,6 @@ def _solve_and_seal(
     places: dict | None,
     expected: dict | None,
     source_files: list[dict] | None,
-    readings: _WorkerReadings | None = None,
     previous: Path | None = None,
 ) -> _SealedJob | _InvalidPublication:
     from .pipeline import _MAPPING_SOURCE, _restore_places
@@ -1566,13 +1576,11 @@ def _solve_and_seal(
         _with_prepared_model(record, expected)
     except PublicationError as error:
         return _InvalidPublication(str(error))
-    finished = _finish_worker_record(job, record, checked, readings)
+    finished = _finish_worker_record(job, record, checked)
     if isinstance(finished, _InvalidPublication) and "answers_from" in record.get(
         "provenance", {}
     ):
-        return _solve_and_seal(
-            job, solve, info, places, expected, source_files, readings
-        )
+        return _solve_and_seal(job, solve, info, places, expected, source_files)
     return finished
 
 
@@ -1690,21 +1698,19 @@ def _publish(
         staged.path.unlink()
     if run is not None and not publication:
         return run
-    if isinstance(result, _SealedJob):
-        projection, readings = result.projection, result.readings
-    else:
-        readings = None
-        projection = None if run is None or project_run is None else project_run(run)
-    return _PublishedRow(
+    row = _PublishedRow(
         job.output.absolute(),
         job.row,
         record["status"],
         digest,
         bytes_digest,
         len(data) if staged is None else staged.size,
-        projection,
-        readings,
+        result.projection if isinstance(result, _SealedJob) else None,
+        result.readings if isinstance(result, _SealedJob) else None,
     )
+    if row.projection is None and project_run is not None:
+        row = replace(row, projection=project_run(row.open() if run is None else run))
+    return row
 
 
 @dataclass(frozen=True)
@@ -1730,6 +1736,7 @@ class _PendingStage:
     sealing: bool = False
     slot: int = 0
     expected: dict | None = None
+    sealed: _SealedJob | None = None
 
     @property
     def kind(self) -> _Stage:
@@ -1772,7 +1779,7 @@ def _timed(
 
 
 def _prepare_study_model(
-    job: ModelJob, readings: _WorkerReadings
+    job: ModelJob,
 ) -> tuple[dict, list[dict] | None] | _SealedJob | _InvalidPublication:
     from netlab_model import view_digest
 
@@ -1783,12 +1790,12 @@ def _prepare_study_model(
         digest = _digest(data)
         if record := _refuse_changed_build(job, digest):
             record["duration"] = perf_counter() - start
-            return _finish_worker_record(job, record, readings=readings)
+            return _finish_worker_record(job, record)
         view = view_digest(model)
         if refusal := _refuse_changed_study_model(
             job, digest, view, perf_counter() - start
         ):
-            return _finish_worker_record(job, refusal, readings=readings)
+            return _finish_worker_record(job, refusal)
         same_source = (
             isinstance(job.model, Path)
             and len(model.sources) == 1
@@ -1813,7 +1820,6 @@ def _prepare_study_model(
                 duration=perf_counter() - start,
                 input_changed_is_failure=True,
             ),
-            readings=readings,
         )
 
 
@@ -1917,9 +1923,14 @@ def _execute_jobs(
 
     submitted = {} if preparation is None else {j.row: j for j in preparation.submitted}
 
-    def worker_readings(row: str) -> _WorkerReadings:
+    def worker_readings(stage: _PendingStage) -> _WorkerReadings:
         """Ask for the numbers of a comparison once the model has named its questions."""
-        if preparation is None or "metrics" not in preparation.report:
+        row = stage.job.row
+        if (
+            preparation is None
+            or stage.preparing
+            or "metrics" not in preparation.report
+        ):
             return _WorkerReadings(project_run)
         stored = preparation.rows[row]
         planned, _ = _planned_row(submitted[row], stored, plan[row])
@@ -2036,9 +2047,7 @@ def _execute_jobs(
                     build.timeout,
                 )
             elif preparing:
-                # The model has not named the questions of the comparison yet.
-                arguments = job, _WorkerReadings(project_run)
-                function, limit = _prepare_study_model, job.timeout
+                function, arguments, limit = _prepare_study_model, (job,), job.timeout
             else:
                 function, arguments, limit = (
                     _solve_and_seal,
@@ -2049,7 +2058,6 @@ def _execute_jobs(
                         places,
                         expected,
                         source_files,
-                        worker_readings(job.row),
                         previous.get(job.row),
                     ),
                     job.timeout,
@@ -2147,10 +2155,25 @@ def _execute_jobs(
             reason["build"] = {**metadata, "status": reason["status"]}
             return reason
 
+        def read_numbers(stage: _PendingStage, sealed: _SealedJob) -> None:
+            start_stage(
+                _read_sealed_run,
+                (worker_readings(stage),),
+                None,
+                replace(stage, sealing=True, sealed=sealed),
+            )
+
         def finish_stage(
             stage: _PendingStage, future: Future, arrived: float
         ) -> _JobRecord | _SealedJob | None:
             """Return the row to publish, or submit its next stage."""
+            if stage.sealed is not None:
+                try:
+                    _, (projection, numbers) = future.result()
+                except Exception:
+                    # The row is solved. Its numbers are read from its file instead.
+                    return stage.sealed
+                return replace(stage.sealed, projection=projection, readings=numbers)
             if (
                 stage.expected is not None
                 and not future.cancelled()
@@ -2180,7 +2203,8 @@ def _execute_jobs(
                     return reason
                 if isinstance(sealed, _InvalidPublication):
                     raise PublicationError(sealed.message)
-                return sealed
+                read_numbers(stage, sealed)
+                return None
             notice_start(stage)
             if stage.clock is not None:
                 stage.clock.unlink(missing_ok=True)
@@ -2242,12 +2266,13 @@ def _execute_jobs(
                 emit(JobEvent("finished", job.row, stage.kind, reason["status"]))
             check_cancelled()
             if isinstance(value, _SealedJob) and reason is value.record:
-                return value
+                read_numbers(stage, value)
+                return None
             if stage.expected is not None:
                 _with_prepared_model(reason, stage.expected)
                 start_stage(
                     _finish_worker_record,
-                    (job, reason, None, worker_readings(job.row)),
+                    (job, reason),
                     None,
                     replace(stage, sealing=True),
                 )
@@ -2494,7 +2519,8 @@ def run_jobs(
     replaces the old one first, and the records of the old study no longer count.
 
     ``on_event`` is called on the thread of the caller. ``project_run`` can take a
-    few values from each checked ``Run``; it has to be picklable. The ``published``
+    few values from each checked ``Run``; it has to be picklable and its time does not
+    count for the ``timeout`` of the job. If it raises an error, the batch ends. The ``published``
     event of the row then has its result, beside the digest of the file. With
     ``report`` this event also has the report of the study as the plan will have it,
     with the questions that the model of the row names for its metrics.
