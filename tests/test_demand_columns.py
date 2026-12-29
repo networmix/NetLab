@@ -1,12 +1,15 @@
 """Cases that share columns with the control are read once, and every reader agrees."""
 
+import json
+from copy import deepcopy
 from fractions import Fraction
 
 import pytest
 from netlab_model import read_model
 
-from netlab import ModelJob, losses, read_run, run, run_jobs
+from netlab import ModelJob, diff, losses, read_run, run, run_jobs
 from netlab._demand_columns import demand_reader
+from netlab.views import ScreenStudy, screen_summary
 
 MODEL = """\
 units: {rate: Gb/s, resolution: 0.5}
@@ -81,3 +84,41 @@ def test_a_shared_delivery_weighs_as_much_as_its_cases(outcomes, by):
     assert [row.worst.index for row in recorded.rows] == [
         row.worst.index for row in live.rows
     ]
+
+
+def _changeable(value):
+    """Every dictionary and list inside a public result."""
+    if isinstance(value, dict | list):
+        yield value
+    if isinstance(value, dict | list | tuple):
+        for part in value.values() if isinstance(value, dict) else value:
+            yield from _changeable(part)
+
+
+def test_an_edit_of_one_case_leaves_its_neighbours_alone(outcomes, tmp_path):
+    path = tmp_path / "shared.run.json"
+    (question,) = diff(path, path)["groups"][0]["pairs"][0]["answers"]
+    first, *others = (case["lost_by_demand"] for case in question["cases"])
+    kept = deepcopy(others)
+    assert first in others
+    for part in [*_changeable(first)]:
+        part.clear()
+    assert others == kept
+
+
+def test_the_demand_rows_that_cases_share_cannot_be_changed(outcomes, tmp_path):
+    recorded = read_run(tmp_path / "shared.run.json")
+    summary = screen_summary(recorded)
+    studies = (
+        ScreenStudy.from_runs([recorded]),
+        ScreenStudy.from_summaries([json.loads(json.dumps(summary))]),
+    )
+    assert studies[0].rows == studies[1].rows
+    readings = (
+        summary["demand_readings"],
+        *(s.rows[0].demand_readings for s in studies),
+    )
+    for cases in readings:
+        own = list(cases.values())
+        assert len({id(entry) for entry in own}) == len(own) == 5
+        assert not [part for *_, rows in own for part in _changeable(rows)]

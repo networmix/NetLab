@@ -725,10 +725,10 @@ def demand_address(question: str, study: int, case: int) -> str:
     return object_key([question, study, case])
 
 
-def demand_units(study: Object) -> Callable[[Object], list]:
+def demand_units(study: Object) -> Callable[[Object], tuple[tuple[Any, ...], ...]]:
     """Read the ends, the offer and the delivery of each demand of a study's cases.
 
-    A replay does not say between which ends its demands go.
+    Cases with the same delivery share the result, so nothing in it can be changed. A replay does not say between which ends its demands go.
     """
     endpoints: dict[str, tuple[set[str], set[str]]] = defaultdict(
         lambda: (set(), set())
@@ -744,14 +744,14 @@ def demand_units(study: Object) -> Callable[[Object], list]:
 
     def units(
         names: Sequence[str], offered: Sequence[int], delivered: Sequence[int]
-    ) -> list:
-        return [
-            [name, *ends.get(name, ("", "")), *amounts]
+    ) -> tuple[tuple[Any, ...], ...]:
+        return tuple(
+            (name, *ends.get(name, ("", "")), *amounts)
             for name, *amounts in zip(names, offered, delivered, strict=True)
-        ]
+        )
 
     read = column_reader(study, units, "offered", "delivered")
-    return lambda case: [] if "demands" not in case else read(case)
+    return lambda case: () if "demands" not in case else read(case)
 
 
 def _p99(
@@ -1466,7 +1466,12 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
         row["nodes"],
         row["source"],
         row["plan_readings"],
-        row["demand_readings"],
+        None
+        if row["demand_readings"] is None
+        else {
+            key: [unit, quantum, tuple(map(tuple, demands))]
+            for key, (unit, quantum, demands) in row["demand_readings"].items()
+        },
         groups,
         {path: tuple(fact) for path, fact in row["failure_kind_facts"].items()},
         row["identity"],

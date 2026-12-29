@@ -1094,6 +1094,15 @@ def _losses(left, right, a, b, reason):
     }
 
 
+def _own(value: Any) -> Any:
+    """A copy that shares nothing its reader could change."""
+    if isinstance(value, dict):
+        return {key: _own(part) for key, part in value.items()}
+    if isinstance(value, list):
+        return [_own(part) for part in value]
+    return value
+
+
 def _failure_warnings(a, b):
     if (
         a["details"].get("status") != "answered"
@@ -1292,7 +1301,8 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                 "Sampling noise is possible. Check equal demand and law with independent repeats."
             )
         cases = []
-        # Cases that share their losses on both sides share the comparison of them.
+        # Cases that share their losses on both sides are compared once. Each gets a
+        # copy, as a reader of the report may change it.
         compared: dict[tuple[int, int, str | None], Object] = {}
         for identity, metrics in pair.paired.items():
             x, y = a["cases"].get(identity, {}), b["cases"].get(identity, {})
@@ -1310,7 +1320,7 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                     before_count=x.get("count"),
                     after_count=y.get("count"),
                     metrics=metrics,
-                    lost_by_demand=compared[key],
+                    lost_by_demand=_own(compared[key]),
                 )
             )
         output.append(

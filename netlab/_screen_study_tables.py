@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from hashlib import sha256
 from itertools import groupby
+from typing import Any
 
 from ._combined import PartReading, ReadingGap, answered_cases
 from ._screen_cost import equipment_rows
@@ -240,7 +241,7 @@ def _run_demands(cases: Iterable[DemandCase]) -> dict[str, _Demand]:
         key = id(demands), unit, quantum, base["weight_kind"]
         alike.setdefault(key, (case, []))[1].append(base["weight"].value)
     found: dict[str, _Demand] = defaultdict(_Demand)
-    peaks: dict[str, tuple[Fraction, DemandCase, list]] = {}
+    peaks: dict[str, tuple[Fraction, DemandCase, Sequence[Any]]] = {}
     for case, weights in alike.values():
         base, unit, quantum, demands = case
         weight = sum(weights, Fraction())
