@@ -197,7 +197,9 @@ def test_answers_that_do_not_hold_are_solved(solve, tmp_path, monkeypatch):
 
     def wrong(*args):
         found = deepcopy(earlier(*args))
-        found["questions"][0]["expected"]["answer_sha256"] = "0" * 64
+        (answer,) = found["questions"][0]["observation"]["document"]["answers"]
+        case = answer["result"]["studies"][0]["cases"][0]
+        case["readings"]["demand.delivered_units"]["values"] = [9]
         return found
 
     monkeypatch.setattr(reuse, "earlier_answers", wrong)

@@ -11,7 +11,7 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import TYPE_CHECKING
 
-from .artifacts import fingerprint, run_packages
+from .artifacts import run_packages
 from .run_record import (
     RUN_SCHEMA,
     _decode_record,
@@ -85,15 +85,9 @@ def _rebind_time(record: dict, model: Model) -> None:
         observation = question["observation"]
         if observation["kind"] != "loss_over_time":
             continue
-        document = observation["document"]
         for _, run in _time_runs(observation):
             run["context"]["model"]["document_digest"] = digest
         captures.extend(_time_captures(observation))
-        answer_digest = fingerprint(document)
-        question["expected"]["answer_sha256"] = answer_digest
-        limits = record["provenance"].get("loads", {}).get("questions", {})
-        if question["name"] in limits:
-            limits[question["name"]]["answer_sha256"] = answer_digest
     record["provenance"]["time_captures"] = captures
 
 

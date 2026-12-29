@@ -294,7 +294,7 @@ def _static_answer(
         model, answer, ("ngraph", "netgraph-core"), worst_loads=not all_loads
     )
     (projected,) = document["answers"]
-    expected = {"kind": kind, "answer_sha256": fingerprint(document)}
+    expected = {"kind": kind}
     observation = {"kind": kind, "document": document}
     if reference_cost and projected["result"]["kind"] == "placement":
         from ngraph import PlacementAnalysis
@@ -366,7 +366,6 @@ def _time_answer(
         _plain(_study_metrics(projected["result"], study))
         for study in projected["result"]["studies"]
     ]
-    digest = fingerprint(document)
     limit = answer.load_size_limit
     # NetLab-Model gives the constant advice again when the record is read.
     stored = ("reason", "name", "value", "unit", "context")
@@ -374,16 +373,12 @@ def _time_answer(
         {
             "kind": "loss_over_time",
             "failure_seeds": [study.seed for study in answer.request.studies],
-            "answer_sha256": digest,
             "metrics_sha256": fingerprint(metrics),
         },
         {"kind": "loss_over_time", "document": document, "time_metrics": metrics},
         None
         if limit is None
-        else {
-            **{name: _plain(getattr(limit, name)) for name in stored},
-            "answer_sha256": digest,
-        },
+        else {name: _plain(getattr(limit, name)) for name in stored},
     )
 
 

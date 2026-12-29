@@ -52,13 +52,7 @@ def summarize_cost(run: Run) -> Object | None:
         return None
     from netlab_model import model_cost
 
-    from .run_record import priced_totals
-
     priced = model_cost(run.model)
-    if priced_totals(totals) != {"capex": priced.capex, "power": priced.power}:
-        raise ValueError(
-            f"Equipment parts disagree with the priced record for {run.row!r}"
-        )
     labels = {
         "platforms": "Router platforms",
         "optics": "Optics",

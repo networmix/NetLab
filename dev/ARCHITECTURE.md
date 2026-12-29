@@ -230,18 +230,22 @@ the function `equipment_totals` prices the recorded model when it is read.
 
 ### Checks
 
-The worker checks every outcome against a model built from the recorded
-document before it seals the record. The publishing process then checks the
-seal, the sources, the installed packages and the identity of the row before it
-commits the file. `read_run` repeats the full check for every record that it
-opens.
+The worker checks every outcome once, against the model that it solved, just
+before it seals the record, and makes the digest of each answer from the
+document that it has checked. The publishing process then checks the seal, the
+sources, the installed packages and the identity of the row before it commits
+the file. `read_run` makes the same check for every record that it opens,
+against a model built from the recorded text, and compares the digests. A
+recorded text that gives another model is therefore found when the record is
+opened, or already by the worker with `NETLAB_CHECK_EVERY_BUILD=1`, which the
+complete test suites set.
 
 The check starts with the form of the record: its schema and status, then the
 durations and timeouts. A duration is a finite nonnegative number of wall-clock
 seconds, whatever the time unit of the model, and a timeout is a finite
 positive one; either can also be `null`. NetLab validates every answer with
-`build_answers` of NetLab-Model and compares its digest with
-`expected.answer_sha256`. The names, types, solvers, units and order of the
+`build_answers` of NetLab-Model. Its digest is `expected.answer_sha256`. The
+equipment totals have to be those of the model. The names, types, solvers, units and order of the
 questions have to agree with the model and the selection, and `failure_seeds`
 with the seeds of the studies in the answer. A placement has to agree with its
 resolved scale, with the scale of the question that produced its forwarding,

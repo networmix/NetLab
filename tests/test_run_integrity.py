@@ -13,6 +13,7 @@ from netlab_model import _answers
 import netlab
 import netlab.jobs as jobs
 from netlab import read_run
+from netlab.artifacts import fingerprint
 from netlab.jobs import ModelJob, _SealedJob
 from tests.test_run_model import DIAMOND
 
@@ -97,6 +98,25 @@ def _readings(question):
     return answer["result"]["studies"][0]["cases"][0]["readings"]
 
 
+def _changed(tmp_path, change, model=DIAMOND, question="healthy", **settings):
+    """Change the record of a job between its answers and its seal."""
+
+    def solve(job, **given):
+        record = jobs._run_job(job, **given)
+        change(record)
+        return record
+
+    job = ModelJob(
+        "late",
+        model,
+        tmp_path / "late.json",
+        names=(question,),
+        workers=1,
+        **settings,
+    )
+    return job, jobs._solve_and_seal(job, solve, None, None, None, None)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -108,17 +128,43 @@ def _readings(question):
     ],
 )
 def test_a_mistake_after_the_answers_are_written_is_not_sealed(tmp_path, change):
-    def solve(job, **given):
-        record = jobs._run_job(job, **given)
-        change(record["questions"][0])
-        return record
-
-    job = ModelJob(
-        "late", DIAMOND, tmp_path / "late.json", names=("healthy",), workers=1
-    )
-    sealed = jobs._solve_and_seal(job, solve, None, None, None, None)
+    job, sealed = _changed(tmp_path, lambda record: change(record["questions"][0]))
     assert isinstance(sealed, jobs._InvalidPublication), sealed
     assert not job.output.exists()
+
+
+def test_the_digest_is_of_the_answer_that_is_sealed(tmp_path):
+    def rename(record):
+        (answer,) = record["questions"][0]["observation"]["document"]["answers"]
+        answer["result"]["studies"][0]["name"] = "Other study"
+
+    model = ROOT / "tests/data/models/failover.yaml"
+    job, sealed = _changed(tmp_path, rename, model, "margin_two")
+    assert isinstance(sealed, _SealedJob), sealed
+    (question,) = sealed.record["questions"]
+    document = question["observation"]["document"]
+    assert question["expected"]["answer_sha256"] == fingerprint(document)
+    jobs._publish(job, sealed)
+    assert read_run(job.output)["margin_two"].status == "answered"
+
+
+def test_an_equipment_total_is_that_of_the_model(tmp_path):
+    def wrong(record):
+        record["provenance"]["equipment_totals"]["capex"] = "187"
+
+    job, sealed = _changed(tmp_path, wrong, price_equipment=True)
+    assert isinstance(sealed, jobs._InvalidPublication), sealed
+    assert "equipment_totals does not match the model" in str(sealed)
+
+    job, sealed = _changed(tmp_path, lambda record: None, price_equipment=True)
+    jobs._publish(job, sealed)
+    record = json.loads(job.output.read_text())
+    wrong(record)
+    del record["content_sha256"]
+    record["content_sha256"] = fingerprint(record)
+    job.output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="equipment_totals does not match the model"):
+        read_run(job.output)
 
 
 @pytest.mark.parametrize("path", MODELS, ids=lambda path: str(path.relative_to(ROOT)))

@@ -187,7 +187,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   record, by the same rules as when the record is opened. It checked every answer twice.
   `netlab.run` in Python checks an answer in time before it returns, so a wrong one refuses
   its question. A run no longer builds the model again from the text in the record, unless
-  `NETLAB_CHECK_EVERY_BUILD=1` is set.
+  `NETLAB_CHECK_EVERY_BUILD=1` is set. Equipment totals that are not those of the model are
+  now refused, also in a record that is opened.
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by
   what failed, and links to the source rows. The loss overview says when it combines all runs.
 - **Excused traffic** appears in `run` and `inspect` even when every
