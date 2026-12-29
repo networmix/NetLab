@@ -652,6 +652,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   value that was no longer in the model, or of another rule.
 - NetLab saves large placement runs faster. NetLab-Model now indexes addresses
   when it checks the answer before the run is saved.
+- **Opening a large record**: the page of a record and `netlab inspect` add up the demands
+  of a case by whole columns. The workspace also keeps the first page of a record in the
+  user's cache, for the exact bytes of the file and the exact version of the code. If you
+  open the record again, this page is there at once, and the rest is read after it.
 - **Failure domain for one wire**. A domain can name a single wire with
   `links: {link: ab, from: a, to: b}`. When the domain fails, both directions
   of that wire go down. Rebuild affected prepared models from source and rerun

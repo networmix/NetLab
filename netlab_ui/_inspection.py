@@ -22,7 +22,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Lock, Thread
 from time import monotonic
-from typing import Any, TypeGuard
+from typing import Any, BinaryIO, TypeGuard
 from zlib import compress, decompress
 
 from ._editor_reply import MAX_VIEW_BYTES, editor_json
@@ -40,6 +40,7 @@ from .errors import WorkspaceError
 MAX_STUDY_BYTES = 32 * 1024 * 1024
 INSPECTION_SECONDS = 15
 _RUN_OPEN_SECONDS = 60
+_PAUSE_SECONDS = 0.5
 _RUN_DELAY_SECONDS = 90
 SCREEN_MEMORY = 12 * 1024**3
 SCREEN_SECONDS = 300
@@ -1401,21 +1402,111 @@ def _case_view(explorer: Any, options: dict) -> dict:
         raise WorkspaceError(str(error), code="conflict", status=409) from error
 
 
-def _record_header(run: Any) -> dict:
-    """Project the checked header for reopened records."""
-    from netlab.views import screen_record_identity, screen_source_fact
+def _is_kept(options: dict) -> bool:
+    """Whether the cache keeps a view: the page that a record opens on, without a search."""
+    return (
+        options.get("view") == "failures"
+        and not options.get("query")
+        and "loss_order_file" not in options
+    )
 
-    return {
-        "row": run.row,
-        "status": run.status,
-        "content_sha256": run.content_sha256,
-        "coordinates": run.coordinates,
-        "source": screen_source_fact(run),
-        "identity": screen_record_identity(run),
-        "timed": any(
-            study.runs for answer in run.values() for study in answer.time_studies
-        ),
-    }
+
+@contextmanager
+def _own_limit(memory: int) -> Iterator[None]:
+    """Keep the memory limit of this worker while its parent does not wait for a reply."""
+    done = Event()
+
+    def watch() -> None:
+        while not done.wait(0.1):
+            try:
+                check_worker(os.getpid(), memory)
+            except WorkspaceError:
+                os._exit(1)
+
+    Thread(target=watch, daemon=True).start()
+    try:
+        yield
+    finally:
+        done.set()
+
+
+class _OpenRecord:
+    """The record of a worker. Its header and first page can come from the cache.
+
+    The cache keeps them by the bytes of the file and by the code that reads it, and
+    only after a complete check of these bytes. Any other view reads and checks the
+    record first.
+    """
+
+    def __init__(self, path: Path | tuple[Artifact, Path, str | None]) -> None:
+        self._path = path
+        self._copy: BinaryIO | None = None
+        self._sha256: str | None = None
+        self._receipt = ""
+        self._explorer: Any = None
+
+    @property
+    def unread(self) -> bool:
+        return self._explorer is None
+
+    def open(self) -> dict:
+        from netlab.views import screen_cache
+
+        if not isinstance(self._path, tuple):
+            return self._header(_read_run(self._path))
+        artifact, target, expected = self._path
+        self._sha256 = revision = _snapshot(artifact, target)
+        if expected is not None and revision != expected:
+            raise WorkspaceError(
+                "The run record changed. Reopen it before inspecting it.",
+                code="conflict",
+                status=409,
+            )
+        try:
+            header = screen_cache.read_part("header", revision, None)
+            if header is not None:
+                # The staged file is removed after this reply. The open copy stays.
+                self._copy = target.open("rb")
+                self._receipt = header["content_sha256"]
+                return {**header, "_file_sha256": revision, "_unread": True}
+            header = self._header(_read_run(target))
+            screen_cache.write_part("header", revision, self._receipt, header)
+        finally:
+            artifact.check()
+        return {**header, "_file_sha256": revision}
+
+    def _header(self, run: Any) -> dict:
+        views = import_module("netlab.views")
+        # The record stays until the worker ends: collections leave it out.
+        gc.freeze()
+        self._explorer = views.RunExplorer(run)
+        self._receipt = run.content_sha256
+        return views.record_header(run)
+
+    def read(self) -> Any:
+        """Read and check the record, unless that is done, and return its explorer."""
+        from netlab.views import screen_cache
+
+        if self._explorer is None:
+            assert self._copy is not None and isinstance(self._path, tuple)
+            self._copy.seek(0)
+            # The reader closes its own copy, so a failed reading can be repeated.
+            data = os.fdopen(os.dup(self._copy.fileno()), "rb")
+            self._header(screen_cache.read_copy(self._path[1], data))
+            self._copy.close()
+        return self._explorer
+
+    def view(self, options: dict) -> dict:
+        from netlab.views import screen_cache
+
+        if self._sha256 is None or not _is_kept(options):
+            return _case_view(self.read(), options)
+        key = options["view"], self._sha256, self._receipt
+        found = screen_cache.read_part(*key, options)
+        if found is None:
+            found = _case_view(self.read(), dict(options))
+            screen_cache.write_part(*key, found, options)
+        return found
 
 
 def _read_record(
@@ -1426,48 +1517,29 @@ def _read_record(
 ) -> None:
     with receive, send:
         enter_worker(memory)
-        run = explorer = None
-
-        def open_record() -> dict:
-            nonlocal run, explorer
-            views = import_module("netlab.views")
-            if isinstance(path, tuple):
-                artifact, target, expected = path
-                revision = _snapshot(artifact, target)
-                if expected is not None and revision != expected:
-                    raise WorkspaceError(
-                        "The run record changed. Reopen it before inspecting it.",
-                        code="conflict",
-                        status=409,
-                    )
-                try:
-                    run = _read_run(target)
-                finally:
-                    artifact.check()
-            else:
-                revision = None
-                run = _read_run(path)
-            # The record stays until the worker ends: collections leave it out.
-            gc.freeze()
-            explorer = views.RunExplorer(run)
-            row = _record_header(run)
-            return row if revision is None else {**row, "_file_sha256": revision}
-
-        if not _send_result(send, open_record, memory=memory):
+        record = _OpenRecord(path)
+        if not _send_result(send, record.open, memory=memory):
             return
+        shown = False
         while True:
+            if shown and not receive.poll(_PAUSE_SECONDS):
+                # The first page came from the cache. Read the record before the next question.
+                shown = False
+                with suppress(Exception), _own_limit(memory):
+                    record.read()
             try:
                 options = json.loads(receive.recv_bytes(_MAX_COMMAND_BYTES))
             except EOFError:
                 return
             _send_result(
                 send,
-                partial(_case_view, explorer, options),
+                partial(record.view, options),
                 limit=None
                 if options.get("view") == "archived_model"
                 else MAX_VIEW_BYTES,
                 memory=memory,
             )
+            shown = record.unread and _is_kept(options)
 
 
 def _check_closing(closing: Callable[[], bool]) -> None:
@@ -1565,6 +1637,7 @@ class RunReader:
         self._session: tuple[BaseProcess, Connection, Connection] | None = None
         self._sources: dict[Path, Path] | None = None
         self._subject: Artifact | Path | None = None
+        self._unread = False
 
     def _stopping(self) -> bool:
         return self._closing.is_set() or self._closed.is_set()
@@ -1625,7 +1698,9 @@ class RunReader:
             self._sources = {path: source}
             self._subject = argument[0] if isinstance(argument, tuple) else source
             try:
-                return self._request(deadline, _RUN_OPEN_SECONDS, cancel=cancel)
+                header = self._request(deadline, _RUN_OPEN_SECONDS, cancel=cancel)
+                self._unread = header.pop("_unread", False)
+                return header
             except BaseException:
                 self._dispose()
                 raise
@@ -1642,7 +1717,10 @@ class RunReader:
                     status=413,
                 )
                 raise _artifact_error(error, self._subject)
-            return self._request(
+            if self._unread:
+                # This view can have to wait until the record is read and checked.
+                seconds += _RUN_OPEN_SECONDS
+            reply = self._request(
                 monotonic() + seconds,
                 seconds,
                 payload,
@@ -1651,6 +1729,9 @@ class RunReader:
                 if options.get("view") == "archived_model"
                 else MAX_VIEW_BYTES,
             )
+            if not _is_kept(options):
+                self._unread = False
+            return reply
 
     def time_run(
         self, options: dict, *, cancel: Callable[[], bool] | None = None

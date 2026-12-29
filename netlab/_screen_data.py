@@ -709,6 +709,21 @@ def screen_record_identity(run: Run) -> Object:
     }
 
 
+def record_header(run: Run) -> Object:
+    """What a workspace says of a record before it shows its answers."""
+    return {
+        "row": run.row,
+        "status": run.status,
+        "content_sha256": run.content_sha256,
+        "coordinates": run.coordinates,
+        "source": screen_source_fact(run),
+        "identity": screen_record_identity(run),
+        "timed": any(
+            study.runs for answer in run.values() for study in answer.time_studies
+        ),
+    }
+
+
 def shared_source(facts: Sequence[Object | None]) -> Object | None:
     """Return provenance when the records refer to one checked study revision."""
     first = facts[0] if facts else None

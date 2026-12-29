@@ -7,6 +7,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -290,7 +291,8 @@ def test_code_identity_follows_the_source(tmp_path, monkeypatch):
     (package / "__pycache__").mkdir(parents=True)
     source = package / "module.py"
     source.write_text("value = 1\n")
-    monkeypatch.setattr(_screen_cache, "files", lambda name: package)
+    spec = SimpleNamespace(origin=str(package / "__init__.py"))
+    monkeypatch.setattr(_screen_cache, "find_spec", lambda name: spec)
     code = _screen_cache._code.__wrapped__
     first = code()
     (package / "__pycache__/module.pyc").write_bytes(b"compiled")
@@ -359,7 +361,8 @@ def test_without_a_key_for_the_code_every_record_is_read(
     package.mkdir()
     (package / "editors-note.txt").write_text("private")
     (package / "editors-note.txt").chmod(0)
-    monkeypatch.setattr(_screen_cache, "files", lambda name: package)
+    spec = SimpleNamespace(origin=str(package / "__init__.py"))
+    monkeypatch.setattr(_screen_cache, "find_spec", lambda name: spec)
     monkeypatch.setattr(_screen_cache, "_code", _screen_cache._code.__wrapped__)
     entries = set(folder.iterdir())
     for _ in range(2):

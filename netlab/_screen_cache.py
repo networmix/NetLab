@@ -14,11 +14,11 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from functools import cache
 from hashlib import sha256
-from importlib.resources import files
+from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
 from secrets import token_hex
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 from zlib import compress, decompress
 
 if TYPE_CHECKING:
@@ -74,7 +74,10 @@ def _code() -> str:
 
     state = sha256(f"{sys.version} {numpy.__version__} {yaml.__version__}".encode())
     for package in ("netlab", "netlab_model"):
-        root = Path(str(files(package)))
+        # A stored answer needs no import of the model package, only its files.
+        spec = find_spec(package)
+        assert spec is not None and spec.origin is not None
+        root = Path(spec.origin).parent
         for path in sorted(root.rglob("*")):
             if "__pycache__" not in path.parts and path.is_file():
                 data = path.read_bytes()
@@ -170,19 +173,31 @@ def write_summary(
     _write("summary", file_sha256, summary, report)
 
 
-def read_part(part: str, file_sha256: str, receipt: str) -> dict | None:
-    """Return a stored part of a record file: its ``composition`` or its ``loads``."""
-    entry = _read(part, file_sha256, receipt)
+def read_part(
+    part: str,
+    file_sha256: str,
+    receipt: str | None,
+    request: Mapping[str, Any] | None = None,
+) -> dict | None:
+    """Return a stored part of a record file, such as its ``composition`` or ``loads``.
+
+    ``request`` has the options that the part was read with.
+    """
+    entry = _read(part, file_sha256, receipt, request)
     if entry is not None and isinstance(entry.get(part), dict):
         return entry[part]
     return None
 
 
 def write_part(
-    part: str, file_sha256: str, receipt: str, value: Mapping[str, Any]
+    part: str,
+    file_sha256: str,
+    receipt: str,
+    value: Mapping[str, Any],
+    request: Mapping[str, Any] | None = None,
 ) -> None:
     """Store a part of a record that was read and checked in full."""
-    _write(part, file_sha256, {"revision": receipt, part: value})
+    _write(part, file_sha256, {"revision": receipt, part: value}, request)
 
 
 def cache_link_loads(run: Run, file_sha256: str, receipt: str) -> dict:
@@ -311,6 +326,14 @@ def record_allocations() -> Iterator[None]:
         gc.set_threshold(*thresholds)
 
 
+def read_copy(path: Path, data: BinaryIO) -> Run:
+    """Read and check an open copy of a record in full, and close it."""
+    from .run_record import _read_checked
+
+    with record_allocations():
+        return _read_checked(path, data)
+
+
 def _checked(
     path: Path,
     make: Callable[[Run, str], dict],
@@ -321,15 +344,13 @@ def _checked(
     The file is read once. Its name can lead to another file a moment later, so
     the hash of an entry has to belong to the very bytes that were checked.
     """
-    from .run_record import _read_checked
-
     with record_allocations():
         with BytesIO(path.read_bytes()) as data:
             file_sha256 = sha256(data.getbuffer()).hexdigest()
             cached = None if stored is None else stored(file_sha256)
             if cached is not None:
                 return cached
-            run = _read_checked(path, data)
+            run = read_copy(path, data)
         # A first answer goes through the same text as a repeated one.
         return json.loads(_encode(make(run, file_sha256)))
 

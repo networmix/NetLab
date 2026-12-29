@@ -36,6 +36,7 @@ from netlab.cli import main
 from netlab.jobs import _publish, _run_job
 from netlab.plan import _remember_model
 from netlab.study_file import read_study_file
+from netlab.views import record_header
 from netlab_ui import _inspection, _job_runner, server
 from netlab_ui import workspace as workspace_module
 from netlab_ui._project_files import Artifact, ProjectFiles, digest
@@ -537,7 +538,7 @@ def test_reopen_record_addresses_after_opening_more_than_32_files(
 
     with closing(open_workspace(project)) as workspace:
         files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        header = _inspection._record_header(run)
+        header = record_header(run)
         revision = digest(record.read_bytes())
 
         def open_copy(reader, artifact, **options):
