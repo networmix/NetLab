@@ -26,7 +26,12 @@ from netlab.jobs import _publish, _run_job
 from netlab.metrics.cost_rates import CostPowerObservation, cost_power_rates
 from netlab.results import Quantity
 from netlab.views import RunExplorer
-from tests.record_samples import answer_of, units, with_wheel_identities
+from tests.record_samples import (
+    answer_of,
+    units,
+    viewed_cases_of,
+    with_wheel_identities,
+)
 
 DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
 
@@ -92,9 +97,7 @@ def _read(path):
 
 def _cases(record, name):
     assert record["status"] == "completed", record["issues"]
-    answer = answer_of(record, name)
-    (study,) = answer["result"]["studies"]
-    return [nm.unfold_case(answer, 0, case["index"]) for case in study["cases"]]
+    return viewed_cases_of(record, name)
 
 
 def _deliveries(record, name):

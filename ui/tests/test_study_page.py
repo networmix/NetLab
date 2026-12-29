@@ -17,7 +17,7 @@ from netlab_ui import _screen_networks
 from netlab_ui import workspace as workspace_module
 from netlab_ui._screen_networks import ScreenNetworks
 from netlab_ui.workspace import WorkspaceError, open_workspace
-from tests.record_samples import answer_of, cases_of
+from tests.record_samples import answer_of, cases_of, fail_placement
 from tests.test_screen_variants import linked_study
 from tests.test_screen_views import STATIC
 from ui.tests.test_workspace import wait_for_screen_rows
@@ -835,25 +835,10 @@ def test_study_and_tables_keep_a_record_with_missing_case_rows(tmp_path, populat
         question["failure_seeds"] = []
     else:
         cases = cases_of(record, "placed")
-        keep = {
-            "index",
-            "down",
-            "drop",
-            "circuits",
-            "causes",
-            "cause_weights",
-            "chance",
-            "occurrences",
-            "demand_factors",
-        }
         for case in cases if population == "all_failed" else cases[:1]:
-            for field in case.keys() - keep:
-                del case[field]
-            case["failed"] = {
-                "kind": "loss_iteration",
-                "message": failure,
-                "in_source": True,
-            }
+            fail_placement(
+                record, "placed", case["index"], failure, kind="loss_iteration"
+            )
     question["expected"]["answer_sha256"] = fingerprint(
         question["observation"]["document"]
     )

@@ -21,7 +21,7 @@ from netlab import ModelJob, StaticSelection, read_run, run_jobs
 from netlab.cli import main
 from netlab.jobs import _run_job
 from netlab.pipeline import _build_document
-from tests.record_samples import answer_of, cases_of, units
+from tests.record_samples import answer_of, units, viewed_cases_of
 
 ROOT = Path(__file__).resolve().parents[1]
 DIAMOND = ROOT / "tests" / "data" / "models" / "placement_diamond.yaml"
@@ -48,7 +48,7 @@ def _read(path):
 
 def _healthy(record):
     assert record["status"] == "completed", record["issues"]
-    (case,) = cases_of(record, "healthy")
+    (case,) = viewed_cases_of(record, "healthy")
     # One surviving A-D path can carry the full 10-unit offer.
     assert units(case) == [10]
 
@@ -370,7 +370,7 @@ def test_readme_duct_cut_quickstart(tmp_path):
         ):
             answer = answer_of(record, question)
             assert (answer["q"], answer["rate_unit"]) == (1, "Gb/s")
-            healthy, failed = cases_of(record, question)
+            healthy, failed = viewed_cases_of(record, question)
             assert (healthy["index"], failed["index"]) == (0, 1)
             assert healthy["down"]["links"] == []
             assert failed["down"]["links"] == down

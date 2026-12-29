@@ -24,7 +24,7 @@ def answer_of(record: dict, name: str) -> dict:
 
 
 def cases_of(record: dict, name: str, study: int = 0) -> list[dict]:
-    """The cases of one study of an answered question, in case order."""
+    """The stored cases in their wire format, for checking or editing the record."""
     return answer_of(record, name)["result"]["studies"][study]["cases"]
 
 
@@ -37,15 +37,32 @@ def viewed_cases_of(record: dict, name: str, study: int = 0) -> list[dict]:
     return [unfold_case(answer, study, index) for index in range(len(cases))]
 
 
-def fail_placement(record: dict, question: str, index: int, reason: str) -> None:
+def fail_placement(
+    record: dict, question: str, index: int, reason: str, *, kind: str = "reaction"
+) -> None:
     """Keep the plan facts of a case whose solver reported no measurement."""
     study = answer_of(record, question)["result"]["studies"][0]
     case = study["cases"][index]
-    plan = ("index", "down", "drop", "circuits", "causes", "cause_weights", "chance")
+    if index == 0:
+        for later in study["cases"][1:]:
+            for name, value in later["readings"].items():
+                if value == "control":
+                    later["readings"][name] = deepcopy(case["readings"][name])
+    plan = (
+        "index",
+        "down",
+        "drop",
+        "circuits",
+        "causes",
+        "cause_weights",
+        "chance",
+        "occurrences",
+        "demand_factors",
+    )
     study["cases"][index] = {
-        **{field: case[field] for field in plan},
+        **{field: case[field] for field in plan if field in case},
         "readings": dict.fromkeys(case["readings"], {"unavailable": "failed"}),
-        "failed": {"kind": "reaction", "message": reason, "in_source": True},
+        "failed": {"kind": kind, "message": reason, "in_source": True},
     }
     if "selected_cases" in study:
         remaining = [each for each in study["selected_cases"] if each != index]

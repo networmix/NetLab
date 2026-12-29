@@ -1084,7 +1084,7 @@ def test_a_compared_failure_says_why_the_second_run_has_no_fullest_link(tmp_path
     document = question["observation"]["document"]
     cases = document["answers"][0]["result"]["studies"][0]["cases"]
     # A record can leave out the fullest link of a case.
-    del cases[1]["fullest"]
+    cases[1]["readings"]["case.fullest"] = {"unavailable": "not_recorded"}
     question["expected"]["answer_sha256"] = fingerprint(document)
     record["content_sha256"] = _content_digest(record)
     path.write_text(json.dumps(record), encoding="utf-8")
