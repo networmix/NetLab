@@ -57,7 +57,7 @@ export function networkOf(view) {
     over: item.wires.map(wireKey), partly: item.partly?.map(wireKey) ?? null,
   }));
   const named = item => ({
-    id: item.address, ...record(item), ...point(item), place: item.site, asn: item.asn, role: item.role, family: item.family, fields: item.fields,
+    id: item.address, ...record(item), ...point(item), place: item.site, asn: item.asn, ebgp_export: item.ebgp_export ?? null, role: item.role, family: item.family, fields: item.fields,
   });
   const nodes = view.nodes.filter(item => item.is_leaf).map(named), holders = view.nodes.filter(item => !item.is_leaf).map(named);
   const links = view.wires.map(item => {

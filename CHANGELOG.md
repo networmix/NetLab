@@ -229,11 +229,12 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   Save writes the visible draft during the check. Undo
   takes back the edit and its resulting bindings together. Returning to a draft
   through Undo or Redo resumes any pending check for that text.
-  A change of the AS of one member of a family, or of one copy of a blueprint, is written
-  for that node. What the file says of the others stays as it is written, so a variable
-  there, such as `asn: $as`, still changes them in a study. A rule that reaches other nodes
-  too, such as one on `'**'`, is not taken apart: the page names its line, and its file if a
-  recipe adds it from another one, and tells what to write instead.
+  A change of the AS or the eBGP export of one member of a family, or of one copy of a
+  blueprint, is written for that node. What the file says of the others stays as it is
+  written, so a variable there, such as `asn: $as`, still changes them in a study. A rule
+  that reaches other nodes too, such as one on `'**'`, is not taken apart: the page names
+  its line, and its file if a recipe adds it from another one, and tells what to write
+  instead.
   The YAML editor uses shorter labels for search and line navigation.
   A diagnostic in another file names that file and opens it at the line when available.
 - **Run and edit status**: **Run** and **Stop** share a place in the header across the
@@ -356,7 +357,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   after each failure, and need no timers. 0.11.0 refused them. If the outcome can depend
   on earlier failures, the case has no result, and a work whose gate needs it does not
   start. Backbone planes can thus be AS numbers that share one demand between two sites
-  and stand in for each other. See [Two sites over parallel backbone
+  and stand in for each other. With `ebgp_export: own` on the sites, no site carries
+  traffic from one plane to another. The Model page shows it in the card of
+  a node that runs BGP and among the first fields of its record, as **eBGP export**. See [Two sites over parallel backbone
   planes](docs/patterns.md#two-sites-over-parallel-backbone-planes).
 - **Drains by a longer AS path**: `as_path_prepend` also moves the traffic of
   `centralized_te` meshes, in placements and over time.

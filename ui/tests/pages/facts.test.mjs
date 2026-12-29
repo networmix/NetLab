@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { changes } from "../../../netlab_ui/static/editing/changes.js";
 import { Draft } from "../../../netlab_ui/static/editing/draft.js";
-import { addressesOf } from "../../../netlab_ui/static/editing/facts.js";
+import { addressesOf, giveFact } from "../../../netlab_ui/static/editing/facts.js";
 import { indexModel, level } from "../../../netlab_ui/static/editing/levels.js";
 import { drawingPath } from "../../../netlab_ui/static/map/path.js";
 import { text } from "../../../netlab_ui/static/pages/model/text.js";
@@ -189,4 +189,54 @@ study:
     assert.deepEqual(await delivered(before), [3, 0]);
     assert.deepEqual(await delivered(after), [3, 0], after);
   }
+});
+
+test("nodes change what they announce by the same rules", async () => {
+  const of = view => Object.fromEntries(view.nodes.map(({ id, ebgp_export: value }) => [id, value])), fact = "ebgp_export";
+  const text = file(["leaf: {count: 3}", "A: {asn: 1}"], ["nodes: [A, leaf], set: {ebgp_export: $policy}"]).replace("vars: {", "vars: {policy: own, ")
+    + "domains: {net: {nodes: A, forwarding: {routing: bgp, igp: shortest_paths, admission: none}}}\n";
+  const seen = await accepted(text), draft = new Draft(text);
+  assert.equal(giveFact(draft, { view: seen, nodes: ["leaf[1]"], fact, value: "all" }), null);
+  assert.deepEqual(of(await accepted(draft.text)), { A: "own", x: null, "leaf[1]": "all", "leaf[2]": "own", "leaf[3]": "own" });
+  assert.match(draft.text, /ebgp_export: \$policy/);
+  const wide = file([open], ["nodes: '**', set: {ebgp_export: all}"]), view = await accepted(wide);
+  assert.equal(giveFact(new Draft(wide), { view, nodes: ["edge[1]"], fact, value: "own" }).reason, "rule");
+  const recipe = "recipe:\n  - add: {file: part.yaml}\n", part = "network: {nodes: {edge: {count: 2, asn: 1}}}\nrules:\n  - {nodes: edge, set: {ebgp_export: own}}\ndomains: {net: {nodes: '**', forwarding: {routing: bgp, igp: shortest_paths, admission: none}}}\n";
+  const { about } = giveFact(new Draft(recipe), { view: await joined(recipe, { "part.yaml": part }), nodes: ["edge[1]"], fact, value: "all" });
+  assert.deepEqual([about.line, about.file.split("/").at(-1)], [3, "part.yaml"]);
+});
+
+test("a study over a policy answers for the other exit as before the change of one", async () => {
+  const text = `vars: {policy: own}
+units: {rate: Gb/s}
+network:
+  nodes:
+    A: {asn: 65001}
+    B: {asn: 65002}
+    C: {asn: 65005, ebgp_export: own}
+    edge: {count: 2, asn: 65003, ebgp_export: $policy}
+    leaf: {count: 2, asn: 65004}
+  links:
+    ab: {ends: [A, B], capacity: 10}
+    e1: {ends: [A, 'edge[1]'], capacity: 10}
+    e2: {ends: [B, 'edge[2]'], capacity: 10}
+    ec: {ends: ['edge[2]', C], capacity: 10}
+    l1: {ends: [A, 'leaf[1]'], capacity: 10}
+rules:
+  - {nodes: leaf, set: {ebgp_export: $policy}}
+domains:
+  wan: {nodes: [A, B, C, edge, leaf], forwarding: {routing: bgp, admission: none}}
+demands:
+  bc: {source: B, destination: C, rate: 3}
+questions:
+  q: {type: placement, demands: bc}
+study:
+  vars: {policy: [own, all]}
+  metrics: [delivered]
+  placement: q
+`;
+  const draft = new Draft(text), view = await accepted(text.split("study:")[0]);
+  assert.equal(giveFact(draft, { view, nodes: ["edge[1]", "leaf[1]"], fact: "ebgp_export", value: "all" }), null);
+  assert.deepEqual(await delivered(text), [0, 3]);
+  assert.deepEqual(await delivered(draft.text), [0, 3], draft.text);
 });
