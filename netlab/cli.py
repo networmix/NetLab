@@ -544,9 +544,13 @@ def _run_files(
     from .run_record import PublicationError
     from .views import summary_text, summary_view
 
-    processes = shared_limits(len(jobs)) if args.jobs is None else args.jobs
-    if args.jobs is None and len(jobs) > 1:
-        _write(f"rows: {processes}", sys.stderr)
+    if args.jobs is None:
+        processes = shared_limits(len(jobs), time_ranges=True)
+        if len(jobs) > 1:
+            row_limits = processes.at_most(min(processes.most, len(jobs)))
+            _write(f"rows: {row_limits}", sys.stderr)
+    else:
+        processes = args.jobs
     published: dict[str, str | None] = {}
     plan_path = args.output_dir / f"{source.stem}.plan.json"
     progress = _progress(jobs)

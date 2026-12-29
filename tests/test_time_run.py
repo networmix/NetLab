@@ -1245,6 +1245,221 @@ def test_live_time_answer_owns_the_sequence_of_load_series(two_nodes, sim, monke
     assert len(reading.loads) == 1
 
 
+def test_time_range_split_saves_more_than_another_preparation():
+    from types import SimpleNamespace
+
+    from netlab._time_ranges import _Probe
+
+    tor = SimpleNamespace(
+        runs=SimpleNamespace(stop=2, refused=False, seconds=(1.78, 1.73))
+    )
+    assert _Probe(tor, b"", 5, 1.07).remaining(4) == ((2, 5),)
+
+    openr = SimpleNamespace(
+        runs=SimpleNamespace(stop=2, refused=False, seconds=(0.086, 0.041))
+    )
+    bounds = _Probe(openr, b"", 716, 0.29).remaining(4)
+    assert len(bounds) == 4
+    assert bounds[0][0] == 2 and bounds[-1][1] == 716
+
+
+def _wait_in_extra_time_range(job, attempt, source, count, bounds):
+    from time import sleep
+
+    from netlab._time_ranges import _time_range
+
+    if source is not None:
+        sleep(30)
+    return _time_range(job, attempt, source, count, bounds)
+
+
+def _time_range_io_error(job, attempt, source, count, bounds):
+    from netlab._time_ranges import _time_range
+
+    if source is not None:
+        raise TimeoutError("worker IO")
+    return _time_range(job, attempt, source, count, bounds)
+
+
+def _wait_before_acknowledging_time_assembly():
+    from time import sleep
+
+    sleep(30)
+
+
+class _DelayedTimeAssembly:
+    def __reduce__(self):
+        return _wait_before_acknowledging_time_assembly, ()
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["ordinary", "swapped", "timeout", "memory", "pressure", "callback", "io", "ack"],
+)
+def test_time_ranges_keep_their_preparation(
+    two_nodes, sim, tmp_path, monkeypatch, case
+):
+    from concurrent.futures import Future
+    from threading import Event
+    from time import sleep
+
+    from netlab import jobs as jobs_module
+    from netlab._time_ranges import _finish_time, _Probe, _probe_time, _time_range
+    from netlab.jobs import _timed
+    from netlab.machine import Limits
+    from netlab.tasks import TaskQueue
+
+    two_nodes["network"]["links"].update(
+        {
+            f"backup{i}": {"ends": ["A", "B"], "capacity": 10, "metric": 2 + i}
+            for i in range(5)
+        }
+    )
+    two_nodes["failures"]["cut"] = {"any": 1, "links": "**"}
+    timed = two_nodes["questions"]["timed"]
+    del timed["outages"]
+    timed["failures"] = "cut"
+    source = tmp_path / "model.yaml"
+    source.write_text(yaml.safe_dump(two_nodes))
+    job = ModelJob(
+        "time",
+        source,
+        tmp_path / "parallel.json",
+        names="timed",
+        workers=1,
+        timeout=5 if case in ("timeout", "callback", "ack", "io") else None,
+        time_outputs=TimeSelection(
+            delivery=True, recovery=True, fullest=True, tables_at=(0,)
+        ),
+    )
+    serial_job = replace(job, output=tmp_path / "serial.json")
+    limits = Limits(2, 2, 2)
+    assert run_jobs((serial_job,), processes=1)["time"].status == "completed"
+
+    def split(probe, places):
+        if case == "pressure":
+            assert places == 1
+            return ((2, probe.count),)
+        assert places == 2 and probe.count >= 4
+        return (2, 3), (3, probe.count)
+
+    started, events = [], []
+    range_queues, stopped = set(), set()
+    assembling = set()
+    probed = Event()
+    submit = TaskQueue.submit
+    kill = TaskQueue.kill
+
+    def remember_killed(queue):
+        stopped.add(queue)
+        return kill(queue)
+
+    def track(queue, function, *args, **kwargs):
+        if function is _timed and args[0] is _probe_time and case == "callback":
+            future = submit(queue, function, *args, **kwargs)
+            future.add_done_callback(lambda _: probed.set())
+            return future
+        if function is _timed and args[0] is _finish_time and case == "ack":
+            assembling.add(queue)
+            request, attempt, _, *timing = args[1]
+            return submit(
+                queue,
+                function,
+                args[0],
+                (request, attempt, _DelayedTimeAssembly(), *timing),
+                *args[2:],
+                **kwargs,
+            )
+        if function is not _timed or args[0] is not _time_range:
+            return submit(queue, function, *args, **kwargs)
+        bounds = args[1][-1]
+        started.append(bounds)
+        range_queues.add(queue)
+        if case in ("memory", "timeout"):
+            return submit(
+                queue, function, _wait_in_extra_time_range, *args[1:], **kwargs
+            )
+        if case == "io":
+            return submit(queue, function, _time_range_io_error, *args[1:], **kwargs)
+        future = submit(queue, function, *args, **kwargs)
+        if case != "swapped" or bounds[0] == 2:
+            return future
+        exchanged = Future()
+
+        def take(part_future):
+            try:
+                begin, part, peak = part_future.result()
+                exchanged.set_result(
+                    (
+                        begin,
+                        replace(part, attempt=replace(part.attempt, id="other")),
+                        peak,
+                    )
+                )
+            except Exception as error:
+                exchanged.set_exception(error)
+
+        future.add_done_callback(take)
+        return exchanged
+
+    monkeypatch.setattr(_Probe, "remaining", split)
+    monkeypatch.setattr(TaskQueue, "submit", track)
+    if case in ("memory", "ack"):
+        monkeypatch.setattr(TaskQueue, "kill", remember_killed)
+    if case == "memory":
+        limits = replace(limits, processors=3, memory=2**40)
+        monkeypatch.setattr(jobs_module, "_MEMORY_CHECK_SECONDS", 0)
+        monkeypatch.setattr(
+            jobs_module, "available_memory", lambda: -(len(started) == 2)
+        )
+    if case == "pressure":
+        limits = replace(limits, processors=3, memory=2**40)
+        monkeypatch.setattr(jobs_module, "available_memory", lambda: -1)
+
+    def on_event(event):
+        events.append(event)
+        if case == "callback" and event.kind == "started":
+            assert probed.wait(4)
+            sleep(5)
+
+    result = run_jobs((job,), processes=limits, on_event=on_event)["time"]
+    if case == "pressure":
+        assert len(started) == 1 and started[0][0] == 2
+    else:
+        assert len(started) == 2 and started[0] == (2, 3)
+    if case in ("ack", "timeout"):
+        assert result.status == "timeout"
+        assert result.issues[0]["args"]["seconds"] == 5
+        if case == "ack":
+            assert len(assembling) == 1 and stopped == assembling
+        return
+    if case == "io":
+        assert result.status == "failed"
+        assert any("worker IO" in issue["message"] for issue in result.issues)
+        return
+    if case == "swapped":
+        assert result.status == "failed"
+        assert any(
+            "does not match its row preparation" in issue["message"]
+            for issue in result.issues
+        )
+        return
+    if case == "memory":
+        assert stopped == range_queues
+        assert [event.kind for event in events].count("queued") == 2
+        assert [event.kind for event in events].count("published") == 1
+    assert result.status == "completed", result.issues
+    normalized = []
+    for path in (job.output, serial_job.output):
+        record = json.loads(path.read_text())
+        record.pop("content_sha256")
+        record.pop("duration")
+        for question in record["questions"]:
+            question.pop("duration")
+        normalized.append(record)
+    assert normalized[0] == normalized[1]
+
+
 def test_time_record_matches_full_validation(two_nodes, sim, tmp_path, monkeypatch):
     job = ModelJob(
         "time",
