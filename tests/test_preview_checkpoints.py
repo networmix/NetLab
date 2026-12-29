@@ -184,6 +184,10 @@ RULES = """  - add:
         - {nodes: B, set: {asn: 8}}
 """
 EQUAL = RULES.replace("nodes: B, set: {asn: 8}", "nodes: A, set: {asn: 7}")
+# The same two rules again, with the keys of the second in another order.
+SWAPPED = EQUAL.replace("{asn: 7}", "{asn: 7, attrs.x: 2}", 1).replace(
+    "{nodes: A, set: {asn: 7}}", "{set: {attrs.x: 2, asn: 7}, nodes: A}"
+)
 ASN = ("network", "nodes", "A", "asn")
 
 
@@ -210,6 +214,7 @@ def test_a_record_that_a_later_step_adds_again_has_its_new_place(tmp_path, numbe
     (
         ((NODES, "  - edit: {kind: 17}\n", "  - edit: {kind: 7}\n"), ASN),
         ((EQUAL, "  - edit: {kind: rule}\n"), ("rules", Index(0), "set", "asn")),
+        ((SWAPPED, "  - edit: {kind: rule}\n"), ("rules", Index(0), "set", "asn")),
     ),
 )
 def test_what_a_step_changed_has_no_place(tmp_path, entries, path):
@@ -237,6 +242,7 @@ def test_places_describe_the_last_call(tmp_path):
         ((NODES, "A"), "", [5, 7]),
         ((NODES, "  - edit: {kind: 17}\n", "A"), "", [8]),
         ((RULES, "  - edit: {kind: rule}\n", "B"), "", [8]),
+        ((SWAPPED, "  - edit: {kind: rule}\n", "A"), "", [8]),
         (
             ("  - edit: {kind: 17}\n", "A"),
             "network:\n  nodes: {A: {asn: 7}, B: {}}\n",
