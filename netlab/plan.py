@@ -184,10 +184,13 @@ class StudyPlan:
             )
 
     def _row_evidence(self, name: str) -> tuple[tuple[str, str] | None, float | None]:
-        row = self._study_plan_document["rows"][self._positions[name]]
-        model = row["effective"]
-        evidence = None if model is None else (model["sha256"], model["view_digest"])
-        return evidence, row["build_timeout"]
+        return _evidence(self._study_plan_document["rows"][self._positions[name]])
+
+
+def _evidence(row: Mapping[str, Any]) -> tuple[tuple[str, str] | None, float | None]:
+    model = row["effective"]
+    evidence = None if model is None else (model["sha256"], model["view_digest"])
+    return evidence, row["build_timeout"]
 
 
 @dataclass(slots=True)
@@ -837,6 +840,19 @@ def _require_model(preparation: _Preparation, row: str, record: dict) -> None:
                 )
 
 
+def _planned_row(
+    submitted: ModelJob, stored: Mapping[str, Any], job: ModelJob
+) -> tuple[ModelJob, dict | None]:
+    """A submitted row as the plan has it once it is built, and the steps it took."""
+    if not submitted.recipe or not job.build_steps:
+        return submitted, None
+    steps = {
+        "trace": _input(job.build_steps, "prepared build steps"),
+        "files": _input(job.build_input_files, "prepared build files"),
+    }
+    return _built_job(submitted, steps, stored["effective"]), steps
+
+
 def _finish_study(
     preparation: _Preparation,
     effective: Sequence[ModelJob],
@@ -886,12 +902,9 @@ def _finish_study(
             if source is None:
                 source = sources[key] = (archived["text"].encode("utf-8"), archived)
             submitted = replace(submitted, _study_text=source[0])
-        if published and submitted.recipe and job.build_steps:
-            row["steps"] = {
-                "trace": _input(job.build_steps, "prepared build steps"),
-                "files": _input(job.build_input_files, "prepared build files"),
-            }
-            submitted = _built_job(submitted, row["steps"], row["effective"])
+        if published:
+            submitted, row["steps"] = _planned_row(submitted, row, job)
+        if row["steps"] is not None:
             originals.update(_authorize(submitted, row["files"], binding))
         destinations.append(binding.base / submitted.output)
         rows.append(row)

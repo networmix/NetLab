@@ -5,6 +5,7 @@ import json
 import multiprocessing
 import os
 import signal
+import time
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import FrozenInstanceError, replace
@@ -146,10 +147,10 @@ def _die_in_solve(job, *args):
     return _SOLVE_AND_SEAL(job, *args)
 
 
-def _die_sealing_timeout(job, record):
+def _die_sealing_timeout(job, record, *args):
     if job.row == "a" and record["status"] == "timeout":
         os.kill(os.getpid(), signal.SIGKILL)
-    return _SEAL(job, record)
+    return _SEAL(job, record, *args)
 
 
 @pytest.mark.parametrize("death", ["generated-solve", "timeout-seal"])
@@ -192,6 +193,77 @@ def test_worker_death_after_model_preparation_finishes_study(
     digest = write_plan(archive, batch.study)
     plan = read_plan(archive, inputs=(original.model,), expected_sha256=digest)
     assert set(compare(plan, batch)["rows"]) == {"a", "b"}
+
+
+def _status(run):
+    return {"status": run.status}
+
+
+def test_a_row_refused_before_its_solve_has_its_projection(tmp_path):
+    report = {
+        "metrics": ["delivered"],
+        "placement": "healthy",
+        "axis": "design",
+        "baseline": "a",
+    }
+    good = replace(_job(tmp_path), coordinates={"design": "a"}, **readings(report))
+    source = tmp_path / "bad.yaml"
+    source.write_text(good.model.read_text().replace("rate: 10", "rate: -10"))
+    bad = replace(
+        good,
+        row="b",
+        model=source,
+        output=tmp_path / "b.run.json",
+        coordinates={"design": "b"},
+    )
+    seen = {}
+
+    def observe(event):
+        if event.kind == "published":
+            seen[event.row] = event.projection
+
+    run_jobs([good, bad], report=report, project_run=_status, on_event=observe)
+    assert seen == {"a": {"status": "completed"}, "b": {"status": "refused"}}
+
+
+def _slow(run):
+    time.sleep(2)
+    return {"status": run.status}
+
+
+def _die_reading(readings):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def test_the_numbers_of_a_row_do_not_count_for_its_time_limit(tmp_path):
+    job = replace(_job(tmp_path), timeout=1.5)
+    seen = []
+    batch = run_jobs([job], project_run=_slow, on_event=seen.append)
+    assert batch["a"].status == "completed"
+    assert seen[-1].projection == {"status": "completed"}
+
+
+def test_a_solved_row_is_published_if_its_process_dies_later(tmp_path, monkeypatch):
+    report = {
+        "metrics": ["delivered"],
+        "placement": "healthy",
+        "axis": "design",
+        "baseline": "a",
+    }
+    rows = [
+        replace(_job(tmp_path, name), coordinates={"design": name}, **readings(report))
+        for name in "ab"
+    ]
+    monkeypatch.setattr(jobs, "_read_sealed_run", _die_reading)
+    seen = {}
+
+    def observe(event):
+        if event.kind == "published":
+            seen[event.row] = event.projection
+
+    batch = run_jobs(rows, report=report, project_run=_status, on_event=observe)
+    assert seen == dict.fromkeys("ab", {"status": "completed"})
+    assert compare(batch.study, batch)["rows"].keys() == {"a", "b"}
 
 
 def test_recipe_file_without_retained_inline_start_refuses_study_replay(tmp_path):
@@ -585,7 +657,9 @@ def test_arrival_clock_excludes_callback_delay_and_rejects_late_answers(
 
     def submit(self, worker, *args, timeout):
         nonlocal now
-        start, arrival = (17, 18) if args[1][0].row == "a" else (19, 22)
+        # The task that reads the numbers of a row has no time limit.
+        times = {"a": (17, 18), "b": (19, 22)}
+        start, arrival = times["b" if timeout and args[1][0].row == "b" else "a"]
         now = start
         result = worker(*args)
         now = arrival

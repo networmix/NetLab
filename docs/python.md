@@ -454,13 +454,12 @@ the reason as a code in `rule`:
 `record_error_files(error)` returns the `Path` locations named by a run or plan
 reader's error. It returns an empty tuple when the error has no file location.
 
-Rows that share their first recipe steps are built together, up to the longest sequence
-that they share. With three or more processes, several groups are built at once while
-finished rows are solved. Different groups can then repeat the same built-in steps. If a
-shared sequence contains a step of your own, one worker does all shared builds. If a
-worker that builds dies, its current row fails and another worker repeats the shared
-steps from the checked inputs. The batch and the plan keep the order in which you gave
-the jobs.
+Each process builds a row and then solves it. If rows share their first recipe steps,
+the process keeps the model after these steps for the rows that still wait, and takes
+such a row next. Another process that has nothing else to do repeats the shared steps, so
+a step can run [several times](#compose-recipe-steps) in one batch. If a process dies,
+its current row fails and a new process repeats the shared steps from the checked inputs.
+The batch and the plan keep the order in which you gave the jobs.
 
 ## List the records of a folder
 
@@ -1952,6 +1951,16 @@ around a function that workers can import, so use only code that you trust. If y
 `builtin_steps()` to keep the built-in ones. `netlab.census_available()` checks
 whether the running Python can find the modules for `geography_from_census`.
 Install them with `pip install 'netlab[geography]'` in that environment.
+
+Write a step as a function of its inputs: the model, the parameters in the recipe and the
+files that the step declares. NetLab does not promise how often it calls a step that
+several rows share, nor in which process or order. A step that draws random numbers
+should take the seed as a parameter. A step that keeps something outside the model, such
+as a cache or a log, must expect calls from several processes at once and must return
+the same model whether or not an earlier call has left something there. NetLab stops if
+rows get different models from the step that a study names in
+[`shared_through`](study_file.md#what-two-rows-of-a-recipe-share). Without it the rows
+silently differ.
 
 This example first adds the geography of a metro and then raises the capacity of link
 `ab` from 11 to 20 Gb/s. Create `build/cli/recipes/metro.yaml` as in the [recipe example

@@ -922,7 +922,7 @@ def test_recipe_runs_a_common_prefix_once_with_full_row_traces(tmp_path):
             ("c", other, ({"final": {}},)),
         )
     ]
-    outputs = run_jobs(rows, steps=steps, processes=3, inputs=[source, data, other])
+    outputs = run_jobs(rows, steps=steps, inputs=[source, data, other])
     assert sorted(calls.read_text().splitlines()) == ["7", "8"]
     assert [_amounts(outputs[name], "healthy") for name in outputs] == [[7], [7], [8]]
     a, b, c = (outputs[row.row].build["steps"] for row in rows)
@@ -936,12 +936,12 @@ def test_recipe_runs_a_common_prefix_once_with_full_row_traces(tmp_path):
 
 
 def _record_branch(model, *, path, row, fail):
-    with (Path(path) / row).open("a") as log:
-        print(os.getpid(), file=log)
+    with (Path(path) / "built").open("a") as log:
+        print(row, os.getpid(), file=log)
     if row == "a1":
-        # The second branch must be admitted even when the first fills the window.
+        # Another process takes the second group before it repeats the first.
         deadline = time.monotonic() + 20
-        while not (Path(path) / "b1").exists():
+        while "b1 " not in (Path(path) / "built").read_text():
             if time.monotonic() >= deadline:
                 raise RuntimeError("the second group could not start")
             time.sleep(0.01)
@@ -957,7 +957,7 @@ def _note_start(model, *, path):
 
 
 @pytest.mark.parametrize("fail", [None, "a1"])
-def test_workers_own_shared_recipe_branches(tmp_path, fail):
+def test_each_process_keeps_the_shared_steps_that_it_has_done(tmp_path, fail):
     from netlab_topogen import add
 
     rows = [
@@ -975,27 +975,30 @@ def test_workers_own_shared_recipe_branches(tmp_path, fail):
         for row in ("a1", "a2", "a3", "b1", "b2")
     ]
     batch = run_jobs(
-        rows, processes=3, steps={"add": add, "record": Step(_record_branch)}
+        rows, processes=2, steps={"add": add, "record": Step(_record_branch)}
     )
     assert list(batch) == [row.row for row in rows]
-    pids = {}
+    built = [line.split() for line in (tmp_path / "built").read_text().splitlines()]
+    assert sorted(row for row, _ in built) == [row.row for row in rows]
+    done = set()
+    reused = {}
+    for row, pid in built:
+        reused[row] = pid in done, (pid, row[0]) in done
+        done |= {pid, (pid, row[0])}
+    assert reused["a1"] == reused["b1"] == (False, False)
     for job in rows:
-        (pid,) = (tmp_path / job.row).read_text().splitlines()
-        pids[job.row] = pid
         record = read_run(job.output)
         if job.row == fail:
             assert record.status == "failed" and "ProcessExpired" in str(record.issues)
             continue
         assert _amounts(record, "healthy") == [10]
         steps = record.build["steps"]
-        reused = job.row in ("a3", "b2") or (job.row == "a2" and not fail)
-        assert [step["duration"] == 0 for step in steps] == [reused, reused, False]
+        assert [step["duration"] == 0 for step in steps] == [*reused[job.row], False]
         assert steps[0]["output_digest"] == steps[1]["input_digest"]
-    assert pids["a2"] == pids["a3"] != pids["b1"] == pids["b2"]
-    assert (pids["a1"] != pids["a2"]) == bool(fail)
 
 
-def test_a_custom_shared_step_is_not_repeated_across_groups(tmp_path):
+@pytest.mark.parametrize("processes", [1, 4])
+def test_each_process_does_a_shared_step_of_your_own_once(tmp_path, processes):
     from netlab_topogen import add
 
     calls = tmp_path / "calls"
@@ -1013,7 +1016,8 @@ def test_a_custom_shared_step_is_not_repeated_across_groups(tmp_path):
         for row in ("a1", "a2", "b1", "b2")
     ]
     batch = run_jobs(
-        rows, processes=4, steps={"traffic": Step(_note_start), "add": add}
+        rows, processes=processes, steps={"traffic": Step(_note_start), "add": add}
     )
     assert all(batch[row.row].status == "completed" for row in rows)
-    assert len(calls.read_text().splitlines()) == 1
+    pids = calls.read_text().splitlines()
+    assert len(pids) == len(set(pids)) == processes

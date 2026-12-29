@@ -370,6 +370,60 @@ def test_compare_reads_each_named_source_once_per_row(study, monkeypatch):
     ]
 
 
+def _no_pool(*_, **__):
+    raise AssertionError("the comparison opened a record")
+
+
+def test_comparison_of_a_batch_uses_what_its_workers_read(study, monkeypatch):
+    target, jobs, grants, batch, digest = study
+    paths = [job.output for job in jobs]
+    reopened = read_plan(target, inputs=grants, expected_sha256=digest)
+    expected = compare(reopened, paths)
+    assert expected["claims"]["gain"]["estimate"] == -3
+    with monkeypatch.context() as patch:
+        patch.setattr(study_module, "TaskQueue", _no_pool)
+        first = compare(batch.study, batch)
+        assert repr(first) == repr(expected)
+        first["rows"]["base"].clear()
+        assert repr(compare(batch.study, batch)) == repr(expected)
+        with pytest.raises(AssertionError, match="opened a record"):
+            compare(batch.study, paths)
+
+    # The same record in other bytes is read in full, and another one is refused.
+    original = paths[0].read_bytes()
+    paths[0].write_text(json.dumps(json.loads(original), indent=1))
+    assert repr(compare(batch.study, batch)) == repr(expected)
+    paths[0].write_bytes(
+        original.replace(b'"status":"completed"', b'"status":"failed"')
+    )
+    with pytest.raises(ValueError, match="base.run.json"):
+        compare(batch.study, batch)
+    paths[0].write_bytes(original)
+    jobs[0].model.write_bytes(jobs[0].model.read_bytes() + b"# later\n")
+    with pytest.raises(ValueError, match="cannot verify its planned input files"):
+        compare(batch.study, batch)
+
+
+def test_a_batch_comparison_reads_a_shared_input_again_for_each_row(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "capacity.yaml"
+    source.write_bytes(Path("docs/examples/study/capacity.yaml").read_bytes())
+    jobs = list(read_study_file(source, output_dir=tmp_path).jobs)
+    batch = run_jobs(jobs, inputs=[source])
+    compare(batch.study, batch)
+    verify = study_module._verify_inputs
+
+    def change_after_the_first(row, cache):
+        verify(row, cache)
+        if row.row == jobs[0].row:
+            source.write_text(source.read_text().replace("rate: 12", "rate: 7"))
+
+    monkeypatch.setattr(study_module, "_verify_inputs", change_after_the_first)
+    with pytest.raises(ValueError, match=f"{jobs[1].row}.*planned input files"):
+        compare(batch.study, batch)
+
+
 @pytest.mark.parametrize("alias", ["nested/../base.yaml", "hardlink.yaml"])
 def test_comparison_rejects_conflicting_versions_before_opening_runs(
     study, monkeypatch, alias

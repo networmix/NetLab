@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import lru_cache
 from numbers import Integral
+from operator import itemgetter
 from typing import Any
 
 from .bandwidth import draw_count, nonnegative
@@ -66,35 +69,41 @@ def _ratio(value: float) -> tuple[int, int]:
     return int(n), int(d)
 
 
+@lru_cache(maxsize=1 << 14)
+def _stretch(cost: tuple[int, int], reference: tuple[int, int]) -> tuple[int, Fraction]:
+    """The exact stretch of a path, after an integer that sorts it.
+
+    The draws of a study repeat the same paths. The integer never puts two stretches
+    in the wrong order, so a sort compares only the fractions that share one.
+    """
+    stretch = Fraction(*cost) / Fraction(*reference)
+    return (stretch.numerator << 64) // stretch.denominator, stretch
+
+
 def _portions(
     paths: list[PathObservation], references: Mapping[Hashable, float]
-) -> list[tuple[Fraction, Fraction]] | None:
+) -> list[tuple[Fraction, Fraction | int]] | None:
     """The delivered volume at each stretch, from the least stretch."""
     from netlab_model import read_fraction
 
-    # Many paths share a cost and a reference, so their volumes are added first. The key is
-    # exact: NumPy rounds a large integer that it compares with a float.
-    volumes: dict[tuple[tuple[int, int], tuple[int, int]], Fraction | int] = {}
+    # Exact ratios: a path at the reference cost has stretch exactly 1.
+    volumes: dict[tuple[int, Fraction], Fraction | int] = {}
     for path in paths:
         denominator = nonnegative(references.get(path.pair), "path reference")
         if not denominator or path.cost is None:
             return None
         volume = path.delivered
         assert volume is not None
-        key = _ratio(path.cost), _ratio(denominator)
+        key = _stretch(_ratio(path.cost), _ratio(denominator))
         volumes[key] = volumes.get(key, 0) + (
             int(volume) if isinstance(volume, Integral) else read_fraction(str(volume))
         )
-    # Exact ratios: a path at the reference cost has stretch exactly 1.
-    portions: dict[Fraction, Fraction] = {}
-    for (cost, denominator), volume in volumes.items():
-        stretch = Fraction(*cost) / Fraction(*denominator)
-        portions[stretch] = portions.get(stretch, Fraction()) + volume
-    return sorted(portions.items())
+    return [(stretch, volume) for (_, stretch), volume in sorted(volumes.items())]
 
 
 def _quantiles(
-    portions: list[tuple[Fraction, Fraction]], targets: Iterable[tuple[str, Fraction]]
+    portions: list[tuple[Fraction, Fraction | int]],
+    targets: Iterable[tuple[str, Fraction]],
 ) -> dict[str, Fraction]:
     remaining = iter(targets)
     target = next(remaining, None)
@@ -118,7 +127,7 @@ def case_p99(
     portions = _portions(positive, references) if positive else None
     if not portions:
         return None
-    total = sum((weight for _, weight in portions), Fraction())
+    total = Fraction(sum(weight for _, weight in portions))
     return _quantiles(portions, (("p99", total * 99 / 100),))["p99"]
 
 
@@ -128,20 +137,22 @@ def _tails(
     portions = _portions(paths, references)
     if not portions:
         return None
-    total = sum((weight for _, weight in portions), Fraction())
+    total = Fraction(sum(weight for _, weight in portions))
     targets = (("p50", total / 2), ("p95", total * 95 / 100), ("p99", total * 99 / 100))
     out = {key: float(value) for key, value in _quantiles(portions, targets).items()}
+
+    def up_to(bound: Fraction | int) -> list[tuple[Fraction, Fraction | int]]:
+        return portions[: bisect_right(portions, bound, key=itemgetter(0))]
+
     for name, bound in (("SLO_1_2", Fraction(6, 5)), ("SLO_1_5", Fraction(3, 2))):
-        out[name] = float(
-            sum(weight for stretch, weight in portions if stretch <= bound) / total
-        )
+        out[name] = float(sum(weight for _, weight in up_to(bound)) / total)
+    least = up_to(1)
     out["best_path_share"] = float(
-        sum(weight for stretch, weight in portions if stretch == 1) / total
+        sum(weight for stretch, weight in least if stretch == 1) / total
     )
-    out["WES"] = float(
-        sum(weight * max(stretch - 1, Fraction()) for stretch, weight in portions)
-        / total
-    )
+    longer = portions[len(least) :]
+    excess = sum(weight * stretch for stretch, weight in longer)
+    out["WES"] = float((excess - sum(weight for _, weight in longer)) / total)
     out["reference_coverage"] = 1.0
     return out
 

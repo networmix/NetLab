@@ -267,7 +267,10 @@ only the longer sample has further draws. The medians of such pairs remain, but 
 
 If you passed the report to `run_jobs`, compare with `compare(batch.study, batch)`. The
 records must then have been run for exactly the readings and metric versions that the
-plan declares, and the result can draw a conclusion.
+plan declares, and the result can draw a conclusion. The worker that solved a row has
+already checked it against the plan and read its metrics, so this call reads each file
+only to compare its digest. It opens and checks in full a record whose file has changed or
+whose row did not finish.
 
 If the jobs ran without a report, use `compare(batch.plan, batch, report=report)` with
 all rows of the plan, including refused ones. This comparison is descriptive. It

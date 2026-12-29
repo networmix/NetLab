@@ -112,7 +112,12 @@ times that they were drawn and, if that is not zero, a `trace` with the first
 
 ### Publication
 
-The worker of the row checks and seals the result. The parent writes it to a
+The worker of the row checks and seals the result, and writes the bytes and their
+digest. The time limit of the solve ends here. For a declared study the worker then
+checks the row against the plan and takes the readings of the comparison from the
+run that it sealed. The readings stay with the batch and count only while the
+published file has that digest. If the worker dies while it takes them, the row is
+published all the same and its file is read later. The parent writes the result to a
 temporary file in the destination directory, closes the file and commits it
 atomically. If the commit fails, the temporary file is removed. The caller
 chooses whether a commit may [replace an existing
@@ -127,7 +132,11 @@ row or reuse an earlier result.
 ### Recipes
 
 A recipe is built from a self-contained model in a task of its own, and the
-solve receives the final model as a written document. The files that the recipe
+solve receives the final model as a written document. Both tasks of a row run
+in the same process, which then takes the waiting row that repeats the fewest
+steps. A process keeps the model after shared steps until no waiting row has
+them. Each process has its own copy, because a model is not sent between
+processes. The files that the recipe
 declares are among the inputs checked before execution. Fields that no step
 changed keep their places in the source, and a refused step has places of its
 own.

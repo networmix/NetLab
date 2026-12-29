@@ -155,6 +155,19 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   to date, so a cancelled or killed study opens with the runs that it has. Before, only the
   records were left. In Python pass `plan_path` to `run_jobs`. See [finish an interrupted
   study](docs/study_plan.md#finish-an-interrupted-study).
+- **Rows from recipes**: any free process builds the next row, so `--jobs N` also builds
+  `N` rows at once. Before, one process built all rows that shared their first steps.
+  Each process keeps the shared steps that it has done for the rows that wait.
+  **BREAKING** A step of your own that several rows share can now run several times and
+  in several processes, where 0.11.0 ran it once in one process. A step must return the
+  same model for the same inputs. If yours keeps state, change it: take a seed from the
+  recipe instead of drawing further numbers, and a value from a parameter instead of a
+  counter. A file or cache that it writes must stand several calls at once. See [what a
+  step can rely on](docs/python.md#compose-recipe-steps).
+- **Comparison after a run**: `netlab run` prints a study without reading its records
+  again, because the process that solves a row also reads what the comparison and the
+  summary need. `compare(batch.study, batch)` in Python does the same. `netlab compare`
+  still checks every record in full.
 - **Many small rows**: when publishing several rows, NetLab reuses the check of
   installed bytecode against source while the files stay unchanged.
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by
