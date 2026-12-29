@@ -187,6 +187,17 @@ def error_code(body: str) -> str | None:
         return None
 
 
+def page_state(page: Page, errors: list[str]) -> str:
+    """What a failed check does not say itself: the address, the notice and the refusals."""
+    state = [f"Address: {urlsplit(page.url).fragment}"]
+    with suppress(Exception):
+        notice = page.locator(".notice")
+        state.append(
+            f"Notice: {notice.inner_text() if notice.is_visible() else 'none'}"
+        )
+    return "\n".join([*state, *errors])
+
+
 @contextmanager
 def workspace(
     browser: Browser | BrowserType,
@@ -200,6 +211,7 @@ def workspace(
     allow_refusal: Callable[[str, int, str], bool] | None = None,
     cancelled_requests: set[Request] | None = None,
     prepare: Callable[[Page], None] | None = None,
+    options: tuple[str, ...] = (),
 ) -> Iterator[Page]:
     home = directory / "home"
     home.mkdir(parents=True, mode=0o700)
@@ -210,7 +222,7 @@ def workspace(
         and not key.lower().endswith("_proxy")
     }
     env.update(HOME=str(home), TMPDIR=str(directory))
-    args = [sys.executable, "-IB", str(entrypoint), "ui", "--no-browser"]
+    args = [sys.executable, "-IB", str(entrypoint), "ui", "--no-browser", *options]
     if project is not None:
         args.append(str(project))
     with subprocess.Popen(
@@ -322,7 +334,11 @@ def workspace(
                         f"localStorage.setItem('netlab-ui-token', {json.dumps(token)})"
                     )
                     page.goto(origin + address, wait_until="domcontentloaded")
-                yield page
+                try:
+                    yield page
+                except Exception as error:
+                    said = clean_error(error, token)
+                    raise RuntimeError(f"{said}\n{page_state(page, errors)}") from error
             assert sorted(rejected) == sorted(refusals), f"Refused requests: {rejected}"
             assert not errors, "\n".join(errors)
             assert not cancelled_requests, "Expected cancellation did not arrive"
@@ -1764,6 +1780,8 @@ def check_model_background_rows(
                 touch=width == 390,
                 address="/#/model?file=model.yaml",
                 prepare=prepare,
+                # Rows side by side would be refused before the first result is there.
+                options=("--rows-at-once", "1") if scenario == "lost" else (),
             ) as page:
                 page.set_viewport_size({"width": width, "height": 844})
                 run = page.locator("[data-action=run]")
