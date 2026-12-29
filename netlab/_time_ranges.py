@@ -140,7 +140,7 @@ def _runs(request: Request, job: ModelJob) -> TimeRuns:
 
 
 def _probe_time(
-    job: ModelJob, attempt_id: str, serial_workers: int | None
+    job: ModelJob, attempt_id: str, serial_workers: int | None, *, sample_runs: int = 2
 ) -> _Probe | _SealedJob | _InvalidPublication:
     from netlab_model import MissingInput, Refused
 
@@ -159,7 +159,10 @@ def _probe_time(
         job = _time_defaults(job, model)
         question_started = perf_counter()
         request = _question(model, job)
-        if request is not None and (runs := _runs(request, job)).count >= 4:
+        if (
+            request is not None
+            and (runs := _runs(request, job)).count >= 2 * sample_runs
+        ):
             (source,) = model.sources
             assert source.data is not None
             attempt = _Attempt(
@@ -171,7 +174,7 @@ def _probe_time(
                 run_packages(built=False, timed=True),
             )
             prepare_seconds = perf_counter() - start
-            first = _Part(attempt, runs.run_range(0, 2))
+            first = _Part(attempt, runs.run_range(0, sample_runs))
             _prepared = _Prepared(
                 checked, files, request, runs, attempt, question_started
             )
