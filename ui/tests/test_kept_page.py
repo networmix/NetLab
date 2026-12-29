@@ -4,7 +4,9 @@ import json
 import re
 from contextlib import closing
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
+from time import monotonic, sleep
+from types import SimpleNamespace
 
 import pytest
 
@@ -51,44 +53,42 @@ def reads(monkeypatch):
     return found
 
 
-class Commands:
-    """The commands of a parent. ``None`` is a pause longer than the first page takes."""
+class Parent:
+    """Both ends of the pipes of a worker. ``None`` asks to read the record in a pause.
+
+    As in ``RunReader``, an unread record is read and the question is repeated.
+    """
 
     def __init__(self, commands, staged):
         self.commands, self.staged = list(commands), staged
+        self.replies, self.asked = [], None
 
     def __enter__(self):
         return self
 
     def __exit__(self, *error):
         pass
-
-    def poll(self, seconds):
-        self.staged.unlink(missing_ok=True)
-        if self.commands and self.commands[0] is None:
-            del self.commands[0]
-            return False
-        return True
 
     def recv_bytes(self, limit):
         # The parent removes the staged file after the first reply.
         self.staged.unlink(missing_ok=True)
-        while self.commands and self.commands[0] is None:
-            del self.commands[0]
         if not self.commands:
             raise EOFError
-        return json.dumps(self.commands.pop(0)).encode()
-
-
-class Replies(list):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *error):
-        pass
+        self.asked = self.commands.pop(0)
+        return json.dumps(self.asked or inspection._READ).encode()
 
     def send_bytes(self, data):
-        self.append(json.loads(data))
+        reply = json.loads(data)
+        if reply.get("value") == inspection._UNREAD:
+            self.commands[:0] = [inspection._READ, self.asked]
+        elif self.asked is None and self.replies:
+            pass
+        elif self.asked != inspection._READ:
+            self.replies.append(reply)
+        elif "error" in reply:
+            # The question gets the refusal of the reading.
+            del self.commands[0]
+            self.replies.append(reply)
 
 
 @pytest.fixture
@@ -97,17 +97,17 @@ def worker(record, tmp_path):
 
     def run(*commands):
         target = tmp_path / "staged.run.json"
-        replies = Replies()
+        parent = Parent(commands, target)
         with closing(ProjectFiles(record.parent)) as project:
             artifact = project.artifact((record.name,))
             inspection._read_record(
-                Commands(commands, target),
-                replies,
+                parent,
+                parent,
                 (artifact, target, None),
                 inspection.PROCESS_MEMORY,
             )
         target.unlink(missing_ok=True)
-        return replies
+        return parent.replies
 
     return run
 
@@ -118,7 +118,7 @@ def test_the_second_opening_reads_the_record_only_for_another_view(worker, reads
 
     reads.clear()
     again, *shown = worker(PAGE)
-    assert again["value"].pop("_unread") and (again, shown) == (header, [page])
+    assert again["value"].pop("unread") and (again, shown) == (header, [page])
     assert reads == []
     assert worker(PAGE, CASE)[1:] == [page, case]
     assert reads == ["staged.run.json"]
@@ -131,7 +131,6 @@ def test_a_pause_after_the_first_page_reads_the_record(worker, reads):
     assert worker(PAGE, None, CASE, CASE)[1:] == [page, case, case]
     assert len(reads) == 2
     reads.clear()
-    assert worker(None, PAGE)[1:] == [page] and reads == []
 
 
 @pytest.mark.parametrize("change", ["the file", "the code"])
@@ -191,41 +190,132 @@ def test_a_failed_reading_in_a_pause_is_repeated_for_the_question(
     assert refused["error"][:2] == [str(refusal), "record-damaged"] and not failures
 
 
-def test_the_reading_in_a_pause_keeps_the_memory_limit(monkeypatch):
-    stopped = Event()
-
-    def over(pid, memory):
-        raise WorkspaceError("Too large", code="too_large")
-
-    monkeypatch.setattr(inspection, "check_worker", over)
-    monkeypatch.setattr(inspection.os, "_exit", lambda code: stopped.set())
-    with inspection._own_limit(1):
-        assert stopped.wait(10)
-
-
-def test_a_question_to_an_unread_record_has_the_time_to_read_it(record, monkeypatch):
-    seconds, receive = [], inspection._receive_reply
+@pytest.fixture
+def opened(record, monkeypatch):
+    """Open a record whose first page is in the cache, with the requests that it makes."""
+    asked, receive = [], inspection._receive_reply
 
     def timed(*args, **options):
-        seconds.append(options["seconds"])
+        command = options.get("command")
+        asked.append((command and json.loads(command[1]), options["seconds"]))
         return receive(*args, **options)
 
-    monkeypatch.setattr(inspection, "_receive_reply", timed)
-    opening, view = inspection._RUN_OPEN_SECONDS, inspection.INSPECTION_SECONDS
-    replies = []
     with closing(ProjectFiles(record.parent)) as project:
         artifact = project.artifact((record.name,))
-        for _ in range(2):
-            with closing(inspection.RunReader(closing=Event())) as reader:
-                replies.append(
-                    [
-                        reader.open(artifact, source=record),
-                        *(reader.case(dict(one)) for one in (PAGE, CASE, CASE)),
-                    ]
-                )
-    assert replies[0] == replies[1]
-    first = [opening, view, view, view]
-    assert seconds == [*first, opening, *[opening + view] * 2, view]
+
+        def read(pause):
+            monkeypatch.setattr(inspection, "_PAUSE_SECONDS", pause)
+            reader = inspection.RunReader(closing=Event())
+            return reader, reader.open(artifact, source=record)
+
+        reader, header = read(60)
+        with closing(reader):
+            replies = [header, *(reader.case(dict(one)) for one in (PAGE, CASE))]
+        monkeypatch.setattr(inspection, "_receive_reply", timed)
+        yield read, asked, replies
+
+
+OPENING, VIEW = inspection._RUN_OPEN_SECONDS, inspection.INSPECTION_SECONDS
+
+
+def test_a_question_does_not_share_its_time_with_the_reading(opened):
+    read, asked, replies = opened
+    reader, header = read(60)
+    with closing(reader):
+        assert [header, reader.case(dict(PAGE)), reader.case(dict(CASE))] == replies
+        assert reader.case(dict(PAGE)) == replies[1]
+    questions = [(PAGE, VIEW), (CASE, VIEW), (inspection._READ, OPENING)]
+    assert asked == [(None, OPENING), *questions, (CASE, VIEW), (PAGE, VIEW)]
+
+
+def wait_for(done):
+    deadline = monotonic() + 30
+    while not done():
+        assert monotonic() < deadline
+        sleep(0.01)
+
+
+def test_a_reading_in_a_pause_has_the_limits_of_an_opening(opened):
+    read, asked, replies = opened
+    reader, _ = read(0)
+    with closing(reader):
+        assert reader.case(dict(PAGE)) == replies[1]
+        wait_for(lambda: not reader._unread)
+        assert reader.case(dict(CASE)) == replies[2]
+    questions = [(PAGE, VIEW), (inspection._READ, OPENING), (CASE, VIEW)]
+    assert asked == [(None, OPENING), *questions]
+
+
+@pytest.mark.parametrize("end", ["a refusal", "a cancelled question", "a closed page"])
+def test_a_question_does_not_outwait_a_reading_that_ends(opened, monkeypatch, end):
+    read, _, _ = opened
+    receive, reading, go_on = inspection._receive_reply, Event(), Event()
+
+    def stalled(*args, **options):
+        if (command := options.get("command")) is None or json.loads(
+            command[1]
+        ) != inspection._READ:
+            return receive(*args, **options)
+        reading.set()
+        while not go_on.wait(0.01):
+            inspection._check_closing(options["closing"])
+        raise WorkspaceError("Too large", code="too_large", status=503)
+
+    monkeypatch.setattr(inspection, "_receive_reply", stalled)
+    reader, _ = read(0)
+    refusals = []
+
+    def ask():
+        try:
+            reader.case(dict(CASE), cancel=lambda: end == "a cancelled question")
+        except WorkspaceError as error:
+            refusals.append(error.code)
+
+    with closing(reader):
+        reader.case(dict(PAGE))
+        assert reading.wait(30) and reader.alive()
+        question = Thread(target=ask)
+        question.start()
+        if end == "a refusal":
+            go_on.set()
+        elif end == "a closed page":
+            reader.close()
+        question.join(30)
+        assert not question.is_alive()
+        go_on.set()
+        code = {"a refusal": "too_large", "a closed page": "closed"}
+        assert refusals == [code.get(end, "cancelled")]
+
+
+def test_a_growth_between_the_last_look_and_the_reply_is_seen(monkeypatch):
+    looks, replied = [], Event()
+
+    class Pipe:
+        def recv_bytes(self, limit):
+            assert replied.wait(10)
+            return b"{}"
+
+    def check(pid, memory):
+        looks.append(replied.is_set())
+        if replied.is_set():
+            raise WorkspaceError("Too large", code="too_large")
+        # The worker grows and replies right after this look.
+        replied.set()
+        sleep(0.05)
+
+    process = SimpleNamespace(pid=1)
+    monkeypatch.setattr(inspection, "check_worker", check)
+    monkeypatch.setattr(inspection, "stop_worker", lambda process: None)
+    with pytest.raises(WorkspaceError, match="Too large"):
+        inspection._receive_reply(
+            Pipe(),
+            process,
+            closing=lambda: False,
+            memory=1,
+            deadline=monotonic() + 10,
+            seconds=10,
+        )
+    assert looks == [False, True]
 
 
 def test_the_process_that_solves_a_row_stores_the_request_of_the_page():

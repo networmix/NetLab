@@ -664,6 +664,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   open the record again, this page is there at once, and the rest is read after it.
   `screen_summary` has the demands of all cases by columns, which makes the summary of a
   large record up to twenty times smaller.
+- **Damaged records**: if a record was damaged while it was open, going back to it could
+  leave its old table under the refusal. The page now shows only why the record cannot be
+  read.
 - **Failure domain for one wire**. A domain can name a single wire with
   `links: {link: ab, from: a, to: b}`. When the domain fails, both directions
   of that wire go down. Rebuild affected prepared models from source and rerun

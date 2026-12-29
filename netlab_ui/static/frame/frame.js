@@ -345,6 +345,12 @@ export async function openFrame(root, { transport, files, pages }) {
           else if (visit.record) inputVersions.offer(visit);
         } catch (error) {
           if (!visit.signal.aborted && error.name !== "AbortError") refuse();
+          if (back && state.record && error.status === 400) {
+            // The record of the page before cannot be read any more, so what is drawn of it does not stay.
+            if (notice.firstChild?.textContent === error.message) clearNotice();
+            problem(element("p", {}, error.message), button(text.file.menu, () => fileMenu()));
+            return;
+          }
           if (!isRecordChange(error)) throw error;
           const current = currentRecord(next.id, state, error.code === "comparison_changed");
           target.blocked = true;
