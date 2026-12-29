@@ -267,3 +267,36 @@ def test_a_refusal_names_the_step_that_changed_a_value_and_not_its_old_line(
     with pytest.raises(InputError, match="conflicting") as refused:
         preview(_recipe(tmp_path, *before, rule, start=start), steps=STEPS)
     assert [place["line"] for place in refused.value.issues[0]["places"]] == lines
+
+
+EQUIPPED = """components: {P: {attrs.capacity: 8}, Q: {attrs.capacity: 8}}
+network:
+  nodes: {A: {attrs.role: leaf}, B: {attrs.role: spine}}
+  links:
+    f:
+      ends: [A, B]
+      capacity: 8
+      metric: 5
+      attrs.kind: fabric
+      hardware: {component: P, count: 1}
+recipe:
+  - equipment: {fabric_optics: {leaf->spine: Q, spine->leaf: Q}}
+"""
+
+
+@pytest.mark.parametrize(
+    ("field", "lines"),
+    (
+        ("hardware: {A: {component: P, count: 1}}", [12, 13]),
+        ("hardware.component: P", [12, 13]),
+        ("metric: 6", [8, 13]),
+    ),
+)
+def test_a_refusal_of_a_whole_field_names_the_step_that_changed_it(
+    tmp_path, field, lines
+):
+    path = tmp_path / "model.yaml"
+    path.write_text(f"{EQUIPPED}  - add: {{rules: [{{links: f, set: {{{field}}}}}]}}\n")
+    with pytest.raises(InputError, match="conflicting") as refused:
+        preview(ModelJob("draft", {}, tmp_path / "out", recipe=path))
+    assert [place["line"] for place in refused.value.issues[0]["places"]] == lines
