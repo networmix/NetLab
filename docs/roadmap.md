@@ -62,6 +62,29 @@ available until its row says so.
 
 These items are not scheduled. Each entry says what the item is and why it waits, or what would make it worth doing.
 
+- **Carry the checked model from a recipe to its solver.** In a 20-row interconnect study, `_checked_model`
+  took 39.4 of 548 command CPU seconds with one row at a time. At most 7.2% could be saved. Publication
+  already reuses the model, but `_solve_and_seal` in `netlab/jobs.py` reads it back from the text produced
+  by `netlab/pipeline.py`. Start with built-in steps in one worker. Bind the object to one attempt, canonical
+  document, input digests and row limit. Check diagnostics and source locations against reading that document.
+  Keep digest checks, `NETLAB_CHECK_EVERY_BUILD` and independent checks at the custom-step boundary.
+
+- **Use the solver's request when checking a fresh static answer.** For placement on eight planes with three
+  tunnel meshes per plane, two calls to `ask` took 1.22 of 6.54 command CPU seconds. Reusing the request
+  could save at most about 9% there and under 1% in a single-plane ECMP study. Start with a placement question
+  with no dependencies or subsequent edits. In `netlab/jobs.py`, try delaying `_projected` until sealing so
+  `project_answers` can check the final document once with the attached request. Keep the record checks in
+  `netlab/run_record.py`. Verify model, question, coordinates and prior state, including swapped requests,
+  changed limits and altered answers. Keep full validation on reads and after any later edit.
+
+- **Keep workers alive across short commands.** With one row at a time, imports took about 54% of CPU
+  in a tunnel study with 40 single failures and 61% on one plane with one failed domain, but under 1%
+  in a 20-row interconnect study. These are ceilings for eliminating all imports. Parent imports remain,
+  and `netlab/cli.py` already overlaps worker startup with input reading. Start with repeated short jobs
+  under one caller and compare cold and warm runs. Bound worker lifetime and memory, restart on package
+  changes and isolate inputs, seeds, cancellation, failures and temporary files. Require identical records
+  apart from timings and check that a failed job cannot affect the next one.
+
 - **Give all rows of a study one automatic resolution.** With `resolution: auto` each row
   derives its own quantum from its capacities, so a wider link alone can round the same
   traffic in another way. The rows then show their differences with a note and no price
