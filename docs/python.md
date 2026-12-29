@@ -510,6 +510,10 @@ and the device and inode of its existing parent, obtained from that directory's
 beside the output, and removes it when the block exits. Use the usual publication
 calls to write the final records.
 
+With `keep_screens=True` the process that solves a row also stores what the Study page of
+the [workspace](../ui/README.md) reads from its record, in the user's cache. The workspace
+runs its rows so, and the page does not open their records again.
+
 ## Follow and cancel a batch
 
 `run_jobs` calls `on_event` with a `JobEvent` for each step of a row. The calls come one

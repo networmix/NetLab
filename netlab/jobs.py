@@ -1413,6 +1413,8 @@ class _WorkerReadings:
     project_run: Callable[[Run], dict] | None = None
     # The row as the plan has it, its model evidence and the report of the study.
     study: tuple[ModelJob, _ModelEvidence, StudyReport] | None = None
+    # The digest of the record file and the report of the study, for the Study page.
+    screen: tuple[str, Mapping[str, Any]] | None = None
 
     def project(self, run: Run) -> dict | None:
         return None if self.project_run is None else self.project_run(run)
@@ -1421,6 +1423,12 @@ class _WorkerReadings:
         from .study import _read_solved_row
 
         return None if self.study is None else _read_solved_row(run, *self.study)
+
+    def keep_screen(self, run: Run) -> None:
+        if self.screen is not None:
+            from .views import screen_cache
+
+            screen_cache.keep_run(run, *self.screen)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1453,7 +1461,9 @@ def _read_sealed_run(
     global _sealed_run
     run, _sealed_run = _sealed_run, None
     assert run is not None
-    return readings.project(run), readings.compare(run)
+    found = readings.project(run), readings.compare(run)
+    readings.keep_screen(run)
+    return found
 
 
 def _record_bytes(record: _JobRecord) -> bytes:
@@ -1891,6 +1901,7 @@ def _execute_jobs(
     watch_starts: bool,
     poll_cancel: bool,
     project_run: Callable[[Run], dict] | None,
+    keep_screens: bool,
     previous: Mapping[str, Path],
     targets: Mapping[str, _AtomicTarget],
 ) -> None:
@@ -2178,9 +2189,13 @@ def _execute_jobs(
             return reason
 
         def read_numbers(stage: _PendingStage, sealed: _SealedJob) -> None:
+            readings = worker_readings(stage)
+            if keep_screens and sealed.file is not None:
+                report = {} if preparation is None else preparation.report
+                readings = replace(readings, screen=(sealed.file.digest, report))
             start_stage(
                 _read_sealed_run,
-                (worker_readings(stage),),
+                (readings,),
                 None,
                 replace(stage, sealing=True, sealed=sealed),
             )
@@ -2339,6 +2354,7 @@ def _run_jobs(
     report: StudyReport | None,
     on_event: Callable[[JobEvent], None] | None,
     project_run: Callable[[Run], dict] | None,
+    keep_screens: bool,
     cancel: Event | None,
     targets: Mapping[str, _AtomicTarget],
     previous: Mapping[str, Path],
@@ -2473,6 +2489,7 @@ def _run_jobs(
                 check_cancelled=check_cancelled,
                 watch_starts=on_event is not None,
                 project_run=project_run,
+                keep_screens=keep_screens,
                 poll_cancel=cancel is not None,
                 previous=previous,
                 targets=targets,
@@ -2511,6 +2528,7 @@ def run_jobs(
     build_timeout: float | None = None,
     on_event: Callable[[JobEvent], None] | None = None,
     project_run: Callable[[Run], dict] | None = None,
+    keep_screens: bool = False,
     cancel: Event | None = None,
     report: StudyReport | None = None,
     inputs: Collection[Path] | Mapping[Path, str] | None = None,
@@ -2549,6 +2567,9 @@ def run_jobs(
     event of the row then has its result, beside the digest of the file. With
     ``report`` this event also has the report of the study as the plan will have it,
     with the questions that the model of the row names for its metrics.
+
+    With ``keep_screens`` the worker of a row also stores what the Study page of the
+    workspace reads from its record, so that the page does not have to open the file.
     """
     from .pipeline import _prepare_jobs, _validate_steps
 
@@ -2664,6 +2685,7 @@ def run_jobs(
         report=report,
         on_event=on_event,
         project_run=project_run,
+        keep_screens=keep_screens,
         cancel=cancel,
         targets=targets,
         previous=earlier,

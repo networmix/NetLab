@@ -257,10 +257,28 @@ def read_network(digest: str, staging: Path) -> dict | None:
     return _unpack_network(digest, b64decode(kept["packed"]))
 
 
+def keep_run(run: Run, file_sha256: str, report: Mapping[str, Any]) -> None:
+    """Store what Study reads from a record, in the process that made and checked it.
+
+    ``report`` has the settings of the plan, and is empty for a row without a study.
+    """
+    from ._screen_study import screen_report
+    from .views import screen_summary
+
+    settings = screen_report(report)
+    with record_allocations():
+        summary = screen_summary(run, report=settings)
+        write_summary(file_sha256, settings, summary)
+        digest, model = summary.get("model_digest"), run.model
+        if digest is None or model is None:
+            return
+        if read_part("network", digest, digest) is None:
+            _keep_network(digest, _pack_network(digest, network_facts(model)))
+
+
 def write_network(digest: str, staging: Path, value: Mapping[str, Any]) -> None:
     """Keep the network of a checked model for this server, and for later ones."""
-    body = compress(_encode(value), level=1)
-    packed = _network_header(digest, body) + b"\n" + body
+    packed = _pack_network(digest, value)
     draft = staging / token_hex(16)
     try:
         with draft.open("xb") as file:
@@ -268,6 +286,15 @@ def write_network(digest: str, staging: Path, value: Mapping[str, Any]) -> None:
         draft.replace(staging / digest)
     finally:
         draft.unlink(missing_ok=True)
+    _keep_network(digest, packed)
+
+
+def _pack_network(digest: str, value: Mapping[str, Any]) -> bytes:
+    body = compress(_encode(value), level=1)
+    return _network_header(digest, body) + b"\n" + body
+
+
+def _keep_network(digest: str, packed: bytes) -> None:
     entry = {"packed": b64encode(packed).decode("ascii")}
     write_part("network", digest, digest, entry)
 

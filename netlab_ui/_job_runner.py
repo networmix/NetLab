@@ -115,6 +115,7 @@ def _execute(
             inputs=inputs,
             report=report,
             on_event=event,
+            keep_screens=True,
             cancel=cancel,
             output_parent=output_parent,
             overwrite=False,
