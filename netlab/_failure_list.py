@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 from netlab_model import fraction_text
 
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
+from ._demand_columns import demand_column
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
 from ._run_course import (
     NEEDS_DELIVERY,
@@ -592,16 +593,15 @@ class FailureList:
         return found
 
 
-def _static_loss(row: Mapping, q: Fraction) -> Loss | None:
+def _static_loss(row: Mapping, q: Fraction) -> tuple[Loss, int] | None:
+    """What a case loses, and the units that it delivers."""
     if "demands" not in row:
         return None
-    total = {
-        name: sum(one[f"{name}_units"] for one in row["demands"]) * q
+    offered, delivered, excused = (
+        sum(demand_column(cast(dict, row), name))
         for name in ("offered", "delivered", "excused")
-    }
-    return Loss(
-        total["offered"], total["offered"] - total["delivered"], total["excused"]
     )
+    return Loss(offered * q, (offered - delivered) * q, excused * q), delivered
 
 
 def _static_lists(
@@ -615,10 +615,10 @@ def _static_lists(
         for position, row in enumerate(study["cases"]):
             whole = position == 0 and _takes_nothing(study)
             one = Failure(position, row["causes"], whole, case := next(cases))
-            one.static = _static_loss(row, outcome.q)
-            if references is not None and one.static is not None:
-                delivered = sum(part["delivered_units"] for part in row["demands"])
-                one.stretch = path_stretch(row, references, delivered).value
+            if (lost := _static_loss(row, outcome.q)) is not None:
+                one.static, delivered = lost
+                if references is not None:
+                    one.stretch = path_stretch(row, references, delivered).value
             rows.append(one)
             for failure in case_failures(case):
                 failing.setdefault(failure, one)

@@ -741,14 +741,17 @@ def demand_units(study: Object) -> Callable[[Object], tuple[tuple[Any, ...], ...
         name: tuple(", ".join(sorted(side)) for side in sides)
         for name, sides in endpoints.items()
     }
+    named: Sequence[str] | None = None
+    sides: list[tuple[str, ...]] = []
 
     def units(
         names: Sequence[str], offered: Sequence[int], delivered: Sequence[int]
     ) -> tuple[tuple[Any, ...], ...]:
-        return tuple(
-            (name, *ends.get(name, ("", "")), *amounts)
-            for name, *amounts in zip(names, offered, delivered, strict=True)
-        )
+        nonlocal named, sides
+        if names is not named:
+            found = [ends.get(name, ("", "")) for name in names]
+            named, sides = names, [tuple(side) for side in zip(*found, strict=False)]
+        return tuple(zip(names, *sides, offered, delivered, strict=True))
 
     read = column_reader(study, units, "offered", "delivered")
     return lambda case: () if "demands" not in case else read(case)

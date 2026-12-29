@@ -7,17 +7,58 @@ it evaluates the columns of the control once for all the cases that share them.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from fractions import Fraction
 from operator import is_
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 if TYPE_CHECKING:
+    from netlab_model import Model
+
     from .results import Case
 
 Object = dict[str, Any]
 DemandName = Literal["offered", "delivered", "excused", "lost_capacity", "lost_path"]
 T = TypeVar("T")
+
+
+def demand_rows(model: Model, names: Iterable[str]) -> list[int]:
+    """The rows of recorded demands in the model.
+
+    A record has the exact names of its model, so none is read as a pattern.
+    """
+    rows = {name: row for row, name in enumerate(model.demands.addresses)}
+    return [rows[name] for name in names]
+
+
+def demand_sums(
+    groups: Sequence[Collection[str] | None],
+) -> Callable[[Sequence[str], Sequence[int | Fraction]], list[int | Fraction]]:
+    """Add up a column over each group of demands. The group ``None`` has them all.
+
+    The cases of a study name their demands with one list, so the places of a group
+    are looked up once.
+    """
+    known: Sequence[str] | None = None
+    places: list[list[int] | None] = []
+
+    def sums(
+        names: Sequence[str], column: Sequence[int | Fraction]
+    ) -> list[int | Fraction]:
+        nonlocal known, places
+        if names is not known:
+            at = {name: place for place, name in enumerate(names)}
+            places = [
+                None if group is None else [at[name] for name in group]
+                for group in groups
+            ]
+            known = names
+        return [
+            sum(column if group is None else map(column.__getitem__, group))
+            for group in places
+        ]
+
+    return sums
 
 
 def demand_names(study: Object, case: Object) -> Sequence[str]:
