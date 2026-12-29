@@ -176,8 +176,11 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   again, because the process that solves a row also reads what the comparison and the
   summary need. `compare(batch.study, batch)` in Python does the same. `netlab compare`
   still checks every record in full.
-- **Many small rows**: when publishing several rows, NetLab reuses the check of
-  installed bytecode against source while the files stay unchanged.
+- **Faster start**: NetLab identifies an installed package by its version and its `RECORD`
+  file. It no longer reads every installed file or compiles the sources to compare the
+  bytecode, which took more than a second in each command. A package updated during a run
+  is still noticed, but a file edited in place is not. See [what identifies a
+  package](docs/run_record_identity.md#what-identifies-a-package).
 - **Study Cases** names the draw population and the loss period, labels unnamed failures by
   what failed, and links to the source rows. The loss overview says when it combines all runs.
 - **Excused traffic** appears in `run` and `inspect` even when every

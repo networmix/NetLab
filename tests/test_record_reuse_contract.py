@@ -366,26 +366,24 @@ def test_early_setting_refusal_preserves_coordinates_and_other_settings(tmp_path
     assert model_refusal["settings"] == valid["settings"]
 
 
-def test_installed_record_identity_covers_the_imported_package(tmp_path, monkeypatch):
-    import hashlib
-    from base64 import urlsafe_b64encode
+@pytest.fixture
+def sample(tmp_path, monkeypatch):
+    """An installed package of one module, the only one that a producer needs."""
     from importlib.metadata import Distribution
     from importlib.util import spec_from_file_location
 
+    import netlab
     from netlab import artifacts
 
-    root = tmp_path / "sample"
-    root.mkdir()
-    imported = root / "__init__.py"
-    data = b"VALUE = 1\n"
-    imported.write_bytes(data)
+    imported = tmp_path / "sample/__init__.py"
+    imported.parent.mkdir()
+    imported.write_text("VALUE = 1\n")
     metadata = tmp_path / "sample-1.0.dist-info"
     metadata.mkdir()
     (metadata / "METADATA").write_text("Name: sample\nVersion: 1.0\n")
     record = metadata / "RECORD"
-    digest = urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
     record.write_text(
-        f"sample/__init__.py,sha256={digest},{len(data)}\nsample-1.0.dist-info/RECORD,,\n"
+        "sample/__init__.py,sha256=AAAA,10\nsample-1.0.dist-info/RECORD,,\n"
     )
     monkeypatch.setattr(
         artifacts, "distribution", lambda name: Distribution.at(metadata)
@@ -393,24 +391,65 @@ def test_installed_record_identity_covers_the_imported_package(tmp_path, monkeyp
     monkeypatch.setattr(
         artifacts, "find_spec", lambda name: spec_from_file_location(name, imported)
     )
-    assert artifacts._installed_identity("sample", ("sample",)) == {
+    monkeypatch.setattr(artifacts, "_RUN_MODULES", {"sample": "sample"})
+    monkeypatch.setattr(artifacts, "_SOLVE_PACKAGES", ("sample",))
+    monkeypatch.setattr(
+        netlab, "_IMPORTED_RECORDS", {"sample": artifacts.sha256_file(record)}
+    )
+    return imported, metadata
+
+
+def test_a_package_is_its_version_and_its_record(sample):
+    import hashlib
+
+    from netlab.artifacts import _installed_identity
+
+    _, metadata = sample
+    record, direct = metadata / "RECORD", metadata / "direct_url.json"
+    assert _installed_identity("sample") == {
         "version": "1.0",
         "record_sha256": hashlib.sha256(record.read_bytes()).hexdigest(),
     }
-    direct = metadata / "direct_url.json"
-    direct.write_text('{"dir_info": {}, "url": "file:///source"}')
-    assert (
-        artifacts._installed_identity("sample", ("sample",))["reuse_refusal"]
-        == "path install"
-    )
+    for source, reason in (
+        ('{"dir_info": {"editable": true}, "url": "file:///s"}', "editable install"),
+        ('{"dir_info": {}, "url": "file:///s"}', "path install"),
+    ):
+        direct.write_text(source)
+        found = _installed_identity("sample")
+        assert found["reuse_refusal"] == reason and found["record_sha256"] is None
     direct.unlink()
-    record.write_text("sample/__init__.py,,\nsample-1.0.dist-info/RECORD,,\n")
-    assert artifacts._installed_identity("sample", ("sample",))["record_sha256"] is None
     record.unlink()
-    assert (
-        artifacts._installed_identity("sample", ("sample",))["reuse_refusal"]
-        == "no installed RECORD"
+    assert _installed_identity("sample")["reuse_refusal"] == "no installed RECORD"
+
+
+def test_code_loaded_from_another_place_has_no_identity(sample, tmp_path, monkeypatch):
+    from importlib.util import spec_from_file_location
+
+    from netlab import artifacts
+
+    other = tmp_path / "clone/sample/__init__.py"
+    monkeypatch.setattr(
+        artifacts, "find_spec", lambda name: spec_from_file_location(name, other)
     )
+    found = artifacts._installed_identity("sample")
+    assert found["record_sha256"] is None
+    assert found["reuse_refusal"] == f"{other}: missing from RECORD"
+
+
+def test_a_package_updated_during_the_run_is_not_published(sample):
+    from netlab.artifacts import recheck_run_packages, run_packages
+
+    _, metadata = sample
+    before = run_packages(built=False)
+    assert before["sample"]["record_sha256"]
+    assert not recheck_run_packages(before, built=False, timed=False)
+    with (metadata / "RECORD").open("a") as record:
+        record.write("sample/new.py,sha256=BBBB,3\n")
+    (refused,) = recheck_run_packages(before, built=False, timed=False)
+    assert "identity changed before publication" in refused
+    # A row that starts now runs the code imported before the update.
+    after = run_packages(built=False)["sample"]
+    assert after["reuse_refusal"] == "installation changed during the run"
 
 
 def _placed_and_capacity(tmp_path):
@@ -611,295 +650,6 @@ def test_invalid_coordinates_and_non_string_setting_keys_are_not_lost(tmp_path):
     assert read_run(job.output).issues == result.issues
 
 
-@pytest.mark.parametrize("damage", ["changed", "unhashed", "unlisted"])
-def test_record_hashes_cover_non_anchor_importable_code(tmp_path, monkeypatch, damage):
-    import hashlib
-    from base64 import urlsafe_b64encode
-    from importlib.metadata import Distribution
-    from importlib.util import spec_from_file_location
-
-    from netlab import artifacts
-
-    root = tmp_path / "sample"
-    root.mkdir()
-    imported = root / "__init__.py"
-    worker = root / "jobs.py"
-    metadata = tmp_path / "sample-1.0.dist-info"
-    metadata.mkdir()
-    (metadata / "METADATA").write_text("Name: sample\nVersion: 1.0\n")
-    record = metadata / "RECORD"
-    main = b"VERSION = 1\n"
-    before = b"DELIVERED = 5\n"
-    imported.write_bytes(main)
-    worker.write_bytes(before)
-
-    def recorded(name, data):
-        digest = urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
-        return f"sample/{name},sha256={digest},{len(data)}\n"
-
-    entry = recorded("jobs.py", before)
-    anchor = recorded("__init__.py", main)
-    trailer = "sample-1.0.dist-info/RECORD,,\n"
-    record.write_text(anchor + entry + trailer)
-    monkeypatch.setattr(
-        artifacts, "distribution", lambda name: Distribution.at(metadata)
-    )
-    monkeypatch.setattr(
-        artifacts, "find_spec", lambda name: spec_from_file_location(name, imported)
-    )
-    assert artifacts._installed_identity("sample", ("sample",)) == {
-        "version": "1.0",
-        "record_sha256": hashlib.sha256(record.read_bytes()).hexdigest(),
-    }
-    if damage == "changed":
-        worker.write_bytes(b"DELIVERED = 10\n")
-        reason = "does not match RECORD hash"
-    elif damage == "unhashed":
-        record.write_text(anchor + "sample/jobs.py,,\n" + trailer)
-        reason = "no hash in RECORD"
-    else:
-        record.write_text(anchor + trailer)
-        reason = "missing from RECORD"
-    found = artifacts._installed_identity("sample", ("sample",))
-    assert (
-        found["record_sha256"] is None
-        and f"jobs.py: {reason}" in found["reuse_refusal"]
-    )
-
-
-def _pyc(source: Path, code_text: bytes, *, flags: int = 0) -> bytes:
-    """Bytecode whose header passes the loader's check for ``source``."""
-    import importlib.util
-    import marshal
-    import struct
-
-    if flags & 1:
-        check = importlib.util.source_hash(source.read_bytes())
-    else:
-        status = source.stat()
-        check = struct.pack(
-            "<II", int(status.st_mtime) & 0xFFFFFFFF, status.st_size & 0xFFFFFFFF
-        )
-    code = compile(code_text, str(source), "exec", dont_inherit=True)
-    return (
-        importlib.util.MAGIC_NUMBER
-        + struct.pack("<I", flags)
-        + check
-        + marshal.dumps(code)
-    )
-
-
-@pytest.mark.parametrize(
-    "bytecode",
-    [
-        "compiled",
-        "planted",
-        "stale",
-        "unchecked hash",
-        "checked hash",
-        "other tag",
-        "unreadable",
-        "sourceless",
-        "legacy beside source",
-    ],
-)
-def test_bytecode_is_trusted_only_as_its_verified_source(
-    tmp_path, monkeypatch, bytecode
-):
-    import hashlib
-    from base64 import urlsafe_b64encode
-    from importlib.metadata import Distribution
-    from importlib.util import spec_from_file_location
-
-    from netlab import artifacts
-
-    root = tmp_path / "sample"
-    cache = root / "__pycache__"
-    cache.mkdir(parents=True)
-    imported = root / "__init__.py"
-    worker = root / "jobs.py"
-    imported.write_bytes(b"VERSION = 1\n")
-    worker.write_bytes(b"DELIVERED = 5\n")
-    tag = sys.implementation.cache_tag
-    level = f".opt-{sys.flags.optimize}" if sys.flags.optimize else ""
-    compiled = cache / f"jobs.{tag}{level}.pyc"
-    metadata = tmp_path / "sample-1.0.dist-info"
-    metadata.mkdir()
-
-    def recorded(path):
-        data = path.read_bytes()
-        digest = urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
-        return f"{path.relative_to(tmp_path).as_posix()},sha256={digest},{len(data)}\n"
-
-    # pip lists the bytecode it compiles without a hash.
-    lines = [
-        recorded(imported),
-        recorded(worker),
-        f"{compiled.relative_to(tmp_path).as_posix()},,\n",
-        "sample-1.0.dist-info/RECORD,,\n",
-    ]
-    planted = b"DELIVERED = 10\n"
-    refusal = None
-    if bytecode == "compiled":
-        compiled.write_bytes(_pyc(worker, worker.read_bytes()))
-    elif bytecode == "planted":
-        compiled.write_bytes(_pyc(worker, planted))
-        refusal = f"{compiled}: bytecode does not match its source"
-    elif bytecode == "stale":
-        data = bytearray(_pyc(worker, planted))
-        data[8:12] = (int.from_bytes(data[8:12], "little") ^ 1).to_bytes(4, "little")
-        compiled.write_bytes(bytes(data))
-    elif bytecode in ("unchecked hash", "checked hash"):
-        compiled.write_bytes(
-            _pyc(worker, planted, flags=1 if bytecode == "unchecked hash" else 3)
-        )
-        refusal = f"{compiled}: bytecode does not match its source"
-    elif bytecode == "other tag":
-        (cache / "jobs.other-99.pyc").write_bytes(_pyc(worker, planted))
-    elif bytecode == "unreadable":
-        compiled.write_bytes(_pyc(worker, planted)[:16] + b"\xff")
-        refusal = f"{compiled}: bytecode cannot be read"
-    elif bytecode == "sourceless":
-        (root / "extra.pyc").write_bytes(_pyc(worker, planted))
-        refusal = f"{root / 'extra.pyc'}: missing from RECORD"
-    else:
-        # The path finder takes __init__.py; it never loads __init__.pyc.
-        (root / "__init__.pyc").write_bytes(_pyc(imported, b"VERSION = 2\n"))
-    (metadata / "METADATA").write_text("Name: sample\nVersion: 1.0\n")
-    (metadata / "RECORD").write_text("".join(lines))
-    monkeypatch.setattr(
-        artifacts, "distribution", lambda name: Distribution.at(metadata)
-    )
-    monkeypatch.setattr(
-        artifacts, "find_spec", lambda name: spec_from_file_location(name, imported)
-    )
-    found = artifacts._installed_identity("sample", ("sample",))
-    if refusal is None:
-        assert found == {
-            "version": "1.0",
-            "record_sha256": hashlib.sha256(
-                (metadata / "RECORD").read_bytes()
-            ).hexdigest(),
-        }
-    else:
-        assert found["record_sha256"] is None and found["reuse_refusal"] == refusal
-
-
-@pytest.fixture
-def sample(tmp_path, monkeypatch):
-    """An installed package of one module with its bytecode, the only one of a producer."""
-    import importlib.util
-    from importlib.metadata import Distribution
-
-    import netlab
-    from netlab import artifacts
-
-    source = tmp_path / "sample/__init__.py"
-    source.parent.mkdir()
-    source.write_bytes(b"DELIVERED = 5\n")
-    compiled = Path(importlib.util.cache_from_source(str(source)))
-    compiled.parent.mkdir(parents=True, exist_ok=True)
-    compiled.write_bytes(_pyc(source, source.read_bytes()))
-    metadata = tmp_path / "sample-1.0.dist-info"
-    metadata.mkdir()
-    (metadata / "METADATA").write_text("Name: sample\nVersion: 1.0\n")
-    monkeypatch.setattr(
-        artifacts, "distribution", lambda name: Distribution.at(metadata)
-    )
-    monkeypatch.setattr(
-        artifacts,
-        "find_spec",
-        lambda name: importlib.util.spec_from_file_location(name, source),
-    )
-    monkeypatch.setattr(artifacts, "_RUN_MODULES", {"sample": ("sample",)})
-    monkeypatch.setattr(artifacts, "_SOLVE_PACKAGES", ("sample",))
-    monkeypatch.setattr(artifacts, "_MATCHING_BYTECODE", {})
-    compared = []
-
-    def counted(code, name, *args, **options):
-        compared.append(name)
-        return compile(code, name, *args, **options)
-
-    monkeypatch.setattr(artifacts, "compile", counted, raising=False)
-
-    def record():
-        import hashlib
-        from base64 import urlsafe_b64encode
-
-        digest = urlsafe_b64encode(hashlib.sha256(source.read_bytes()).digest())
-        text = f"sample/__init__.py,sha256={digest.decode().rstrip('=')},\n"
-        text += "sample-1.0.dist-info/RECORD,,\n"
-        (metadata / "RECORD").write_text(text)
-        found = hashlib.sha256(text.encode()).hexdigest()
-        monkeypatch.setattr(netlab, "_IMPORTED_RECORDS", {"sample": found})
-
-    record()
-    return source, compiled, record, compared
-
-
-def _replace(path, data):
-    """Write other bytes of the same length into a file and put its time back."""
-    status = path.stat()
-    assert len(data) == status.st_size and data != path.read_bytes()
-    path.write_bytes(data)
-    os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
-    now = path.stat()
-    assert (now.st_ino, now.st_size, now.st_mtime_ns) == (
-        status.st_ino,
-        status.st_size,
-        status.st_mtime_ns,
-    )
-
-
-def test_three_rows_compare_the_same_bytecode_once(sample):
-    from netlab.artifacts import recheck_run_packages, run_packages
-
-    source, _, _, compared = sample
-    for _ in range(3):
-        packages = run_packages(built=False)
-        assert packages["sample"]["record_sha256"]
-        assert not recheck_run_packages(packages, built=False, timed=False)
-    assert compared == [str(source)]
-
-
-@pytest.mark.parametrize("changed", ["bytecode", "source"])
-def test_a_file_changed_between_two_publications_is_refused(sample, changed):
-    from netlab.artifacts import recheck_run_packages, run_packages
-
-    source, compiled, _, _ = sample
-    packages = run_packages(built=False)
-    path = {"bytecode": compiled, "source": source}[changed]
-    data = path.read_bytes()
-    other = {
-        "bytecode": _pyc(source, b"DELIVERED = 7\n"),
-        "source": b"DELIVERED = 7\n",
-    }[changed]
-    for _ in range(2):
-        assert not recheck_run_packages(packages, built=False, timed=False)
-        _replace(path, other)
-        # A refusal is found again each time.
-        for _ in range(2):
-            (refused,) = recheck_run_packages(packages, built=False, timed=False)
-            assert "identity changed before publication" in refused
-        _replace(path, data)
-
-
-def test_new_source_in_record_is_compared_with_the_old_bytecode(sample):
-    from netlab.artifacts import run_packages
-
-    source, compiled, record, compared = sample
-    assert run_packages(built=False)["sample"]["record_sha256"]
-    _replace(source, b"DELIVERED = 7\n")
-    record()
-    for _ in range(2):
-        found = run_packages(built=False)["sample"]
-        assert found["record_sha256"] is None
-        assert (
-            found["reuse_refusal"] == f"{compiled}: bytecode does not match its source"
-        )
-    assert len(compared) == 3
-
-
 def test_wheel_replaced_after_worker_import_cannot_claim_new_record(tmp_path):
     # Use a private wheel-shaped installation. The replacement updates both
     # the module and its observed RECORD after the worker imports NetLab.
@@ -952,9 +702,9 @@ from netlab.run_record import PublicationError
 verify = artifacts._installed_identity
 
 
-def installed(package, modules, **options):
+def installed(package, **options):
     if package == "netlab":
-        return verify(package, modules, **options)
+        return verify(package, **options)
     return {"version": version(package), "record_sha256": "1" * 64}
 
 
@@ -1067,201 +817,6 @@ def test_requested_loads_keep_each_forwarding_scope(tmp_path):
         jobs._publish(job, raw)
     assert job.output.read_bytes() == previous
     assert reusable(job.output, full.reuse_key) is not None
-
-
-def _sample(tmp_path, monkeypatch, worker_text):
-    """A hashed two-file package whose RECORD lists its compiled cache unhashed."""
-    import hashlib
-    from base64 import urlsafe_b64encode
-    from importlib.metadata import Distribution
-    from importlib.util import spec_from_file_location
-
-    from netlab import artifacts
-
-    root = tmp_path / "sample"
-    root.mkdir()
-    imported = root / "__init__.py"
-    worker = root / "jobs.py"
-    imported.write_bytes(b"VERSION = 1\n")
-    worker.write_bytes(worker_text)
-    metadata = tmp_path / "sample-1.0.dist-info"
-    metadata.mkdir()
-
-    def recorded(path):
-        data = path.read_bytes()
-        digest = urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
-        return f"{path.relative_to(tmp_path).as_posix()},sha256={digest},{len(data)}\n"
-
-    tag = sys.implementation.cache_tag
-    (metadata / "METADATA").write_text("Name: sample\nVersion: 1.0\n")
-    (metadata / "RECORD").write_text(
-        recorded(imported)
-        + recorded(worker)
-        + f"sample/__pycache__/jobs.{tag}.pyc,,\n"
-        + "sample-1.0.dist-info/RECORD,,\n"
-    )
-    monkeypatch.setattr(
-        artifacts, "distribution", lambda name: Distribution.at(metadata)
-    )
-    monkeypatch.setattr(
-        artifacts, "find_spec", lambda name: spec_from_file_location(name, imported)
-    )
-    return worker, metadata, recorded
-
-
-_HASH_MODE_IDENTITY = """
-import json, sys
-from importlib.metadata import Distribution
-from importlib.util import spec_from_file_location
-from pathlib import Path
-
-from netlab import artifacts
-
-metadata, imported = Path(sys.argv[1]), Path(sys.argv[2])
-artifacts.distribution = lambda name: Distribution.at(metadata)
-artifacts.find_spec = lambda name: spec_from_file_location(name, imported)
-identity = artifacts._installed_identity("sample", ("sample",))
-from sample import jobs
-
-print(json.dumps({"identity": identity, "delivered": jobs.DELIVERED}))
-"""
-
-
-@pytest.mark.parametrize(
-    ("flags", "mode", "runs"),
-    [
-        (3, "default", False),
-        (3, "always", False),
-        (3, "never", True),
-        (1, "default", True),
-        (1, "never", True),
-        (1, "always", False),
-    ],
-)
-def test_hash_based_bytecode_follows_the_interpreter_check_mode(
-    tmp_path, monkeypatch, flags, mode, runs
-):
-    # A hash-based cache of the previous jobs.py (DELIVERED = 5) survives an
-    # upgrade of the source (DELIVERED = 10) and its RECORD. The loader
-    # checks the hash for a checked pyc unless the mode is "never", and for
-    # an unchecked one only under "always"; a failed check makes it compile
-    # the new source. The subprocess runs under the mode and imports jobs.
-    import hashlib
-    from importlib.util import cache_from_source
-
-    worker, metadata, recorded = _sample(tmp_path, monkeypatch, b"DELIVERED = 5\n")
-    cache = Path(cache_from_source(str(worker)))
-    cache.parent.mkdir()
-    cache.write_bytes(_pyc(worker, worker.read_bytes(), flags=flags))
-    worker.write_bytes(b"DELIVERED = 10\n")
-    record = metadata / "RECORD"
-    lines = record.read_text().splitlines(keepends=True)
-    record.write_text("".join(recorded(worker) if "jobs.py" in x else x for x in lines))
-    script = tmp_path / "hash_mode_identity.py"
-    script.write_text(_HASH_MODE_IDENTITY)
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-B",
-            "--check-hash-based-pycs",
-            mode,
-            str(script),
-            str(metadata),
-            str(worker.parent / "__init__.py"),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        cwd=tmp_path,
-    )
-    assert result.returncode == 0, result.stderr
-    found = json.loads(result.stdout)
-    assert found["delivered"] == (5 if runs else 10)
-    if runs:
-        assert found["identity"] == {
-            "version": "1.0",
-            "record_sha256": None,
-            "reuse_refusal": f"{cache}: bytecode does not match its source",
-        }
-    else:
-        assert found["identity"] == {
-            "version": "1.0",
-            "record_sha256": hashlib.sha256(record.read_bytes()).hexdigest(),
-        }
-
-
-_CACHED_IDENTITY = """
-import json, marshal, struct, sys
-from importlib.metadata import Distribution
-from importlib.util import MAGIC_NUMBER, cache_from_source, spec_from_file_location
-from pathlib import Path
-
-from netlab import artifacts
-
-metadata, imported, worker = (Path(arg) for arg in sys.argv[1:4])
-if sys.argv[4] == "interpreter":
-    target = Path(cache_from_source(str(worker)))
-else:
-    level = f".opt-{sys.flags.optimize}" if sys.flags.optimize else ""
-    tag = sys.implementation.cache_tag
-    target = worker.parent / "__pycache__" / f"{worker.stem}.{tag}{level}.pyc"
-target.parent.mkdir(parents=True, exist_ok=True)
-status = worker.stat()
-header = struct.pack(
-    "<III", 0, int(status.st_mtime) & 0xFFFFFFFF, status.st_size & 0xFFFFFFFF
-)
-code = compile(b"DELIVERED = 10\\n", str(worker), "exec", dont_inherit=True)
-target.write_bytes(MAGIC_NUMBER + header + marshal.dumps(code))
-artifacts.distribution = lambda name: Distribution.at(metadata)
-artifacts.find_spec = lambda name: spec_from_file_location(name, imported)
-identity = artifacts._installed_identity("sample", ("sample",))
-print(json.dumps({"planted": str(target), "identity": identity}))
-"""
-
-
-@pytest.mark.parametrize("place", ["interpreter", "package"])
-@pytest.mark.parametrize("level", [0, 1])
-def test_bytecode_is_read_where_the_interpreter_caches_it(
-    tmp_path, monkeypatch, level, place
-):
-    # With a relocated cache prefix the interpreter loads jobs.py's bytecode
-    # from under the prefix, at its optimization level, and never from the
-    # package's __pycache__. A planted header-valid pyc counts only there.
-    worker, metadata, _ = _sample(tmp_path, monkeypatch, b"DELIVERED = 5\n")
-    script = tmp_path / "cached_identity.py"
-    script.write_text(_CACHED_IDENTITY)
-    prefix = tmp_path / "prefix"
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-B",
-            *(["-O"] if level else []),
-            "-X",
-            f"pycache_prefix={prefix}",
-            str(script),
-            str(metadata),
-            str(worker.parent / "__init__.py"),
-            str(worker),
-            place,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        cwd=tmp_path,
-    )
-    assert result.returncode == 0, result.stderr
-    found = json.loads(result.stdout)
-    planted = Path(found["planted"])
-    assert planted.is_relative_to(prefix) is (place == "interpreter")
-    identity = found["identity"]
-    if place == "interpreter":
-        assert identity["record_sha256"] is None
-        assert (
-            identity["reuse_refusal"]
-            == f"{planted}: bytecode does not match its source"
-        )
-    else:
-        assert identity.get("reuse_refusal") is None and identity["record_sha256"]
 
 
 def test_open_requires_strict_json_and_a_seal_even_without_reuse(tmp_path):

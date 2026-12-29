@@ -83,13 +83,6 @@ These items are not scheduled. Each entry says what the item is and why it waits
   preserve cancellation and require resumed and full builds across the entire corpus to agree on
   document bytes, resolved models, step records and digests, source locations, warnings and refusals.
 
-- **Compare the installed bytecode while the first row is solved.** The process that publishes
-  the records compares the installed bytecode with its source before the first record, after the
-  worker has done the same. In a run of one tiny row with `--jobs 1` that took about 0.8 s of
-  2.5 s of CPU time. It could do so while it waits for the worker, and still recheck `RECORD`, the
-  importable files and the bytecode caches in use before it publishes. This saves waiting only for
-  the first row and no CPU time, so it waits until short runs matter.
-
 - **Trace the routes behind earlier participation in time loss.** Determine whether a
   previous failure or operation changed a later-lost demand's path. For example, a drain
   can move traffic to the only remaining path without causing any immediate loss.

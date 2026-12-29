@@ -2,31 +2,17 @@
 
 from __future__ import annotations
 
-import _imp
 import csv
 import errno
 import hashlib
-import io
 import json
-import marshal
 import os
 import stat
-from base64 import urlsafe_b64encode
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
-from importlib.machinery import (
-    BYTECODE_SUFFIXES,
-    EXTENSION_SUFFIXES,
-    SOURCE_SUFFIXES,
-    ExtensionFileLoader,
-    FileFinder,
-    SourceFileLoader,
-    SourcelessFileLoader,
-    all_suffixes,
-)
 from importlib.metadata import Distribution, PackageNotFoundError, distribution
-from importlib.util import MAGIC_NUMBER, cache_from_source, find_spec, source_hash
+from importlib.util import find_spec
 from pathlib import Path
 from shutil import rmtree
 from typing import TYPE_CHECKING, Any, BinaryIO, Iterator
@@ -38,12 +24,12 @@ if TYPE_CHECKING:
 _OutputParent = tuple[int, int]
 
 _RUN_MODULES = {
-    "netlab": ("netlab",),
-    "netlab-model": ("netlab_model",),
-    "netlab-sim": ("netlab_sim", "netlab_sim.frontend"),
-    "netlab-topogen": ("netlab_topogen",),
-    "ngraph": ("ngraph", "ngraph.frontend"),
-    "netgraph-core": ("netgraph_core",),
+    "netlab": "netlab",
+    "netlab-model": "netlab_model",
+    "netlab-sim": "netlab_sim",
+    "netlab-topogen": "netlab_topogen",
+    "ngraph": "ngraph",
+    "netgraph-core": "netgraph_core",
 }
 _INSTALLATION_CHANGED = "installation changed during the run"
 _SOLVE_PACKAGES = ("netlab", "netlab-model", "ngraph", "netgraph-core")
@@ -385,73 +371,6 @@ def fingerprint(data: Any) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
-def _importable(path: Path) -> bool:
-    # Cached bytecode is reached from its source, where the interpreter puts it.
-    return path.parent.name != "__pycache__" and path.name.endswith(
-        tuple(all_suffixes())
-    )
-
-
-_LOADERS = (
-    (ExtensionFileLoader, EXTENSION_SUFFIXES),
-    (SourceFileLoader, SOURCE_SUFFIXES),
-    (SourcelessFileLoader, BYTECODE_SUFFIXES),
-)
-
-
-def _loads_bytecode_file(path: Path) -> bool:
-    """Whether the path finder takes this .pyc for its module, having no source."""
-    package = path.stem == "__init__"
-    directory = path.parent.parent if package else path.parent
-    name = path.parent.name if package else path.stem
-    spec = FileFinder(str(directory), *_LOADERS).find_spec(name)
-    return spec is not None and spec.origin is not None and Path(spec.origin) == path
-
-
-# The digests of each source and of its cache whose code this process found to match.
-_MATCHING_BYTECODE: dict[Path, tuple[bytes, bytes]] = {}
-
-
-def _bytecode_refusal(source: Path) -> str | None:
-    """Refuse the cache this interpreter would run for a source unless it holds its code."""
-    try:
-        path = Path(cache_from_source(str(source)))
-    except NotImplementedError:
-        return None  # This interpreter keeps no bytecode cache.
-    try:
-        data = path.read_bytes()
-        source_bytes = source.read_bytes()
-        status = source.stat()
-    except FileNotFoundError:
-        return None  # The loader compiles the source.
-    flags = int.from_bytes(data[4:8], "little")
-    if len(data) < 16 or data[:4] != MAGIC_NUMBER or flags & ~0b11:
-        return None  # The loader compiles the source instead.
-    if flags & 0b1:
-        # The loader validates a hash-based pyc as this interpreter is told to.
-        mode = _imp.check_hash_based_pycs
-        if mode != "never" and (flags & 0b10 or mode == "always"):
-            if data[8:16] != source_hash(source_bytes):
-                return None
-    elif (
-        int.from_bytes(data[8:12], "little"),
-        int.from_bytes(data[12:16], "little"),
-    ) != (int(status.st_mtime) & 0xFFFFFFFF, status.st_size & 0xFFFFFFFF):
-        return None
-    # Compiling the same bytes again gives the same code, so only new bytes are compared.
-    digests = hashlib.sha256(source_bytes).digest(), hashlib.sha256(data).digest()
-    if _MATCHING_BYTECODE.get(source) == digests:
-        return None
-    try:
-        code = marshal.loads(memoryview(data)[16:])
-    except (EOFError, ValueError, TypeError):
-        return f"{path}: bytecode cannot be read"
-    if code != compile(source_bytes, str(source), "exec", dont_inherit=True):
-        return f"{path}: bytecode does not match its source"
-    _MATCHING_BYTECODE[source] = digests
-    return None
-
-
 def _record_path(dist: Distribution) -> Path | None:
     record = next(
         (p for p in dist.files or () if str(p).endswith(".dist-info/RECORD")), None
@@ -478,124 +397,51 @@ def _capture_installation() -> dict[str, str | None]:
     return digests
 
 
-def _import_files(
-    package: str, modules: tuple[str, ...]
-) -> list[tuple[Path, tuple[Path, ...]]] | None:
-    """Each file a package's import loads, with the directories it imports from.
-
-    NetGraph-Core names its own files, its native extension included; the
-    other packages' modules are found as the interpreter finds them.
-    """
+def _loaded_files(package: str) -> tuple[Path, ...]:
+    """The files from which Python loads a package. NetGraph-Core also names its extension."""
     if package == "netgraph-core":
         import netgraph_core
 
-        package_file, *extensions = netgraph_core.import_files()
-        return [
-            (package_file, (package_file.parent,)),
-            *((extension, ()) for extension in extensions),
-        ]
-    specs = tuple(find_spec(module) for module in modules)
-    loaded = []
-    for spec in specs:
-        if spec is None or spec.origin is None:
-            return None
-        locations = tuple(Path(path) for path in spec.submodule_search_locations or ())
-        loaded.append((Path(spec.origin), locations))
-    return loaded
+        return netgraph_core.import_files()
+    spec = find_spec(_RUN_MODULES[package])
+    return () if spec is None or spec.origin is None else (Path(spec.origin),)
 
 
 def _installed_identity(
-    package: str,
-    modules: tuple[str, ...],
-    *,
-    expected: Mapping[str, str | None] | None = None,
+    package: str, *, expected: Mapping[str, str | None] | None = None
 ) -> dict[str, str | None]:
-    """Use the installed distribution's RECORD, never a scan of a source tree."""
+    """The version of an installed package and the digest of its RECORD file.
+
+    The digest is given only if RECORD describes the code that Python loads.
+    """
     identity: dict[str, str | None] = {"version": None, "record_sha256": None}
     try:
         dist = distribution(package)
         identity["version"] = dist.version
-        record_path = _record_path(dist)
-        record_bytes = None if record_path is None else record_path.read_bytes()
-        digest = (
-            None if record_bytes is None else hashlib.sha256(record_bytes).hexdigest()
-        )
+        record = _record_path(dist)
+        digest = None if record is None else sha256_file(record)
+        origin = json.loads(dist.read_text("direct_url.json") or "{}")
         if expected is not None and digest != expected[package]:
             identity["reuse_refusal"] = _INSTALLATION_CHANGED
-            return identity
-        origin = json.loads(dist.read_text("direct_url.json") or "{}")
-        if "dir_info" in origin:
+        elif "dir_info" in origin:
+            editable = origin["dir_info"].get("editable")
             identity["reuse_refusal"] = (
-                "editable install"
-                if origin["dir_info"].get("editable")
-                else "path install"
+                "editable install" if editable else "path install"
             )
-            return identity
-        if record_path is None or record_bytes is None:
+        elif record is None:
             identity["reuse_refusal"] = "no installed RECORD"
-            return identity
-        loaded = _import_files(package, modules)
-        if loaded is None:
+        elif not (loaded := _loaded_files(package)):
             identity["reuse_refusal"] = "package import location is unknown"
-            return identity
-        install_root = record_path.parent.parent
-        manifest = {}
-        for name, file_hash, _size in csv.reader(
-            io.StringIO(record_bytes.decode("utf-8"), newline="")
-        ):
-            path = Path(name)
-            if _importable(path):
-                manifest[Path(os.path.abspath(install_root / path))] = file_hash
-        sources = set(manifest)
-        for origin, locations in loaded:
-            sources.add(Path(os.path.abspath(origin)))
-            for location in locations:
-                root = Path(os.path.abspath(location))
-                for directory, children, names in os.walk(root):
-                    for child in children:
-                        path = Path(directory, child)
-                        if path.is_symlink():
-                            identity["reuse_refusal"] = (
-                                f"{path}: import directory is not covered by RECORD"
-                            )
-                            return identity
-                    sources.update(
-                        path
-                        for name in names
-                        if _importable(path := Path(directory, name))
-                    )
-        # A .pyc beside its module's source is never loaded; a sourceless one is.
-        ordered_sources = sorted(
-            path
-            for path in sources
-            if path.suffix not in BYTECODE_SUFFIXES or _loads_bytecode_file(path)
-        )
-        for path in ordered_sources:
-            mode, _, expected = manifest.get(path, "").partition("=")
-            if not mode or not expected:
-                reason = (
-                    "missing from RECORD"
-                    if path not in manifest
-                    else "no hash in RECORD"
-                )
-                identity["reuse_refusal"] = f"{path}: {reason}"
-                return identity
-            try:
-                with path.open("rb") as stream:
-                    file_digest = hashlib.file_digest(stream, mode).digest()
-            except (OSError, ValueError):
-                identity["reuse_refusal"] = f"{path}: could not verify RECORD hash"
-                return identity
-            actual = urlsafe_b64encode(file_digest).decode("ascii").rstrip("=")
-            if actual != expected:
-                identity["reuse_refusal"] = f"{path}: does not match RECORD hash"
-                return identity
-        # Sources are verified; the cache the interpreter would run must be their code.
-        for path in ordered_sources:
-            if path.suffix in SOURCE_SUFFIXES and (reason := _bytecode_refusal(path)):
-                identity["reuse_refusal"] = reason
-                return identity
-        identity["record_sha256"] = digest
+        else:
+            root = record.parent.parent
+            installed = {os.path.abspath(root / name) for name in dist.files or ()}
+            for path in loaded:
+                if os.path.abspath(path) not in installed:
+                    # Such as a source tree that PYTHONPATH puts before the package.
+                    identity["reuse_refusal"] = f"{path}: missing from RECORD"
+                    break
+            else:
+                identity["record_sha256"] = digest
     except (PackageNotFoundError, FileNotFoundError):
         identity["reuse_refusal"] = (
             _INSTALLATION_CHANGED
@@ -617,16 +463,14 @@ def _installed_identity(
 def run_packages(
     *, built: bool, timed: bool = False
 ) -> dict[str, dict[str, str | None]]:
-    """Check a producer's installation against the manifests seen at import."""
+    """Identify the packages of a producer, as they were when it imported NetLab."""
     from . import _IMPORTED_RECORDS
 
     required = _BUILD_PACKAGES if built else _SOLVE_PACKAGES
     if timed:
         required += ("netlab-sim",)
     return {
-        package: _installed_identity(
-            package, _RUN_MODULES[package], expected=_IMPORTED_RECORDS
-        )
+        package: _installed_identity(package, expected=_IMPORTED_RECORDS)
         for package in required
     }
 
@@ -652,7 +496,7 @@ def recheck_run_packages(
         for name, identity in expected.items()
     }
     for package, produced in expected.items():
-        identity = _installed_identity(package, _RUN_MODULES[package], expected=digests)
+        identity = _installed_identity(package, expected=digests)
         if (
             identity["version"] != produced["version"]
             or identity["record_sha256"] != produced.get("record_sha256")

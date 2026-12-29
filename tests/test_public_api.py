@@ -308,15 +308,12 @@ def test_core_files_come_from_core_and_a_foreign_file_is_refused(monkeypatch):
 
     from netlab import artifacts
 
-    modules = ("netgraph_core",)
-    package, extension = netgraph_core.import_files()
-    files = artifacts._import_files("netgraph-core", modules)
-    assert files == [(package, (package.parent,)), (extension, ())]
-    identity = artifacts._installed_identity("netgraph-core", modules)
+    package, _ = netgraph_core.import_files()
+    identity = artifacts._installed_identity("netgraph-core")
     assert identity["record_sha256"] and "reuse_refusal" not in identity
     foreign = Path(artifacts.__file__).resolve()
     monkeypatch.setattr(netgraph_core, "import_files", lambda: (package, foreign))
-    identity = artifacts._installed_identity("netgraph-core", modules)
+    identity = artifacts._installed_identity("netgraph-core")
     assert identity["reuse_refusal"] == f"{foreign}: missing from RECORD"
 
 
