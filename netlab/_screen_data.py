@@ -728,7 +728,9 @@ def demand_units(case: Object) -> list:
     endpoints: dict[str, tuple[set[str], set[str]]] = defaultdict(
         lambda: (set(), set())
     )
-    for leaf in case.get("rows", ()):
+    if "failed" in case or "demands" not in case:
+        return []
+    for leaf in () if "pairs" in case else case["rows"]:
         left, right = endpoints[leaf["demand"]]
         left.update(leaf["sources"])
         right.update(leaf["destinations"])
@@ -740,7 +742,7 @@ def demand_units(case: Object) -> list:
             demand["offered_units"],
             demand["delivered_units"],
         ]
-        for demand in case.get("demands", ())
+        for demand in case["demands"]
         for name in (demand["demand"],)
     ]
 
@@ -798,6 +800,11 @@ def _static(
             "delivered_rate": Reading(
                 delivered * read_fraction(answer["q"]), answer["rate_unit"]
             ),
+            "excused": Reading(
+                sum(row["excused_units"] for row in case["demands"])
+                * read_fraction(answer["q"]),
+                answer["rate_unit"],
+            ),
             "path": Reading(None, answer["rate_unit"], reason="replay-loss")
             if answer["result"]["kind"] == "replay"
             else Reading(
@@ -817,7 +824,11 @@ def _static(
     if "scale" in case:
         assert scale_case is not None
         reading["scale"] = _scale(case, scale_case)
-    loads = case.get("selected_loads", case.get("scopes", ()))
+    has_loads = (
+        isinstance(case["selected_loads"], list)
+        if "selected_loads" in case
+        else any("loads" in scope for scope in case.get("scopes", ()))
+    )
     # Each draw of an uncertain demand is a case, so the first is not the only whole one.
     whole = _takes_nothing(study, ref.index)
     cause_weights = _cause_weights(case) if _causes_known(case, whole) else None
@@ -832,8 +843,7 @@ def _static(
         tuple(case["causes"]),
         cause_weights,
         failure=case.get("failed", {}).get("message"),
-        has_loads=isinstance(loads, list)
-        and any(scope.get("loads") for scope in loads),
+        has_loads=has_loads,
     )
 
 
@@ -913,6 +923,13 @@ def _timed(
         ),
         "loss_share": _time_loss_share(row, amount),
     }
+    if (excused := timed.excused_volume) is not None:
+        observed["excused_volume"] = Reading(
+            excused.amount,
+            excused.unit,
+            reason=None if full else "incomplete-horizon",
+            bound=None if full else "at_least",
+        )
     if not full and reported_loss is not None:
         observed["recorded_loss"] = Reading(
             reported_loss, (run["rate_unit"], run["time_unit"])
@@ -1096,14 +1113,10 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
                     {"question": outcome.name, "ref": ref.view(), **view}
                 )
         observation = question.get("observation")
-        if not observation:
+        if not observation or outcome is None or outcome._inner is None:
             continue
-        (answer,) = observation["document"]["answers"]
-        scales = (
-            iter(outcome.cases)
-            if outcome is not None and outcome.type == "max_scale"
-            else iter(())
-        )
+        answer = outcome._inner
+        scales = iter(outcome.cases) if outcome.type == "max_scale" else iter(())
         for index, study in enumerate(answer["result"]["studies"]):
             timed = "runs" in study
             time_runs = run[question["name"]].time_studies[index].runs if timed else ()

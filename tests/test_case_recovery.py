@@ -349,7 +349,7 @@ def test_an_answer_can_leave_out_the_fullest_link(tmp_path):
     (question,) = record["questions"]
     document = question["observation"]["document"]
     for case in document["answers"][0]["result"]["studies"][0]["cases"]:
-        del case["fullest"]
+        case["readings"]["case.fullest"] = {"unavailable": "not_recorded"}
     question["expected"]["answer_sha256"] = fingerprint(document)
     record["content_sha256"] = _content_digest(record)
     path.write_text(json.dumps(record))

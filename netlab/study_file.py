@@ -616,7 +616,7 @@ class _StudyOrigins(Origins):
                     kept = frozenset(_kept(was, record))
                     if origin.kept is not None:
                         kept &= origin.kept
-                    origin = origin._replace(kept=kept)
+                    origin = _Origin(origin.source, origin.path, kept)
                 known[path] = origin
         self.known = known
 

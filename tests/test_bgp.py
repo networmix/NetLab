@@ -1,11 +1,13 @@
 """Questions on domains that route by BGP."""
 
+import json
+
 import netlab_model as nm
 import pytest
 import yaml
 
-from netlab import TimeSelection, run
-from tests.record_samples import answer_text
+from netlab import ModelJob, TimeSelection, read_run, run, run_jobs
+from tests.record_samples import answer_text, cases_of
 from tests.test_loss_line import MODELS
 
 
@@ -79,3 +81,23 @@ def test_work_does_not_start_where_the_loss_depends_on_earlier_outages(link, los
         if row["interval"][0] <= 299999 < row["interval"][1]
     ]
     assert sum(sum(row["loss"].values()) for row in before) == lost
+
+
+def test_settled_failure_is_published_with_its_reason(tmp_path):
+    document = yaml.safe_load((MODELS / "bgp_two_orders.yaml").read_text())
+    del document["maintenance"]
+    document["questions"] = {
+        "placed": {"type": "placement", "demands": "**", "failures": "outage"}
+    }
+    job = ModelJob("bgp", document, tmp_path / "bgp.run.json", workers=1)
+    solved = run_jobs((job,))[job.row]
+    outcome = read_run(job.output)["placed"]
+    current = solved["placed"].cases[0].failure
+    (control, _) = cases_of(json.loads(job.output.read_text()), "placed")
+    assert current is not None
+    assert outcome.cases[0].failure == current
+    assert "can depend on what happened before" in control["failed"]["message"]
+    assert control["readings"]
+    assert all(
+        value == {"unavailable": "failed"} for value in control["readings"].values()
+    )

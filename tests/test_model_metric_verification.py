@@ -22,7 +22,7 @@ from netlab.metrics.model import (
     placement_bandwidth,
 )
 from netlab.results import Quantity
-from tests.record_samples import answer_of
+from tests.record_samples import answer_of, viewed_cases_of
 
 
 def test_verifier_exercises_the_weighted_sixteen_cut_population(tmp_path):
@@ -187,10 +187,9 @@ def test_fresh_results_preserve_exact_units_and_reference_accounting(tmp_path):
     record = json.loads(job.output.read_text(encoding="utf-8"))
     answer = answer_of(record, "placement")
     assert answer["q"] == "1/256" and answer["rate_unit"] == "Gb/s"
-    (study,) = answer["result"]["studies"]
     cases = {
         tuple(tuple(cause["element"].items()) for cause in case["causes"]): case
-        for case in study["cases"]
+        for case in viewed_cases_of(record, "placement")
     }
 
     def demand(offered, delivered, capacity, path, excused):
@@ -224,7 +223,7 @@ def test_fresh_results_preserve_exact_units_and_reference_accounting(tmp_path):
     )
     outcome = result["placement"]
     assert [case.delivered["d"].amount for case in outcome.cases] == [600, 0, 0]
-    answer["result"]["studies"][0]["cases"][1].pop("demands")
+    answer["result"]["studies"][0]["cases"][1]["readings"].pop("demand.delivered_units")
     (question,) = record["questions"]
     question["expected"]["answer_sha256"] = fingerprint(
         question["observation"]["document"]

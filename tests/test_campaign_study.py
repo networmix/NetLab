@@ -143,7 +143,7 @@ def _record(path, coordinates, stop, events, course):
     ]
     initial = [{**OLD, "targets": [["nodes", "A"]]}]
     result["fields"] = [{"field": "attrs.v", "initial": initial}]
-    document["schema"] = "netlab-answers/8"
+    document["schema"] = "netlab-answers/10"
     checked = nm.build_answers(deepcopy(document))
     question["observation"]["document"] = checked
     question["expected"]["answer_sha256"] = fingerprint(checked)

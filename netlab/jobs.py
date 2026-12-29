@@ -282,10 +282,10 @@ def _static_answer(
     kind = _question_kind(model, answer)
     document = _projected(model, answer, ("ngraph", "netgraph-core"))
     (projected,) = document["answers"]
-    if answer.request is not None and not all_loads:
-        from ._screen_loads import keep_selected_loads
+    if kind == "max_scale" and not all_loads:
+        from ._screen_loads import trim_scale_loads
 
-        keep_selected_loads(answer.request, projected)
+        trim_scale_loads(projected)
     expected = {"kind": kind, "answer_sha256": fingerprint(document)}
     observation = {"kind": kind, "document": document}
     if reference_cost and projected["result"]["kind"] == "placement":

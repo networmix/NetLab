@@ -21,7 +21,7 @@ from netlab import ModelJob, StaticSelection, read_run, run_jobs
 from netlab.cli import main
 from netlab.jobs import _run_job
 from netlab.pipeline import _build_document
-from tests.record_samples import answer_of, cases_of, units
+from tests.record_samples import answer_of, units, viewed_cases_of
 
 ROOT = Path(__file__).resolve().parents[1]
 DIAMOND = ROOT / "tests" / "data" / "models" / "placement_diamond.yaml"
@@ -42,13 +42,13 @@ def _cli(cwd, *args):
 
 def _read(path):
     record = json.loads(path.read_text())
-    assert record["schema"] == "netlab-run/8"
+    assert record["schema"] == "netlab-run/10"
     return record
 
 
 def _healthy(record):
     assert record["status"] == "completed", record["issues"]
-    (case,) = cases_of(record, "healthy")
+    (case,) = viewed_cases_of(record, "healthy")
     # One surviving A-D path can carry the full 10-unit offer.
     assert units(case) == [10]
 
@@ -120,15 +120,21 @@ def test_cli_reports_a_publication_error_and_keeps_previous_bytes(
     publish = jobs._publish
 
     def incomplete(job, worker, **kwargs):
-        del answer_of(worker.record, "healthy")["q"]
+        assert worker.file is not None
+        staged = worker.file.path
+        record = _read(staged)
+        del answer_of(record, "healthy")["q"]
+        staged.write_text(json.dumps(record))
         return publish(job, worker, **kwargs)
 
-    arguments[-1] = str(tmp_path / "next")
+    next_output = tmp_path / "next"
+    arguments[-1] = str(next_output)
     monkeypatch.setattr(jobs, "_publish", incomplete)
     with pytest.raises(SystemExit) as failure:
         main(arguments)
     assert failure.value.code == 1
-    assert "does not match its content_sha256" in capsys.readouterr().err
+    assert "Temporary output changed" in capsys.readouterr().err
+    assert not (next_output / path.name).exists()
     assert path.read_bytes() == previous
 
 
@@ -364,7 +370,7 @@ def test_readme_duct_cut_quickstart(tmp_path):
         ):
             answer = answer_of(record, question)
             assert (answer["q"], answer["rate_unit"]) == (1, "Gb/s")
-            healthy, failed = cases_of(record, question)
+            healthy, failed = viewed_cases_of(record, question)
             assert (healthy["index"], failed["index"]) == (0, 1)
             assert healthy["down"]["links"] == []
             assert failed["down"]["links"] == down

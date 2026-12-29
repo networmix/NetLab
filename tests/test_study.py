@@ -28,7 +28,13 @@ from netlab.jobs import _publish
 from netlab.metrics.model import placement_bandwidth, scale_worst_case
 from netlab.run_record import _seal_record
 from netlab.study import _check_run
-from tests.record_samples import answer_of, cases_of, with_wheel_identities
+from tests.record_samples import (
+    answer_of,
+    cases_of,
+    measured_column,
+    viewed_cases_of,
+    with_wheel_identities,
+)
 
 if TYPE_CHECKING:
     from netlab.results import Run
@@ -143,7 +149,7 @@ def test_cost_diamond(tmp_path):
             }
         )
         assert _reference(record, "healthy") == [2]
-        (placed,) = cases_of(record, "healthy")[0]["rows"]
+        (placed,) = viewed_cases_of(record, "healthy")[0]["rows"]
         assert placed["cost_distribution"]["kind"] == "delivered_by_path_cost"
         delivery = result["rows"][row.row]["delivered"]
         assert delivery == {
@@ -306,7 +312,7 @@ def test_latency_reference_is_the_shortest_path_not_the_cheapest_used(tmp_path):
         }
     )
     record, stretch = _stretch(tmp_path, _stretch_report(), document)
-    rows = cases_of(record, "placed")[0]["rows"]
+    rows = viewed_cases_of(record, "placed")[0]["rows"]
     assert [(row["demand"], row["sources"], row["destinations"]) for row in rows] == [
         ("e", ["B"], ["D"]),
         ("d", ["A"], ["D"]),
@@ -354,7 +360,7 @@ def test_latency_under_maintenance_drains(tmp_path, drain):
         assert value["healthy_WES"] == 1 / 2
         assert value["healthy_best_path_share"] == 0
     else:
-        (row,) = cases_of(record, "placed")[0]["rows"]
+        (row,) = viewed_cases_of(record, "placed")[0]["rows"]
         bins = row["cost_distribution"]["bins"]
         # With a metric, A-B-D costs 1 + (1 + 100) with B's outgoing directions
         # raised. As a last resort, B carries only the 5 units A-C-D cannot.
@@ -456,7 +462,7 @@ def test_latency_counts_physical_links_not_the_pool_ingress(tmp_path):
         "questions": {"placed": {"type": "placement", "demands": "**"}},
     }
     record, stretch = _stretch(tmp_path, _stretch_report(), document)
-    (row,) = cases_of(record, "placed")[0]["rows"]
+    (row,) = viewed_cases_of(record, "placed")[0]["rows"]
     assert [
         (b["cost"], b["physical_path_cost"], b["delivered_units"])
         for b in row["cost_distribution"]["bins"]
@@ -477,7 +483,7 @@ def test_latency_reference_honours_transit(tmp_path):
         }
     )
     record, stretch = _stretch(tmp_path, _stretch_report(), document)
-    (row,) = cases_of(record, "placed")[0]["rows"]
+    (row,) = viewed_cases_of(record, "placed")[0]["rows"]
     bins = [
         (b["physical_path_cost"], b["delivered_units"])
         for b in row["cost_distribution"]["bins"]
@@ -611,8 +617,9 @@ def test_latency_reads_only_conserved_path_costs(tmp_path):
         for resealed in (False, True):
             changed = deepcopy(record)
             placement = _named(changed, "placement")
-            (row,) = cases_of(changed, "placement")[0]["rows"]
-            value = row["cost_distribution"]
+            (value,) = measured_column(
+                answer_of(changed, "placement"), "leaf.cost_distribution", 0
+            )
             if damage == "kind":
                 value["kind"] = "marginal_curve"
             else:
@@ -626,7 +633,7 @@ def test_latency_reads_only_conserved_path_costs(tmp_path):
                 _record_file(tmp_path / "damaged.json", changed)
             assert (
                 "Record 'base': Question 'placement': "
-                "answers /answers/0/result/studies/0/cases/0/rows/0/"
+                "answers /answers/0/result/studies/0/cases/0/"
             ) in str(refused.value), (damage, resealed, str(refused.value))
             assert message in str(refused.value)
 
@@ -1427,9 +1434,9 @@ def test_a_record_the_check_refuses_is_an_error_naming_it(tmp_path):
     digest = deepcopy(wire)
     _named(digest, "placed")["expected"]["answer_sha256"] = "0" * 64
     unbalanced = deepcopy(wire)
-    (demand,) = cases_of(unbalanced, "placed")[0]["demands"]
-    assert demand["delivered_units"] == 5
-    demand["lost_capacity_units"] = 1
+    placed = answer_of(unbalanced, "placed")
+    assert measured_column(placed, "demand.delivered_units", 0) == [5]
+    measured_column(placed, "demand.lost_capacity_units", 0)[0] = 1
     unreadable = deepcopy(wire)
     del _named(unreadable, "most")["observation"]["kind"]
     unlisted = {
@@ -1448,7 +1455,7 @@ def test_a_record_the_check_refuses_is_an_error_naming_it(tmp_path):
         ({**wire, "status": "Completed"}, "status is missing or invalid"),
         (
             {**wire, "schema": "netlab-run/0"},
-            "expected a netlab-run/8 record",
+            "expected a netlab-run/10 record",
         ),
         ({**wire, "settings": None}, "settings"),
         ({**wire, "provenance": None}, "provenance"),
@@ -1834,9 +1841,10 @@ def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
     assert "'replica': 2" in missing["unusable_seeds"]
     assert "row 'v2'" in missing["reason"]
     damaged = _wire(variant.output)
-    cases_of(damaged, "placed")[0]["demands"][0].pop("delivered_units")
+    del cases_of(damaged, "placed")[0]["readings"]["demand.delivered_units"]
     with pytest.raises(
-        ValueError, match=r"Record 'v2': Question 'placed': answers .*/demands/0"
+        ValueError,
+        match=r"Record 'v2': Question 'placed': answers .*/readings/demand\.delivered_units",
     ):
         _record_file(tmp_path / "damaged.json", damaged)
     with pytest.raises(ValueError, match="missing.*v2"):
@@ -3277,7 +3285,7 @@ def test_a_record_of_another_form_has_no_key_and_fails_the_check(tmp_path):
             del foreign["schema"]
         with pytest.raises(
             ValueError,
-            match="Record '5': expected a netlab-run/8 record",
+            match="Record '5': expected a netlab-run/10 record",
         ):
             _record_file(tmp_path / "foreign.json", foreign)
 

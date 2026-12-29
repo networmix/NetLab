@@ -19,7 +19,7 @@ from netlab.views import (
     preview_topology_view,
     topology_view,
 )
-from tests.record_samples import cases_of
+from tests.record_samples import viewed_cases_of
 from tests.test_jobs import _snap
 
 _MODELS = Path(__file__).parent / "data/models"
@@ -396,7 +396,7 @@ def test_lost_rates_apply_the_quantum_once(tmp_path):
     """Condition 5: three recorded units of 1/2 Gb/s read as 3/2 Gb/s."""
     published = _publish(tmp_path, "losses", _losses())
     record = json.loads((tmp_path / "losses.run.json").read_text())
-    healthy, cut = cases_of(record, "probe")
+    healthy, cut = viewed_cases_of(record, "probe")
     assert healthy["demands"][0]["lost_capacity_units"] == 3
     assert cut["demands"][0]["lost_path_units"] == 5
     live = _live(_losses())["probe"]

@@ -178,7 +178,9 @@ not repeated.
 
 Follow a number to the rows behind it. On **Cases**, the draw count says whether it has
 all seeds of the variant or, while some runs have no answer, how many of its runs, and
-timed loss shares name the run period. **Tables** beside **CSV** opens the source rows
+timed loss shares name the run period. **Most traffic excused in one case** links to the
+case that supplies that amount. Its case number and source run are also in the CSV.
+**Tables** beside **CSV** opens the source rows
 for the selected question, variant and seed.
 **Tables** has all cases, demands, runs and link loads. You can filter and sort a column,
 group the rows, set one dimension as columns with **Pivot by**, and download the result as CSV. In the Shared duct example, group **Cases**

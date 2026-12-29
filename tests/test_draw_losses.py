@@ -644,4 +644,4 @@ def test_the_study_screen_gives_the_same_counts(tmp_path):
     )
     for row in study_view(fixed, selection={})["draw_losses"]["rows"]:
         for item in row["classes"]:
-            assert item["cells"]["volume"]["note"] == "1 of 2 points · 1 excluded"
+            assert item["cells"]["volume"]["note"] == "1 of 2 seeds · 1 excluded"

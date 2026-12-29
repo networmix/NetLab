@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
     from .results import Issue, Run, StaticSelection, TimeSelection
 
-RUN_SCHEMA = "netlab-run/8"
+RUN_SCHEMA = "netlab-run/10"
 # The statuses run_jobs publishes; only a completed row has answers.
 STATUSES = ("completed", "timeout", "failed", "refused", "not_answered")
 # The readings a job may ask NetGraph to keep, as NetGraph's output flags.
@@ -379,7 +379,7 @@ def _check_document(
     and capacities. The record binds one answer to this question, kind,
     solver, installed packages and ``expected.answer_sha256``.
     """
-    from netlab_model import build_answers
+    from netlab_model import answer_view, build_answers
 
     observation, expected = question["observation"], question["expected"]
     kind = observation["kind"]
@@ -422,7 +422,7 @@ def _check_document(
             question, "observation.document", "does not match expected.answer_sha256"
         )
     observation["document"] = checked
-    return answers[0]
+    return answer_view(answers[0])
 
 
 _CASE_READINGS = {"edge_flows", "edge_reservations", "residual"}
@@ -515,7 +515,7 @@ def _check_static_answer(question: dict, record: dict, answer: dict) -> None:
             if "failed" in case:
                 continue
             row_key = "pairs" if kind == "max_flow" else "rows"
-            rows = case.get(row_key, ())
+            rows = case[row_key] if kind == "placement" else case.get(row_key, ())
             if kind == "placement":
                 if costs is not None and len(rows) != len(costs):
                     raise _invalid(

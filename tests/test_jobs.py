@@ -26,7 +26,12 @@ from netlab.jobs import _publish, _run_job
 from netlab.metrics.cost_rates import CostPowerObservation, cost_power_rates
 from netlab.results import Quantity
 from netlab.views import RunExplorer
-from tests.record_samples import answer_of, units, with_wheel_identities
+from tests.record_samples import (
+    answer_of,
+    units,
+    viewed_cases_of,
+    with_wheel_identities,
+)
 
 DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
 
@@ -92,8 +97,7 @@ def _read(path):
 
 def _cases(record, name):
     assert record["status"] == "completed", record["issues"]
-    (study,) = answer_of(record, name)["result"]["studies"]
-    return study["cases"]
+    return viewed_cases_of(record, name)
 
 
 def _deliveries(record, name):
@@ -140,7 +144,7 @@ def test_a_row_past_its_limit_is_stopped_and_publishes_a_timeout(tmp_path, monke
     seal = record.pop("content_sha256")
     assert seal == fingerprint(record)
     assert record == {
-        "schema": "netlab-run/8",
+        "schema": "netlab-run/10",
         "reuse_key": None,
         "row": "late",
         "coordinates": {},

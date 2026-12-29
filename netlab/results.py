@@ -1047,6 +1047,12 @@ class Case:
     def excused(self) -> dict[str, Quantity]:
         return self._demand_rates("excused", "placement", "replay")
 
+    def _excused_rate(self) -> Fraction:
+        """Sum the saved units before converting to the model's rate."""
+        if self._live is None:
+            return sum(row["excused_units"] for row in self._case["demands"]) * self._q
+        return sum((rate.amount for rate in self.excused.values()), Fraction(0))
+
     @property
     def lost_capacity(self) -> dict[str, Quantity]:
         """Read each placement demand's rate lost to insufficient capacity."""
@@ -1157,7 +1163,7 @@ class Case:
         if self._live is None:
             rows = [
                 (row["demand"], row["expansion"], pair)
-                for row in self._case.get("rows", ())
+                for row in self._case["rows"]
                 if (plan := row["result"].get("plan")) is not None
                 # A demand outside the meshes has a reason in place of its pairs.
                 for pair in plan.get("pairs", ())
@@ -1329,7 +1335,19 @@ class Case:
         if self._live is not None:
             return _live_loads(self._live, self.index, self._unit)
         rows = self._case["scopes"] if selected is None else selected
-        return _scope_loads(rows, self._unit)
+        loads = _scope_loads(rows, self._unit)
+        if selected is not None:
+            from netlab_model import resolved_network
+
+            zero = Quantity(Fraction(0), self._unit)
+            wires = _load_directions(self.model, resolved_network(self.model))
+            for scope, readings in loads.items():
+                loads[scope] = {
+                    direction: readings.get(direction, zero)
+                    for pair in wires
+                    for _, direction in pair
+                }
+        return loads
 
     @property
     def open_capacities(self) -> dict[_Direction, Quantity]:
@@ -2034,6 +2052,28 @@ class TimeRun:
                 for row in self._row["loss"]
             )
         )
+
+    @property
+    def excused_volume(self) -> Quantity | None:
+        """Traffic excused while the run was measured. None without measured delivery."""
+        return self._keep("excused_volume", TimeRun._excused_volume)
+
+    def _excused_volume(self) -> Quantity | None:
+        from netlab_model import read_fraction
+
+        rows = self._row.get("delivery")
+        start, end = (quantity.amount for quantity in self.covered)
+        if rows is None or start >= end:
+            return None
+        amount = Fraction(0)
+        for row in rows:
+            if not (rate := read_fraction(row["excused"])):
+                continue
+            left, right = map(read_fraction, row["interval"])
+            duration = min(right, end) - max(left, start)
+            if duration > 0:
+                amount += rate * duration
+        return Quantity(amount, (self.rate_unit, self.time_unit))
 
     @property
     def delivery(self) -> tuple[TimeDelivery, ...] | None:
@@ -3010,7 +3050,7 @@ def _from_record(
     outcomes = {}
     limits = record.get("provenance", {}).get("loads", {}).get("questions", {})
     if model is not None and record["questions"]:
-        from netlab_model import LoadSizeLimit
+        from netlab_model import LoadSizeLimit, answer_view
 
         time_unit = model.units.effective_time
         column = model.questions.column("type")
@@ -3020,7 +3060,8 @@ def _from_record(
             observation = item["observation"]
             inner = None
             if observation is not None:
-                (inner,) = observation["document"]["answers"]
+                (stored,) = observation["document"]["answers"]
+                inner = answer_view(stored)
                 answers[name] = inner
             outcomes[name] = Outcome(
                 name,

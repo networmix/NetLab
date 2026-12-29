@@ -1179,6 +1179,6 @@ def test_recovery_selection_is_checked_when_read(two_nodes, tmp_path):
     wire["schema"] = "netlab-run/7"
     job.output.write_text(json.dumps(wire))
     with pytest.raises(
-        ValueError, match=r"expected a netlab-run/8 record.+Rerun the job"
+        ValueError, match=r"expected a netlab-run/10 record.+Rerun the job"
     ):
         read_run(job.output)

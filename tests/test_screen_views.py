@@ -204,6 +204,43 @@ def test_study_cases_exports_multiple_exact_elements_in_stable_order(checked):
         ]
 
 
+def test_study_cases_names_the_excused_case_independently_of_the_loss(checked):
+    *_, study, selection = checked
+    (original,) = study.rows
+    loss = original.observations[-1]
+
+    def draw(index, excused, weight=1):
+        return replace(
+            loss,
+            ref=replace(loss.ref, index=index),
+            weight=Fraction(weight),
+            cause_weights=(((0,), Fraction(weight)),),
+            readings={
+                **loss.readings,
+                "delivery": Reading(Fraction(1)),
+                "excused": Reading(Fraction(excused), "Gb/s"),
+            },
+        )
+
+    witness = draw(19, 40)
+    row = replace(
+        original, observations=(loss, witness, draw(20, 40), draw(21, 100, 0))
+    )
+    study = ScreenStudy.from_rows([row])
+    query = {"selection": selection, "table": "case_summary"}
+    result = table_view(study, **query)
+    (joined,) = result["rows"]
+    assert result["has_excused"]
+    assert joined["case_ref"] == loss.ref.view()
+    assert joined["loss_share"]["exact"] == "1/1"
+    assert joined["excused_case_ref"] == witness.ref.view()
+    assert joined["excused"]["exact"] == "40/1"
+    (line,) = csv.DictReader(StringIO(table_view(study, **query, format="csv")))
+    assert line["excused_in_one_case (Gb/s)"] == "40"
+    assert line["excused_case"] == "19"
+    assert line["excused_row"] == original.row
+
+
 def test_study_demand_probability_counts_healthy_traffic(checked):
     _, _, study, selection = checked
     (row,) = study.rows
@@ -1946,20 +1983,38 @@ def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):
 
     with monkeypatch.context() as without_loads:
         without_loads.setattr(
-            _screen_loads, "keep_selected_loads", lambda *a, **k: None
+            _screen_loads, "placement_load_selection", lambda request: None
         )
         old_dir = tmp_path / "old"
         old_dir.mkdir()
         _, _, old = publish_study(old_dir)
-    _, _, new = publish_study(tmp_path)
+
+    def not_recomputed(*args, **kwargs):
+        pytest.fail("The run or table repeated a placement to obtain its loads")
+
+    with monkeypatch.context() as without_replay:
+        without_replay.setattr(_screen_loads, "_collect", not_recomputed)
+        _, output, new = publish_study(tmp_path)
+
+    raw = json.loads(output.read_text())
+    (question,) = raw["questions"]
+    (answer,) = question["observation"]["document"]["answers"]
+    (study,) = answer["result"]["studies"]
+    control, failed = study["cases"]
+    assert study["selected_cases"] == [0, 1]
+    (control_scopes,) = control["readings"]["case.selected_loads"]["values"]
+    (failed_scopes,) = failed["readings"]["case.selected_loads"]["values"]
+    assert [scope["loads"] for scope in control_scopes] == [{"ab": {"A": 10}}]
+    assert [scope["loads"] for scope in failed_scopes] == [{}]
+    assert [
+        scope["nonzero_directions"] for scope in (*control_scopes, *failed_scopes)
+    ] == [1, 0]
+
     for run, source in ((old, "recomputed"), (new, "recorded")):
         study = ScreenStudy.from_runs([run])
         selection = {"question": "placed", "study": "cable", "state": []}
         cases = table_view(study, selection=selection)["rows"]
         chosen = next(row["case_ref"] for row in cases if row["healthy"])
-
-        def not_recomputed(*args, **kwargs):
-            pytest.fail("The cross-case table recomputed an unrecorded load")
 
         options = dict(
             selection=selection,
@@ -2896,6 +2951,16 @@ def test_same_point_allows_disjoint_questions_on_one_effective_model(
         for compared in (answer["load_comparison"], candidate["load_comparison"]):
             assert compared["status"] == "same_total"
             assert compared["pairs"] == {"total": 1, "different": 0, "unknown": 0}
+
+
+def test_summary_marks_empty_loads_as_measured(checked):
+    _, run, _, _ = checked
+    case = run["placed"].cases[-1]
+    assert case.has_loads
+    assert not any(
+        amount.amount for loads in case.loads.values() for amount in loads.values()
+    )
+    assert screen_summary(run)["observations"][-1]["has_loads"] is True
 
 
 def test_incomplete_summary_is_refused_and_misses_the_cache(

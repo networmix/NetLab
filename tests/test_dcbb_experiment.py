@@ -59,10 +59,18 @@ def _resealed(record):
 
 
 def _healthy_cut(record):
-    case = _cases(record)[0]
+    study = _answer(record)["result"]["studies"][0]
+    case, *later = study["cases"]
     # Its loads need the link, and the reader would refuse them first.
-    for field in ("fullest", "selected_loads"):
-        case.pop(field, None)
+    for field in ("case.fullest", "case.selected_loads"):
+        for other in later:
+            if other["readings"][field] == "control":
+                other["readings"][field] = deepcopy(case["readings"][field])
+        case["readings"][field] = {"unavailable": "not_recorded"}
+    if "selected_cases" in study:
+        remaining = [index for index in study.pop("selected_cases") if index != 0]
+        if remaining:
+            study["selected_cases"] = remaining
     for scope in case["scopes"]:
         scope.pop("loads", None)
     case["down"]["links"].append({"link": "wan-a1"})
@@ -344,9 +352,9 @@ def _no_scale(record):
 @pytest.mark.parametrize(
     "change,message",
     [
-        (lambda r: r.clear(), "expected a netlab-run/8 record"),
+        (lambda r: r.clear(), "expected a netlab-run/10 record"),
         (lambda r: r.update(status="failed"), "issues"),
-        (_healthy_cut, "Study 'one-wire' has no healthy reference"),
+        (_healthy_cut, "Study 'one-wire' needs a control without failures"),
         (
             lambda r: _cases(r)[0]["causes"].append(
                 {"failure": "one-wire", "effect": "down", "element": {"link": "wan-a1"}}

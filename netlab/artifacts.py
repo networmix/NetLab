@@ -353,6 +353,20 @@ class _AtomicTarget:
                         os.unlink(temporary, dir_fd=directory)
 
 
+@contextmanager
+def publication_staging_directory(
+    path: Path, *, output_parent: tuple[int, int]
+) -> Iterator[Path]:
+    """Stage files beside an unused output in the selected directory.
+
+    Pass the output directory's device and inode as ``output_parent``.
+    The working directory is removed when the context exits.
+    """
+    target = _AtomicTarget.capture(path, output_parent=output_parent, overwrite=False)
+    with target.spool() as (staging, _):
+        yield staging
+
+
 def write_text_atomic(path: Path, content: str) -> None:
     with atomic_path(path) as temporary:
         temporary.write_text(content, encoding="utf-8")

@@ -25,6 +25,7 @@ from netlab._view_moment import steps
 from netlab.artifacts import fingerprint
 from netlab.run_record import RecordError, _content_digest
 from netlab.views import RunExplorer
+from tests.record_samples import fail_placement
 
 pytest.importorskip("netlab_sim")
 _MODELS = Path(__file__).parent / "data/models"
@@ -148,10 +149,8 @@ def test_a_measured_run_does_not_replace_a_failed_placement(tmp_path):
     question = next(one for one in record["questions"] if one["name"] == "static")
     document = question["observation"]["document"]
     cases = document["answers"][0]["result"]["studies"][0]["cases"]
-    keep = ("index", "down", "drop", "circuits", "causes", "cause_weights", "chance")
     reason = "No stable forwarding"
-    cases[case] = {field: cases[case][field] for field in keep}
-    cases[case]["failed"] = {"kind": "reaction", "message": reason, "in_source": True}
+    fail_placement(record, "static", case, reason)
     question["expected"]["answer_sha256"] = fingerprint(document)
     record["content_sha256"] = _content_digest(record)
     path.write_text(json.dumps(record))
@@ -1002,6 +1001,41 @@ def test_a_run_that_only_time_answers_has_no_loss_after_convergence(tmp_path):
         gap = (gap if name == "utilization" else gap[name])["gap"]
         assert gap["kind"] == "not_recorded"
         assert f"set {output}: true under study.time_outputs" in gap["message"]
+
+
+@pytest.mark.parametrize(
+    ("horizon", "amount", "bound"), [(100, 2, "at_least"), (200, 10, "exact")]
+)
+def test_excused_rate_needs_a_settled_reading_from_each_weighted_run(
+    tmp_path, horizon, amount, bound
+):
+    model = yaml.safe_load((_MODELS / "timed_loads.yaml").read_text())
+    model["demands"]["extra"] = {"source": "C", "destination": "D", "rate": 2}
+    old_rule = model["rules"][0]["set"]
+    model["rules"] = [
+        {"nodes": ["A", "C", "D"], "set": old_rule},
+        {"nodes": "B", "set": {**old_rule, "detection_time": 55}},
+    ]
+    model["failures"] = {
+        "sites": {
+            "modes": [
+                {"weight": 1, "failures": [{"nodes": "C"}]},
+                {"weight": 1, "failures": [{"nodes": "A"}]},
+            ]
+        }
+    }
+    model["questions"] = {
+        "timed": {
+            **model["questions"]["timed"],
+            "demands": "**",
+            "failures": "sites",
+            "horizon": horizon,
+        }
+    }
+    explorer = _publish(tmp_path, model, time_outputs=TimeSelection(delivery=True))
+    (listed,) = explorer.failures()["lists"]
+    summary = listed["summary"]
+    assert (summary["excused"], summary["excused_bound"]) == (amount, bound)
 
 
 @pytest.mark.parametrize("recorded", [{}, _ALL, _LOADS], ids=["usual", "all", "loads"])

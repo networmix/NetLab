@@ -168,15 +168,15 @@ def test_opening_a_run_checks_the_utilization_witness_against_the_model(
     (answer,) = document["answers"]
     result = answer["result"]
     cases = result["studies"][0]["cases"]
-    assert cases[1]["fullest"]["capacity_units"] == 20
+    assert cases[1]["readings"]["case.fullest"]["values"][0]["capacity_units"] == 20
     if change == "limit":
         result["max_utilization"] = 1
     elif change == "capacity":
-        cases[1]["fullest"]["capacity_units"] = 41
+        cases[1]["readings"]["case.fullest"] = "control"
     else:
         del result["max_utilization"]
         for case in cases:
-            del case["fullest"]
+            case["readings"]["case.fullest"] = {"unavailable": "not_recorded"}
     answer.update(verdict="held", violations=[])
     # Both digests match the changed record. Only the model contradicts it.
     question["expected"]["answer_sha256"] = fingerprint(document)
@@ -208,12 +208,26 @@ def test_opening_a_run_compares_every_kept_load_with_the_capacity(
     document = question["observation"]["document"]
     case = document["answers"][0]["result"]["studies"][0]["cases"][0]
     # Without a request for them, the loads of the first cases stand apart.
-    (scope,) = case["scopes" if outputs is _LOADS else "selected_loads"]
-    assert scope["loads"]["m"]["b"] == 0
+    (scope,) = (
+        case["scopes"]
+        if outputs is _LOADS
+        else case["readings"]["case.selected_loads"]["values"][0]
+    )
+    if outputs is _LOADS:
+        assert scope["loads"]["m"]["b"] == 0
+    else:
+        assert "b" not in scope["loads"]["m"]
     for load, message in ((41, None if not fullest else "fullest"), (42, "load of 42")):
         scope["loads"]["m"]["b"] = load
+        if outputs is not _LOADS:
+            scope["nonzero_directions"] = sum(
+                len(directions) for directions in scope["loads"].values()
+            )
         if not fullest:
-            case.pop("fullest", None)
+            case["readings"]["case.fullest"] = {"unavailable": "not_recorded"}
+            for other in document["answers"][0]["result"]["studies"][0]["cases"][1:]:
+                if other["readings"]["case.fullest"] == "control":
+                    other["readings"]["case.fullest"] = {"unavailable": "not_recorded"}
         question["expected"]["answer_sha256"] = fingerprint(document)
         record["content_sha256"] = _content_digest(record)
         path.write_text(json.dumps(record))

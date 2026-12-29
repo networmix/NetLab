@@ -447,7 +447,7 @@ def test_a_read_restores_the_garbage_collector(records, tmp_path, monkeypatch):
     ("payload", "rule"),
     [
         (b'{"schema":"netlab-run/7"}', "record-version"),
-        (b'{"schema":"netlab-run/8",', "record-damaged"),
+        (b'{"schema":"netlab-run/10",', "record-damaged"),
     ],
 )
 def test_summary_parts_and_cli_keep_record_refusal(

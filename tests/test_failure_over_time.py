@@ -536,6 +536,12 @@ def test_bgp_horizon_allows_decisions_at_successive_as_hops():
     assert fault.status == "converged"
     assert fault.stable_from is not None and fault.stable_from.amount > 78
 
+    # The placement needs no timer. Over time the missing one is refused by name.
+    del domain["decision_delay"]
+    with pytest.raises(Refused, match="decision_delay") as refused:
+        failure_over_time(build_model(raw), "fit", causes)
+    assert [one.rule for one in refused.value.refusals] == ["missing-fact"]
+
 
 def test_refuses_a_placement_scale_and_unresolved_effects():
     raw = _network("link")
