@@ -1146,14 +1146,14 @@ def _parser() -> _Parser:
         "--case",
         type=int,
         metavar="OFFSET",
-        help="Show the case at this position, from 0",
+        help="Show the case at this position, from 0. Requires --question.",
     )
     selection.add_argument(
         "--timeline",
         type=int,
         nargs=2,
         metavar=("STUDY_INDEX", "RUN_INDEX"),
-        help="Show the time run at these positions, from 0",
+        help="Show the time run at these positions, from 0. Requires --question.",
     )
 
     difference = command(

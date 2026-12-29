@@ -458,10 +458,11 @@ the largest loss is positive, the record keeps the loads of every case that
 ties at that loss. A recorded zero is a measurement. To keep all loads for a
 computed placement, run it with `StaticSelection(loads=True)` in Python.
 
-Use `inspect --json --case` with the case position to check `data.case.loads.status`.
-It is `observed` for recorded loads, `not_requested` for a placement case whose
-loads are missing, `refused` for a failed placement case, and `inapplicable` for
-questions without this reading. If the record has several forwarding scopes,
+Run `netlab inspect RECORD --json --question SELECTOR --case OFFSET` and read
+`data.case.loads.status`. It is `observed` for recorded loads, `not_requested`
+for a successful placement case with no saved loads, `refused` for a failed
+placement case, and `inapplicable` for questions without this reading. If the
+record has several forwarding scopes,
 `inspect` lists them without the rows. To solve a case whose loads are missing,
 use a Case screen request with `"loads": true` or `saved.loads_of(case)` in
 Python. Either can calculate the loads without changing the saved record.

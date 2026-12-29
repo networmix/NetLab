@@ -1519,11 +1519,11 @@ focus=ref)` to list what is related to it.
 
 #### Loads of a case
 
-Check `case.has_loads` for the case you want to open. Under `loads`,
-`case_view` reports `not_requested` when a placement case has no saved loads.
-See [link loads in a record](cli.md#link-loads-in-a-record) for the default
-selection, the other states, and how to get a reading for a case outside the
-selection.
+For a successful placement case, check `case.has_loads` before reading its
+loads. If the record omits them, `case_view` reports `not_requested` under
+`loads`. For a failed placement case it reports `refused`. See [link loads in
+a record](cli.md#link-loads-in-a-record) for the default selection and how to
+get loads for a case outside it.
 
 A reading of loads covers one forwarding scope, `{kind, address}`, with the kind
 `domain` or `mesh`. If the case has one scope, it is selected. If it has several and you
