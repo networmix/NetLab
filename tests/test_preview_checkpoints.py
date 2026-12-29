@@ -6,8 +6,8 @@ from threading import Event
 from time import sleep
 
 import pytest
-from netlab_model import Index
-from netlab_topogen import Step
+from netlab_model import Index, build_model, model_document
+from netlab_topogen import Step, builtin_steps
 
 from netlab import InputError, ModelJob, PreviewStep, preview
 
@@ -159,3 +159,105 @@ def test_preview_tells_where_the_steps_of_a_recipe_add_from(tmp_path, limit):
         (str(recipe), 6),
     ]
     assert found[1].key_path[:3] == ("recipe", Index(1), "add")
+
+
+def _edit(model, *, kind):
+    document = model_document(model)
+    nodes, rules = document["network"]["nodes"], document.get("rules")
+    if kind == "remove":
+        del nodes["A"]
+    elif kind == "rule":
+        del rules[0]
+    else:
+        nodes["A"]["asn"] = kind
+    return build_model(document)
+
+
+STEPS = {**builtin_steps(), "edit": Step(_edit, writes=("network", "rules"))}
+NODES = (
+    "  - add:\n      network:\n        nodes:\n          A: {asn: 7}\n          B: {}\n"
+)
+RULES = """  - add:
+      network: {nodes: {A: {}, B: {}}}
+      rules:
+        - {nodes: A, set: {asn: 7}}
+        - {nodes: B, set: {asn: 8}}
+"""
+EQUAL = RULES.replace("nodes: B, set: {asn: 8}", "nodes: A, set: {asn: 7}")
+ASN = ("network", "nodes", "A", "asn")
+
+
+def _recipe(folder, *entries, start=""):
+    path = folder / "model.yaml"
+    path.write_text(start + "recipe:\n" + "".join(entries))
+    return ModelJob("draft", {}, folder / "out", recipe=path)
+
+
+@pytest.mark.parametrize("number", (7, 8))
+def test_a_record_that_a_later_step_adds_again_has_its_new_place(tmp_path, number):
+    part = tmp_path / "part.yaml"
+    part.write_text(f"network:\n  nodes:\n    A: {{asn: {number}}}\n")
+    job = _recipe(
+        tmp_path, NODES, "  - edit: {kind: remove}\n", "  - add: {file: part.yaml}\n"
+    )
+    places: dict = {}
+    preview(job, steps=STEPS, places=places)
+    assert (places[ASN].source, places[ASN].line) == (str(part), 3)
+
+
+@pytest.mark.parametrize(
+    ("entries", "path"),
+    (
+        ((NODES, "  - edit: {kind: 17}\n", "  - edit: {kind: 7}\n"), ASN),
+        ((EQUAL, "  - edit: {kind: rule}\n"), ("rules", Index(0), "set", "asn")),
+    ),
+)
+def test_what_a_step_changed_has_no_place(tmp_path, entries, path):
+    places: dict = {}
+    preview(_recipe(tmp_path, *entries), steps=STEPS, places=places)
+    assert places and path not in places
+
+
+def test_places_describe_the_last_call(tmp_path):
+    job = _recipe(tmp_path, NODES, "  - edit: {kind: remove}\n")
+    places: dict = {}
+    preview(job, steps=STEPS, places=places, upto=1)
+    assert places[ASN].line == 5
+    preview(job, steps=STEPS, places=places)
+    assert {path[2] for path in places if len(path) > 2} == {"B"}
+    with pytest.raises(InputError):
+        preview(_recipe(tmp_path, NODES, NODES), steps=STEPS, places=places)
+    assert places == {}
+
+
+@pytest.mark.parametrize(
+    ("entries", "start", "lines"),
+    (
+        # The value of the first step is still there.
+        ((NODES, "A"), "", [5, 7]),
+        ((NODES, "  - edit: {kind: 17}\n", "A"), "", [8]),
+        ((RULES, "  - edit: {kind: rule}\n", "B"), "", [8]),
+        (
+            ("  - edit: {kind: 17}\n", "A"),
+            "network:\n  nodes: {A: {asn: 7}, B: {}}\n",
+            [5],
+        ),
+        (
+            (
+                "  - add: {rules: [{nodes: B, set: {asn: 8}}]}\n",
+                "  - edit: {kind: rule}\n",
+                "B",
+            ),
+            "network: {nodes: {A: {}, B: {}}}\nrules:\n  - {nodes: A, set: {asn: 7}}\n",
+            [7],
+        ),
+    ),
+)
+def test_a_refusal_names_no_line_that_a_step_has_changed(
+    tmp_path, entries, start, lines
+):
+    *before, node = entries
+    rule = f"  - add: {{rules: [{{nodes: {node}, set: {{asn: 9}}}}]}}\n"
+    with pytest.raises(InputError, match="conflicting") as refused:
+        preview(_recipe(tmp_path, *before, rule, start=start), steps=STEPS)
+    assert [place["line"] for place in refused.value.issues[0]["places"]] == lines
