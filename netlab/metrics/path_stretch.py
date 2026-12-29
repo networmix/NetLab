@@ -69,14 +69,14 @@ def _ratio(value: float) -> tuple[int, int]:
     return int(n), int(d)
 
 
-@lru_cache(maxsize=1 << 14, typed=True)
-def _stretch(cost: float, reference: float) -> tuple[int, Fraction]:
+@lru_cache(maxsize=1 << 14)
+def _stretch(cost: tuple[int, int], reference: tuple[int, int]) -> tuple[int, Fraction]:
     """The exact stretch of a path, after an integer that sorts it.
 
     The draws of a study repeat the same paths. The integer never puts two stretches
     in the wrong order, so a sort compares only the fractions that share one.
     """
-    stretch = Fraction(*_ratio(cost)) / Fraction(*_ratio(reference))
+    stretch = Fraction(*cost) / Fraction(*reference)
     return (stretch.numerator << 64) // stretch.denominator, stretch
 
 
@@ -94,7 +94,7 @@ def _portions(
             return None
         volume = path.delivered
         assert volume is not None
-        key = _stretch(path.cost, denominator)
+        key = _stretch(_ratio(path.cost), _ratio(denominator))
         volumes[key] = volumes.get(key, 0) + (
             int(volume) if isinstance(volume, Integral) else read_fraction(str(volume))
         )

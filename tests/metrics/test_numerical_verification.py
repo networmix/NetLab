@@ -11,7 +11,12 @@ from scipy import stats
 
 from netlab.metrics.bandwidth import DeliveryObservation, bandwidth_availability
 from netlab.metrics.paired import holm_adjust, paired_comparison
-from netlab.metrics.path_stretch import PathDraw, PathObservation, latency_stretch
+from netlab.metrics.path_stretch import (
+    PathDraw,
+    PathObservation,
+    case_p99,
+    latency_stretch,
+)
 
 
 def _difference(a, b):
@@ -180,3 +185,24 @@ def test_stretch_is_exact_for_numpy_costs_and_references():
         )
         assert result.failures is not None
         assert result.failures["WES"] == expected
+
+
+class _BareFloat(float):
+    """A float that has no hash."""
+
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        lambda n: Fraction(np.int64(n), np.int64(4)),
+        lambda n: Fraction(np.uint64(n), np.uint64(4)),
+        lambda n: _BareFloat(n / 4),
+    ],
+)
+def test_stretch_takes_numbers_without_a_hash(number):
+    # 11/4 over 7/4 is 11/7, with either argument as the special number.
+    for cost, reference in ((number(11), 1.75), (2.75, number(7))):
+        path = PathObservation("pair", cost, 1)
+        assert case_p99([path], {"pair": reference}) == Fraction(11, 7)
