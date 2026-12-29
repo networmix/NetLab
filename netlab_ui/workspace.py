@@ -4606,10 +4606,11 @@ class Workspace:
                 most=MAX_CONCURRENT_ROWS,
                 need=self._row_memory,
                 reserved=reserved,
+                time_ranges=True,
             )
         else:
             limits = fixed_limits(min(self._rows_at_once, len(jobs)))
-        count = limits.first
+        count = min(limits.first, len(jobs))
         if self._row_memory is None:
             # Leave half of the available memory for readers and other work.
             share = ((available or 0) // (2 * count * MIB)) * MIB

@@ -60,9 +60,18 @@ from .simulation import _check_time_document, _run_questions
 from .tasks import TaskQueue
 
 if TYPE_CHECKING:
-    from netlab_model import Answer, Model, Refused, Results, Source, Table, TimeStudy
+    from netlab_model import (
+        Answer,
+        Model,
+        Refused,
+        Results,
+        Source,
+        Table,
+        TimeStudy,
+    )
     from netlab_topogen import Step
 
+    from ._time_ranges import _Bounds, _Part, _Probe
     from .artifacts import _OutputParent
     from .inputs import _Inputs, _Location
     from .plan import StudyPlan, _PlanFile, _Preparation
@@ -74,6 +83,7 @@ if TYPE_CHECKING:
         TimeSelection,
         _PublishedRow,
     )
+    from .simulation import _PreparedTime
     from .study import StudyReport, _FileReadings, _ModelEvidence
 
 Document = Mapping[str, object]
@@ -560,6 +570,7 @@ def _run_job(
     checked: _CheckedModel | None = None,
     source_files: list[dict] | None = None,
     previous: _EarlierRun | None = None,
+    prepared_time: _PreparedTime | None = None,
 ) -> _JobRecord:
     from .inputs import _AccessError, _located
 
@@ -674,6 +685,7 @@ def _run_job(
             time_outputs=job.time_outputs,
             publish=True,
             time_documents=time_documents,
+            prepared_time=prepared_time,
         )
         if run.status != "completed":
             return {
@@ -1582,11 +1594,13 @@ def _solve_and_seal(
     expected: dict | None,
     source_files: list[dict] | None,
     previous: Path | None = None,
+    *,
+    row_started: float | None = None,
 ) -> _SealedJob | _InvalidPublication:
     from .pipeline import _MAPPING_SOURCE, _restore_places
 
     global _solved
-    start = perf_counter()
+    start = perf_counter() if row_started is None else row_started
     checked = None
     given = (
         {}
@@ -1779,6 +1793,8 @@ class _PendingStage:
     expected: dict | None = None
     sealed: _SealedJob | None = None
 
+    bounds: _Bounds | None = None
+
     @property
     def kind(self) -> _Stage:
         return "build" if self.build is not None and self.info is None else "solve"
@@ -1791,6 +1807,19 @@ class _PendingStage:
         except FileNotFoundError:
             return None
         return struct.unpack("d", timestamp)[0] if len(timestamp) == 8 else None
+
+
+@dataclass
+class _Splitting:
+    primary: _PendingStage
+    probe: _Probe
+    parts: dict[int, _Part]
+    running: int
+
+    def left(self) -> float | None:
+        limit = self.primary.job.timeout
+        assert self.primary.started is not None
+        return None if limit is None else self.primary.started + limit - perf_counter()
 
 
 class _BatchCancelled(Exception):
@@ -1946,6 +1975,14 @@ def _execute_jobs(
 ) -> None:
     from pebble import ProcessExpired
 
+    from ._time_ranges import (
+        _can_split,
+        _finish_time,
+        _Part,
+        _Probe,
+        _probe_time,
+        _time_range,
+    )
     from .inputs import _init_input_staging
     from .pipeline import _shared_prefixes
     from .plan import (
@@ -1982,7 +2019,11 @@ def _execute_jobs(
         report = _read_report(deepcopy(preparation.report))
         return _WorkerReadings(project_run, (planned, _evidence(stored), report))
 
-    limits = replace(limits, first=min(limits.first, len(ready)))
+    row_limits = limits.at_most(min(limits.most, len(ready)))
+    range_processors = limits.processors - (
+        limits.memory is not None and len(ready) == 1
+    )
+
     shared = _shared_prefixes(ready, builds)
     waiting = {job.row: job for job in ready}
     submissions = waiting.copy()
@@ -1994,6 +2035,7 @@ def _execute_jobs(
     slot_numbers = count()
     busy: dict[int, int] = {}  # the threads in each process
     solved = peak = 0
+    splitting: dict[str, _Splitting] = {}
     pending: dict[Future, _PendingStage] = {}
     done: SimpleQueue[tuple[Future, float]] = SimpleQueue()
     with (
@@ -2081,9 +2123,25 @@ def _execute_jobs(
             check_cancelled()
             building = build is not None and info is None
             preparing = preparation is not None and not building and expected is None
+            probe = (
+                not waiting
+                and build is None
+                and not preparing
+                and expected is None
+                and job.row not in previous
+                and limits.most > 1
+                and limits.processors > 1
+                and _can_split(job)
+            )
+            serial_workers = job.workers
             if plan[job.row].workers is None:
                 others = sum(busy.values()) - busy[slot]
-                threads = limits.threads(limits.tasks(solved, peak), others)
+                serial_workers = limits.threads(row_limits.tasks(solved, peak), others)
+                threads = (
+                    max(1, (range_processors - others) // limits.tasks(solved, peak))
+                    if probe
+                    else serial_workers
+                )
                 job = replace(job, workers=threads)
             assert job.workers is not None
             busy[slot] = 1 if building or preparing else job.workers
@@ -2099,6 +2157,12 @@ def _execute_jobs(
                 )
             elif preparing:
                 function, arguments, limit = _prepare_study_model, (job,), job.timeout
+            elif probe:
+                function, arguments, limit = (
+                    _probe_time,
+                    (job, uuid4().hex, serial_workers),
+                    job.timeout,
+                )
             else:
                 function, arguments, limit = (
                     _solve_and_seal,
@@ -2128,9 +2192,21 @@ def _execute_jobs(
             )
             start_stage(function, arguments, limit, stage)
 
+        def new_slot() -> int:
+            slot = next(slot_numbers)
+            slots[slot] = workers.enter_context(
+                TaskQueue(initializer=_init_input_staging, initargs=(staging,))
+            )
+            held[slot] = frozenset()
+            return slot
+
+        def free_slot(slot: int) -> None:
+            del busy[slot]
+            start_rows(slot)
+
         def start_rows(free: int | None = None) -> None:
             """Start the rows that the limits allow, first in the free process."""
-            while waiting and len(busy) < limits.tasks(solved, peak):
+            while waiting and len(busy) < row_limits.tasks(solved, peak):
                 if limits.memory is not None and sum(busy.values()) >= (
                     limits.processors
                 ):
@@ -2141,11 +2217,7 @@ def _execute_jobs(
                     if spare is None or spare < 0:
                         break
                 if free is None:
-                    slot = next(slot_numbers)
-                    slots[slot] = workers.enter_context(
-                        TaskQueue(initializer=_init_input_staging, initargs=(staging,))
-                    )
-                    held[slot] = frozenset()
+                    slot = new_slot()
                 else:
                     slot, free = free, None
                 busy[slot] = 1
@@ -2246,6 +2318,116 @@ def _execute_jobs(
                 replace(stage, sealing=True, sealed=sealed),
             )
 
+        def finish_parts(progress: _Splitting) -> _JobRecord | None:
+            stage = progress.primary
+            del splitting[stage.job.row]
+            left = progress.left()
+            if left is not None and left <= 0:
+                assert stage.job.timeout is not None
+                return _timed_out(stage.job, stage.job.timeout, "Row", None)
+            ordered = tuple(progress.parts[start] for start in sorted(progress.parts))
+            assert stage.started is not None
+            start_stage(
+                _finish_time,
+                (stage.job, progress.probe.first.attempt, ordered, stage.started),
+                left,
+                stage,
+            )
+            return None
+
+        def start_parts(stage: _PendingStage, probe: _Probe) -> _JobRecord | None:
+            available = (
+                0
+                if waiting
+                else min(
+                    limits.tasks(solved, peak) - len(busy),
+                    range_processors - sum(busy.values()),
+                )
+            )
+            bounds = probe.remaining(1 + max(0, available))
+            stage = replace(stage, clock=None)
+            progress = splitting[stage.job.row] = _Splitting(
+                stage, probe, {0: probe.first}, len(bounds)
+            )
+            left = progress.left()
+            if left is not None and left <= 0:
+                del splitting[stage.job.row]
+                assert stage.job.timeout is not None
+                return _timed_out(stage.job, stage.job.timeout, "Row", None)
+            if not bounds:
+                return finish_parts(progress)
+            for i, part in enumerate(bounds):
+                slot = stage.slot if i == 0 else new_slot()
+                if i != 0:
+                    busy[slot] = 1
+                start_stage(
+                    _time_range,
+                    (
+                        stage.job if i == 0 else replace(stage.job, workers=1),
+                        probe.first.attempt,
+                        None if i == 0 else probe.source_bytes,
+                        probe.count,
+                        part,
+                    ),
+                    left,
+                    replace(stage, slot=slot, bounds=part),
+                )
+            return None
+
+        def stop_parts(progress: _Splitting) -> None:
+            row = progress.primary.job.row
+            del splitting[row]
+            for future, task in tuple(pending.items()):
+                if task.job.row == row and task.bounds is not None:
+                    del pending[future]
+                    slots.pop(task.slot).kill()
+                    if task.slot == progress.primary.slot:
+                        slots[task.slot] = workers.enter_context(
+                            TaskQueue(
+                                initializer=_init_input_staging, initargs=(staging,)
+                            )
+                        )
+                    else:
+                        del held[task.slot], busy[task.slot]
+            start_rows()
+
+        def react_to_part(
+            stage: _PendingStage, future: Future
+        ) -> tuple[_PendingStage, _JobRecord] | None:
+            progress = splitting[stage.job.row]
+            primary = progress.primary
+            failure = None
+            try:
+                _, part, _ = future.result()
+                if isinstance(part, _WorkerTimeout):
+                    raise part.error
+                if not isinstance(part, _Part) or stage.bounds is None:
+                    raise PublicationError("Malformed time run range from worker")
+                part.check(progress.probe.first.attempt, stage.bounds)
+            except TimeoutError:
+                assert stage.job.timeout is not None
+                failure = _timed_out(stage.job, stage.job.timeout, "Row", None)
+                stop_parts(progress)
+            except Exception as error:
+                failure = _error(stage.job, error)
+                stop_parts(progress)
+            else:
+                assert stage.bounds is not None
+                progress.parts[stage.bounds[0]] = part
+                progress.running -= 1
+                if progress.running == 0:
+                    failure = finish_parts(progress)
+            if stage.slot != primary.slot:
+                free_slot(stage.slot)
+            if failure is not None:
+                emit(
+                    JobEvent(
+                        "finished", primary.job.row, primary.kind, failure["status"]
+                    )
+                )
+                return primary, failure
+            return None
+
         def finish_stage(
             stage: _PendingStage, future: Future, arrived: float
         ) -> _JobRecord | _SealedJob | None:
@@ -2298,7 +2480,9 @@ def _execute_jobs(
             reason = None
             value = None
             try:
-                start, value, _ = future.result()
+                task_start, value, _ = future.result()
+                if start is None:
+                    start = task_start
             except TimeoutError:
                 assert limit is not None
                 reason = _timed_out(job, limit, "Build" if building else "Row", None)
@@ -2317,6 +2501,12 @@ def _execute_jobs(
                 )
             if reason is None and isinstance(value, _WorkerTimeout):
                 reason = _error(job, value.error)
+
+            if reason is None and isinstance(value, _Probe):
+                stage.started = start
+                reason = start_parts(stage, value)
+                if reason is None:
+                    return None
 
             if stage.preparing and reason is None and isinstance(value, tuple):
                 assert preparation is not None
@@ -2364,28 +2554,45 @@ def _execute_jobs(
 
         def put_back_last_row() -> None:
             """Stop the row that started last and let it start again later."""
-            nonlocal limits
-            slot = next(reversed(busy))
-            future = next(one for one, stage in pending.items() if stage.slot == slot)
-            if future.done():
+            nonlocal limits, row_limits
+            primary: dict[int, tuple[_PendingStage, Future | None]] = {
+                stage.slot: (stage, future)
+                for future, stage in pending.items()
+                if stage.bounds is None
+            }
+            primary.update(
+                (progress.primary.slot, (progress.primary, None))
+                for progress in splitting.values()
+            )
+            slot = next(slot for slot in reversed(busy) if slot in primary)
+            stage, future = primary[slot]
+            if future is not None and future.done():
                 return
-            stage = pending.pop(future)
             row = stage.job.row
-            del busy[slot], held[slot]
-            limits = limits.at_most(len(busy))
-            slots.pop(slot).kill()
+            splitting.pop(row, None)
+            stopped = {slot}
+            for other, task in tuple(pending.items()):
+                if task.job.row == row:
+                    del pending[other]
+                    stopped.add(task.slot)
+            for stopped_slot in stopped:
+                del busy[stopped_slot], held[stopped_slot]
+                slots.pop(stopped_slot).kill()
+            limits = limits.at_most(max(1, len(busy)))
+            row_limits = limits.at_most(min(limits.most, len(ready)))
             if stage.clock is not None:
                 stage.clock.unlink(missing_ok=True)
             if stage.sealed is not None:
                 # The row is solved. Its numbers are read from its file instead.
                 publish(stage.job, stage.sealed)
-                release_staging(row)
-                return
-            if preparation is not None:
-                _forget_model(preparation, row)
-            plan[row] = planned[row]
-            waiting[row] = submissions[row]
-            emit(JobEvent("queued", row, None, None))
+            else:
+                if preparation is not None:
+                    _forget_model(preparation, row)
+                plan[row] = planned[row]
+                waiting[row] = submissions[row]
+                emit(JobEvent("queued", row, None, None))
+            release_staging(row)
+            start_rows()
 
         start_rows()
         looked = perf_counter()
@@ -2406,24 +2613,49 @@ def _execute_jobs(
             try:
                 wait = _MEMORY_CHECK_SECONDS if guarded else None
                 future, arrived = done.get(
-                    timeout=0.05 if watch_starts or poll_cancel else wait
+                    timeout=0.05 if watch_starts or poll_cancel or splitting else wait
                 )
             except Empty:
+                for progress in tuple(splitting.values()):
+                    left = progress.left()
+                    if left is not None and left <= 0:
+                        stage = progress.primary
+                        assert stage.job.timeout is not None
+                        result = _timed_out(stage.job, stage.job.timeout, "Row", None)
+                        stop_parts(progress)
+                        emit(
+                            JobEvent(
+                                "finished", stage.job.row, stage.kind, result["status"]
+                            )
+                        )
+                        publish(stage.job, result)
+                        release_staging(stage.job.row)
+                        free_slot(stage.slot)
                 continue
             check_cancelled()
             if (stage := pending.pop(future, None)) is None:
-                continue  # Its row went back into the queue.
+                continue  # A stopped worker can still report its cancellation.
             if not future.cancelled() and future.exception() is None:
-                peak = max(peak, future.result()[2])
+                _, value, memory = future.result()
+                peak = max(peak, memory)
                 solved += not (
-                    stage.kind == "build" or stage.preparing or stage.sealing
+                    stage.kind == "build"
+                    or stage.preparing
+                    or stage.sealing
+                    or stage.bounds is not None
+                    or isinstance(value, _Probe)
                 )
-            result = finish_stage(stage, future, arrived)
+            if stage.bounds is not None:
+                finished = react_to_part(stage, future)
+                if finished is None:
+                    continue
+                stage, result = finished
+            else:
+                result = finish_stage(stage, future, arrived)
             if result is not None:
                 publish(stage.job, result)
                 release_staging(stage.job.row)
-                del busy[stage.slot]
-                start_rows(stage.slot)
+                free_slot(stage.slot)
 
 
 def _run_jobs(
@@ -2645,7 +2877,8 @@ def run_jobs(
     replaces the old one first, and the records of the old study no longer count.
 
     With the limits of ``shared_limits`` a row can be stopped when free memory runs
-    out. It goes back into the queue and starts again, with fewer rows beside it.
+    out. Its time ranges stop with it. The row goes back into the queue and starts
+    again with a lower limit on workers.
 
     ``on_event`` is called on the thread of the caller. ``project_run`` can take a
     few values from each checked ``Run``; it has to be picklable and its time does not

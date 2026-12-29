@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         Model,
         Refused,
         Request,
+        Result,
         Results,
         Study,
         TimeStudy,
@@ -229,6 +230,23 @@ def _check_time_document(
         raise _time_document_error(answer.question, error) from error
 
 
+_PreparedTime: TypeAlias = "tuple[Request, Callable[[], Result[TimeStudy]], float]"
+
+
+def _sim_outputs(selection: TimeSelection | None) -> TimeOutputs | None:
+    if selection is None:
+        return None
+    from netlab_sim.frontend import Outputs
+
+    return Outputs(
+        delivery=selection.delivery,
+        tables_at=selection.tables_at,
+        loads=selection.loads,
+        recovery=selection.recovery,
+        fullest=selection.fullest,
+    )
+
+
 def _run_questions(
     model: Model,
     *,
@@ -239,6 +257,7 @@ def _run_questions(
     time_outputs: TimeSelection | None,
     publish: bool,
     time_documents: dict[str, dict] | None = None,
+    prepared_time: _PreparedTime | None = None,
 ) -> Run:
     """Answer selected questions; ``publish`` asks NetGraph for publication evidence.
 
@@ -335,17 +354,9 @@ def _run_questions(
                         ),
                     )
                 )
-            from netlab_sim.frontend import Outputs as SimOutputs
             from netlab_sim.frontend import run as run_time
 
-            if time_selection is not None:
-                time_readings = SimOutputs(
-                    delivery=time_selection.delivery,
-                    tables_at=time_selection.tables_at,
-                    loads=time_selection.loads,
-                    recovery=time_selection.recovery,
-                    fullest=time_selection.fullest,
-                )
+            time_readings = _sim_outputs(time_selection)
         elif time_selection is not None:
             raise Refused(
                 (
@@ -383,7 +394,18 @@ def _run_questions(
         issues: tuple[Issue, ...] = ()
         missing_inputs: tuple[str, ...] = ()
         try:
-            request = ask(model, name, answers=answers, results=recorded)
+            ready = (
+                prepared_time
+                if prepared_time is not None and prepared_time[0].question == name
+                else None
+            )
+            request = (
+                ready[0]
+                if ready
+                else ask(model, name, answers=answers, results=recorded)
+            )
+            if ready:
+                question_start = ready[2]
             failure_seeds = tuple(study.seed for study in request.studies)
             if request.solver == "netlab-sim":
                 from importlib.metadata import version
@@ -392,19 +414,22 @@ def _run_questions(
 
                 assert run_time is not None
                 try:
-                    timed = run_time(
-                        request,
-                        outputs=time_readings,
-                        gate=_make_gate(
+                    if ready:
+                        timed = ready[1]()
+                    else:
+                        timed = run_time(
                             request,
-                            solved,
-                            answers=answers,
-                            results=recorded,
-                            workers=workers,
-                        ),
-                        controller=_make_controller(request),
-                        repeatable_controller=True,
-                    )
+                            outputs=time_readings,
+                            gate=_make_gate(
+                                request,
+                                solved,
+                                answers=answers,
+                                results=recorded,
+                                workers=workers,
+                            ),
+                            controller=_make_controller(request),
+                            repeatable_controller=True,
+                        )
                     versions = {"netlab-sim": version("netlab-sim")}
                     prepare = getattr(model_api, "prepare_time_answer", None)
                     if prepare is None:

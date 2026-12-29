@@ -75,19 +75,26 @@ def fixed_limits(tasks: int) -> Limits:
 
 
 def shared_limits(
-    count: int, *, most: int | None = None, need: int | None = None, reserved: int = 0
+    count: int,
+    *,
+    most: int | None = None,
+    need: int | None = None,
+    reserved: int = 0,
+    time_ranges: bool = False,
 ) -> Limits:
     """Limits for ``count`` tasks that leave the machine usable for other work.
 
     Several tasks leave one processor and half of the free memory without what is
     ``reserved``. If ``need``, the memory of a task, is not known, a few start and show
     what they need. One task runs at a time if the free memory is not known.
+    With ``time_ranges``, a row can use spare places for ranges of its time runs.
     """
     processors = available_processors()
     if count > 1:
         processors = max(1, processors - 1)
     memory = max(0, (available_memory() or 0) - reserved) // 2
-    top = max(1, min(count, processors, count if most is None else most))
+    tasks = max(1, processors - (count == 1)) if time_ranges else count
+    top = max(1, min(tasks, processors, tasks if most is None else most))
     if need is not None or not memory:
         top = max(1, min(top, memory // (need or _UNKNOWN_NEED)))
         return Limits(top, top, processors, memory)

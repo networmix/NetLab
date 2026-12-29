@@ -1245,6 +1245,138 @@ def test_live_time_answer_owns_the_sequence_of_load_series(two_nodes, sim, monke
     assert len(reading.loads) == 1
 
 
+def _wait_in_extra_time_range(job, attempt, source, count, bounds):
+    from time import sleep
+
+    from netlab._time_ranges import _time_range
+
+    if source is not None:
+        sleep(30)
+    return _time_range(job, attempt, source, count, bounds)
+
+
+@pytest.mark.parametrize("case", ["ordinary", "swapped", "timeout", "memory"])
+def test_time_ranges_keep_their_preparation(
+    two_nodes, sim, tmp_path, monkeypatch, case
+):
+    from concurrent.futures import Future
+
+    from netlab import jobs as jobs_module
+    from netlab._time_ranges import _Probe, _time_range
+    from netlab.jobs import _timed
+    from netlab.machine import Limits
+    from netlab.tasks import TaskQueue
+
+    two_nodes["network"]["links"].update(
+        {
+            f"backup{i}": {"ends": ["A", "B"], "capacity": 10, "metric": 2 + i}
+            for i in range(5)
+        }
+    )
+    two_nodes["failures"]["cut"] = {"any": 1, "links": "**"}
+    timed = two_nodes["questions"]["timed"]
+    del timed["outages"]
+    timed["failures"] = "cut"
+    source = tmp_path / "model.yaml"
+    source.write_text(yaml.safe_dump(two_nodes))
+    job = ModelJob(
+        "time",
+        source,
+        tmp_path / "parallel.json",
+        names="timed",
+        workers=1,
+        time_outputs=TimeSelection(
+            delivery=True, recovery=True, fullest=True, tables_at=(0,)
+        ),
+    )
+    serial_job = replace(job, output=tmp_path / "serial.json")
+    limits = Limits(2, 2, 2)
+    assert run_jobs((serial_job,), processes=1)["time"].status == "completed"
+
+    def split(probe, places):
+        assert places == 2 and probe.count >= 4
+        return (2, 3), (3, probe.count)
+
+    started, events = [], []
+    range_queues, stopped = set(), set()
+    submit = TaskQueue.submit
+    kill = TaskQueue.kill
+
+    def remember_killed(queue):
+        stopped.add(queue)
+        return kill(queue)
+
+    def track(queue, function, *args, **kwargs):
+        if function is not _timed or args[0] is not _time_range:
+            return submit(queue, function, *args, **kwargs)
+        bounds = args[1][-1]
+        started.append(bounds)
+        range_queues.add(queue)
+        if case in ("memory", "timeout"):
+            return submit(
+                queue, function, _wait_in_extra_time_range, *args[1:], **kwargs
+            )
+        future = submit(queue, function, *args, **kwargs)
+        if case != "swapped" or bounds[0] == 2:
+            return future
+        exchanged = Future()
+
+        def take(part_future):
+            try:
+                begin, part, peak = part_future.result()
+                exchanged.set_result(
+                    (
+                        begin,
+                        replace(part, attempt=replace(part.attempt, id="other")),
+                        peak,
+                    )
+                )
+            except Exception as error:
+                exchanged.set_exception(error)
+
+        future.add_done_callback(take)
+        return exchanged
+
+    monkeypatch.setattr(_Probe, "remaining", split)
+    monkeypatch.setattr(TaskQueue, "submit", track)
+    if case == "timeout":
+        job = replace(job, timeout=5)
+    if case == "memory":
+        limits = replace(limits, processors=3, memory=2**40)
+        monkeypatch.setattr(TaskQueue, "kill", remember_killed)
+        monkeypatch.setattr(jobs_module, "_MEMORY_CHECK_SECONDS", 0)
+        monkeypatch.setattr(
+            jobs_module, "available_memory", lambda: -(len(started) == 2)
+        )
+    result = run_jobs((job,), processes=limits, on_event=events.append)["time"]
+    assert len(started) == 2 and started[0] == (2, 3)
+    if case == "timeout":
+        assert result.status == "timeout"
+        assert result.issues[0]["args"]["seconds"] == 5
+        return
+    if case == "swapped":
+        assert result.status == "failed"
+        assert any(
+            "does not match its row preparation" in issue["message"]
+            for issue in result.issues
+        )
+        return
+    if case == "memory":
+        assert stopped == range_queues
+        assert [event.kind for event in events].count("queued") == 2
+        assert [event.kind for event in events].count("published") == 1
+    assert result.status == "completed", result.issues
+    normalized = []
+    for path in (job.output, serial_job.output):
+        record = json.loads(path.read_text())
+        record.pop("content_sha256")
+        record.pop("duration")
+        for question in record["questions"]:
+            question.pop("duration")
+        normalized.append(record)
+    assert normalized[0] == normalized[1]
+
+
 def test_time_record_matches_full_validation(two_nodes, sim, tmp_path, monkeypatch):
     job = ModelJob(
         "time",

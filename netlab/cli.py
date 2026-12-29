@@ -544,7 +544,9 @@ def _run_files(
     from .run_record import PublicationError
     from .views import summary_text, summary_view
 
-    processes = shared_limits(len(jobs)) if args.jobs is None else args.jobs
+    processes = (
+        shared_limits(len(jobs), time_ranges=True) if args.jobs is None else args.jobs
+    )
     if args.jobs is None and len(jobs) > 1:
         _write(f"rows: {processes}", sys.stderr)
     published: dict[str, str | None] = {}
