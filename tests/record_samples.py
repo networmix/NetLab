@@ -37,6 +37,24 @@ def viewed_cases_of(record: dict, name: str, study: int = 0) -> list[dict]:
     return [unfold_case(answer, study, index) for index in range(len(cases))]
 
 
+def fail_placement(record: dict, question: str, index: int, reason: str) -> None:
+    """Keep the plan facts of a case whose solver reported no measurement."""
+    study = answer_of(record, question)["result"]["studies"][0]
+    case = study["cases"][index]
+    plan = ("index", "down", "drop", "circuits", "causes", "cause_weights", "chance")
+    study["cases"][index] = {
+        **{field: case[field] for field in plan},
+        "readings": dict.fromkeys(case["readings"], {"unavailable": "failed"}),
+        "failed": {"kind": "reaction", "message": reason, "in_source": True},
+    }
+    if "selected_cases" in study:
+        remaining = [each for each in study["selected_cases"] if each != index]
+        if remaining:
+            study["selected_cases"] = remaining
+        else:
+            del study["selected_cases"]
+
+
 def measured_column(answer: dict, name: str, index: int, study: int = 0) -> list:
     """Edit one measured column of a placement case, taking a copy if shared."""
     cases = answer["result"]["studies"][study]["cases"]

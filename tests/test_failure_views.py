@@ -25,6 +25,7 @@ from netlab._view_moment import steps
 from netlab.artifacts import fingerprint
 from netlab.run_record import RecordError, _content_digest
 from netlab.views import RunExplorer
+from tests.record_samples import fail_placement
 
 pytest.importorskip("netlab_sim")
 _MODELS = Path(__file__).parent / "data/models"
@@ -148,10 +149,8 @@ def test_a_measured_run_does_not_replace_a_failed_placement(tmp_path):
     question = next(one for one in record["questions"] if one["name"] == "static")
     document = question["observation"]["document"]
     cases = document["answers"][0]["result"]["studies"][0]["cases"]
-    keep = ("index", "down", "drop", "circuits", "causes", "cause_weights", "chance")
     reason = "No stable forwarding"
-    cases[case] = {field: cases[case][field] for field in keep}
-    cases[case]["failed"] = {"kind": "reaction", "message": reason, "in_source": True}
+    fail_placement(record, "static", case, reason)
     question["expected"]["answer_sha256"] = fingerprint(document)
     record["content_sha256"] = _content_digest(record)
     path.write_text(json.dumps(record))

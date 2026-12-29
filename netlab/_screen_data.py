@@ -1110,15 +1110,10 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
                     {"question": outcome.name, "ref": ref.view(), **view}
                 )
         observation = question.get("observation")
-        if not observation:
+        if not observation or outcome is None or outcome._inner is None:
             continue
-        assert outcome is not None and outcome._inner is not None
         answer = outcome._inner
-        scales = (
-            iter(outcome.cases)
-            if outcome is not None and outcome.type == "max_scale"
-            else iter(())
-        )
+        scales = iter(outcome.cases) if outcome.type == "max_scale" else iter(())
         for index, study in enumerate(answer["result"]["studies"]):
             timed = "runs" in study
             time_runs = run[question["name"]].time_studies[index].runs if timed else ()

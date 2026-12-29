@@ -11,7 +11,7 @@ from netlab._screen_study import ScreenStudy
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.views import facts
-from tests.record_samples import cases_of
+from tests.record_samples import fail_placement
 
 _MODELS = Path(__file__).parent / "data/models"
 
@@ -264,16 +264,7 @@ def test_failed_case_preserves_causes_without_fabricating_readings(tmp_path):
     run_jobs((job,))
     record = json.loads(job.output.read_text())
     (question,) = record["questions"]
-    wire = cases_of(record, "static")
-    kept = ("index", "down", "drop", "circuits", "causes", "cause_weights", "chance")
-    wire[1] = {
-        **{field: wire[1][field] for field in kept},
-        "failed": {
-            "kind": "reaction",
-            "message": "No stable forwarding",
-            "in_source": True,
-        },
-    }
+    fail_placement(record, "static", 1, "No stable forwarding")
     question["expected"]["answer_sha256"] = fingerprint(
         question["observation"]["document"]
     )

@@ -18,7 +18,7 @@ from netlab.artifacts import fingerprint
 from netlab.jobs import _publish
 from netlab.results import Batch, Leaf, Pair, Quantity
 from netlab.views import RunExplorer, ScreenStudy, case_screen_view, table_view
-from tests.record_samples import cases_of, units, viewed_cases_of
+from tests.record_samples import fail_placement, units, viewed_cases_of
 from tests.test_run_model import DIAMOND
 
 _DATA = Path(__file__).parent / "data/models"
@@ -544,18 +544,9 @@ def test_recorded_failure_is_distinct_from_a_measured_zero(tmp_path):
 
     record = json.loads(job.output.read_text())
     (question,) = record["questions"]
-    wire = cases_of(record, "static")
     # A worker can report this typed solver failure in place of its measurements.
     # Begin with a real record and keep the case and population facts unchanged.
-    keep = ("index", "down", "drop", "circuits", "causes", "cause_weights", "chance")
-    failed_readings = dict.fromkeys(wire[1]["readings"], {"unavailable": "failed"})
-    wire[1] = {field: wire[1][field] for field in keep}
-    wire[1]["readings"] = failed_readings
-    wire[1]["failed"] = {
-        "kind": "reaction",
-        "message": "No stable forwarding",
-        "in_source": True,
-    }
+    fail_placement(record, "static", 1, "No stable forwarding")
     question["expected"]["answer_sha256"] = fingerprint(
         question["observation"]["document"]
     )
