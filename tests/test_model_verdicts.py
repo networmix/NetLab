@@ -385,7 +385,10 @@ def test_the_record_binds_each_answer_to_its_question_view_and_versions(
     other = answer_of(failover, "under_cut")
     one = "observation.document does not hold one max_scale answer to this question"
     for change, message in (
-        (lambda doc, _: doc["answers"][0].update(question="margin_none"), one),
+        (
+            lambda doc, _: doc["answers"][0].update(question="margin_none"),
+            "answers /answers/0/result/studies/0/name: differs",
+        ),
         (
             lambda doc, _: doc["provenance"].update(view_digest="sha256:" + "0" * 64),
             "answers /provenance/view_digest: the answers are for another network",

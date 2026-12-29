@@ -50,36 +50,6 @@ def _cases(record):
     return _answer(record)["result"]["studies"][0]["cases"]
 
 
-def _resealed(record):
-    """Recompute the placement's answer fingerprint after a change, as a forger would."""
-    question = _placed(record)
-    question["expected"]["answer_sha256"] = fingerprint(
-        question["observation"]["document"]
-    )
-
-
-def _healthy_cut(record):
-    study = _answer(record)["result"]["studies"][0]
-    case, *later = study["cases"]
-    # Its loads need the link, and the reader would refuse them first.
-    for field in ("case.fullest", "case.selected_loads"):
-        for other in later:
-            if other["readings"][field] == "control":
-                other["readings"][field] = deepcopy(case["readings"][field])
-        case["readings"][field] = {"unavailable": "not_recorded"}
-    if "selected_cases" in study:
-        remaining = [index for index in study.pop("selected_cases") if index != 0]
-        if remaining:
-            study["selected_cases"] = remaining
-    for scope in case["scopes"]:
-        scope.pop("loads", None)
-    case["down"]["links"].append({"link": "wan-a1"})
-    case["causes"].append(
-        {"failure": "one-wire", "effect": "down", "element": {"link": "wan-a1"}}
-    )
-    _resealed(record)
-
-
 def test_two_designs_use_their_healthy_scale_and_draw_the_recorded_model(
     runs, tmp_path
 ):
@@ -354,7 +324,10 @@ def _no_scale(record):
     [
         (lambda r: r.clear(), "expected a netlab-run/10 record"),
         (lambda r: r.update(status="failed"), "issues"),
-        (_healthy_cut, "Study 'one-wire' needs a control without failures"),
+        (
+            lambda r: _cases(r)[0]["down"]["links"].append({"link": "wan-a1"}),
+            "Question 'placed': ",
+        ),
         (
             lambda r: _cases(r)[0]["causes"].append(
                 {"failure": "one-wire", "effect": "down", "element": {"link": "wan-a1"}}

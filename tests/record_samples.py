@@ -57,6 +57,7 @@ def fail_placement(
         "cause_weights",
         "chance",
         "occurrences",
+        "trace",
         "demand_factors",
     )
     study["cases"][index] = {

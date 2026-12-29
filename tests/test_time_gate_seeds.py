@@ -214,7 +214,7 @@ def test_gate_limit_belongs_to_the_gate_question(tmp_path):
     question["expected"]["answer_sha256"] = fingerprint(document)
     with pytest.raises(
         ValueError,
-        match="checks/0/violations/0/limit: question 'operating/one-more' has another max_loss",
+        match="violations/0/key: the gate question has no max_loss at this place",
     ):
         _publish(job, record)
 
@@ -779,7 +779,7 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
     tampered.write_text(json.dumps(changed))
     with pytest.raises(
         ValueError,
-        match="Question 'timed': .*study.seed does not match the effective model",
+        match="Question 'timed': .*/seed: must be 3, by question 'timed'",
     ):
         read_run(tampered)
 

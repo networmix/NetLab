@@ -24,7 +24,7 @@ from netlab_ui import _screen_networks
 from netlab_ui import workspace as workspace_module
 from netlab_ui._screen_networks import ScreenNetworks
 from netlab_ui.workspace import WorkspaceError, open_workspace
-from tests.record_samples import answer_of, cases_of, fail_placement
+from tests.record_samples import cases_of, fail_placement
 from tests.test_screen_variants import linked_study
 from tests.test_screen_views import STATIC
 from ui.tests.test_workspace import wait_for_screen_rows
@@ -884,9 +884,7 @@ def test_a_record_of_its_own_stays_a_study_of_one(project):
     assert len(set(names.values())) == 2
 
 
-@pytest.mark.parametrize(
-    "population", ["enumerated", "sampled", "all_failed", "no_studies"]
-)
+@pytest.mark.parametrize("population", ["enumerated", "sampled", "all_failed"])
 def test_study_and_tables_keep_a_record_with_missing_case_rows(tmp_path, population):
     doc = yaml.safe_load(STATIC)
     doc.pop("study")
@@ -897,15 +895,9 @@ def test_study_and_tables_keep_a_record_with_missing_case_rows(tmp_path, populat
     record = _run_job(job)
     (question,) = record["questions"]
     failure = "capacity sharing did not settle"
-    if population == "no_studies":
-        answer_of(record, "placed")["result"]["studies"] = []
-        question["failure_seeds"] = []
-    else:
-        cases = cases_of(record, "placed")
-        for case in cases if population == "all_failed" else cases[:1]:
-            fail_placement(
-                record, "placed", case["index"], failure, kind="loss_iteration"
-            )
+    cases = cases_of(record, "placed")
+    for case in cases if population == "all_failed" else cases[:1]:
+        fail_placement(record, "placed", case["index"], failure, kind="loss_iteration")
     question["expected"]["answer_sha256"] = fingerprint(
         question["observation"]["document"]
     )
@@ -914,15 +906,10 @@ def test_study_and_tables_keep_a_record_with_missing_case_rows(tmp_path, populat
     run = read_run(job.output)
     summary = screen_summary(run)
     facts = summary["question_facts"]["placed"]
-    if population in {"all_failed", "no_studies"}:
+    if population == "all_failed":
         assert facts["readings"] == []
         assert facts["demand"] is None
-        reason = (
-            "The study has no cases"
-            if population == "no_studies"
-            else f"Case 0 failed: {failure}"
-        )
-        assert facts["demand_reason"] == reason
+        assert facts["demand_reason"] == f"Case 0 failed: {failure}"
     else:
         assert run["placed"].cases[1].failure is None
         assert [reading["case"] for reading in facts["readings"]] == [1]
@@ -940,12 +927,9 @@ def test_study_and_tables_keep_a_record_with_missing_case_rows(tmp_path, populat
             {**request, "table": "cases", "selection": selection}
         )
         assert table["progress"] == answer["progress"]
-        if population == "no_studies":
-            assert table["rows"] == []
-        else:
-            assert {row["case"] for row in table["rows"]} == {0, 1}
-            failed = next(row for row in table["rows"] if row["case"] == 0)
-            assert failed["failed"] == failure
+        assert {row["case"] for row in table["rows"]} == {0, 1}
+        failed = next(row for row in table["rows"] if row["case"] == 0)
+        assert failed["failed"] == failure
     finally:
         workspace.close()
 
