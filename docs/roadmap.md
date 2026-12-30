@@ -232,10 +232,6 @@ These items are not scheduled. Each entry says what the item is and why it waits
   row counts. Rows compete for CPU time and their answers stay the same. When batches need this, read
   the Linux cgroup's `cpu.max` alongside the memory limit and check nested limits and manual overrides.
 
-- **Order numbers in the Files menu.** The file list still orders names as text, so `line10.yaml` comes
-  before `line2.yaml`. Use the numeric name order already used for result rows when projects with
-  numbered files need it. Preserve directory grouping and a stable order for leading zeros.
-
 - **Pair Differences by row name when requested.** Folder comparisons pair saved answers by their
   coordinates. Two individual records can already be compared directly. If users need to compare
   whole studies whose row names stay stable while coordinates change, add an explicit pairing by name

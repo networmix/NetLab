@@ -13,6 +13,8 @@ from pathlib import Path
 from secrets import token_hex
 from typing import BinaryIO
 
+from netlab._order import by_number
+
 from .errors import WorkspaceError
 
 Relative = tuple[str, ...]
@@ -259,7 +261,7 @@ class ProjectFiles:
                 elif _regular(info) and (kind := file_kind(entry.name)) is not None:
                     found.append((entry.name, kind))
         return sorted(
-            found, key=lambda item: (item[1] != "folder", item[0])
+            found, key=lambda item: (item[1] != "folder", by_number(item[0]))
         ), depth_limited
 
     def read(

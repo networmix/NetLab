@@ -246,6 +246,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 #### Workspace
 
+- **File menu**: numbers in names sort by value, so `line2.yaml` comes before
+  `line10.yaml`.
 - **Opening results**: after a run in the workspace, Study and the first page of each
   record open at once, because the process that solves a row also stores what they show.
   That page stays in a cache, so a record that you open again shows it at once too, and

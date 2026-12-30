@@ -179,6 +179,25 @@ def test_directory_lists_only_supported_regular_entries(tmp_path):
         workspace.close()
 
 
+def test_directory_orders_numbers_in_names(tmp_path):
+    for name in ("folder10", "folder2"):
+        (tmp_path / name).mkdir()
+    for name in ("line10.yaml", "line2.yaml", "line02.yaml"):
+        (tmp_path / name).write_text("network: {}\n", encoding="utf-8")
+
+    workspace = open_workspace(tmp_path)
+    try:
+        assert [item["name"] for item in workspace.project_view()["files"]] == [
+            "folder2",
+            "folder10",
+            "line02.yaml",
+            "line2.yaml",
+            "line10.yaml",
+        ]
+    finally:
+        workspace.close()
+
+
 def test_single_file_does_not_authorize_siblings(tmp_path):
     first = tmp_path / "a.yaml"
     first.write_text("network: {}\n", encoding="utf-8")

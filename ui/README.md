@@ -247,6 +247,9 @@ If there are earlier ones, **Saved results** beside the tabs lists them all with
 the outcome. Without an open model, the page lists the saved results of the project. You can
 also give `netlab ui` a project directory, a model or a record to open it.
 
+The file menu lists folders first and sorts numbers in names by value, so
+`line2.yaml` comes before `line10.yaml`.
+
 The pages of a result name the model that was run in the header, and its tooltip has the
 path of the record. From there you can go on to the model with **Model**, or press
 **Run** to run it as it is now, with your changes if it is open in the editor. The
