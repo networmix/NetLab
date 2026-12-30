@@ -18,7 +18,9 @@
 
 `netlab.views` turns results into plain data for a program or a screen. The examples
 need the NetLab source tree with the [development environment](development.md) active.
-Save each one as a Python script and run it from the root of the tree.
+Unless a section continues a previous example or names a different directory,
+save each example as a Python script and run it from the root of the tree.
+Use fresh output paths when repeating examples that save records.
 
 ## Run a NetLab-Model model in Python
 
@@ -45,9 +47,13 @@ and only 5 Gb/s arrives.
 
 ### Select questions
 
-`names` takes one selector or a sequence of them. Without it NetLab runs every question
-of the model. A selector must match exactly one question under the address rules of
-NetLab-Model. `stale` and `/stale` are the same question at the top level, `/night/grow`
+`names` takes one selector or an ordered iterable of selectors. By default
+NetLab runs all questions. If a maintenance `gate` uses questions whose demand
+varies with time and which specify no `at`, NetLab leaves them to the gate
+unless this would leave no questions to run.
+
+A selector must match exactly one question under the address rules of NetLab-Model.
+`stale` and `/stale` are the same question at the top level, `/night/grow`
 is a question inside a group, and `**/grow` finds it if it is the only one with this
 name. If a selector matches nothing, several questions or a group, the run is refused
 before anything is solved.
@@ -171,9 +177,13 @@ that reads prepared answers.
 `outputs=` and `time_outputs=` ask for more data than the answers need. They take a
 `StaticSelection` and a `TimeSelection`, which check their options, and not a plain
 dictionary. `Run.outputs` and `Run.time_outputs` return the selection, so you can use it
-again. [Time runs](time_runs.md) describes the time outputs. In a run in the same
-process, `outcome.answer` is the complete answer of the model, with the diagnostics of
-the engine if there are any.
+again. In the current process, `run` keeps the [time outputs](time_runs.md)
+you request. Its `outcome.answer` includes any diagnostics from the engine.
+
+For an ordinary model, `run_jobs` with `ModelJob(time_outputs=None)` keeps
+delivery, recovery steps and the busiest link direction by utilization in each
+interval. Pass `TimeSelection()` for loss readings alone. Declared studies and
+recipe builds keep the readings they select.
 
 `StaticSelection(loads=True)` keeps the traffic on every link of a computed placement,
 and so does `edge_flows=True`. `case.loads` has the rates first by scope, as `(kind,
@@ -443,13 +453,14 @@ time run both the writer and the reader compare the horizon, the quiet time and 
 precision with the model. A valid partial time run can be read for the period that it
 covers, but has no reuse key.
 
-Use `run.model_text` to read the exact authored text of a saved run. For a study
-use `plan.model_text(row)` for a named row or `plan.model_text()` when there is
-one archived source. The plan archives a file-backed SDK model from its
-published record. These methods return `None` when no archived text is
-available for the requested source. `model_text_changes(recorded, current)`
-accepts text or UTF-8 bytes and returns the differing written values with their
-paths. It ignores presentation such as line endings and comments.
+For a single model, `run.model_text` gives the original text of the file. If
+the file declares a study, read it from the plan with `plan.model_text(row)`
+for a named row or `plan.model_text()` for a single archived source. For SDK
+jobs built from model files, the plan collects the text from the published
+records. These accessors return `None` when the source text is unavailable.
+
+`model_text_changes(recorded, current)` accepts text or UTF-8 bytes and returns
+the differing written values with their paths. It ignores presentation such as line endings and comments.
 
 A file that `read_run` or `read_header` refuses raises `RecordError`, a `ValueError` whose `issue` has
 the reason as a code in `rule`:
@@ -471,8 +482,8 @@ The batch and the plan keep the order in which you gave the jobs.
 
 ## List the records of a folder
 
-`read_header` reads only the first fields of a record, so it takes the same short time
-for a record of any size:
+`read_header` reads at most the first 64 KiB of a record. Use it to list a
+folder without loading the answers.
 
 ```python
 from pathlib import Path
@@ -495,6 +506,15 @@ new directory for each batch. `run_jobs` checks all output names and `plan_path`
 it starts any work or sends an event, and `write_plan` checks its name before it writes.
 If a file appears at one of the names in the meantime, it is kept and the write fails.
 Records that were already saved remain.
+
+Pass `plan_path` to save a declared study's plan before the first record.
+NetLab updates the plan as it publishes rows. `batch.plan_sha256` gives the
+digest of the finished plan.
+
+To [reuse answers after a price change](run_record_identity.md#reuse-answers-after-changing-prices),
+pass `previous={row: path}` with the earlier record for each row. NetLab
+rebuilds the model and checks the inputs, settings and packages. If it cannot
+reuse the answers, it solves the row again.
 
 `overwrite=True` replaces a file in one step. This can make an [earlier
 plan](study_plan.md#save-the-study) unusable, because it refers to the old record. Any
@@ -526,22 +546,25 @@ read again.
 ## Follow and cancel a batch
 
 `run_jobs` calls `on_event` with a `JobEvent` for each step of a row. The calls come one
-after another on the thread that called `run_jobs`. An event has `kind`, `row`, `stage`,
-`status` and `content_sha256`:
+after another on the thread that called `run_jobs`. Events compare equal when
+`kind`, `row`, `stage` and `status` match. The event kinds follow the row through
+the batch.
 
 - `queued` comes for every row, in the order of the jobs. It comes again for a row that
   was stopped because free memory ran out and that will start once more, which happens
-  only with the limits of `shared_limits`;
+  only with the limits of `shared_limits`.
 - `started` and `finished` surround each stage, `build` or `solve`, and `finished` has
-  its status. A row whose build failed has no `solve`;
-- `published` follows when the record is saved, also for a refused row. Only this event
-  has `content_sha256`, which is the `Run.content_sha256` of the record. If `run_jobs`
-  got a `report`, or the jobs come from a file with a `study`, the event has the
-  settings as `report`, with the questions that the metrics read. If the record cannot
-  be saved, the event does not come;
+  its status. A row whose build failed has no `solve`.
+- `published` follows a successful save, including a refused row. It carries
+  `Run.content_sha256` as `content_sha256` and the file's digest and size in bytes
+  as `file_sha256` and `file_size`. If you passed a `report` or the file declares
+  a study, `report` includes the questions selected for its metrics.
 - `cancelled` replaces what is still missing when the batch is cancelled.
 
-Events are equal if their first four fields are.
+To receive a few readings with each `published` event, pass a picklable
+`project_run` function to `run_jobs`. It takes a checked `Run` and returns a
+dictionary for `event.projection`. Its time falls outside the solve timeout.
+An exception from this function ends the batch.
 
 `build_timeout` limits each row's build and `ModelJob(timeout=...)` limits its solve,
 both in positive seconds. Time runs from the start in the worker until the result
@@ -622,19 +645,28 @@ which the built-in steps leave their results. A later call takes over every step
 the first one that has changed, by its parameters, its files or the versions of the
 packages.
 
-A map from Census data can take minutes. With `reuse`, a `geography_from_census` step
-that is not in the directory yet is therefore built only if you state `upto` and a
-`build_timeout` of at most 600 seconds. If it is step 2, build it once and check the
-whole recipe later with the same directory:
+This script builds the first two nodes and reuses them when it adds the third.
+Keep the main guard because a timed preview starts a worker process.
 
 ```python
 from pathlib import Path
-from netlab import preview
 
-cache = Path("preview-cache")
-model_through_census = preview(job, upto=2, reuse=cache, build_timeout=600)
-checked_model = preview(job, reuse=cache, build_timeout=30)
+from netlab import ModelJob, preview
+
+if __name__ == "__main__":
+    steps = tuple({"add": {"network": {"nodes": {name: {}}}}} for name in "ABC")
+    job = ModelJob("draft", {}, Path("draft.run.json"), recipe=steps)
+    cache = Path("preview-cache")
+    prefix = preview(job, upto=2, reuse=cache, build_timeout=600)
+    complete = preview(job, reuse=cache, build_timeout=30)
+    assert tuple(prefix.nodes.addresses) == ("A", "B")
+    assert tuple(complete.nodes.addresses) == ("A", "B", "C")
 ```
+
+A map from Census data can take minutes. With `reuse`, building an uncached
+`geography_from_census` step requires an explicit `upto` and a `build_timeout`
+of at most 600 seconds. If it is step 2, the same two calls build the map once
+and reuse it when checking the whole recipe.
 
 `on_step` is called in your process with a `PreviewStep`, which has the index, the name
 and the status of a step: `started`, `finished` or `reused`. Set the `threading.Event`
@@ -683,7 +715,7 @@ failures:
   one-link: {links: fabric, any: 1}
 """, name="fabric.yaml"))
 print(selection_counts(model)["failures"])
-# {'one-spine': {'nodes': 2}, 'one-link': {'links': 8}}
+# {'one-link': {'links': 8}, 'one-spine': {'nodes': 2}}
 print(attribute_value_counts(model))
 # {'nodes': {'role': [['leaf', 4], ['spine', 2]]}, 'links': {}, 'physical': {}}
 ```
@@ -1007,14 +1039,13 @@ lists have the same kind of failure, `apart` says what their questions ask diffe
 such as the scale of the demand. Without `question`, `list` is the first one that lost
 traffic. If none did, it is the first with failures.
 
-A run over time joins the case of a placement if both questions offer the same by their
-definitions and the same elements fail. The demands, the seed of the draws and the time
-of the failure must be the same, and equal totals are not enough. Every placement that
-asks the same has the run. If several runs followed one case, the case takes one whose
-routes came to rest, before that one that recorded its loss, and before that one of its
-own failure policy. `time` in `failure()` names the question, the study and the run that
-it took. To open another of them, name it with `run` in place of `case`:
-`failure(question, study, run=...)` always reads that run.
+NetLab links a time run to every placement case with the same demand
+definitions, draw seed, failed elements and failure time. Two questions can
+offer the same total traffic and still differ in what each demand offers. If several runs match one case, NetLab prefers a run
+whose routes settled. It breaks ties by preferring recorded loss, then the
+case's own failure policy, then record order. The `time` field of `failure()`
+identifies the selected question, study and run. To open a specific run, call
+`failure(question, study, run=...)`.
 
 One row then has the loss `during` and `after` convergence:
 
@@ -1260,9 +1291,11 @@ For a proved range of delivery within a delay limit, `Case.delay_within`
 gives two `Quantity` endpoints in `Delay.within` and two exact fractions in
 `Delay.share`. Exact readings use a single value. A `max_delay` violation
 has the corresponding range of late shares in `value`, in ascending order.
-`StaticStudy.least_delay_share` gives the least share over the answered cases.
-With overlapping ranges, its lower and upper bounds can come from different
-cases. `worst_delay_case` gives the case that proves the upper bound.
+`StaticStudy.least_delay_share` takes the minimum over the healthy reference
+and positive-weight cases with a measured share. Its bounds can come from
+different cases. `worst_delay_case` and `worst_delay` identify the case and
+group that prove the upper bound. [Ties](../metrics.md#delay-within-a-bound)
+favor exact readings, then case and group order.
 
 Some sections of `facts` take another argument:
 
@@ -1388,11 +1421,16 @@ nodes of a site, and the `bundles` of links between them. Name the places in `op
 `ref`. That of a city is `{"kind": "city", "id": 3}`, with its position in `cities`.
 Without `opened` you get up to four places with a failure inside, the greatest loss
 first, and `insets_total` counts them all. With `demand`, the ends of that demand are
-given in `demand` and marked in the parts, even if it lost nothing. For a run with a
-demand `east` and at least four cities the call is:
+given in `demand` and marked in the parts, even if it lost nothing. The next
+three blocks form one script using `arpanet.run.json` saved above.
 
 ```python
-view = explorer.sites(question, offset, demand="east", opened=[{"kind": "city", "id": 3}])
+from netlab import read_run
+from netlab.views import RunExplorer
+
+explorer = RunExplorer(read_run("arpanet.run.json"))
+question, offset = "loss-one-link", 1
+view = explorer.sites(question, offset, demand="all-pairs", opened=[{"kind": "city", "id": 3}])
 ```
 
 Without coordinates, sites and parts have a `row`: the number of links from the nearest
@@ -1411,7 +1449,8 @@ a, b = (view["sites"][end]["ref"] for end in view["lines"][0]["ends"])
 between = explorer.objects(question, offset, sites=[a, b])
 inside = explorer.objects(question, offset, sites=[a])  # its nodes and links
 passing = explorer.objects(question, offset, through=a)
-print(passing["through"])  # {"text": "2 links, 1 down", "capacity": 200.0, "unit": "Gb/s"}
+print(passing["through"])
+# {'text': '9 links, 1 down', 'capacity': 450.0, 'unit': 'kb/s'}
 ```
 
 `through` keeps the links that pass a node, a place or an element of a route. A link
@@ -1433,8 +1472,10 @@ then:
 ```python
 from fractions import Fraction
 
-then = explorer.sites_at("timed", 0, 0, Fraction(3, 2))
-down = explorer.objects_at("timed", 0, 0, Fraction(3, 2), down=True)
+instant = Fraction(3, 2)
+then = explorer.sites_at("one-link-in-time", 0, 1, instant)
+down = explorer.objects_at("one-link-in-time", 0, 1, instant, down=True)
+assert down["total"] == 1
 ```
 
 ### Restore a selection
@@ -1692,13 +1733,14 @@ Two files that you name are compared whatever they are called. If you have both 
 open, `netlab.views.compared_failures(before, after)` puts the same readings at the
 failures that `RunExplorer(before).failures()` lists, by the number of each `case`. The
 largest readings are then those of the listed failures on each side, and a draw stands
-beside the other only if the same elements fail in both:
+beside the other only if the same elements fail in both. This example uses the
+records from the [shared duct example](../README.md#run-and-build-models-from-the-command-line).
 
 ```python
 from netlab import read_run
 from netlab.views import compared_failures
 
-before, after = (read_run(f"results/{name}.run.json") for name in ("old", "new"))
+before, after = (read_run(f"records/{name}.run.json") for name in ("shared", "rerouted"))
 for listed in compared_failures(before, after)["lists"]:
     print(listed["question"], listed["metrics"]["after"])
     for row in listed["rows"]:
@@ -1964,7 +2006,10 @@ It is `None` if nothing differs. The record has only fingerprints of the axes an
 variables, so the answer names those that changed without their old values.
 
 The network and the demands are compared separately, by the models that NetLab builds
-for the same coordinates:
+for the same coordinates. After the [two capacity runs](cli.md#compare-two-runs-after-an-edit),
+run this script beside `capacity.yaml`. The study settings are unchanged, so the
+first line prints `None`. The second shows that the rate of demand `d` rose
+from 12 to 16.
 
 ```python
 from pathlib import Path
@@ -1973,7 +2018,7 @@ from netlab import read_run, study_changes
 from netlab.study_file import read_study_file
 from netlab_model import changes
 
-recorded = read_run("records/capacity-1.run.json")
+recorded = read_run("results/capacity-1/capacity-1.run.json")
 current = read_study_file(Path("capacity.yaml"), output_dir=Path("records"))
 print(study_changes(recorded, current))
 matching = next(job for job in current.jobs if job.coordinates == recorded.coordinates)

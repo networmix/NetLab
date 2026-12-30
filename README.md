@@ -46,7 +46,7 @@ To generate a map from Census data or a traffic matrix by gravity or random hose
 install `'netlab[geography]'` instead.
 
 When upgrading from 0.11, keep the original sources so that you can rebuild saved
-models and run the studies again. See the [0.12 migration notes](CHANGELOG.md#installation-files-and-models)
+models and run the studies again. See the [0.12 migration notes](https://github.com/networmix/NetLab/blob/v0.12.0/CHANGELOG.md#installation-files-and-models)
 for the formats that changed.
 
 ipSpace's `networklab` also installs a command called `netlab`. If you use
@@ -135,10 +135,12 @@ Each question has a line with its answer. Both questions check two cases: case 0
 is the healthy network, and in case 1 the failure has happened. `held in 2 of 2
 cases` means that all 80 Gb/s reached DC2 in both. In the shared and the
 upgraded design the duct cut leaves nothing, so `duct-cut` is violated, with
-case 1 as the worst. `BW@90` is the share of the healthy delivery that arrives
-in at least 90% of the cases, by weight, and `BAC` is the weighted
-[average share](https://github.com/networmix/NetLab/blob/v0.12.0/metrics.md#capacity-and-delivered-bandwidth)
-over the cases. The lines below give the chances of a loss and of a broken bound.
+case 1 as the worst.
+
+NetLab divides each case's delivery by the healthy delivery and caps the share
+at 1. `BW@90` is the largest share reached in at least 90% of the cases by
+weight, and `BAC` is the [weighted mean of the shares](https://github.com/networmix/NetLab/blob/v0.12.0/metrics.md#capacity-and-delivered-bandwidth).
+The lines below give the chances of a loss and of a broken bound.
 These questions treat the failure as certain, so the numbers describe case 1 alone
 and do not say how much of the time the network is up. A violated bound is an answer
 like any other, and the command still exits with code 0.
