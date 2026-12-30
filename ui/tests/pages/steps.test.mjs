@@ -124,16 +124,20 @@ test("the Census step has the parameters that NetLab-TopoGen describes", async (
   same(spec.fields.find(one => one.name === "settings").inner, known.settings);
 });
 
-test("a name with a comma stays one name in the lists of cities", () => {
+test("a list of cities has one name on a line, and takes the list of a refusal as it is", () => {
   const cities = steps.find(one => one.name === "geography_from_census").fields.find(one => one.name === "settings").inner.find(one => one.name === "clustering").inner;
   for (const name of ["override_metro_clusters", "exclude_metro_clusters"]) {
-    const spec = cities.find(one => one.name === name), saved = [];
-    const typed = (value, said) => { const node = control(spec, value, next => { saved.push(next); }); node.after = line => { saved.push(line.children[0].textContent); }; node.value = said; node.listeners.change(); return [node.attributes.value, saved.pop()]; };
-    // The second is a pattern as NetLab-TopoGen writes it when it refuses a city without a connected road.
-    const patterns = ["Laredo", "^McAllen, TX$", "^St\\. Louis, MO--IL$"], shown = "Laredo, '^McAllen, TX$', '^St\\. Louis, MO--IL$'";
-    assert.deepEqual(typed(undefined, shown)[1], patterns);
-    assert.deepEqual(typed(patterns, `${shown}, Akron`), [shown, [...patterns, "Akron"]], "one more name leaves the others as they were");
-    assert.deepEqual(typed(["Akron"], "'McAllen, TX"), ["Akron", text.record.needQuotes], "a quote that is not closed is refused");
+    const spec = cities.find(one => one.name === name);
+    const shown = value => control(spec, value, () => {}).textContent;
+    const typed = said => { let saved; const node = control(spec, undefined, next => { saved = next; }); node.after = line => { saved = line.children[0].textContent; }; node.value = said; node.listeners.change(); return saved; };
+    assert.deepEqual(typed("McAllen, TX\n Laredo \n"), ["McAllen, TX", "Laredo"]);
+    assert.deepEqual(typed("[Mm]cAllen, TX"), ["[Mm]cAllen, TX"], "a pattern can begin with a bracket");
+    // As NetLab-TopoGen writes the cities that no connected road reaches.
+    const refused = "'^McAllen, TX$', '^St\\. Louis, MO--IL$'", patterns = ["^McAllen, TX$", "^St\\. Louis, MO--IL$"];
+    for (const said of [refused, `[${refused}]`]) assert.deepEqual(typed(`${said}\nAkron`), [...patterns, "Akron"]);
+    for (const said of ["'McAllen, TX", "[McAllen, TX]", `[${refused}], or`, `clustering.${name}: [${refused}]`]) assert.equal(typed(said), text.record.needNames, said);
+    for (const names of [patterns, ["'s Town", "[AB]"]]) assert.deepEqual(typed(shown(names)), names, "what the field shows is what the model has");
+    assert.equal(shown(patterns), patterns.join("\n"));
   }
 });
 

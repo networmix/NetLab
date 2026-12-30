@@ -117,8 +117,8 @@
 .model .slips p { display: flex; gap: var(--space-2); align-items: center; margin: 0; }
 .model .slips p > span { flex: 1; min-width: 0; }
 .model .slips button { flex: none; }
-.model .issue-places { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
-.model .issue-places > button { max-width: 100%; white-space: normal; }
+.model .issue-places { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); flex: none; max-width: 50%; }
+.model .issue-places > * { max-width: 100%; overflow-wrap: anywhere; }
 
 .model .finder { position: relative; display: flex; flex: 1 1 220px; gap: var(--space-2); max-width: 420px; }
 .model .find { flex: 1; }

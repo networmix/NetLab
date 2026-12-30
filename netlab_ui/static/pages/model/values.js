@@ -19,29 +19,37 @@ export function loose(said) {
 
 export const scalar = value => value !== null && typeof value !== "object";
 
-/** What stands between the commas of a list. A comma in quotes is part of its value. */
-const pieces = said => [...said.matchAll(/\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,]*)\s*(?:,|$)/g)].map(([, one]) => one.trim()).filter(Boolean);
-
-/** The values of a list that a person typed, or null if fewer than two differ. */
+/** The values of a list that a person typed, or null if fewer than two differ. A comma in quotes is part of its value. */
 export function listed(said) {
-  const all = pieces(said).map(loose);
+  const parts = [...said.matchAll(/\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,]*)\s*(?:,|$)/g)], all = parts.map(([, one]) => one.trim()).filter(Boolean).map(loose);
   return all.length > 1 && all.every(one => one !== undefined && scalar(one)) && new Set(all).size === all.length ? all : null;
 }
 
 /** The same list as text. A name has quotes where it would be read as something else without them. */
 export const typed = values => values.map(one => typeof one !== "string" || /^['"]|,/.test(one) || loose(one) !== one ? flow(one) : one).join(", ");
 
-/** Names or patterns that a person typed, each as it is written or in quotes. It is undefined if a quote is not closed. */
-function unquoted(said) {
-  const all = pieces(said).map(one => {
-    if (!/^['"]/.test(one)) return one;
-    const tree = parseDocument(one), name = tree.errors.length ? undefined : tree.toJS();
-    return typeof name === "string" ? name : undefined;
+/**
+ * The names of a text with one on each line. A line with quotes or brackets around it is a list, as a file or a refusal
+ * writes it. It is undefined if a line looks like a list and cannot be read as one of names in quotes.
+ */
+function namesIn(said) {
+  const all = said.split("\n").map(one => one.trim()).filter(Boolean).flatMap(one => {
+    if (!/^['"]|\[\s*['"]|^\[.*\]$/.test(one)) return [one];
+    const tree = parseDocument(one.startsWith("[") ? one : `[${one}]`), { items = [] } = tree.contents ?? {};
+    return !tree.errors.length && items.length && items.every(each => /^QUOTE/.test(each.type)) ? tree.toJS() : [undefined];
   });
   return all.includes(undefined) ? undefined : all;
 }
-/** The same names as text. Single quotes keep a backslash of a pattern as it is. */
-const quoted = all => all.map(String).map(one => /^['"]|,/.test(one) ? `'${one.replaceAll("'", "''")}'` : one).join(", ");
+
+/** A field of several lines, with a name on each. */
+function lines(value, set) {
+  const shown = [value ?? []].flat().map(String).map(one => { const read = namesIn(one); return read?.length === 1 && read[0] === one ? one : JSON.stringify(one); });
+  const node = element("textarea", { rows: String(Math.min(14, Math.max(2, shown.length))), spellcheck: "false" }, shown.join("\n"));
+  return entry(node, () => {
+    const said = node.value.trim(), next = !said ? undefined : said.startsWith("$") ? loose(said) : namesIn(said);
+    return next === undefined && said ? words.needNames : set(next);
+  });
+}
 
 /** A field of one line. `read` gives undefined for what cannot be used, and then `bad` says why. */
 export function line(value, set, { read = said => said.trim(), write = String, bad = words.needNumber, options = [], ...more } = {}) {
@@ -191,7 +199,7 @@ export function control(spec, value, set, names = []) {
       };
       return line(value, set, { read, bad: has("number") ? words.needNumber : words.needWhole, placeholder: spec.standard ?? null, inputmode: mixed ? null : "decimal", options: [...spec.allowed, ...names], write: one => typeof one === "object" ? flow(one) : String(one) });
     }
-    if (has("texts")) return line(value, set, { read: said => said.trim().startsWith("$") ? loose(said) : unquoted(said), write: one => quoted([one].flat()), bad: words.needQuotes });
+    if (has("texts")) return lines(value, set);
     if (["name", "text", "path", "share", "any", "Free", "file", "matrix", "design", "per_mega"].some(has)) return line(value, set, { read: loose, options: names, write: one => typeof one === "object" ? flow(one) : String(one) });
     return raw(value, set);
   }
