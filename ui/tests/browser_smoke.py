@@ -3000,7 +3000,7 @@ def check_model_tooltips(
                 if not phone:
                     assert page.get_by_role("tooltip").count() == 1, said
             page.unroute("**/api/v1/preview/row", later)
-            button(status, "Changes").click()
+            press_in_status(status, "Changes")
             explains(
                 sheet.get_by_text("Not in the saved file"),
                 "The saved file does not have this variant.",
@@ -4485,6 +4485,20 @@ def delivery_limit(page: Page, limit: str = "50") -> None:
     box = page.get_by_role("textbox", name="Limit", exact=True)
     box.fill(limit)
     box.press("Tab")
+
+
+def press_in_status(status: Locator, name: str) -> None:
+    """Press a button of the status line. A narrow page can have it in the menu there.
+
+    It depends on the widths of the fonts whether the button has room in the line.
+    """
+    shown, more = button(status, name), button(status, "More model status")
+    expect(shown.or_(more).first).to_be_visible()
+    if shown.count():
+        shown.click()
+    else:
+        more.click()
+        status.page.get_by_role("menuitem", name=name, exact=True).click()
 
 
 def explains(name: Locator, reason: str | re.Pattern[str], touch: bool) -> None:
