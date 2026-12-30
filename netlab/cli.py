@@ -1114,7 +1114,7 @@ def _parser() -> _Parser:
     build = command(
         "build",
         _cmd_model,
-        "Build models from TopoGen recipes and answer their questions",
+        "Build and answer models, recipes and studies, with optional model export",
     )
     for child, source in ((run, "FILE_OR_DIR"), (build, "FILE_OR_DIR")):
         child.add_argument(
@@ -1153,12 +1153,14 @@ def _parser() -> _Parser:
         nargs="+",
         default=(),
         metavar="SEED",
-        help="Repeat the drawn time questions with each seed, in a row of its own",
+        help="Run one model file without a study once per distinct non-negative seed "
+        "for drawn time questions",
     )
     run.add_argument(
         "--loads",
         action="store_true",
-        help="Record delivery and link loads over time and print where traffic was lost",
+        help="Record delivery and link loads over time and print where traffic was lost "
+        "(incompatible with --no-delivery)",
     )
     run.add_argument(
         "--delivery",
@@ -1180,7 +1182,7 @@ def _parser() -> _Parser:
     )
 
     check = command(
-        "check", _cmd_check, "Check a model or recipe without answering its questions"
+        "check", _cmd_check, "Validate a model, recipe or study without solving it"
     )
     check.add_argument(
         "source", type=Path, metavar="FILE", help="Model, study or recipe file"
@@ -1259,7 +1261,7 @@ def _parser() -> _Parser:
     screens = command(
         "screens",
         _cmd_screens,
-        "Print the data behind the Study, Tables and Case screens",
+        "Print the data behind the Study overview, charts, tables or case view",
     )
     screens.add_argument(
         "screen", choices=("study", "variants", "table", "case"), help="Screen to print"
