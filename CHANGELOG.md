@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.12.0] - YYYY-MM-DD
+## [0.12.0] - 2026-12-30
 
 The redesigned workspace lets you draw a network or generate it in steps, ask
 questions about it and follow each answer to one link in one failure. NetLab also
