@@ -334,10 +334,9 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
 def _run_rows(args: argparse.Namespace, _machine: bool) -> _Reply:
     from netlab_model import Refused
 
-    from .jobs import ModelJob, _check_paths
+    from .jobs import ModelJob, _check_paths, _select_time_outputs
     from .pipeline import InputError, preview
-    from .results import TimeSelection
-    from .study_file import read_study_file, record_loads
+    from .study_file import read_study_file
 
     build = args.command == "build"
     loads = not build and args.loads
@@ -347,16 +346,7 @@ def _run_rows(args: argparse.Namespace, _machine: bool) -> _Reply:
         args.parser.error(
             "--loads records delivery and cannot be used with --no-delivery"
         )
-    readings = (
-        TimeSelection(
-            delivery=delivery is not False,
-            recovery=recovery is not False,
-            loads=loads,
-            fullest=True,
-        )
-        if delivery is not None or recovery is not None or loads
-        else None
-    )
+    chooses_readings = loads or delivery is not None or recovery is not None
     source: Path = args.source
     seeds: tuple[int, ...] = tuple(args.seeds) if not build else ()
     directory = source.is_dir()
@@ -406,10 +396,10 @@ def _run_rows(args: argparse.Namespace, _machine: bool) -> _Reply:
                 )
             ]
         for job in expanded:
-            if loads and (job._declares_study() or job.recipe):
-                job = record_loads(job)
-            elif readings is not None:
-                job = replace(job, time_outputs=readings)
+            if chooses_readings:
+                job = _select_time_outputs(
+                    job, loads=loads, delivery=delivery, recovery=recovery
+                )
             if seeds and job._study is not None:
                 args.parser.error(
                     "--seeds requires a plain model; use study.vars for a study"
