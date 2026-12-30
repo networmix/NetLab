@@ -97,7 +97,9 @@ questions: {busy: {type: placement, demands: flow}}
         assert prefix + actual["message"] == expected["message"]
 
 
-def test_conduit_cut_warns_only_about_link_without_an_inter_site_route(tmp_path, capsys):
+def test_conduit_cut_warns_only_about_link_without_an_inter_site_route(
+    tmp_path, capsys
+):
     source = tmp_path / "cut.yaml"
     source.write_text(_CUT, encoding="utf-8")
     (warning,) = warnings(read_model(source))
@@ -111,7 +113,9 @@ def test_conduit_cut_warns_only_about_link_without_an_inter_site_route(tmp_path,
     (record,) = (tmp_path / "out").glob("*.run.json")
     assert list(read_run(record).warnings) == [warning]
 
-    source.write_text(_CUT.replace("physical: duct", "physical: west"), encoding="utf-8")
+    source.write_text(
+        _CUT.replace("physical: duct", "physical: west"), encoding="utf-8"
+    )
     assert not warnings(read_model(source))
 
 
@@ -139,3 +143,38 @@ def test_carrier_ends_distinguish_buildings_and_group_the_warning(tmp_path, caps
     assert row["warnings"] == [warning]
     (record,) = (tmp_path / "out").glob("*.run.json")
     assert list(read_run(record).warnings) == [warning]
+
+
+@pytest.mark.parametrize("cut", ["first", "duct"])
+def test_carrier_cut_warns_using_the_outer_ends_of_segments(tmp_path, cut):
+    text = _CUT.replace(
+        "  duct: {ends: [east, west]}",
+        "  north: {}\n  first: {ends: [north, east]}\n"
+        "  second: {ends: [north, west]}\n  duct: {segments: [first, second]}",
+    ).replace("physical: duct", f"physical: {cut}")
+    source = tmp_path / "chain.yaml"
+    source.write_text(text, encoding="utf-8")
+    (warning,) = warnings(read_model(source))
+    assert warning["record"] == "spare"
+    assert warning.get("count", 1) == 1
+
+
+@pytest.mark.parametrize("same_building", [False, True])
+def test_carrier_warning_uses_via_place_matching(tmp_path, same_building):
+    text = _CUT.replace("  west: {}", "  west: {physical: {room1: {}}}")
+    if same_building:
+        text = (
+            text.replace("location: west", "location: east/room2")
+            .replace("ends: [east, west]", "ends: [east/room1, east/room2]")
+            .replace("    local: {ends: [a, c], capacity: 10}\n", "")
+        )
+    else:
+        text = text.replace("location: east/room1", "location: east").replace(
+            "ends: [east, west]", "ends: [east/room1, west/room1]"
+        )
+    source = tmp_path / "rooms.yaml"
+    source.write_text(text, encoding="utf-8")
+    (warning,) = warnings(read_model(source))
+    assert warning["record"] == "spare"
+    assert warning.get("count", 1) == 1
+    assert ": Link 'spare'" in warning["message"]

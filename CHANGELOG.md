@@ -18,7 +18,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 #### Installation, files and models
 
 - **Physical routes**: model checks count links without a `via` between the
-  ends of carriers that a declared failure can cut.
+  ends of carriers that a declared failure can cut, including chains of `segments`
+  and ends in a room when a node is placed in the building.
 - **Installation**: **BREAKING** Require `ngraph>=0.30.0,<0.31`,
   `netlab-model>=0.5.0,<0.6`, `netlab-topogen>=0.11.0,<0.12` and
   `netlab-sim>=0.4.0,<0.5`. NetLab-Sim now comes with every installation, because
