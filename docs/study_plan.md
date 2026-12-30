@@ -7,11 +7,10 @@ or somebody else can later check that the records answer the declared study, and
 the comparison.
 
 `netlab run` and `netlab build` write a plan for every file that [declares a
-study](study_file.md#read-the-results). A study without metrics has one too: it keeps
-the rows, their coordinates and the digests of the records, so that the folder opens as
-a study. `compare` then asks for a report with metrics, and its comparison is
-descriptive. This page describes how to write a plan from Python and what a comparison
-with it checks.
+study](study_file.md#read-the-results). A study without metrics still has a plan with
+its rows, coordinates and record digests, so the folder opens as a study. To compare
+those rows, give Python's `compare` a report with metrics, an axis and a baseline. That
+comparison is descriptive. The CLI uses the report saved in the plan.
 
 ## Save the study
 
@@ -69,16 +68,18 @@ netlab --json compare study/plan.json study/shared.run.json \
 ```
 
 Without `--json` the command prints the median of each metric by variant, the [healthy
-load](studies.md#read-the-result) beside `BAC` and `BW@`, and the claims. In Python the
-same takes these steps:
+load](studies.md#read-the-result) beside `BAC` and `BW@`, and the claims. Python's
+`compare` opens record paths in worker processes. In a script, call it inside the
+main guard:
 
 ```python
 from netlab import compare, read_plan
 from netlab.views import summary_text, summary_view
 
-plan = read_plan("study/plan.json", inputs=files, expected_sha256=digest)
-result = compare(plan, paths, processes=2)
-print(summary_text(summary_view(result, rows=plan.rows, report=plan.report)))
+if __name__ == "__main__":
+    plan = read_plan("study/plan.json", inputs=files, expected_sha256=digest)
+    result = compare(plan, paths, processes=2)
+    print(summary_text(summary_view(result, rows=plan.rows, report=plan.report)))
 ```
 
 `files` are the original paths and `paths` those of the records, which are read two at a
@@ -119,11 +120,12 @@ row carries a human-readable `reason` and a structured `issue` with its rule.
 ```python
 from netlab import compare, read_study
 
-study = read_study("study/plan.json")
-for row in study.rows:
-    if row.reason:
-        print(row.row, row.reason)
-result = compare(study)
+if __name__ == "__main__":
+    study = read_study("study/plan.json")
+    for row in study.rows:
+        if row.reason:
+            print(row.row, row.reason)
+    result = compare(study)
 ```
 
 By default a saved plan looks for its publications in the same directory. To

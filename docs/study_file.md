@@ -51,6 +51,9 @@ files that a step reads are left as they are. Write `$$name` for the text `$name
 
 ## Coordinates and readings
 
+In this example a link reads `$cap`, a placement with draws reads `$seed`, and a
+failure policy reads `$cuts` for the list of failures in a mode.
+
 ```yaml
 vars: {cuts: []}
 study:
@@ -111,11 +114,11 @@ were already published stay on disk with the plan of the unfinished study.
 ## Read the results
 
 For each declared study, `run` and `build` write `NAME.plan.json` beside the records. A
-file declares a study if `vars` gives its rows coordinates or `study` has any other field.
-An empty section, `study: {}` or `study: {vars: {}}`, declares nothing and leaves no plan.
-It keeps the rows and what the study declares: the selected questions, the metrics, the
-baseline and the claims. With metrics and a baseline the command then compares the rows,
-with the numbers that the process of each row has read.
+file declares a study if `study.vars` gives its rows coordinates or `study` has any
+other field. `study: {}` and `study: {vars: {}}` leave no plan. The plan keeps the rows,
+the source text and the report settings, including the selected questions, metrics,
+baseline and claims. For a study with metrics and a baseline, the command compares the
+checked readings once every row has a publication and at least one row completed.
 
 The `Plan` line of the output gives the SHA-256 of the plan. It names this one
 publication: the plan has the receipts of the records, and a record has the time and the
