@@ -758,7 +758,12 @@ def test_a_fault_of_a_version_is_named_by_its_failure_set(tmp_path, version, eff
     assert not case["healthy"]
     (timed,) = run["timed"].time_studies[0].runs
     (cause,) = time_causes(timed._row)
-    assert cause == {"failure": "defect", "effect": effect, "element": {"node": "R1"}}
+    assert cause == {
+        "kind": "value",
+        "failure": "defect",
+        "effect": effect,
+        "element": {"node": "R1"},
+    }
     assert time_run_lines(run["timed"], 0, 0)[-1] == f"  node R1 {effect}"
 
 
@@ -855,5 +860,11 @@ def test_the_order_of_the_fields_of_a_link_does_not_change_its_name():
     link = {"link": "up", "ends": ["A", "B"]}
     turned = {"ends": ["A", "B"], "link": "up"}
     assert _element_text(link) == _element_text(turned) == "link up between A and B"
-    failure = {"element": turned, "cause": "up", "change": {}}
+    failure = {
+        "element": turned,
+        "cause": {"kind": "process"},
+        "instant": "0",
+        "position": 0,
+        "change": {},
+    }
     assert _failure(failure, {})["failure"] == "random_failures"
