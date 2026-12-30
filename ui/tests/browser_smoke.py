@@ -10664,6 +10664,7 @@ def check_stopped_run(
             model_file(page, held)
             # Stop comes before the study is on the screen, and after it.
             for seen in (False, True):
+                expect(run).to_be_enabled(timeout=JOB_WAIT)
                 run.click()
                 if seen:
                     expect(page.locator(".page.study:not([hidden])")).to_be_visible()
@@ -12187,6 +12188,8 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 page.goto(
                     f"{address}#/case?record={name}.run.json&question=placed&case=1&tab=links"
                 )
+                # The drawing of the record before stays until this one is read.
+                all_read(page)
                 case = page.locator("section.page.case:not([hidden])")
                 drawing = case.locator("svg.drawing")
                 cross = drawing.locator(".broken")
