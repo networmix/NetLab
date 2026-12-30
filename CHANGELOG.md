@@ -67,6 +67,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Delay limits**: Placement can judge a limit from a proved range of timely
   delivery. The readers give both endpoints in Python, in text, in Case and
   Results and in the Cases table and its CSV.
+- **Recovery paths**: A route walk checks installed tunnel continuations at
+  their routers. A path that loses its binding SID stops there, even when
+  the next physical direction can still carry other paths.
 
 - **Capacities from `sizing`**: **BREAKING** the same recipe can give the links of a site other
   capacities, and so another cost and other losses. The step now sizes for the whole shortest

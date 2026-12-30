@@ -643,11 +643,30 @@ class Course:
             wire = link, b, a
         return {"wire": list(wire), "from": a, "to": b, "kind": kind}
 
+    @cached_property
+    def _continuation_changes(self) -> set[Fraction]:
+        assert self.recovery is not None
+        installed = {
+            node: table[node].tunnel_continuations
+            for node, table in self.recovery.initial.items()
+            if node in table and table[node].tunnel_continuations
+        }
+        found = set()
+        for change in self.changes:
+            local = change.routes.get(change.node)
+            if local is not None and local.tunnel_continuations != installed.get(
+                change.node, ()
+            ):
+                installed[change.node] = local.tunnel_continuations
+                if self.start <= change.instant.amount < self.end:
+                    found.add(change.instant.amount)
+        return found
+
     def path_changes(self, leaf: _Leaf) -> list[dict]:
         """The instants at which the ways of one leaf change, each with the first way."""
         assert self.recovery is not None
         _, (destination, *_) = self.ends[leaf]
-        times = {self.start} | {
+        times = {self.start} | self._continuation_changes | {
             change.instant.amount
             for change in self.changes
             if self.start <= change.instant.amount < self.end

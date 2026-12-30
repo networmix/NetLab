@@ -211,11 +211,15 @@ routing recovered:
   rebuilds after a restart. The table of a mesh also says whether the node can
   decapsulate arriving tunnels, and has the weights of the tunnels and the share without
   an LSP. The route of the node to itself lists the links with an installed adjacency
-  SID, without which a tunnel cannot take its next segment.
+  SID, without which a tunnel cannot take its next segment. It also lists
+  `tunnel_continuations`, the installed binding SID IDs of the router. A tunnel's
+  `continuations` are pairs of links already crossed and the required ID.
 - `recovery.walk(leaf, at)` follows one of `TimeRun.leaves` through these tables. Each
   path has its nodes, its links and its exact share of the split, and says whether it
   delivers, lacks a route, meets a direction that is down or loops. The shares are those
-  of the routes and LSP groups. How much traffic really arrived is in `delivery`.
+  of the routes and LSP groups. A missing continuation ends its branch at that
+  router with `no_route`. A branch that uses the same adjacency without the
+  continuation can still cross it. How much traffic really arrived is in `delivery`.
 - `traffic` has the offered, delivered, excused and lost rates of all demands together
   in each interval.
 - `convergence_periods` divides the run into half-open intervals, each with the events

@@ -30,6 +30,8 @@ class RouteTunnel:
     lsps: tuple[int, ...]
     endpoints: tuple[tuple[str, ...], ...] = ()
     weight: Fraction | None = None
+    continuations: tuple[tuple[int, int], ...] = ()
+    """Pairs of links already crossed and the continuation ID required there."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +44,7 @@ class Route:
     decapsulates: bool = False
     no_route_weight: Fraction = Fraction(0)
     tunnel_egress: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    tunnel_continuations: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +151,7 @@ class Recovery:
             or route.decapsulates
             or route.no_route_weight
             or route.tunnel_egress
+            or route.tunnel_continuations
         }
 
     def _check_instant(self, at: Quantity) -> None:
@@ -306,6 +310,7 @@ class _Walks:
                         ((hop.link, () if hop.to is None else (hop.to,)),),
                         hop.weight,
                         None,
+                        (),
                     )
                     for hop in route.next_hops
                 ] + [
@@ -321,10 +326,13 @@ class _Walks:
                         if tunnel.weight is not None
                         else Fraction(len(tunnel.lsps)),
                         tunnel.tail,
+                        tunnel.continuations,
                     )
                     for tunnel in route.tunnels
                 ]
-                total = sum(weight for _, weight, _ in branches) + route.no_route_weight
+                total = (
+                    sum(weight for _, weight, _, _ in branches) + route.no_route_weight
+                )
                 if not total:
                     found.append(RecoveryPath(path, links, share, "no_route"))
                     continue
@@ -337,13 +345,27 @@ class _Walks:
                             "no_route",
                         )
                     )
-                for hops, weight, tail in reversed(branches):
+                for hops, weight, tail, continuations in reversed(branches):
                     if not weight:
                         continue
                     branch, wires = path, links
                     portion = share * weight / total
-                    for link, target in hops:
+                    requirements = iter(continuations)
+                    required = next(requirements, None)
+                    for crossed, (link, target) in enumerate(hops):
                         sender = branch[-1]
+                        egress = None
+                        if required is not None and required[0] == crossed:
+                            egress = installed(sender, None, sender)
+                            if (
+                                egress is None
+                                or required[1] not in egress.tunnel_continuations
+                            ):
+                                found.append(
+                                    RecoveryPath(branch, wires, portion, "no_route")
+                                )
+                                break
+                            required = next(requirements, None)
                         receiver = cross(
                             sender,
                             link,
@@ -357,7 +379,8 @@ class _Walks:
                             )
                             break
                         if tail is not None and (
-                            (egress := installed(sender, None, sender)) is None
+                            (egress := egress or installed(sender, None, sender))
+                            is None
                             or (link, target) not in egress.tunnel_egress
                         ):
                             found.append(
@@ -408,6 +431,10 @@ def _routes(
                         for link in tunnel["links"]
                     ),
                     None if weights is None else read_fraction(weights[index]),
+                    tuple(
+                        (part["after_links"], part["id"])
+                        for part in tunnel.get("continuations", ())
+                    ),
                 )
                 for index, tunnel in enumerate(tunnels)
             ),
@@ -417,6 +444,7 @@ def _routes(
                 (link["link"], tuple(link["ends"]) if "ends" in link else ())
                 for link in row.get("tunnel_egress", ())
             ),
+            tuple(row.get("tunnel_continuations", ())),
         )
         destination = row["destination"]
         if "mesh" in row:

@@ -194,6 +194,140 @@ def test_walk_distinguishes_loop_blackhole_and_withdrawal(tmp_path):
         recovery.walk(leaf, Quantity(4, "s"))
 
 
+def test_walk_requires_each_continuation_but_other_lsps_share_the_egress(tmp_path):
+    from netlab_model import fraction_text
+
+    from netlab._failure_case import Course
+    from netlab._failure_list import Followed
+    from netlab._recovery import _Walks
+    from netlab.metrics.time import time_metrics
+    from netlab.topology import topology
+
+    model = _network()
+    model["network"]["nodes"]["C"] = {"detection_time": 0, "fib_update_time": 0}
+    for node in model["network"]["nodes"].values():
+        node.update(local_repair=False, switchover=False)
+    model["network"]["links"] = {
+        wire: {"ends": list(wire), "capacity": 10, "delay": 1}
+        for wire in ("AB", "BC", "CT", "AT")
+    }
+    timed = model["questions"]["timed"]
+    model["questions"] = {"timed": timed}
+    model["failures"] = {"cut": {"links": "AT"}}
+    model["domains"]["net"].update(
+        controller_period=100,
+        controller_delay=0,
+        meshes={
+            "te": {
+                "demands": "d",
+                "routing": "centralized_te",
+                "admission": "none",
+                "count": 2,
+            }
+        },
+    )
+    path, _ = _publish(tmp_path, model)
+    record = json.loads(path.read_text())
+    (outcome,) = record["questions"]
+    document = outcome["observation"]["document"]
+    (row,) = document["answers"][0]["result"]["studies"][0]["runs"]
+
+    mesh = "net/te"
+    links = [{"link": wire} for wire in ("AB", "BC", "CT")]
+    tunnel = {"head": "A", "tail": "T", "mesh": mesh, "links": links}
+    continuations = [{"after_links": 1, "id": 65}, {"after_links": 2, "id": 91}]
+
+    def installed(node, wire, continuation=None):
+        route = {
+            "destination": node,
+            "next_hops": [],
+            "tunnel_egress": [{"link": wire}],
+        }
+        if continuation is not None:
+            route["tunnel_continuations"] = [continuation]
+        return {"node": node, "routes": [route]}
+
+    row["recovery"] = {
+        "initial": [
+            installed("B", "BC", 65),
+            installed("C", "CT", 91),
+            {
+                "node": "A",
+                "routes": [
+                    *installed("A", "AB")["routes"],
+                    {
+                        "destination": "T",
+                        "mesh": mesh,
+                        "next_hops": [],
+                        "tunnel_weights": [1, 3],
+                        "tunnels": [
+                            {**tunnel, "lsps": [1], "continuations": continuations},
+                            {**tunnel, "lsps": [2]},
+                        ],
+                    },
+                ],
+            },
+            {
+                "node": "T",
+                "routes": [
+                    {
+                        "destination": "T",
+                        "mesh": mesh,
+                        "protocol": "local",
+                        "decapsulates": True,
+                        "next_hops": [],
+                    },
+                ],
+            },
+        ],
+        "changes": [
+            {"instant": 1, "cause": "unknown", **installed("B", "BC")},
+            {"instant": 2, "cause": "unknown", **installed("B", "BC", 65)},
+            {"instant": 3, "cause": "unknown", **installed("C", "CT")},
+        ],
+        "steps": [],
+    }
+    metrics = [
+        {
+            key: fraction_text(value) if isinstance(value, Fraction) else value
+            for key, value in vars(metric).items()
+        }
+        for metric in time_metrics(document)["timed"]
+    ]
+    outcome["observation"]["time_metrics"] = metrics
+    outcome["expected"]["answer_sha256"] = fingerprint(document)
+    outcome["expected"]["metrics_sha256"] = fingerprint(metrics)
+    record["content_sha256"] = _content_digest(record)
+    path.write_text(json.dumps(record))
+    saved = read_run(path)
+    timed = saved["timed"].time_studies[0].runs[0]
+    recovery = timed.recovery
+    (leaf,) = timed.leaves
+    full = ("A", "B", "C", "T"), ("AB", "BC", "CT")
+    other = RecoveryPath(*full, Fraction(3, 4), "delivered")
+    delivery = RecoveryPath(*full, Fraction(1, 4), "delivered")
+    assert set(recovery.walk(leaf, Quantity(0, "s"))) == {other, delivery}
+    for at, router, stopping in ((1, "B", 1), (3, "C", 2)):
+        instant = Quantity(at, "s")
+        failed = RecoveryPath(
+            full[0][: stopping + 1], full[1][:stopping], Fraction(1, 4), "no_route"
+        )
+        assert set(recovery.walk(leaf, instant)) == {other, failed}
+        used = {}
+        previous = _Walks(recovery, instant).walk(
+            leaf, without=frozenset({router}), used=used
+        )
+        assert set(previous) == {other, delivery}
+        assert used[router].instant == instant
+    assert recovery.table("B", Quantity(2, "s"))["B"].tunnel_continuations == (65,)
+    assert recovery.table("A", mesh=mesh)["T"].tunnels[0].continuations == (
+        (1, 65),
+        (2, 91),
+    )
+    course = Course(saved, Followed("timed", 0, 0, timed), topology(saved.model))
+    assert [row["at"] for row in course.path_changes(leaf)] == ["0", "1", "2", "3"]
+
+
 @pytest.mark.parametrize("mesh", [None, "net/te"])
 def test_walk_requires_an_installed_local_route_after_restart(tmp_path, mesh):
     model = _network()
