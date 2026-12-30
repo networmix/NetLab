@@ -1089,9 +1089,7 @@ class _CheckedModel:
 
 
 def _readable_warning(warning: object) -> bool:
-    from netlab_model import UnreadField
-
-    from ._model_warnings import UnroutedLinkWarning
+    from netlab_model import UnreadField, UnroutedLinkWarning
 
     if (
         not isinstance(warning, dict)

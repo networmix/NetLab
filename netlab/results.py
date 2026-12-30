@@ -310,22 +310,20 @@ def _refusal_issues(error: Refused) -> tuple[Issue, ...]:
 def _warning_records(
     model: Model, locate: Callable[[ModelPlace], ModelPlace]
 ) -> list[_Data]:
-    from netlab_model import QuantityWarning, UnreadField, number_text
-
-    from ._model_warnings import (
-        RefusedRouteWarning,
+    from netlab_model import (
+        QuantityWarning,
+        UnreadField,
         UnroutedLinkWarning,
-        platform_warnings,
-        route_warnings,
-        unrouted_link_warnings,
+        number_text,
     )
+
+    from ._model_warnings import RefusedRouteWarning, platform_warnings, route_warnings
 
     records = []
     for warning in (
         *model.warnings,
         *platform_warnings(model),
         *route_warnings(model),
-        *unrouted_link_warnings(model),
     ):
         warning = replace(warning, place=locate(warning.place))
         if isinstance(warning, UnroutedLinkWarning):
@@ -409,10 +407,11 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
         UnpairedEnd,
         UnpairedLinkEnds,
         UnreadField,
+        UnroutedLinkWarning,
         read_fraction,
     )
 
-    from ._model_warnings import RefusedRouteWarning, UnroutedLinkWarning
+    from ._model_warnings import RefusedRouteWarning
 
     place = record["place"]
     location = Place(
