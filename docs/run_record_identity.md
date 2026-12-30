@@ -9,15 +9,20 @@ the reason. This page is for readers who find such a reason or build tools on th
 
 ## What identifies a package
 
-The solve package list always includes NetLab-Sim. It answers time questions, and
-NetGraph also uses its BGP implementation for static questions.
+A package is identified by its version and the SHA-256 of the text of its installed
+`RECORD` file. NetLab computes the digest from the text encoded as UTF-8, with line
+endings normalized to `\n`.
 
-A package is identified by its version and the SHA-256 of the `RECORD` manifest installed
-by its wheel. When a process imports NetLab, NetLab saves the manifest digests that it
-sees. It checks them as the row starts and rechecks the producer's identities before
-publication. A producer that sees a changed manifest reports `installation changed
-during the run`. NetLab blocks publication when the installed package identities no
-longer agree with the producer's.
+Every solve checks NetLab, NetLab-Model, NetGraph, NetGraph-Core and NetLab-Sim.
+NetLab-Sim answers time questions, and NetGraph uses its BGP implementation for
+static questions.
+
+Each process saves the manifest digests it sees when it imports NetLab and checks
+them as the row starts. A producer that sees a changed manifest reports
+`installation changed during the run`. Before publishing, NetLab compares the
+producer's package identities with those currently installed. If an update changed
+the identities, NetLab blocks publication because the new installation did not
+produce the row.
 
 `RECORD` must also describe the code that runs. An editable install and one from a local
 directory have no fixed contents, so they never give a key. Neither does a package that

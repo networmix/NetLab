@@ -62,8 +62,9 @@ The rate of cuts along a road is usually known per kilometre. For such a mode wr
 `physical`, `any: 1` and `weight_by: length`. The weight of the mode is then the total
 length of the pool times the intensity, and a longer segment is cut more often in
 proportion. Each selected element needs a length. This is the only supported form of
-`weight_by`. Give the rate per kilometre, or per metre if `units.length` is `m`. All
-designs in the comparison must use the same length unit.
+`weight_by`. Give the rate per kilometre, or per metre if `units.length` is `m`.
+Lengths are not converted. When the law includes a length-weighted mode, the
+function refuses to compare designs that use different length units.
 
 The common total is the largest total weight among the designs. Every policy ends
 with a mode without failures that makes up the difference to it, even when that is

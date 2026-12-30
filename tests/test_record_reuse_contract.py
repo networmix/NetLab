@@ -137,23 +137,34 @@ def test_static_run_reuse_key_tracks_sim_identity(tmp_path):
     after = jobs._publish(job, deepcopy(record)).reuse_key
     assert after and after != before
 
-    del packages["netlab-sim"]
+
+@pytest.mark.parametrize(
+    ("missing", "names"),
+    [
+        (("netlab-sim",), "netlab-sim"),
+        (("ngraph", "netgraph-core"), "netgraph-core, ngraph"),
+    ],
+)
+def test_run_record_names_missing_packages(tmp_path, missing, names):
+    job = ModelJob("row", DIAMOND, tmp_path / "row.json", names=("cut",), workers=1)
+    record = with_wheel_identities(jobs._run_job(job))
+    jobs._publish(job, deepcopy(record))
     previous = job.output.read_bytes()
-    with pytest.raises(
-        ValueError, match="provenance.packages has an invalid package identity"
-    ):
+    packages = record["provenance"]["packages"]
+    for name in missing:
+        del packages[name]
+    message = rf"provenance\.packages is missing required packages {names}$"
+    with pytest.raises(ValueError, match=message):
         jobs._publish(job, record)
     assert job.output.read_bytes() == previous
 
     saved = json.loads(previous)
-    del saved["provenance"]["packages"]["netlab-sim"]
+    saved["provenance"]["packages"] = packages
     saved["reuse_key"] = None
     del saved["content_sha256"]
     saved["content_sha256"] = fingerprint(saved)
     job.output.write_text(json.dumps(saved))
-    with pytest.raises(
-        ValueError, match="provenance.packages has an invalid package identity"
-    ):
+    with pytest.raises(ValueError, match=message):
         read_run(job.output)
 
 

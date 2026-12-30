@@ -1361,26 +1361,24 @@ def _check_sources(provenance: dict, *, required: bool) -> None:
 def _check_packages(
     packages: object, label: str, *, required: tuple[str, ...] = ()
 ) -> None:
-    if (
-        not isinstance(packages, dict)
-        or not all(name in packages for name in required)
-        or any(
-            not isinstance(identity, dict)
-            or "version" not in identity
-            or not (identity["version"] is None or _input_name(identity["version"]))
-            or (
-                identity.get("record_sha256") is not None
-                and (
-                    not _input_name(identity["record_sha256"])
-                    or not _RECORD_DIGEST(identity["record_sha256"])
-                )
+    if not isinstance(packages, dict):
+        raise ValueError(f"{label} has an invalid package identity")
+    missing = sorted(set(required) - packages.keys())
+    if missing:
+        raise ValueError(f"{label} is missing required packages {', '.join(missing)}")
+    if any(
+        not isinstance(identity, dict)
+        or "version" not in identity
+        or not (identity["version"] is None or _input_name(identity["version"]))
+        or (
+            identity.get("record_sha256") is not None
+            and (
+                not _input_name(identity["record_sha256"])
+                or not _RECORD_DIGEST(identity["record_sha256"])
             )
-            or (
-                "reuse_refusal" in identity
-                and not _input_name(identity["reuse_refusal"])
-            )
-            for identity in packages.values()
         )
+        or ("reuse_refusal" in identity and not _input_name(identity["reuse_refusal"]))
+        for identity in packages.values()
     ):
         raise ValueError(f"{label} has an invalid package identity")
 
