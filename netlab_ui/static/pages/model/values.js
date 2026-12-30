@@ -19,14 +19,29 @@ export function loose(said) {
 
 export const scalar = value => value !== null && typeof value !== "object";
 
-/** The values of a list that a person typed, or null if fewer than two differ. A comma in quotes is part of its value. */
+/** What stands between the commas of a list. A comma in quotes is part of its value. */
+const pieces = said => [...said.matchAll(/\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,]*)\s*(?:,|$)/g)].map(([, one]) => one.trim()).filter(Boolean);
+
+/** The values of a list that a person typed, or null if fewer than two differ. */
 export function listed(said) {
-  const parts = [...said.matchAll(/\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,]*)\s*(?:,|$)/g)], all = parts.map(([, one]) => one.trim()).filter(Boolean).map(loose);
+  const all = pieces(said).map(loose);
   return all.length > 1 && all.every(one => one !== undefined && scalar(one)) && new Set(all).size === all.length ? all : null;
 }
 
 /** The same list as text. A name has quotes where it would be read as something else without them. */
 export const typed = values => values.map(one => typeof one !== "string" || /^['"]|,/.test(one) || loose(one) !== one ? flow(one) : one).join(", ");
+
+/** Names or patterns that a person typed, each as it is written or in quotes. It is undefined if a quote is not closed. */
+function unquoted(said) {
+  const all = pieces(said).map(one => {
+    if (!/^['"]/.test(one)) return one;
+    const tree = parseDocument(one), name = tree.errors.length ? undefined : tree.toJS();
+    return typeof name === "string" ? name : undefined;
+  });
+  return all.includes(undefined) ? undefined : all;
+}
+/** The same names as text. Single quotes keep a backslash of a pattern as it is. */
+const quoted = all => all.map(String).map(one => /^['"]|,/.test(one) ? `'${one.replaceAll("'", "''")}'` : one).join(", ");
 
 /** A field of one line. `read` gives undefined for what cannot be used, and then `bad` says why. */
 export function line(value, set, { read = said => said.trim(), write = String, bad = words.needNumber, options = [], ...more } = {}) {
@@ -176,7 +191,7 @@ export function control(spec, value, set, names = []) {
       };
       return line(value, set, { read, bad: has("number") ? words.needNumber : words.needWhole, placeholder: spec.standard ?? null, inputmode: mixed ? null : "decimal", options: [...spec.allowed, ...names], write: one => typeof one === "object" ? flow(one) : String(one) });
     }
-    if (has("texts")) return line(value, set, { read: said => said.trim().startsWith("$") ? loose(said) : said.split(",").map(one => one.trim()).filter(Boolean), write: one => [one].flat().join(", ") });
+    if (has("texts")) return line(value, set, { read: said => said.trim().startsWith("$") ? loose(said) : unquoted(said), write: one => quoted([one].flat()), bad: words.needQuotes });
     if (["name", "text", "path", "share", "any", "Free", "file", "matrix", "design", "per_mega"].some(has)) return line(value, set, { read: loose, options: names, write: one => typeof one === "object" ? flow(one) : String(one) });
     return raw(value, set);
   }

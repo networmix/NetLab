@@ -7,7 +7,7 @@ import { designs, fieldsFor, sitesOf, stepOf, steps, stepsOf } from "../../../ne
 import { emptyAnswer, modelView } from "../../../netlab_ui/static/editing/view.js";
 import { censusStep, generated } from "./netlab.mjs";
 import "./document.mjs";
-const { control } = await import("../../../netlab_ui/static/pages/model/values.js");
+const { control } = await import("../../../netlab_ui/static/pages/model/values.js"), { text } = await import("../../../netlab_ui/static/pages/model/text.js");
 
 test("All changes every authored and detected pair between sites", () => {
   const optic = { types: ["pairs"], label: "Optics between sites" };
@@ -122,6 +122,19 @@ test("the Census step has the parameters that NetLab-TopoGen describes", async (
     for (const one of fields) if (one.inner) same(one.inner, schema.properties[one.name]);
   };
   same(spec.fields.find(one => one.name === "settings").inner, known.settings);
+});
+
+test("a name with a comma stays one name in the lists of cities", () => {
+  const cities = steps.find(one => one.name === "geography_from_census").fields.find(one => one.name === "settings").inner.find(one => one.name === "clustering").inner;
+  for (const name of ["override_metro_clusters", "exclude_metro_clusters"]) {
+    const spec = cities.find(one => one.name === name), saved = [];
+    const typed = (value, said) => { const node = control(spec, value, next => { saved.push(next); }); node.after = line => { saved.push(line.children[0].textContent); }; node.value = said; node.listeners.change(); return [node.attributes.value, saved.pop()]; };
+    // The second is a pattern as NetLab-TopoGen writes it when it refuses a city without a connected road.
+    const patterns = ["Laredo", "^McAllen, TX$", "^St\\. Louis, MO--IL$"], shown = "Laredo, '^McAllen, TX$', '^St\\. Louis, MO--IL$'";
+    assert.deepEqual(typed(undefined, shown)[1], patterns);
+    assert.deepEqual(typed(patterns, `${shown}, Akron`), [shown, [...patterns, "Akron"]], "one more name leaves the others as they were");
+    assert.deepEqual(typed(["Akron"], "'McAllen, TX"), ["Akron", text.record.needQuotes], "a quote that is not closed is refused");
+  }
 });
 
 test("the Census step takes the archives of the folder by their names", () => {

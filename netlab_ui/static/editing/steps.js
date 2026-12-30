@@ -15,7 +15,8 @@ export const steps = [
       field("conus_boundary", "State boundaries", "file", { ...needed, named: /state.*\.zip$/i, about: "The archive cb_2024_us_state_500k.zip of the US Census Bureau." }),
       field("settings", "Settings", "record", { ...shown, inner: [
         field("clustering", "Cities", "record", { ...shown, inner: [
-          field("metro_clusters", "Number of cities", "integer", { standard: 30, ...shown, about: "The urban areas with the most land." }), field("override_metro_clusters", "Always these cities", "texts", { ...shown, about: "Names with commas between them, such as `Nashville, New Orleans`." }),
+          field("metro_clusters", "Number of cities", "integer", { standard: 30, ...shown, about: "The urban areas with the most land." }), field("override_metro_clusters", "Always these cities", "texts", { ...shown, about: "Names with commas between them, such as `Nashville, 'Jackson, MS'`." }),
+          field("exclude_metro_clusters", "Never these cities", "texts", { ...shown, about: "Leaves out every city that one of the names fits, such as `Laredo, 'McAllen, TX'`. The next largest take their places." }),
           field("max_uac_radius", "Largest radius of a city", "number", { unit: "length" }), field("coordinate_precision", "Coordinate digits", "integer", { standard: 1 }), field("area_precision", "Radius digits", "integer", { standard: 2 })] }),
         field("corridors", "Corridors", "record", { ...shown, inner: [
           field("k_nearest", "Nearest cities to connect", "integer", { standard: 3, ...shown, about: "Each city proposes a corridor to this many of its nearest cities." }), field("k_paths", "Routes for each pair", "integer", { standard: 1, ...shown, about: "The shortest roads between two cities." }),
