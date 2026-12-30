@@ -80,16 +80,18 @@ records and plans.
 
 ### Choose the questions
 
-By default NetLab runs every question of the model, including those inside groups.
+By default NetLab selects all questions, including those inside groups. If other
+questions are available, it leaves questions that need a moment in time to the
+maintenance gates that ask them.
 `--question SELECTOR` runs only the one that you name, with the questions that it
 depends on. Repeat the option to select several. A selector must match exactly one
 question in each model, such as `/healthy`, or `'**/grow'` if there is one nested
 question with this name. The answers come in the order of the model. See [question
 selection](python.md#select-questions).
 
-For one model file without a study, `--seeds SEED [SEED ...]` runs a separate row
-for each distinct non-negative seed, with at least one drawn time question
-selected. See [repeat a drawn time question](time_runs.md#repeat-a-drawn-time-question-with-several-seeds).
+For one model file with neither a recipe nor a study, `--seeds SEED [SEED ...]`
+runs a separate row for each distinct non-negative seed, with at least one drawn
+time question selected. See [repeat a drawn time question](time_runs.md#repeat-a-drawn-time-question-with-several-seeds).
 For a model without a study, `--no-delivery` and `--no-recovery` omit those time
 readings, which are kept by default. In a study set them in `study.time_outputs`.
 `--loads` enables recording of delivery and link loads over time. It cannot be
@@ -242,8 +244,8 @@ A search that ends at `up_to` or fits every multiple names no bottleneck.
 
 A model can have a `recipe` whose steps generate a part of it, and a `study` that varies
 its values. [A study in one file](study_file.md) describes both sections. `netlab run`,
-`netlab build` and `netlab check` accept the same files. `build` answers all
-questions and can save the finished model with `--save-model`. To select questions,
+`netlab build` and `netlab check` accept the same files. `build` uses the default
+question selection and can save the finished model with `--save-model`. To select questions,
 repeat drawn time questions with different seeds, or set which time readings to save
 from the command line, use `run`.
 
@@ -700,7 +702,8 @@ automatic concurrency and memory budgets. See [workspace limits](../ui/README.md
 ## Published records and exit codes
 
 `run` and `build` write one file `NAME.run.json` for each row. `NAME` is the name of the
-input without its extension. Study rows add a hyphen and the row number, starting at 1.
+input without its extension. If a study varies coordinates, each row adds a hyphen and
+its number, starting at 1.
 Rows from `--seeds` add `__seed` followed by the seed. A row is saved in one step
 when it finishes, including on refusal or timeout. A completed row can still have
 questions without an answer.

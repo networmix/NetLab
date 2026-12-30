@@ -524,8 +524,7 @@ def _select_time_outputs(
 
     stated = job.time_outputs
     if stated is None:
-        # With --loads, a recipe or study starts with only its own readings.
-        defaults = not (loads and (job.recipe or job._declares_study()))
+        defaults = not job._declares_study()
         stated = TimeSelection(delivery=defaults, recovery=defaults, fullest=defaults)
     outputs = TimeSelection(
         delivery=loads or (stated.delivery if delivery is None else delivery),

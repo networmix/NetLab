@@ -1294,47 +1294,33 @@ def test_run_can_keep_less_from_a_time_question(tmp_path, flags, delivery, recov
 
 @pytest.mark.parametrize("kind", ["model", "recipe", "study"])
 @pytest.mark.parametrize(
-    ("flags", "model_flags", "recipe_flags"),
+    ("flags", "readings"),
     [
-        ([], (True, True, True), (True, True, True)),
-        (["--delivery"], (True, True, True), (True, True, True)),
-        (["--no-delivery"], (False, True, True), (False, True, True)),
-        (["--recovery"], (True, True, True), (True, True, True)),
-        (["--no-recovery"], (True, False, True), (True, False, True)),
-        (["--delivery", "--recovery"], (True, True, True), (True, True, True)),
-        (["--delivery", "--no-recovery"], (True, False, True), (True, False, True)),
-        (["--no-delivery", "--recovery"], (False, True, True), (False, True, True)),
-        (
-            ["--no-delivery", "--no-recovery"],
-            (False, False, True),
-            (False, False, True),
-        ),
-        (["--loads"], (True, True, True), (True, False, False)),
-        (["--loads", "--delivery"], (True, True, True), (True, False, False)),
-        (["--loads", "--no-delivery"], None, None),
-        (["--loads", "--recovery"], (True, True, True), (True, True, False)),
-        (["--loads", "--no-recovery"], (True, False, True), (True, False, False)),
-        (
-            ["--loads", "--delivery", "--recovery"],
-            (True, True, True),
-            (True, True, False),
-        ),
-        (
-            ["--loads", "--delivery", "--no-recovery"],
-            (True, False, True),
-            (True, False, False),
-        ),
-        (["--loads", "--no-delivery", "--recovery"], None, None),
-        (["--loads", "--no-delivery", "--no-recovery"], None, None),
-        (["--delivery", "--no-delivery"], (False, True, True), (False, True, True)),
-        (["--no-delivery", "--delivery"], (True, True, True), (True, True, True)),
-        (["--recovery", "--no-recovery"], (True, False, True), (True, False, True)),
-        (["--no-recovery", "--recovery"], (True, True, True), (True, True, True)),
+        ([], (True, True)),
+        (["--delivery"], (True, True)),
+        (["--no-delivery"], (False, True)),
+        (["--recovery"], (True, True)),
+        (["--no-recovery"], (True, False)),
+        (["--delivery", "--recovery"], (True, True)),
+        (["--delivery", "--no-recovery"], (True, False)),
+        (["--no-delivery", "--recovery"], (False, True)),
+        (["--no-delivery", "--no-recovery"], (False, False)),
+        (["--loads"], (True, True)),
+        (["--loads", "--delivery"], (True, True)),
+        (["--loads", "--no-delivery"], None),
+        (["--loads", "--recovery"], (True, True)),
+        (["--loads", "--no-recovery"], (True, False)),
+        (["--loads", "--delivery", "--recovery"], (True, True)),
+        (["--loads", "--delivery", "--no-recovery"], (True, False)),
+        (["--loads", "--no-delivery", "--recovery"], None),
+        (["--loads", "--no-delivery", "--no-recovery"], None),
+        (["--delivery", "--no-delivery"], (False, True)),
+        (["--no-delivery", "--delivery"], (True, True)),
+        (["--recovery", "--no-recovery"], (True, False)),
+        (["--no-recovery", "--recovery"], (True, True)),
     ],
 )
-def test_run_combines_time_options(
-    tmp_path, capsys, kind, flags, model_flags, recipe_flags
-):
+def test_run_combines_time_options(tmp_path, capsys, kind, flags, readings):
     document = yaml.safe_load(Path("tests/data/models/drawn_time.yaml").read_text())
     if kind == "recipe":
         document["recipe"] = [{"add": {"physical": {"marker": {}}}}]
@@ -1365,11 +1351,15 @@ def test_run_combines_time_options(
             loads=loads, delivery=loads, recovery=True, tables_at=[1]
         )
     else:
-        delivery, recovery, fullest = model_flags if kind == "model" else recipe_flags
+        delivery, recovery = readings
         expected = netlab.TimeSelection(
-            loads=loads, delivery=delivery, recovery=recovery, fullest=fullest
+            loads=loads, delivery=delivery, recovery=recovery, fullest=True
         )
-    assert netlab.read_run(record).time_outputs == expected
+    saved = netlab.read_run(record)
+    assert saved.time_outputs == expected
+    for study in saved["timed"].time_studies:
+        for observed in study.runs:
+            assert (observed.recovery is not None) == expected.recovery
 
 
 @pytest.mark.parametrize(

@@ -154,9 +154,13 @@ def test_exceeded_size_limit_is_named(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "stated", [None, {"tables_at": [50], "recovery": True, "fullest": True}]
+    "stated",
+    [None, {"tables_at": [50], "recovery": True, "fullest": True}, {"recovery": False}],
 )
-def test_the_command_records_loads_for_a_study_with_metrics(tmp_path, capsys, stated):
+@pytest.mark.parametrize("recipe", [False, True])
+def test_the_command_records_loads_for_a_study_with_metrics(
+    tmp_path, capsys, stated, recipe
+):
     # Half of the 10 or 4 Gb/s meets the failed link for 50 ms. The author's own
     # readings stay.
     model = yaml.safe_load((MODELS / "timed_loads.yaml").read_text())
@@ -169,6 +173,11 @@ def test_the_command_records_loads_for_a_study_with_metrics(tmp_path, capsys, st
         "baseline": {"rate": 10},
         **({"time_outputs": stated} if stated else {}),
     }
+    if recipe:
+        model["recipe"] = [
+            {"add": {key: model.pop(key) for key in ("demands", "questions")}}
+        ]
+        model["study"]["shared_through"] = "start"
     path = tmp_path / "rates.yaml"
     path.write_text(yaml.safe_dump(model))
     main(["run", str(path), "--loads", "--output-dir", str(tmp_path / "out")])

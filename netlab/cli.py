@@ -1143,8 +1143,8 @@ def _parser() -> _Parser:
         nargs="+",
         default=(),
         metavar="SEED",
-        help="Run one model file without a study once per distinct non-negative seed "
-        "for drawn time questions",
+        help="Run one model file with neither a recipe nor a study once per distinct "
+        "non-negative seed for drawn time questions",
     )
     run.add_argument(
         "--loads",
@@ -1155,12 +1155,13 @@ def _parser() -> _Parser:
     run.add_argument(
         "--delivery",
         action=argparse.BooleanOptionalAction,
-        help="Keep delivered and excused traffic over time for plain models (default: on)",
+        help="Keep delivered and excused traffic over time for models and recipes "
+        "without a study (default: on)",
     )
     run.add_argument(
         "--recovery",
         action=argparse.BooleanOptionalAction,
-        help="Keep recovery steps for plain models (default: on)",
+        help="Keep recovery steps for models and recipes without a study (default: on)",
     )
     inputs(run)
     inputs(build)
