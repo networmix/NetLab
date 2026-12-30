@@ -11,8 +11,6 @@ the reason. This page is for readers who find such a reason or build tools on th
 
 The solve package list always includes NetLab-Sim. It answers time questions, and
 NetGraph also uses its BGP implementation for static questions.
-If the recorded package identities omit NetLab-Sim, NetLab can still read an earlier
-static record but cannot reuse its answers for a new run.
 
 A package is identified by its version and the SHA-256 of the `RECORD` manifest installed
 by its wheel. When a process imports NetLab, NetLab saves the manifest digests that it

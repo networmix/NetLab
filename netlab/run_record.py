@@ -1358,20 +1358,29 @@ def _check_sources(provenance: dict, *, required: bool) -> None:
             raise ValueError(f"{label}.captures has invalid entries")
 
 
-def _check_packages(packages: object, label: str) -> None:
-    if not isinstance(packages, dict) or any(
-        not isinstance(identity, dict)
-        or "version" not in identity
-        or not (identity["version"] is None or _input_name(identity["version"]))
-        or (
-            identity.get("record_sha256") is not None
-            and (
-                not _input_name(identity["record_sha256"])
-                or not _RECORD_DIGEST(identity["record_sha256"])
+def _check_packages(
+    packages: object, label: str, *, required: tuple[str, ...] = ()
+) -> None:
+    if (
+        not isinstance(packages, dict)
+        or not all(name in packages for name in required)
+        or any(
+            not isinstance(identity, dict)
+            or "version" not in identity
+            or not (identity["version"] is None or _input_name(identity["version"]))
+            or (
+                identity.get("record_sha256") is not None
+                and (
+                    not _input_name(identity["record_sha256"])
+                    or not _RECORD_DIGEST(identity["record_sha256"])
+                )
             )
+            or (
+                "reuse_refusal" in identity
+                and not _input_name(identity["reuse_refusal"])
+            )
+            for identity in packages.values()
         )
-        or ("reuse_refusal" in identity and not _input_name(identity["reuse_refusal"]))
-        for identity in packages.values()
     ):
         raise ValueError(f"{label} has an invalid package identity")
 
@@ -1745,7 +1754,9 @@ def _check_record(
     elif sources:
         raise ValueError("missing study source settings")
     if completed or "packages" in provenance:
-        _check_packages(provenance.get("packages"), "provenance.packages")
+        _check_packages(
+            provenance.get("packages"), "provenance.packages", required=_SOLVE_PACKAGES
+        )
     if (completed or "failure_laws" in provenance) and not isinstance(
         provenance.get("failure_laws"), dict
     ):
@@ -1830,26 +1841,22 @@ def _check_record(
     return model, complete, timed, outputs, time_outputs
 
 
-def _reuse_key(
-    record: dict, complete: bool, timed: bool, *, recorded: bool = False
-) -> str | None:
+def _reuse_key(record: dict, complete: bool, timed: bool) -> str | None:
     if not complete or record.get("reuse_refusal"):
         return None
     provenance = record["provenance"]
     packages = provenance["packages"]
-    required: set[str] = set(_SOLVE_PACKAGES)
-    if recorded and not timed:
-        # Older static records can be read but lack the Sim identity required for reuse.
-        required.remove("netlab-sim")
     build = record.get("build")
-    if build is not None:
-        required.add("netlab-topogen")
-        if not build.get("packages") or any(
+    if build is not None and (
+        "netlab-topogen" not in packages
+        or not build.get("packages")
+        or any(
             packages.get(name) != identity
             for name, identity in build["packages"].items()
-        ):
-            return None
-    if not required <= packages.keys() or any(
+        )
+    ):
+        return None
+    if any(
         not identity.get("record_sha256")
         or not identity["version"]
         or identity.get("reuse_refusal")
@@ -1966,8 +1973,7 @@ def _decode_record(record: dict) -> Run:
         model, complete, timed, outputs, time_outputs = _check_record(record)
         reuse = record.get("reuse_key", False)
         if reuse is not None and (
-            not isinstance(reuse, str)
-            or reuse != _reuse_key(record, complete, timed, recorded=True)
+            not isinstance(reuse, str) or reuse != _reuse_key(record, complete, timed)
         ):
             raise ValueError("reuse_key does not match the checked inputs")
         if record.get("content_sha256") != _content_digest(record):

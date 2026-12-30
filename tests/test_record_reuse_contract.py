@@ -138,7 +138,23 @@ def test_static_run_reuse_key_tracks_sim_identity(tmp_path):
     assert after and after != before
 
     del packages["netlab-sim"]
-    assert jobs._publish(job, record).reuse_key is None
+    previous = job.output.read_bytes()
+    with pytest.raises(
+        ValueError, match="provenance.packages has an invalid package identity"
+    ):
+        jobs._publish(job, record)
+    assert job.output.read_bytes() == previous
+
+    saved = json.loads(previous)
+    del saved["provenance"]["packages"]["netlab-sim"]
+    saved["reuse_key"] = None
+    del saved["content_sha256"]
+    saved["content_sha256"] = fingerprint(saved)
+    job.output.write_text(json.dumps(saved))
+    with pytest.raises(
+        ValueError, match="provenance.packages has an invalid package identity"
+    ):
+        read_run(job.output)
 
 
 def test_bandwidth_distinguishes_zero_from_missing_delivery_and_missing_draws(tmp_path):
