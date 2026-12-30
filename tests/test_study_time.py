@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import fields, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -78,6 +78,33 @@ def test_time_reading_is_a_compatible_subset_with_exact_capture_instants(tmp_pat
     )
     with pytest.raises(ValueError, match="other settings"):
         netlab.check_row(altered, reopened)
+
+
+def test_a_report_names_every_time_output_that_the_record_lacks(tmp_path):
+    pytest.importorskip("netlab_sim.frontend")
+    wanted = {
+        "delivery": True,
+        "tables_at": (1,),
+        "loads": True,
+        "recovery": True,
+        "fullest": True,
+    }
+    assert wanted.keys() == {one.name for one in fields(TimeSelection)}
+    bare, full = (
+        ModelJob(row, MODEL, tmp_path / f"{row}.json", workers=1, time_outputs=outputs)
+        for row, outputs in (
+            ("bare", TimeSelection()),
+            ("full", TimeSelection(**wanted)),
+        )
+    )
+    records = run_jobs([bare, full])
+    for name, value in wanted.items():
+        report = {**REPORT, "time_outputs": TimeSelection(**{name: value})}
+        reading = netlab.measure(records["full"], report=report)["time_metrics"]
+        assert reading["status"] == "established"
+        lacks = "forwarding table at 1" if name == "tables_at" else name
+        with pytest.raises(ValueError, match=f"'bare' was not run with .*{lacks}"):
+            netlab.measure(records["bare"], report=report)
 
 
 def test_time_reading_explains_missing_convergence_and_keeps_full_loss():
