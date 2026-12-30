@@ -207,15 +207,15 @@ routing recovered:
 
 - `recovery.table("A", at)` has the routes that are installed at node A at an instant,
   including the changes of that instant, and without `at` the initial ones. The instant
-  is a `Quantity` in the time unit of the run, such as `Quantity(50, "ms")`. A route
-  with the protocol `local` delivers at the node itself. It can be absent while the node
-  rebuilds after a restart. With `mesh="wan/gold"` you get the table of the mesh `gold`
-  in the domain `wan`. It also says whether the node can decapsulate arriving tunnels,
-  and has the weights of the tunnels and the share without an LSP. The route of the node
-  to itself lists the links with an installed adjacency SID, without which a tunnel
-  cannot take its next segment. It also lists `tunnel_continuations`, the installed
-  binding SID IDs of the router. A tunnel's `continuations` are pairs of links already
-  crossed and the required ID.
+  is a number in the time unit of the run or a `Quantity` in that unit. A route with the
+  protocol `local` delivers at the node itself. It can be absent while the node rebuilds
+  after a restart. With `mesh="wan/gold"` you get the table of the mesh `gold` in the
+  domain `wan`. It also says whether the node can decapsulate arriving tunnels, and has
+  the weights of the tunnels and the share without an LSP. The route of the node to
+  itself lists the links with an installed adjacency SID, without which a tunnel cannot
+  take its next segment. It also lists `tunnel_continuations`, the installed binding SID
+  IDs of the router. A tunnel's `continuations` are pairs of links already crossed and
+  the required ID.
 - `recovery.walk(leaf, at)` follows one of `TimeRun.leaves` through these tables. Each
   path has its nodes, its links, its exact share of the split and an `outcome`:
   `delivered`, `no_route`, `loop`, or `blackhole` if it meets a router or a direction

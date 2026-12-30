@@ -94,6 +94,31 @@ def test_second_failure_at_first_fib_install(tmp_path):
     )
 
 
+def test_an_instant_is_a_number_in_the_time_unit_or_a_quantity(tmp_path):
+    row = run_recovery(timed_document(150), tmp_path)
+    recovery = row.recovery
+    (leaf,) = row.leaves
+    before, after = recovery.table("A", ms(149)), recovery.table("A", ms(150))
+    assert before != after
+    for at in (149, 149.0, Fraction(149)):
+        assert recovery.table("A", at) == before
+        assert recovery.walk(leaf, at) == recovery.walk(leaf, ms(149))
+    assert recovery.table("A", 150) == after
+    assert recovery.walk(leaf, 150) == recovery.walk(leaf, ms(150))
+    assert recovery.walk(leaf, 150) != recovery.walk(leaf, 149)
+    seconds = netlab.Quantity(Fraction(0), "s")
+    for read in (
+        lambda at: recovery.table("A", at),
+        lambda at: recovery.walk(leaf, at),
+    ):
+        for at in (-1, 500, ms(500), seconds):
+            with pytest.raises(ValueError, match="at must lie in"):
+                read(at)
+        for at in (float("nan"), float("inf"), "1", True):
+            with pytest.raises(ValueError, match="at: expected a finite number"):
+                read(at)
+
+
 def test_separate_same_instant_events_are_both_in_the_period(tmp_path):
     row = run_recovery(timed_document(100), tmp_path)
     _, first, *_ = row.convergence_periods
