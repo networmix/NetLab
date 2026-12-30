@@ -9,8 +9,6 @@ from fractions import Fraction
 from json import dumps
 from typing import TYPE_CHECKING, Any
 
-from ._time_work import element_name
-
 if TYPE_CHECKING:
     from netlab_model import Model
 
@@ -37,9 +35,8 @@ def _drops(event: Object, changes: _Changes) -> bool:
     The change of the state has all that is down and all that drops after it. Events
     of one instant can share it, and then one of them has it for the others.
     """
-    element, change = event["element"], event.get("change")
-    if change is None:
-        change = changes[event["instant"], event["batch"]]
+    element = event["element"]
+    change = event.get("change", batch_change(event, changes))
     dropped = change.get("drop", {})
     if "node" in element:
         return element["node"] in dropped.get("nodes", ())
@@ -49,18 +46,16 @@ def _drops(event: Object, changes: _Changes) -> bool:
     return any(dropped.values()) and "down" not in change
 
 
-def _failure(event: Object, changes: _Changes) -> Object | None:
-    """The cause that a failure event gives."""
-    name, element = event.get("cause"), event["element"]
-    if isinstance(name, Mapping):
-        name = name.get("cause", name)
-        return dict(name) if {"failure", "effect", "element"} <= name.keys() else None
-    if not isinstance(name, str):
-        return None
-    if name == element_name(element)[1]:
-        name = "random_failures"
+def _failure(event: Object, changes: _Changes) -> Object:
+    """The cause that a checked failure event gives."""
+    source = event["cause"]
     effect = "drop" if _drops(event, changes) else "down"
-    return {"failure": name, "effect": effect, "element": element}
+    cause = {"effect": effect, "element": event["element"]}
+    if source["kind"] == "process":
+        return {**cause, "failure": "random_failures", "kind": "process"}
+    if source["kind"] == "value":
+        cause["kind"] = "value"
+    return {**cause, "failure": source["failure"]}
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +118,7 @@ class FailureTargets:
 
     def get(self, cause: Mapping[str, object], *, work: bool = False) -> _Target | None:
         study = str(cause["failure"])
-        expand = not work and self.effects.expands(study)
+        expand = not work and cause.get("kind") != "process" and self.effects.expands(study)
         key = dumps((cause["effect"], cause["element"], expand), sort_keys=True)
         if key in self.targets:
             return self.targets[key]
@@ -283,9 +278,8 @@ class HoldingChanges:
 def time_causes(row: Object) -> tuple[Object, ...]:
     """Every cause of this run: at its start, and each outage or failure after it.
 
-    A failure event has the name of its failure set, such as a defect of the version
-    that a campaign installs. A random failure of ``random_failures`` has the address
-    of its element there.
+    Case and campaign events name their failure set. Process events are identified
+    separately, even in a model with a set named ``random_failures``.
     """
     from netlab_model import read_fraction
 
@@ -298,10 +292,12 @@ def time_causes(row: Object) -> tuple[Object, ...]:
             causes.append(event["cause"]["cause"])
         elif event["kind"] == "failed":
             # The causes at the start of the run also have an event, at time 0.
-            if not read_fraction(event["instant"]) and (
-                (event.get("cause"), event["element"]) in known
+            source = event["cause"]
+            if (
+                source["kind"] == "case"
+                and not read_fraction(event["instant"])
+                and (source["failure"], event["element"]) in known
             ):
                 continue
-            if (cause := _failure(event, changes)) is not None:
-                causes.append(cause)
+            causes.append(_failure(event, changes))
     return tuple({dumps(cause, sort_keys=True): cause for cause in causes}.values())

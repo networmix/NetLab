@@ -58,9 +58,9 @@ def _lasting(run: TimeRun) -> list[str]:
         if event["kind"] == "outage_start"
     }
     picked = {
-        (event["cause"], _key(event["element"]))
+        (event["cause"]["failure"], _key(event["element"]))
         for event in start
-        if event["kind"] == "failed"
+        if event["kind"] == "failed" and event["cause"]["kind"] == "case"
     }
     lasting = [cause for cause in causes if _key(cause) not in outages]
     # What only the failure can explain has its event. The others are left for the rest.

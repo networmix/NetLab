@@ -61,6 +61,10 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 #### Answers that can differ from 0.11.0
 
+- **Failure events**: `TimeRun.events` identifies case, campaign value and random
+  process failures in a structured `cause`. A failure set can share a name with
+  the failed element.
+
 - **Capacities from `sizing`**: **BREAKING** the same recipe can give the links of a site other
   capacities, and so another cost and other losses. The step now sizes for the whole shortest
   paths, also within a city. Before, PoPs with equally long routes to the other city shared

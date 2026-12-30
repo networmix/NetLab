@@ -175,7 +175,11 @@ when the delivery returned, look at the delivery itself.
 
 `runs` has the individual cases. The `index` of a run comes from the model's plan, and
 `causes` lists what failed: the choice of the failure study and any outage that is
-active at time zero, also in a control run. Later outages are in `events`. A run also
+active at time zero, also in a control run. Later outages are in `events`.
+In `TimeRun.events`, a `failed` or `repaired` event names its source in
+`cause.kind`. A `case` or `value` cause gives its failure set in
+`cause.failure`. A `process` cause identifies a random process. The failed
+element is always in the event's `element` field. A run also
 has its horizon, the period that it `covered` and the reason if it stopped early. `lost`
 is the loss in the covered period, or `None` if the run has no baseline to compare with.
 `TimeRun.complete` is true if the run covered its whole window and has the status
