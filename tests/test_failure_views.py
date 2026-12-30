@@ -432,6 +432,26 @@ def test_controller_convergence_follows_the_last_event_before_read(
     ]
 
 
+def test_tunnel_recovery_requires_the_controllers_event_bounds(tmp_path):
+    _publish(tmp_path, _tunnel_model(5, 0.5, 1), **_ALL)
+    path = tmp_path / "failures.run.json"
+    record = json.loads(path.read_text())
+    question = next(row for row in record["questions"] if row["name"] == "timed")
+    document = question["observation"]["document"]
+    run = document["answers"][0]["result"]["studies"][0]["runs"][-1]
+    (change,) = (row for row in run["recovery"]["changes"] if "controller" in row)
+    del change["controller"]["events"]
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    record["content_sha256"] = _content_digest(record)
+    path.write_text(json.dumps(record))
+
+    with pytest.raises(
+        netlab.RecordError, match="controller/events: required field is missing"
+    ) as error:
+        read_run(path)
+    assert error.value.issue["rule"] == "record-damaged"
+
+
 @pytest.mark.parametrize(
     ("model_name", "second_fault", "installed", "periods"),
     [

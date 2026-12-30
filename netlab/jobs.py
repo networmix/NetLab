@@ -2896,9 +2896,9 @@ def _run_jobs(
         records[job.row] = run
         if preparation is not None:
             receipts[job.row] = run.content_sha256
-            if run.status == "completed" and job._study is None:
+            if job._study is None:
                 saved = record.record if isinstance(record, _SealedJob) else record
-                provenance = saved["provenance"]
+                provenance = saved.get("provenance", {})
                 source = _source_header(provenance)
                 if source is not None and (text := _model_text(provenance)) is not None:
                     key = source["name"], source["sha256"]

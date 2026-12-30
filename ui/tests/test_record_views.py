@@ -427,6 +427,48 @@ def test_sdk_plan_restores_the_model_of_a_published_row(tmp_path, multiple):
         ]
 
 
+def test_sdk_plan_restores_the_model_after_refused_records_are_removed(tmp_path):
+    original = b"\xef\xbb\xbf# original\r\n" + yaml.safe_dump(_MODEL).encode().rstrip()
+    source = tmp_path / "model.yaml"
+    source.write_bytes(original)
+    plan = tmp_path / "saved.plan.json"
+    jobs = [
+        ModelJob(
+            f"row{index}",
+            source,
+            tmp_path / f"row{index}.run.json",
+            names=("missing",),
+            workers=1,
+            coordinates={"design": index},
+            metrics={"delivered": "1"},
+        )
+        for index in range(2)
+    ]
+    batch = run_jobs(
+        jobs,
+        report={
+            "metrics": ["delivered"],
+            "placement": "placed",
+            "axis": "design",
+            "baseline": 0,
+        },
+        plan_path=plan,
+    )
+    assert {row.status for row in batch.values()} == {"refused"}
+    for job in jobs:
+        assert read_run(job.output).model_text.encode() == original
+        job.output.unlink()
+    source.write_bytes(original + b"\n# edited after publication\n")
+
+    with closing(open_workspace(tmp_path)) as opened:
+        files = {one["name"]: one["id"] for one in opened.project_view()["files"]}
+        ref = {"id": files[plan.name]}
+        ref["revision"] = opened.screen_inputs(ref)["revision"]
+        saved = opened.screen_inputs({**ref, "restore": True})
+        assert saved["text"].encode() == original
+        assert saved["source"]["name"] == source.name
+
+
 def test_restoring_a_renamed_model_keeps_the_available_library(tmp_path):
     source = tmp_path / "model.yaml"
     source.write_text(yaml.safe_dump(_MODEL))
