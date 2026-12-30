@@ -10,10 +10,10 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
-from .results import Quantity, _read_offset
+from .results import Quantity, _Offset, _read_offset
 
 if TYPE_CHECKING:
-    from .results import TimeRun, _Offset
+    from .results import TimeRun
 
 
 @dataclass(frozen=True, slots=True)

@@ -2,6 +2,7 @@
 
 from fractions import Fraction
 from pathlib import Path
+from typing import get_args, get_type_hints
 
 import pytest
 import yaml
@@ -106,6 +107,8 @@ def test_an_instant_is_a_number_in_the_time_unit_or_a_quantity(tmp_path):
     assert recovery.table("A", 150) == after
     assert recovery.walk(leaf, 150) == recovery.walk(leaf, ms(150))
     assert recovery.walk(leaf, 150) != recovery.walk(leaf, 149)
+    for read in (type(recovery).table, type(recovery).walk):
+        assert int in get_args(get_type_hints(read)["at"])
     seconds = netlab.Quantity(Fraction(0), "s")
     for read in (
         lambda at: recovery.table("A", at),
