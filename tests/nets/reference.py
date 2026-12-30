@@ -164,7 +164,7 @@ class Network:
 
     def _group(self, held: Object, parent: str) -> None:
         for name, record in held.items():
-            _known(record, *KINDS, "failure", "forwarding", "spf_delay")
+            _known(record, *KINDS, "failure", "forwarding", "spf_delay", "attrs.risk")
             self.domains[parent + name] = record
             if isinstance(inner := record.get("domains", {}), dict):
                 self._group(inner, f"{parent}{name}/")
@@ -219,28 +219,13 @@ class Network:
                 inside = item + "/"
                 yield from ((kind, x) for x in self.physical if x.startswith(inside))
 
-    def _picked(self, picks: Iterable[Pick], expand: bool) -> set[Element]:
-        """The picked elements and their groups, before shared fate adds to them.
-
-        A group fails when a direct member does, and always with all that it contains.
-        """
+    def _picked(self, picks: Iterable[Pick]) -> set[Element]:
+        """The picks and the contents of the domains that they name."""
         found: set[Element] = set()
         for pick in picks:
             found.add((pick.kind, pick.address))
             if pick.kind == "domains":
                 found.update(self._contained(pick.address))
-        groups = {
-            name: self._members(name)
-            for name, record in self.domains.items()
-            if "failure" in record
-        }
-        while expand:
-            size = len(found)
-            for name, members in groups.items():
-                if not found.isdisjoint(members):
-                    found |= {("domains", name), *self._contained(name)}
-            if len(found) == size:
-                break
         return found
 
     def fallen_physical(self, picked: Iterable[str]) -> set[str]:
@@ -268,14 +253,13 @@ class Network:
             return True
         return bool(holder) and self._joins(holder)
 
-    def _fall(self, groups: Iterable[tuple[Iterable[Pick], bool]]) -> _Fallen:
-        found, picked = _Fallen(), set[Element]()
-        for picks, expand in groups:
-            whole = [pick for pick in picks if pick.sender is None]
-            picked |= self._picked(whole, expand)
-            found.edges |= {
-                (pick.address, pick.sender) for pick in picks if pick.sender is not None
-            }
+    def _fall(self, picks: Iterable[Pick]) -> _Fallen:
+        picks = tuple(picks)
+        found = _Fallen()
+        picked = self._picked(pick for pick in picks if pick.sender is None)
+        found.edges = {
+            (pick.address, pick.sender) for pick in picks if pick.sender is not None
+        }
         found.physical = self.fallen_physical(
             name for kind, name in picked if kind == "physical"
         )
@@ -296,15 +280,12 @@ class Network:
         found = set(nodes)
         return {name for name, link in self.links.items() if found & set(link["ends"])}
 
-    def state(self, groups: Iterable[tuple[Iterable[Pick], bool]]) -> State:
+    def state(self, picks: Iterable[Pick]) -> State:
         """Resolve causes that act together. Down wins over drop on one element."""
-        groups = [(list(picks), expand) for picks, expand in groups]
+        picks = tuple(picks)
 
         def fall(effect: str) -> _Fallen:
-            return self._fall(
-                ([pick for pick in picks if pick.effect == effect], expand)
-                for picks, expand in groups
-            )
+            return self._fall(pick for pick in picks if pick.effect == effect)
 
         down, drop = fall("down"), fall("drop")
         links = down.links | self._touching(down.nodes)
@@ -369,7 +350,7 @@ class Network:
         record = self.document["failures"][name]
         if "modes" not in record:
             return self._set(name, record, "down")
-        _known(record, "modes", "expand_groups")
+        _known(record, "modes")
         total = sum(_number(mode["weight"]) for mode in record["modes"])
         found: dict[frozenset[Pick], Fraction] = {}
         for i, mode in enumerate(record["modes"]):
@@ -388,9 +369,6 @@ class Network:
                 chance *= prod(each for _, each in chosen)
                 found[picks] = found.get(picks, Fraction(0)) + chance
         return list(found.items())
-
-    def expands(self, name: str) -> bool:
-        return self.document["failures"][name].get("expand_groups", False)
 
     # Traffic from a to b: the direct lines, or the one path over m when all are gone.
 
@@ -479,9 +457,13 @@ class Network:
         def keep(picks: Iterable[Pick]) -> list[Pick]:
             return [p for p in picks if known is None or (p.kind, p.address) in known]
 
-        held = keep(initial), self._expands_initial(question)
+        held = keep(initial)
         return [
-            (start, end, self.state([held, *((keep(p), False) for p in active)]))
+            (
+                start,
+                end,
+                self.state([*held, *keep(p for picks in active for p in picks)]),
+            )
             for start, end, active in self._active(question)
         ]
 
@@ -506,9 +488,6 @@ class Network:
             frozenset(initial).union(*active) for _, _, active in self._active(question)
         }
         return len(steps) == 1
-
-    def _expands_initial(self, question: Object) -> bool:
-        return "failures" in question and self.expands(question["failures"])
 
     def lost_in_time(self, question: Object, initial: Iterable[Pick]) -> Fraction:
         return sum(

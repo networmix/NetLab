@@ -480,10 +480,10 @@ device stands may differ. NetLab reads both models with their variables replaced
 requires that these agree:
 
 - the failure record, that is its modes in order with their weights, selections, counts,
-  effects and `expand_groups`, and the sets that they name;
+  effects, and the sets that they name;
 - the addresses that each selection finds, for a link together with its two devices;
 - the values that `weight_by` reads for these elements;
-- the members of domains that fail together with each of these elements;
+- the members of each selected domain, including the members of its inner domains;
 - the physical elements of both models that fail with it: what it holds, the carriers
   that end in it, the chains that have it as a segment, and a conduit once all its
   carriers have failed. If a conduit loses only some of its carriers, all of them are

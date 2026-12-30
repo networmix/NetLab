@@ -67,7 +67,8 @@ def _design(capex=100, capacity=5, law=None, **plan):
 
 
 def _policy(fail=1, stand=3, mode=None, **changes):
-    cut = {"links": "direct", "any": 1} | changes
+    selection = {} if "domains" in changes else {"links": "direct"}
+    cut = {"any": 1, **selection, **changes}
     return {
         "modes": [
             {"weight": fail, "failures": [cut], **(mode or {})},
@@ -194,10 +195,10 @@ DIFFERENT = {
         ELEMENTS,
     ),
     "count": ({"law": _policy(links="*")}, {"law": _policy(links="*", any=2)}, RECORD),
-    "groups": (
-        {"law": _policy(links="upper") | {"expand_groups": True}},
+    "domain instead of its link": (
+        {"law": _policy(domains="together")},
         {"law": _policy(links="upper")},
-        RECORD,
+        ELEMENTS,
     ),
     # The wider line is also likelier to fail.
     "weights of the elements": (
@@ -246,13 +247,11 @@ def test_another_law_has_no_price_and_names_the_difference(tmp_path, name):
     assert reason in pair[PRICE]["reason"]
 
 
-def test_a_rule_that_turns_the_groups_off_changes_a_built_law(tmp_path):
+def test_other_members_of_the_picked_domain_change_a_built_law(tmp_path):
     documents = [_design(), _design(124)]
-    for i, document in enumerate(documents):
-        document["domains"]["together"] = {"links": ["upper", "direct"], "failure": {}}
-        rule = {"failures": "cuts", "set": {"expand_groups": not i}}
-        document["rules"] = [rule]
-    laws = _built(documents, [{"cut": {"links": "upper", "any": 1}}])
+    for document, extra in zip(documents, ("direct", "lower"), strict=True):
+        document["domains"]["together"] = {"links": ["upper", extra]}
+    laws = _built(documents, [{"cut": {"domains": "together", "any": 1}}])
     assert laws[0] == laws[1]
     for given in (laws, None):
         pair = _added(tmp_path / str(given is None), *documents, given)
@@ -574,30 +573,26 @@ def test_a_link_is_the_same_only_between_the_same_devices():
 
 
 def test_a_group_with_other_members_is_another_law():
-    def law(*links, expand=True, pick=None, facet=True):
-        document = _design(law=_policy(links="upper") | {"expand_groups": expand})
-        group = {"links": list(links)} | ({"failure": {}} if facet else {})
-        document["domains"]["together"] = group
-        if pick:
-            document["failures"]["cuts"] = {pick: "together", "any": 1}
+    def law(*links, policy):
+        document = _design(law=policy)
+        document["domains"]["together"] = {"links": list(links)}
         return _read(document)
 
-    group = law("upper", "direct")
-    assert law_difference(group, law("direct", "upper")) is None
-    for other in (law("upper", "lower"), law("upper", "direct", facet=False)):
-        reason = "other elements fail together with the failed ones"
-        assert law_difference(group, other) == reason
-    # A group that no failed element is in is not in the law, nor one that stays.
-    assert law_difference(law("lower"), law("direct")) is None
-    still = [law("upper", name, expand=False) for name in ("lower", "direct")]
-    assert law_difference(*still) is None
-    picked = law("upper", "direct", pick="domains")
-    assert law_difference(picked, law("upper", "lower", pick="domains"))
+    picked = _policy(domains="together")
+    group = law("upper", "direct", policy=picked)
+    assert law_difference(group, law("direct", "upper", policy=picked)) is None
+    assert law_difference(group, law("upper", "lower", policy=picked)) == (
+        "other elements fail together with the failed ones"
+    )
+    member = _policy(links="upper")
+    assert law_difference(
+        law("upper", "direct", policy=member), law("upper", "lower", policy=member)
+    ) is None
 
 
-def _grouped(capex, domains, modes, expand):
+def _grouped(capex, domains, modes):
     """A line of the demand and an idle one, and domains that can fail them."""
-    document = _design(capex, 10, {"modes": modes, "expand_groups": expand})
+    document = _design(capex, 10, {"modes": modes})
     document["network"]["nodes"]["D"] = {}
     document["network"]["links"] = {
         "main": {"ends": ["A", "B"], "capacity": 10},
@@ -609,22 +604,21 @@ def _grouped(capex, domains, modes, expand):
 
 
 def test_each_input_of_the_draw_is_in_the_law():
-    def differ(modes, *groups):
-        """Laws of two sets of domains, and whether other lines fail."""
-        documents = [_grouped(100, group, modes, True) for group in groups]
-        assert _outcomes(documents[0]) != _outcomes(documents[1])
-        return law_difference(*map(_read, documents))
-
     idle = {"weight": 1, "failures": [{"links": "idle", "any": 1}]}
     whole = {"weight": 1, "failures": [{"domains": "outer", "any": 1}]}
-    # The inner group is in the first mode. In the second, its facet lets it spread.
-    inner = [{"links": ["main", "idle"]} | facet for facet in ({}, {"failure": {}})]
-    nested = [{"outer": {"domains": {"inner": group}}} for group in inner]
-    assert differ([whole, idle], *nested)
-    # The picked group fails its member, which fails the next group.
     outer = {"outer": {"links": "idle"}}
-    others = [{"next": {"failure": {}, "links": links}} for links in ("*", "idle")]
-    assert differ([whole], *(outer | other for other in others))
+    nested = [
+        _grouped(100, {"outer": {"domains": {"inner": {"links": links}}}}, [whole, idle])
+        for links in (["main", "idle"], ["idle"])
+    ]
+    assert _outcomes(nested[0]) != _outcomes(nested[1])
+    assert law_difference(*map(_read, nested))
+    overlapping = [
+        _grouped(100, outer | {"next": {"links": links}}, [whole])
+        for links in ("*", "idle")
+    ]
+    assert _outcomes(overlapping[0]) == _outcomes(overlapping[1])
+    assert law_difference(*map(_read, overlapping)) is None
     # A wider line is likelier to be picked.
     law = _policy(links="*", weight_by="capacity")
     wide = [_design(capacity=size, law=law) for size in (5, 9)]
@@ -632,44 +626,32 @@ def test_each_input_of_the_draw_is_in_the_law():
 
 
 def test_a_failure_that_spreads_in_another_way_has_no_price(tmp_path):
-    idle, inner = {"links": "idle", "any": 1}, {"inner": {"links": "idle"}}
-    modes = [{"weight": 1, "failures": [idle]}]
-    # The line fails with the idle one only if both are direct members of the group.
+    modes = [{"weight": 1, "failures": [{"domains": "group", "any": 1}]}]
     documents = [
         _grouped(
             capex,
-            {"group": {"failure": {}, "domains": inner, "links": links}},
+            {"group": {"links": "main", "domains": {"inner": {"links": inside}}}},
             modes,
-            True,
         )
-        for capex, links in ((100, ["main", "idle"]), (130, ["main"]))
+        for capex, inside in ((100, "idle"), (130, "main"))
     ]
     assert [len(_failed_lines(document)) for document in documents] == [2, 1]
-    nested = _added(tmp_path / "nested", *documents)
-    # The group of the first mode is in both laws. Only the second mode spreads.
-    group = {"group": {"failure": {}, "links": ["main", "idle"]}}
-    modes = [*modes, {"weight": 1, "failures": [{"domains": "group", "any": 1}]}]
-    documents = [
-        _grouped(100, group, modes, True),
-        _grouped(130, group, modes, False),
-    ]
-    flag = _added(tmp_path / "flag", *documents)
-    for pair in (nested, flag):
-        for field in (PRICE, "added_mean_delivery"):
-            assert pair[field]["status"] == "not comparable"
+    pair = _added(tmp_path, *documents)
+    for field in (PRICE, "added_mean_delivery"):
+        assert pair[field]["status"] == "not comparable"
 
 
 @pytest.mark.parametrize("named", [False, True], ids=["held", "named"])
 def test_what_lies_in_a_group_that_fails_is_in_the_law(named):
     def design(line):
-        """The line fails its group, and with it what the domain in the group has."""
-        group = {"failure": {}, "links": "main"}
+        """The selected domain contains a line and another domain."""
+        group = {"links": "main"}
         inner = {"links": line}
         domains = {"group": group | {"domains": ["inner"]}, "inner": inner}
         if not named:
             domains = {"group": group | {"domains": {"inner": inner}}}
-        modes = [{"weight": 1, "failures": [{"links": "main", "any": 1}]}]
-        return _grouped(100, domains, modes, True)
+        modes = [{"weight": 1, "failures": [{"domains": "group", "any": 1}]}]
+        return _grouped(100, domains, modes)
 
     documents = [design("idle"), design("main")]
     assert [len(_failed_lines(document)) for document in documents] == [2, 1]
@@ -830,7 +812,7 @@ def test_one_law_of_nested_groups_has_one_set_of_outcomes(seed):
         chosen = rng.sample(picks, rng.randint(1, 2))
         return [{"weight": 1, "failures": [pick]} for pick in chosen]
 
-    base = [groups(), modes(), rng.random() < 0.7]
+    base = [groups(), modes()]
     read, outcomes = (f(_grouped(100, *base)) for f in (_read, _outcomes))
     assert law_difference(read, _read(_grouped(130, *deepcopy(base)))) is None
     for i, other in enumerate((groups, groups, groups, modes)):
@@ -839,8 +821,6 @@ def test_one_law_of_nested_groups_has_one_set_of_outcomes(seed):
         document = _grouped(130, *changed)
         if law_difference(read, _read(document)) is None:
             assert _outcomes(document) == outcomes
-    turned = _grouped(130, *base[:2], not base[2])
-    assert law_difference(read, _read(turned))
 
 
 def _some_law(rng):
@@ -867,8 +847,7 @@ def _some_law(rng):
         }
         for _ in range(rng.randint(1, 3))
     ]
-    law = {"modes": [*modes, {"weight": 4, "failures": []}]}
-    return law | ({"expand_groups": True} if rng.random() < 0.3 else {})
+    return {"modes": [*modes, {"weight": 4, "failures": []}]}
 
 
 LINKS = ("direct", "upper", "lower")
@@ -918,7 +897,6 @@ def _changes(law):
         body["probability"] = 0.375
 
     yield from map(changed, (effect, select, weight, pick))
-    yield deepcopy(law) | {"expand_groups": not law.get("expand_groups", False)}
 
 
 def _with_group(law, variables=None):

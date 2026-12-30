@@ -116,13 +116,11 @@ class FailureTargets:
         self.effects = FailureEffects(model)
         self.targets: dict[str, _Target | None] = {}
 
-    def get(self, cause: Mapping[str, object], *, work: bool = False) -> _Target | None:
-        study = str(cause["failure"])
-        expand = not work and cause.get("kind") != "process" and self.effects.expands(study)
-        key = dumps((cause["effect"], cause["element"], expand), sort_keys=True)
+    def get(self, cause: Mapping[str, object]) -> _Target | None:
+        key = dumps((cause["effect"], cause["element"]), sort_keys=True)
         if key in self.targets:
             return self.targets[key]
-        choice = self.effects.resolve(cause, expand_groups=expand)
+        choice = self.effects.resolve(cause)
         if choice is None or not choice.action.resolved:
             self.targets[key] = None
             return None
@@ -133,9 +131,7 @@ class FailureTargets:
             groups = self.model.links.circuit_carriers(row)
             if any(0 < share < 1 for share in (left, right)) and physical is None:
                 # The action carries a fraction, which cannot distinguish equally sized carriers.
-                shared = self.effects.shared(
-                    ((choice.section, choice.row),), expand_groups=expand
-                )
+                shared = self.effects.shared(((choice.section, choice.row),))
                 physical = set(shared.physical) | shared.partial.keys()
             for side, share in enumerate((left, right)):
                 if not share:

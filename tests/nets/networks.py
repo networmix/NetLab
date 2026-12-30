@@ -229,7 +229,7 @@ def _network(rng: random.Random) -> Object:
         ]
     )
     effects = [rng.choice([{}] * 8 + [{"effect": e} for e in _EFFECTS]) for _ in modes]
-    expand = rng.random() < 0.4
+    edit_other_domains = rng.random() < 0.4
     domains = {n: _domain(rng, physical, lines, n) for n in ("group", "other")}
     parts = {
         "place of m": rng.choice(["west", "west/x", "west/y", "west/y/1"]),
@@ -240,7 +240,7 @@ def _network(rng: random.Random) -> Object:
             {"weight": weight, "failures": names, **effect}
             for (weight, names), effect in zip(modes, effects, strict=True)
         ],
-        "expand": expand,
+        "edit other domains": edit_other_domains,
         "inline": rng.random() < 0.2,
         "new line": False,
         "capacity": rng.choice([RATE // 8, RATE // 4, RATE]),
@@ -280,7 +280,9 @@ def _edits(parts: Object) -> list[str]:
     found = ["ends", "ends", "carrier", "carrier", "place", "chain", "line"]
     found += ["capacity", "sets", "set", "mode"]
     law = [parts["sets"][n] for mode in parts["modes"] for n in mode["failures"]]
-    if parts["expand"] or any("domains" in item for item in law):
+    # Also edit domains absent from the law to check that membership alone
+    # does not change the failure of one link or one node.
+    if parts["edit other domains"] or any("domains" in item for item in law):
         found += ["domain"] * 3
     if any("weight_by" in item for item in law):
         found += ["risk"] * 4
@@ -357,7 +359,7 @@ def _edited(rng: random.Random, base: Object) -> tuple[list[str], Object]:
             found["sets"][name] = change(rng, physical, lines)
         elif kind == "mode":
             if rng.random() < 0.4:
-                found["expand"] = not found["expand"]
+                found["modes"].reverse()
             else:
                 rng.choice(found["modes"])["weight"] = rng.choice([1, 2, 5])
         elif kind == "outage":
@@ -436,7 +438,7 @@ def document(parts: Object, base: Object) -> Object:
             "demands": {"d": {"source": "a", "destination": "b", "rate": RATE}},
             "failures": {
                 **parts["sets"],
-                "cut": {"modes": modes, "expand_groups": parts["expand"]},
+                "cut": {"modes": modes},
             },
             "questions": {
                 "placed": {"type": "placement", "failures": "cut", **asked},

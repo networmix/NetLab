@@ -65,7 +65,6 @@ class Answered:
         # A saved summary keeps the law as JSON.
         self.law = json.loads(json.dumps(read_law(self.model, "cut")))
         self.outcomes = self.network.law("cut")
-        self.expand = self.network.expands("cut")
         self.timed = document["questions"]["timed"]
         self._count()
         # What a comparison has to show of each question, once it is checked.
@@ -80,7 +79,7 @@ class Answered:
         self.expected: Object = {}
         for picks, chance in self.outcomes:
             if chance:
-                state = network.state([(picks, self.expand)])
+                state = network.state(picks)
                 self.expected[_named(picks)] = chance, state, network.lost(state)
         # The control run draws nothing: it has the outages alone.
         control = {k: v for k, v in timed.items() if k != "random_failures"}
@@ -203,20 +202,15 @@ class Answered:
         for held in network.children.values():
             chosen += combinations([("physical", name) for name in held], 3)
         chosen += [tuple((p.kind, p.address) for p in x) for x, _ in self.outcomes]
-        for expand in (False, True):
-            read = failure_spread(model, rows.values(), expand)
-            for some in chosen:
-                where = {"picked": sorted(some), "expand": expand}
-                picked = network._picked([Pick("cut", *name) for name in some], expand)
-                fallen = network.fallen_physical(
-                    n for k, n in picked if k == "physical"
-                )
-                _equal(
-                    "spread", _joint(read, [names[x] for x in some]), fallen, **where
-                )
-                group = {names[item] for item in picked if item[0] != "domains"}
-                found = frozenset().union(*(read[names[x]]["group"] for x in some))
-                _equal("group", found, group, **where)
+        read = failure_spread(model, rows.values())
+        for some in chosen:
+            where = {"picked": sorted(some)}
+            picked = network._picked(Pick("cut", *name) for name in some)
+            fallen = network.fallen_physical(n for k, n in picked if k == "physical")
+            _equal("spread", _joint(read, [names[x] for x in some]), fallen, **where)
+            group = {names[item] for item in picked if item[0] != "domains"}
+            found = frozenset().union(*(read[names[x]]["group"] for x in some))
+            _equal("group", found, group, **where)
 
     # Time
 
@@ -321,7 +315,7 @@ class Answered:
     def effect(self, picks: Iterable[Pick], timed: bool, known: Any) -> Any:
         """What fails, and in time when. Moments that change nothing are not told."""
         if not timed:
-            return _seen(self.network.state([(picks, self.expand)]), known)
+            return _seen(self.network.state(picks), known)
         found: list[Any] = []
         for start, _, state in self.network.timeline(self.timed, picks, known):
             seen = _seen(state, known)

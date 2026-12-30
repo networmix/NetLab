@@ -223,19 +223,13 @@ def _failure_inputs(model, question, study, details, time=None):
                 inventory[key].update(random_failures=True, **clocks)
                 processes.append(dict(kind=key[0], member=key[1], **clocks))
             details["random_failures"] = sorted(processes, key=_key)
-    expanded = False
     if time is not None:
         sources["value_failures"] = value_failure_rows(time.value_sources)
-        expanded = any(source.expand_groups for source in time.value_sources)
     together = any(chosen for field, chosen in sources.items() if field != "failures")
     if study and not together:
         together = not one_cause(model, study)
     for field, chosen in sources.items():
-        # Only a failure policy can expand its groups.
-        expand = {"failures": effects.expands(study), "value_failures": expanded}
-        for key, entry in failure_spread(
-            model, chosen, expand.get(field, False), together
-        ).items():
+        for key, entry in failure_spread(model, chosen, together=together).items():
             inventory[key].setdefault("spread", {})[field] = entry
     return inventory
 
@@ -644,9 +638,7 @@ def _settings(table, name, defaults: Object) -> Object:
 def _law(model, study) -> Object:
     """The record of a failure study and of the sets that its modes name."""
     fields = dict(any=None, probability=None, effect="down", weight_by=None)
-    law = _settings(
-        model.failures, study, dict(modes=None, expand_groups=False, **fields)
-    )
+    law = _settings(model.failures, study, dict(modes=None, **fields))
     if named := named_sets(model, study):
         # The effect of a set in a mode can come from the mode.
         fields["effect"] = None

@@ -60,7 +60,7 @@ def element(model: Model, kind: str, row: int) -> Element:
 
 
 def failure_spread(
-    model: Model, sources: Iterable[Source], expand: bool, together: bool = True
+    model: Model, sources: Iterable[Source], *, together: bool = True
 ) -> dict[Element, Object]:
     """What fails with each of these elements before the design is asked.
 
@@ -81,7 +81,7 @@ def failure_spread(
 
     found: dict[Element, Object] = {}
     for source in dict.fromkeys(sources):
-        shared = effects.shared([source], expand_groups=expand)
+        shared = effects.shared([source])
         holders: dict[Element, Object] = {}
         pending = dict(shared.partial)
         while together and pending:
@@ -197,7 +197,7 @@ def read_law(model: Model, name: str) -> Object:
 
     def record(address: str) -> tuple[int, Object]:
         row = table.row(address)
-        fields = (*_SET, "expand_groups", "modes")
+        fields = (*_SET, "modes")
         return row, {field: table.value(field, row) for field in fields}
 
     row, own = record(name)
@@ -226,7 +226,7 @@ def read_law(model: Model, name: str) -> Object:
         if (field := fields.get("weight_by")) is not None
     ]
     every = [item for items in picked for item in items]
-    spread = failure_spread(model, every, bool(own["expand_groups"]))
+    spread = failure_spread(model, every)
     groups = [(source, sorted(entry["group"])) for source, entry in spread.items()]
     return {
         "elements": _digest(sorted({name for names in elements for name in names})),
@@ -344,7 +344,7 @@ def _draws(
                 apart = [[form] for drawn, form in times if certain and not drawn]
                 joint = sorted(form for drawn, form in times if drawn or not certain)
                 record += [
-                    [sorted(case.label), sources[0].expand_groups, forms, law]
+                    [sorted(case.label), forms, law]
                     for forms in (*apart, joint)
                     if forms
                 ]
@@ -441,11 +441,7 @@ def _same_groups(*asked: tuple[Model, tuple[ValueSource, ...]]) -> bool:
     every = [_elements(model, _KINDS) for model, _ in asked]
     shared = every[0] & every[1]
     old, new = (
-        failure_spread(
-            model,
-            value_failure_rows(values),
-            any(source.expand_groups for source in values),
-        )
+        failure_spread(model, value_failure_rows(values))
         for model, values in asked
     )
     alone: Object = {"group": frozenset(), "fallen": frozenset(), "holders": {}}

@@ -405,7 +405,7 @@ class _Operations(_Participants):
                 events[index] = key
             if going_down and targets is not None:
                 held = targets.get(
-                    {"failure": name, "effect": "down", "element": target}, work=True
+                    {"failure": name, "effect": "down", "element": target}
                 )
                 if held is not None:
                     working_down[subject] = Hold(

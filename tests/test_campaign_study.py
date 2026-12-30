@@ -309,11 +309,10 @@ WRITTEN = "written in another way"
 
 
 def _grouped(*failing, **group):
-    """Routers that fail at 41, each by itself, and take their failure domain along."""
-    policy = {"modes": [{"weight": 1, "failures": ["set"]}], "expand_groups": True}
+    """Routers that fail at 41, in a domain that the outage does not select."""
     return {
-        **_outages("all", set=_defect(*failing), all=policy),
-        "domains__risk": {"failure": {}, **group},
+        **_outages("all", all=_defect(*failing)),
+        "domains__risk": group,
     }
 
 
@@ -362,22 +361,22 @@ FIFTH = {"network__nodes__R__count": 5, "campaigns__release__stages__0__first": 
             _modes((1, "one"), (1, "two")),
             WRITTEN,
         ),
-        # Only the wider campaign breaks R[2], and only its R[2] takes a link along.
+        # A link added to the domain does not fail with R[2].
         (
             {**ONLY_ONE, **_grouped(1, 2, nodes=["R[2]"])},
             _grouped(1, 2, nodes=["R[2]"], links="up"),
-            "other elements fail together",
+            None,
         ),
         (
             {**ONLY_ONE, **_grouped(1, 2, nodes=["R[2]"], links="up")},
             _grouped(1, 2, nodes=["R[2]"], links="up"),
             None,
         ),
-        # The new router takes an old one along, or nothing.
+        # The new router and the old one fail independently.
         (
             _grouped(1, 2, nodes=["R[1]"]),
             {**FIFTH, **_grouped(1, 2, 5, nodes=["R[1]", "R[5]"])},
-            "other elements fail together",
+            None,
         ),
         (
             _grouped(1, 2, nodes=["R[1]"]),

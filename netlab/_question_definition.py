@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import fraction_text, model_number
 
-from ._failure_laws import failure_spread
 from ._planned import demand_reference
 from .jobs import _plain
 
@@ -117,7 +116,7 @@ def _definition(
     if kind == "loss_over_time" or table.value("at", row) is not None:
         options["time_unit"] = model.units.effective_time
     selected: Object = {}
-    expanded_groups = []
+    flow_groups = []
     link_failure_units: dict[str, str] = {}
 
     def inventory(section: str) -> None:
@@ -135,7 +134,7 @@ def _definition(
         selected.update(
             (f"{slot}:{label}", detail) for label, detail in found["selected"].items()
         )
-        expanded_groups.extend(found["groups"])
+        flow_groups.extend(found["groups"])
         return cast(Object, found["options"])
 
     for i, address in enumerate(dependencies.get(name, ())):
@@ -143,12 +142,9 @@ def _definition(
             [address, question_options(address, f"question:{i}")]
         )
 
-    def failure_law(name: str, slot: str, follows: bool = False) -> list:
+    def failure_law(name: str, slot: str, follows: bool = False) -> list | Object:
         failures = model.failures
         at = failures.row(name)
-        expand = bool(failures.value("expand_groups", at))
-        groups: Object = {}
-        sources: list[tuple[str, int]] = []
 
         def pool(label, section, rows, selector):
             add(label, section, _members(model, section, rows))
@@ -156,8 +152,6 @@ def _definition(
                 link_failure_units[label] = (
                     "whole links" if selector == "*" else "one wire"
                 )
-            if expand:
-                sources.extend((section, int(row)) for row in rows)
 
         if failures.value("modes", at) is None:
             ((section, rows),) = [
@@ -203,19 +197,7 @@ def _definition(
                         [item.pick, _key(item.amount), item.effect, _key(inputs)]
                     )
                 law.append([fraction_text(mode.weight), mode.effect, sets])
-        if sources:
-            for (section, address), spread in failure_spread(
-                model, sources, expand, together=False
-            ).items():
-                by_kind: Object = {}
-                for side, member in spread["group"]:
-                    inventory(side)
-                    by_kind.setdefault(side, []).append(member)
-                groups[f"{section}:{address}"] = {
-                    side: sorted(members) for side, members in by_kind.items()
-                }
-        expanded_groups.append(groups)
-        return [expand, law]
+        return law
 
     def failure_names(address: str) -> list[str]:
         failures = model.failures
@@ -409,7 +391,7 @@ def _definition(
             for group in groups:
                 for node in group:
                     grouped[f"{end}:{node}"] = {"nodes": sorted(group)}
-        expanded_groups.append(grouped)
+        flow_groups.append(grouped)
     else:
         if kind == "placement":
             for key in ("max_loss", "max_loss_ratio", "max_excused", "max_delay"):
@@ -438,7 +420,7 @@ def _definition(
     return {
         "options": options,
         "selected": selected,
-        "groups": expanded_groups,
+        "groups": flow_groups,
         "link_failure_units": link_failure_units,
     }
 

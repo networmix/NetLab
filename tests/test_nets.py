@@ -224,11 +224,24 @@ def test_a_chance_that_moves_between_equal_failures_needs_no_warning():
         case = deepcopy(OVERLAP)
         del case["questions"]["timed"]["outages"]
         case["physical"]["duct"]["segments"] = ["road/s1"]
-        group = {"failure": {}, "physical": ["road/s1", "road/s2"]}
-        case["domains"]["group"] = group
-        case["failures"]["cut"]["expand_groups"] = together
+        if together:
+            for name, risk in (("g1", 3), ("g2", 1)):
+                case["domains"][name] = {
+                    "physical": ["road/s1", "road/s2"],
+                    "attrs.risk": risk,
+                }
+            case["failures"]["one"] = {
+                "domains": ["g1", "g2"],
+                "any": 1,
+                "weight_by": "attrs.risk",
+            }
         edited = deepcopy(case)
-        edited["physical"]["road"]["physical"]["s1"]["attrs.risk"] = 1
+        target = (
+            edited["domains"]["g1"]
+            if together
+            else edited["physical"]["road"]["physical"]["s1"]
+        )
+        target["attrs.risk"] = 1
         before, after = Answered(case), Answered(edited)
         before.check()
         after.check()
@@ -236,7 +249,7 @@ def test_a_chance_that_moves_between_equal_failures_needs_no_warning():
         rows = compare_answers(before.row, after.row)
         return next(row["warnings"] for row in rows if row["question"] == "placed")
 
-    # The line is on the first carrier. In one group either takes the other with it.
+    # Both domains fail the same carriers. A failure of one carrier differs from the other.
     assert warnings(True) == []
     assert any("probability weights changed" in text for text in warnings(False))
 
@@ -637,15 +650,12 @@ def _equal_modes(monkeypatch):
     _other_modes(monkeypatch, weight=lambda mode: int(mode["weight"] > 0))
 
 
-def _line_in_two_groups(monkeypatch):
-    """A line in several groups takes none of them down."""
+def _empty_domain_failure(monkeypatch):
+    """A selected domain fails without taking its members down."""
     shared = nm.FailureEffects.shared
 
-    def alone(self, elements, *, expand_groups=False):
-        result = shared(self, elements, expand_groups=expand_groups)
-        if elements[0][0] == "links" and len(result.members["domains"]) > 1:
-            return shared(self, elements)
-        return result
+    def alone(self, elements):
+        return shared(self, (item for item in elements if item[0] != "domains"))
 
     monkeypatch.setattr(nm.FailureEffects, "shared", alone)
 
@@ -743,8 +753,8 @@ def _silent_difference(monkeypatch):
 
 @pytest.mark.parametrize(
     ("broken", "check", "seed"),
-    # First failures in the original scan of Random(f"failures:{seed}") for
-    # seeds 0 through 99, with one planted mistake at a time.
+    # Witnesses from Random(f"failures:{seed}") for seeds 0 through 99,
+    # with one planted mistake at a time.
     [
         (_swapped_losses, "placed loss", 0),
         (_swapped_weights, "timed weights", 0),
@@ -753,7 +763,7 @@ def _silent_difference(monkeypatch):
         (_refused_difference, "difference without a comparison", 0),
         (_no_drop, "chances", 0),
         (_equal_modes, "chances", 0),
-        (_line_in_two_groups, "spread", 2),
+        (_empty_domain_failure, "spread", 0),
         (_hidden_drops, "answered state", 0),
         (_joined_draws, "weight of a draw", 1),
         (_no_cases, "compared cases", 0),

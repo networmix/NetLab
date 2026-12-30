@@ -140,8 +140,15 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Probabilities of failures**: **BREAKING** `build_failure_policies` could write a
   weight that the model reads as a slightly different number. It now keeps the exact
   one. Build such policies again. Their draws can differ for the same `seed`.
-- **Groups that fail through a member**: answers with `expand_groups: true` can change.
-  See the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **Shared failures** (**BREAKING**). Remove `expand_groups` from failure policies.
+  To fail the members of a domain together, select the domain itself, for example
+  `domains: duct`. A selection such as `links: spur` fails the link without failing
+  the domains that contain it. Physical dependencies still apply. If the old policy
+  drew one of several members of the same domain, use a mode that selects the domain
+  and give it the combined weight of those draws. Run both sides of a comparison again.
+  If both rows select the same domain with different members, Study can show the
+  readings side by side. The two failure laws differ, so Study gives no price for the
+  change in mean delivery.
 - **Load of a link after a partial failure**: **BREAKING** If a failure takes some
   circuits of a link, `utilization` in load rows divides by the capacity left, as
   `max_utilization` does, and its `basis` is `in_force` instead of `configured`. Before,

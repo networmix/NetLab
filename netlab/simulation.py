@@ -52,7 +52,7 @@ def _state_key(case: EffectiveTimeCase) -> tuple:
     What the state offers at that instant is a key of its own.
     """
     return (
-        tuple((fault.causes, fault.expand_groups) for fault in case.causes),
+        tuple(fault.causes for fault in case.causes),
         tuple(
             (task.cause, task.phases[phase].down, task.phases[phase].drain)
             for task, phase in case.tasks

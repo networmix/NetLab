@@ -710,7 +710,7 @@ def _reason(tmp_path, before, after, question="placed"):
     return answer["reason"]
 
 
-def _spreading(source, group, picks=None, expand=False):
+def _spreading(source, group, picks=None):
     """A model whose only failure picks these elements beside a domain."""
     model = _model() if source == "failures" else _timed_model()
     model["domains"]["group"] = group
@@ -721,7 +721,7 @@ def _spreading(source, group, picks=None, expand=False):
         model["questions"]["timed"]["outages"] = [outage]
         return model, "timed"
     modes = [{"weight": 1, "failures": [picks]}]
-    model["failures"] = {"cut": {"modes": modes, "expand_groups": expand}}
+    model["failures"] = {"cut": {"modes": modes}}
     if source == "failures":
         del model["questions"]["most"]
         return model, "placed"
@@ -734,48 +734,29 @@ SPREADS = {
     "a picked domain gains a line": (
         {"links": ["ab"]},
         {"links": ["ab", "cd"]},
-        {},
     ),
     "an inner domain gains a line": (
         {"domains": {"inner": {"links": ["ab"]}}},
         {"domains": {"inner": {"links": ["ab", "cd"]}}},
-        {},
-    ),
-    "an expanded domain gains a line": (
-        {"links": ["ab"], **FACET},
-        {"links": ["ab", "cd"], **FACET},
-        {"picks": {"links": "ab"}, "expand": True},
-    ),
-    "a line moves to an inner domain": (
-        {"links": ["ab", "cd"], "domains": {"inner": {"links": ["ab"]}}, **FACET},
-        {"links": ["cd"], "domains": {"inner": {"links": ["ab"]}}, **FACET},
-        {"picks": {"links": "ab"}, "expand": True},
-    ),
-    "a domain stops failing": (
-        {"links": ["ab", "cd"], **FACET},
-        {"links": ["ab", "cd"]},
-        {"picks": {"links": "ab"}, "expand": True},
     ),
 }
 
 
-# An outage does not expand groups, so it has no spread that needs a law.
-@pytest.mark.parametrize(
-    ("name", "source"),
-    [
-        (name, source)
-        for name, (_, _, law) in SPREADS.items()
-        for source in ("failures", "timed", "outages")
-        if source != "outages" or not law
-    ],
-)
+@pytest.mark.parametrize("name", SPREADS)
+@pytest.mark.parametrize("source", ("failures", "timed", "outages"))
 def test_another_spread_on_shared_equipment_is_not_subtracted(tmp_path, name, source):
-    before, after, law = SPREADS[name]
-    (a, question), (b, _) = (
-        _spreading(source, group, **law) for group in (before, after)
-    )
+    (a, question), (b, _) = (_spreading(source, group) for group in SPREADS[name])
     reason = _reason(tmp_path, a, b, question)
     assert reason and "other elements fail together" in reason
+
+
+@pytest.mark.parametrize("source", ("failures", "timed", "outages"))
+def test_a_failed_link_does_not_take_overlapping_domains_with_it(tmp_path, source):
+    before, question = _spreading(source, {"links": ["ab"]}, {"links": "ab"})
+    before["domains"]["other"] = {"links": ["ab", "cd"]}
+    after = deepcopy(before)
+    after["domains"]["group"]["links"].append("cd")
+    assert _reason(tmp_path, before, after, question) is None
 
 
 def _chained(source, segment, carriers=("s1",)):
@@ -882,10 +863,9 @@ def test_lines_that_change_sets_are_not_subtracted(tmp_path):
     assert _reason(tmp_path, a, b) == "different failure selections"
 
 
-@pytest.mark.parametrize("group", ["picked", "expanded"])
-def test_a_new_line_in_a_domain_of_all_lines_is_comparable(tmp_path, group):
-    law = {"picks": {"links": "ab"}, "expand": True} if group == "expanded" else {}
-    a, _ = _spreading("failures", {"links": "**", **FACET}, **law)
+@pytest.mark.parametrize("picks", [{"domains": "group"}, {"links": "ab"}], ids=["domain", "link"])
+def test_a_new_line_in_a_domain_of_all_lines_is_comparable(tmp_path, picks):
+    a, _ = _spreading("failures", {"links": "**"}, picks)
     b = deepcopy(a)
     b["network"]["links"]["new"] = {"ends": ["a", "b"], "capacity": 10}
     assert _reason(tmp_path, a, b) is None
@@ -952,7 +932,6 @@ def test_a_subtracted_pair_fails_the_same_shared_lines_for_each_cause(seed):
             {"domains": "group", "any": 1},
         ]
     )
-    expand = rng.random() < 0.6
     base = _random_physical(rng)
 
     def read(physical, group, new):
@@ -968,7 +947,7 @@ def test_a_subtracted_pair_fails_the_same_shared_lines_for_each_cause(seed):
         if new:
             model["network"]["links"]["new"] = line
         modes = [{"weight": 1, "failures": [picks]}]
-        model["failures"] = {"cut": {"modes": modes, "expand_groups": expand}}
+        model["failures"] = {"cut": {"modes": modes}}
         built = netlab_model.build_model(model)
         details = {"status": "answered"}
         inventory = _diff_answers._failure_inputs(built, "placed", "cut", details)
