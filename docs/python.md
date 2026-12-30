@@ -504,9 +504,10 @@ only if it does not exist. If it cannot, the write is refused. The directory of 
 output may lead through a symbolic link, but not if you pass `inputs` or
 `output_parent`.
 
-A batch keeps the path, the status and the digest of each record, and `batch[name]`
-opens the record. It raises an error if the file was removed or replaced. If you want to
-replace the file yourself, keep the `Run` that you opened before.
+A batch keeps the publication path, status and digest of each record. `batch[name]`
+opens the record in the directory chosen at the start, even if an output symlink now
+points elsewhere. It raises an error if the published file was removed or replaced.
+If you want to replace the file yourself, keep the `Run` that you opened before.
 
 Use `netlab.artifacts.publication_staging_directory(path, output_parent=(device, inode))`
 to keep a worker's temporary files on the output filesystem. Pass an unused output path

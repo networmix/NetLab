@@ -300,6 +300,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 #### Python
 
+- **Batch results**: `batch[name]` reads the published record from its original
+  directory if an output symlink has since changed.
 - **`overwrite`**: **BREAKING** `run_jobs` and `write_plan` no longer replace existing
   files. Pass `overwrite=True` to replace them.
 - **Rows without memory**: if a row in `run_jobs` raises `MemoryError`, it can be

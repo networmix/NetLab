@@ -128,9 +128,12 @@ def test_a_link_that_moves_during_a_run_does_not_move_its_files(linked, tmp_path
             link.unlink()
             link.symlink_to(other, target_is_directory=True)
 
-    run_jobs([row], on_event=move)
-    assert _amounts(read_run(actual / row.output.name), "healthy") == [10]
+    batch = run_jobs([row], on_event=move)
+    stored = read_run(actual / row.output.name)
+    assert _amounts(stored, "healthy") == [10]
     assert not any(other.iterdir())
+    assert batch[row.row].content_sha256 == stored.content_sha256
+    assert batch.plan[0].output == row.output
 
 
 def test_a_new_file_needs_a_directory_even_through_a_link(linked, tmp_path):

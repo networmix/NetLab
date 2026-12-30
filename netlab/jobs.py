@@ -1781,7 +1781,7 @@ def _publish(
     if run is not None and not publication:
         return run
     row = _PublishedRow(
-        job.output.absolute(),
+        target.path if target is not None else job.output.absolute(),
         job.row,
         record["status"],
         digest,

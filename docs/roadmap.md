@@ -232,12 +232,6 @@ These items are not scheduled. Each entry says what the item is and why it waits
   row counts. Rows compete for CPU time and their answers stay the same. When batches need this, read
   the Linux cgroup's `cpu.max` alongside the memory limit and check nested limits and manual overrides.
 
-- **Keep published records readable when an output link moves.** A run writes through a directory
-  symlink to the directory resolved at the start. If the link is retargeted, `batch[name]` tries the original
-  spelling of the path and can raise `FileNotFoundError`. Keep the resolved location used for publication
-  alongside the path shown to the caller. Extend the [retargeting test](../tests/test_job_paths.py) to
-  read the returned row and check its identity.
-
 - **Order numbers in the Files menu.** The file list still orders names as text, so `line10.yaml` comes
   before `line2.yaml`. Use the numeric name order already used for result rows when projects with
   numbered files need it. Preserve directory grouping and a stable order for leading zeros.
