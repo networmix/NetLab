@@ -61,7 +61,7 @@ def test_study_keeps_missing_foreign_damaged_and_version_distinct(study):
     (moved / "b1.run.json").unlink()
     shutil.copyfile(moved / "a1.run.json", moved / "a2.run.json")
     (moved / "b2.run.json").write_text('{"schema":"netlab-run/10",')
-    (moved / "a3.run.json").write_text('{"schema":"netlab-run/7"}')
+    (moved / "a3.run.json").write_text('{"schema":"other-record/1"}')
     for source in (moved, moved / "plan.json"):
         observed = read_study(source)
         assert [

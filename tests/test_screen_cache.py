@@ -464,7 +464,7 @@ def test_a_read_restores_the_garbage_collector(records, tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("payload", "rule"),
     [
-        (b'{"schema":"netlab-run/7"}', "not-a-record"),
+        (b'{"schema":"other-record/1"}', "not-a-record"),
         (b'{"schema":"netlab-run/10",', "record-damaged"),
     ],
 )

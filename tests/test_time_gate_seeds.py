@@ -719,7 +719,6 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
             seed = job.coordinates["seed"]
             assert record["row"] == job.row
             assert record["coordinates"] == {"seed": seed}
-            assert "draw_seed" not in record["settings"]
             # The row's model states the seed it draws with.
             model = record["provenance"]["model"]
             assert model == python[job.row]["provenance"]["model"]

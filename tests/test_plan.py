@@ -835,7 +835,7 @@ def test_plan_output_parent_authority_at_commit(study, tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("key_path", "value"),
     [
-        (("schema",), "netlab-plan/9"),
+        (("schema",), "other-plan/1"),
         (("receipts",), {}),
         (("receipts", "base"), "g" * 64),
         (("rows", 0, "job", "workers"), True),
@@ -852,7 +852,7 @@ def test_closed_plan_schema(study, key_path, value):
     entry[key_path[-1]] = value
     target.write_text(json.dumps(data), encoding="utf-8")
     message = (
-        "expected netlab-plan/4, got 'netlab-plan/9'"
+        "expected netlab-plan/4, got 'other-plan/1'"
         if key_path == ("schema",)
         else None
     )

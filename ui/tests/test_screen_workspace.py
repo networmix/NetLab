@@ -1480,9 +1480,9 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
         assert not table["missing"]
         assert {row["row"] for row in table["rows"]} == {job.row for job in jobs}
 
-        missing, version, damaged, another, *unchanged = jobs
+        missing, foreign, damaged, another, *unchanged = jobs
         missing.output.unlink()
-        version.output.write_text(dumps({"schema": "netlab-run/0"}))
+        foreign.output.write_text(dumps({"schema": "other-record/1"}))
         damaged.output.write_text("{")
         copyfile(unchanged[0].output, another.output)
         workspace.screen_table(request)
@@ -1492,11 +1492,11 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
         reasons = {item["row"]: item for item in current["missing"]}
         assert {name: item["reason"] for name, item in reasons.items()} == {
             missing.row: "record-missing",
-            version.row: "not-a-record",
+            foreign.row: "not-a-record",
             damaged.row: "record-damaged",
             another.row: "record-foreign",
         }
-        assert reasons[version.row]["args"]["found"] == "netlab-run/0"
+        assert reasons[foreign.row]["args"]["found"] == "other-record/1"
         assert str(missing.output) in reasons[missing.row]["message"]
         assert {row["row"] for row in current["rows"]} == {job.row for job in unchanged}
         variants = workspace.screen_variants({})
@@ -1723,10 +1723,7 @@ def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch
         changed = loads(payload)
         changed["observations"][0]["readings"]["delivery"][0] = "123456789"
         forged = dumps(changed).encode()
-        # The old project-side format would accept this hash and record revision.
-        settings = digest(b"{}")
-        legacy_header = dumps(["netlab-screen-summary/1", settings, digest(forged)])
-        supplied = legacy_header.encode() + b"\n" + forged
+        supplied = b"unrelated file\n" + forged
         sidecar.write_bytes(supplied)
         entry.unlink()
         assert summary() == cold and len(reads) == 2

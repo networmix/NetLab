@@ -259,9 +259,9 @@ def test_record_worker_restores_thresholds_after_a_failed_read(monkeypatch, step
     import netlab
 
     issue = netlab.RecordError(
-        "expected netlab-run/10, got 'netlab-run/7'",
+        "expected netlab-run/10, got 'other-record/1'",
         "not-a-record",
-        {"found": "netlab-run/7", "supported": "netlab-run/10"},
+        {"found": "other-record/1", "supported": "netlab-run/10"},
     )
     steps.read_run.side_effect = issue
     monkeypatch.setattr(netlab, "read_run", steps.read_run)

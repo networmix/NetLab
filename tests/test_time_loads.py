@@ -445,9 +445,9 @@ def drop_link(record):
 
 
 CHANGES = {
-    "wrong version": (
-        lambda r: r.update(schema="netlab-run/7"),
-        r"netlab-run/10 record, got 'netlab-run/7'. Rerun",
+    "foreign schema": (
+        lambda r: r.update(schema="other-record/1"),
+        r"expected netlab-run/10, got 'other-record/1'",
     ),
     "missing loss": (
         lambda r: series(r)["runs"][0]["loads"][0].pop("loss"),

@@ -179,7 +179,7 @@ def test_a_record_that_cannot_be_trusted_is_not_used(solve, damage):
         first.write_text(first.read_text()[:100])
     else:
         if damage == "old":
-            raw["schema"] = "netlab-run/7"
+            raw["schema"] = "other-record/1"
         elif damage == "content":
             raw["questions"][0]["duration"] = 7
         elif damage == "packages":

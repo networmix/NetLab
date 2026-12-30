@@ -323,7 +323,6 @@ class _Operations(_Participants):
         phases: dict[str, Sequence[Mapping[str, object]]] = {}
         recorded = run._row["events"]
         snapshots = _changes(recorded)
-        run_campaigns = tuple(row["campaign"] for row in run._row.get("campaigns", ()))
         for index, event in enumerate(recorded):
             kind = event["kind"]
             if kind not in _STARTS and kind not in _ENDS:
@@ -339,11 +338,7 @@ class _Operations(_Participants):
                 self.holds.append(replace(down, stop=at))
             going_down = False
             if kind == "task_start" and event.get("set"):
-                campaigns[subject] = tuple(
-                    event.get(
-                        "campaigns", run_campaigns if len(run_campaigns) == 1 else ()
-                    )
-                )
+                campaigns[subject] = tuple(event["campaigns"])
             if health:
                 action = "health"
             elif kind in _STARTS:
@@ -369,7 +364,7 @@ class _Operations(_Participants):
                 or previous is not None
                 or (kind in _STARTS and bool(phases[name]))
             )
-            effect = event.get("work_effect")
+            effect = event["work_effect"]
             if previous is not None:
                 self.changes[at].append((running.pop(subject), -1))
             names = (
@@ -377,7 +372,7 @@ class _Operations(_Participants):
                 if kind in _ENDS
                 else campaigns.get(subject, ())
             )
-            if not has_phase and effect in (None, "none"):
+            if not has_phase and effect == "none":
                 continue
             key: dict[str, object] = {
                 "kind": action,
@@ -408,9 +403,7 @@ class _Operations(_Participants):
                 or "capacity" in event.get("set", {})
             )
             if (not held_boundary or independent) and (
-                effect not in (None, "none")
-                or batch_change(event, snapshots)
-                or traced[index]
+                effect != "none" or batch_change(event, snapshots) or traced[index]
             ):
                 self.entries[at].add(identity)
             if kind in _STARTS:

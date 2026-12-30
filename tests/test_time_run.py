@@ -1593,7 +1593,7 @@ def test_recovery_selection_is_checked_when_read(two_nodes, tmp_path):
     job.output.write_text(json.dumps(wire))
     with pytest.raises(ValueError, match="Duplicate recovery route"):
         read_run(job.output)
-    wire["schema"] = "netlab-run/7"
+    wire["schema"] = "other-record/1"
     job.output.write_text(json.dumps(wire))
     with pytest.raises(ValueError, match="expected netlab-run/10, got"):
         read_run(job.output)

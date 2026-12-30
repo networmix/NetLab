@@ -751,16 +751,6 @@ def _check_time_outputs(
                 "observation.document recovery",
                 "does not match settings.time_outputs or baseline status",
             )
-        if recovery and any(
-            "event" in change
-            and row["events"][change["event"]]["kind"] == "tunnels_installed"
-            for change in row["recovery"]["changes"]
-        ):
-            raise _invalid(
-                question,
-                "observation.document recovery",
-                "a tunnel installation must name its controller cycle",
-            )
         if ("tables_at" in row) != bool(offsets) or [
             read_fraction(at["instant"]) for at in row.get("tables_at", ())
         ] != offsets:

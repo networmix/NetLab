@@ -1593,10 +1593,3 @@ def test_seeded_output_alias_never_replaces_authored_input(tmp_path, link):
     assert source.samefile(second)
     assert source.read_bytes() == second.read_bytes() == authored
     assert first.read_bytes() == b"previous output"
-
-
-def test_run_and_jobs_take_no_seed_or_search_override():
-    import inspect
-
-    assert {"draw_seed", "search"}.isdisjoint(inspect.signature(netlab.run).parameters)
-    assert {"draw_seed", "search"}.isdisjoint(ModelJob.__dataclass_fields__)

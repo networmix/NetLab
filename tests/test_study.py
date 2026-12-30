@@ -1454,7 +1454,7 @@ def test_a_record_the_check_refuses_is_an_error_naming_it(tmp_path):
         ({**wire, "status": None}, "status is missing or invalid"),
         ({**wire, "status": "Completed"}, "status is missing or invalid"),
         (
-            {**wire, "schema": "netlab-run/0"},
+            {**wire, "schema": "other-record/1"},
             "expected netlab-run/10, got",
         ),
         ({**wire, "settings": None}, "settings"),
@@ -3278,7 +3278,7 @@ def test_a_record_of_another_form_has_no_key_and_fails_the_check(tmp_path):
             change(old)
             with pytest.raises(ValueError, match=field):
                 _record_file(tmp_path / "old.json", old)
-    for schema in ("netlab-run/0", None):
+    for schema in ("other-record/1", None):
         foreign = _wire(direct.output)
         foreign["schema"] = schema
         if schema is None:
