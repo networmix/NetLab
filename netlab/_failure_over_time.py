@@ -622,7 +622,10 @@ def failure_over_time(
     if causes is not None and (
         not causes or any(not isinstance(cause, Mapping) for cause in causes)
     ):
-        _refuse("invalid-failure", "Choose at least one failure of the case")
+        _refuse(
+            "invalid-failure",
+            "Choose a failed case and use Case.causes or one cause set from Case.cause_weights",
+        )
     if (
         not isinstance(question, str)
         or question.removeprefix("/") not in model.questions.addresses
@@ -636,7 +639,12 @@ def failure_over_time(
         expected, picks = _static_sets(model, question)
         _check_followed(model, question, picks)
         if not any(expected):
-            _refuse("invalid-failure", f"{question} has no failures", question)
+            _refuse(
+                "invalid-failure",
+                f"{question} has no failures. Set failures on {question!r} to a set "
+                "with at least one failure, or choose another placement with failures",
+                question,
+            )
 
     row = model.questions.row(question)
     table = model.questions
@@ -693,7 +701,8 @@ def failure_over_time(
     if set(map(int, prepared.demands.rows)) != wanted:
         _refuse(
             "invalid-question",
-            "The written demand selection did not give the same demands",
+            f"The written demand selection of {question!r} did not give the same "
+            "demands. Name the demands explicitly in the placement and try again",
             question,
         )
     followed = _followed(prepared)
@@ -702,12 +711,14 @@ def failure_over_time(
     ]:
         _refuse(
             "ambiguous-failure",
-            "The supplied elements do not identify one exact set of failures",
+            "The supplied elements do not identify one exact set of failures. "
+            "Use the full element addresses from Case.causes or one set from Case.cause_weights",
         )
     if members is None and [set(law) for law in followed] != expected:
         _refuse(
             "invalid-question",
-            "The question over time did not give the same failures",
+            f"The question over time did not give the same failures as {question!r}. "
+            "Check the placement's failures selection, or choose one failed case",
             question,
         )
     # Model binds the SPF timer when asking an Open/R question. Use the same

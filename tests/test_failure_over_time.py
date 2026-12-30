@@ -413,7 +413,9 @@ def test_a_question_that_nothing_follows_over_time_is_refused_whole():
 
     document = _network("link")
     del document["questions"]["fit"]["failures"]
-    with pytest.raises(Refused, match="no failures"):
+    with pytest.raises(
+        Refused, match="fit has no failures. Set failures on 'fit'"
+    ):
         failure_over_time(build_model(document), "fit")
 
 

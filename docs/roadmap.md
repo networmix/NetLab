@@ -75,14 +75,6 @@ These items are not scheduled. Each entry says what the item is and why it waits
   column units in `_units_in` and formatting numbers in `_csv_number`. Revisit when large exports are
   frequent. Keep CSV values, units, missing-reading reasons and column order when reducing repeated work.
 
-- **Make Simulate refusals actionable.** Start with Model's refusal to follow a placement with forwarding
-  and Sim's refusals for unsupported features. Name the setting to change or the supported alternative
-  when there is one. For a placement named `fit`, [`failure_over_time`](../netlab/_failure_over_time.py)
-  says `fit has no failures`. Tell the user how to choose a case with a failure or what the placement must
-  declare. For Model's `A time question has no scale`, keep the declaration location and explain what to remove.
-  If a generated question selects different demands or failures, name the affected selection and what
-  the user can check.
-
 - **Show effective row concurrency.** With automatic scheduling and several rows, `netlab run` reports
   the starting limit and the processor and memory budget when known. The workspace counts finished rows.
   Show the starting limit in the workspace and report changes to the effective limit as the run proceeds

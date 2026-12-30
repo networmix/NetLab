@@ -435,7 +435,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   placement, or all of them, through detection, new routes and their installation. In Python
   `failure_over_time` prepares the question, for one failure or for all of the placement,
   and `check_failure_over_time` checks it in NetLab-Sim before the model is saved and
-  counts the failures that it has passed. A refusal names the failure that led to it. See
+  counts the failures that it has passed. A refusal names the failure that led to it
+  when there is one, and preparation explains how to choose failures or fix a
+  demand selection. See
   [follow a static failure over time](docs/time_runs.md#follow-a-static-failure-over-time).
 - **Fullest link over time**: a run keeps the link direction with the highest utilization
   in each interval, without the loads of all links. Read it as `TimeRun.fullest`.

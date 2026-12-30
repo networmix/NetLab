@@ -291,6 +291,10 @@ every failure of the placement. It names the same failure policies, and if the p
 draws its failures, it has the same `iterations` and `seed`. A failure that is drawn
 several times is simulated once.
 
+If the placement has no failure to follow, set its `failures` or choose a
+placement with failures. If the copied selections resolve differently, name
+the demands explicitly or choose one failure of the original placement.
+
 `runs` of the answer is the number of failures to simulate, and the time of the simulation grows with
 it. When the answers are in one record, `RunExplorer.failures` puts each run beside its
 static case, by what failed. `during` in a row, the loss before the new routes, needs the
