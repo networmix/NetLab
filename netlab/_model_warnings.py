@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Set
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING, ClassVar, cast
 
 if TYPE_CHECKING:
     from netlab_model import Model, Place, QuantityWarning, ReferenceColumn
+    from netlab_model._columns import PhysicalEndsColumn
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,7 +30,7 @@ class UnroutedLinkWarning:
                 f"route, including {names}. For each link that uses a carrier, write it in via"
             )
         return (
-            f"Inter-site link {self.record!r} has no physical route for a carrier cut to disable. "
+            f"Link {self.record!r} has no physical route for a carrier cut to disable. "
             "If it uses a carrier, write it in via"
         )
 
@@ -37,18 +38,21 @@ class UnroutedLinkWarning:
         return f"{self.place}: {self.message}"
 
 
-def _carrier_cuts(model: Model) -> set[int]:
+def _carrier_cuts(model: Model, ends: PhysicalEndsColumn) -> set[int]:
     """Carriers selected by declared failure sets and positive policy modes."""
     from netlab_model import failure_policy
 
     failures = model.failures
     selected = failures.relation("physical")
-    carriers = cast("ReferenceColumn", model.physical.column("end_a")).targets >= 0
+    carriers = (ends.first >= 0) & (ends.second >= 0)
     result: set[int] = set()
     for row, name in enumerate(failures.addresses):
         role = failures.value("failure_kind", row)
         if role == "set":
-            if failures.value("any", row) == 0 or failures.value("probability", row) == 0:
+            if (
+                failures.value("any", row) == 0
+                or failures.value("probability", row) == 0
+            ):
                 continue
             pool = selected.targets_at(row)
             result.update(pool[carriers[pool]].tolist())
@@ -68,22 +72,24 @@ def unrouted_link_warnings(model: Model) -> Iterator[UnroutedLinkWarning]:
     from functools import cache
 
     from netlab_model import FailureEffects
+    from netlab_model._physical import inside
 
     if not len(model.physical) or not len(model.failures):
         return
-    cuts = _carrier_cuts(model)
+    physical = model.physical
+    ends = cast("PhysicalEndsColumn", physical.effective("ends").value)
+    cuts = _carrier_cuts(model, ends)
     if not cuts:
         return
-    physical = model.physical
     parents = cast("ReferenceColumn", physical.column("holder")).targets
-    carrier_a = cast("ReferenceColumn", physical.column("end_a")).targets
-    carrier_b = cast("ReferenceColumn", physical.column("end_b")).targets
-    affected = FailureEffects(model).shared(
-        (("physical", row) for row in cuts), expand_groups=False
-    ).physical
+    affected = (
+        FailureEffects(model)
+        .shared((("physical", row) for row in cuts), expand_groups=False)
+        .physical
+    )
     opposite: dict[int, set[int]] = defaultdict(set)
     for row in affected:
-        a, b = int(carrier_a[row]), int(carrier_b[row])
+        a, b = int(ends.first[row]), int(ends.second[row])
         if a >= 0 and b >= 0:
             opposite[a].add(b)
             opposite[b].add(a)
@@ -96,12 +102,23 @@ def unrouted_link_warnings(model: Model) -> Iterator[UnroutedLinkWarning]:
             place = int(parents[place])
         return frozenset(found)
 
+    within: dict[int, set[int]] = defaultdict(set)
+    for end in opposite:
+        for place in holders(end):
+            within[place].add(end)
+
+    @cache
+    def nearby_ends(place: int) -> Set[int]:
+        return (holders(place) & opposite.keys()) | within.get(place, set())
+
     @cache
     def across(left: int, right: int) -> bool:
-        one, other = holders(left), holders(right)
-        # A carrier with a common holder as an end does not distinguish the sides.
-        far = other - one
-        return any(not far.isdisjoint(opposite.get(place, ())) for place in one - other)
+        # As in Model's via check, either place may contain the other.
+        return any(
+            inside(parents, right, end) or inside(parents, end, right)
+            for start in nearby_ends(left)
+            for end in opposite[start]
+        )
 
     links = model.links
     forwards = links.column("forwards")
@@ -111,12 +128,17 @@ def unrouted_link_warnings(model: Model) -> Iterator[UnroutedLinkWarning]:
     second = cast("ReferenceColumn", links.column("end_b")).targets
     addresses = links.column("address")
     count = 0
-    examples = []
+    examples: list[int] = []
     for row in range(len(links)):
         if not forwards.value_at(row) or len(runs.targets_at(row)):
             continue
         left, right = int(locations[first[row]]), int(locations[second[row]])
-        if left >= 0 and right >= 0 and across(min(left, right), max(left, right)):
+        if (
+            left >= 0
+            and right >= 0
+            and left != right
+            and across(min(left, right), max(left, right))
+        ):
             count += 1
             if count <= 3:
                 examples.append(row)

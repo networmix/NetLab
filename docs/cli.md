@@ -25,7 +25,9 @@ stderr. So does a warning for each name that a step with `unused_names: allow` l
 row, such as a misspelt role in the `platforms` of `equipment`.
 
 When a declared failure can cut a physical carrier, checking the model warns
-about links without a `via` whose endpoints lie on opposite ends of that carrier.
+about links without a `via` whose node locations match opposite ends of that carrier.
+For a chain written with `segments`, it uses the outer segment ends. A node location
+matches a carrier end when they name the same place or one is inside the other.
 It gives one warning with the number of links and up to three examples. Write the
 actual carrier in `via` so its cuts reach the link.
 
