@@ -468,7 +468,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   [What extra capacity buys](docs/studies.md#what-extra-capacity-buys).
 - **Study metrics for work**: `maintenance`, `health`, `campaigns` and `finish_by`
   compare variants. Name the plan, policy, campaign or field if the question has
-  several.
+  several. Use [`maintenance.max_concurrent`](metrics.md#simultaneous-maintenance-tasks)
+  to compare how many tasks each plan runs at once at its peak.
 - **Reuse of answers**: `run_jobs(previous=…)` takes over checked answers after a change of
   component prices or power, if the prepared model and the installed packages give the
   questions the same inputs.

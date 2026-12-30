@@ -264,6 +264,15 @@ For the healthy network NetLab also names the
 carry the traffic that has to cross them at the next step. It does so even when a
 failure sets the least scale.
 
+## Simultaneous maintenance tasks
+
+The [study metric](docs/studies.md#what-a-report-can-read) `maintenance.max_concurrent`
+gives the largest number of tasks of one plan in progress at any instant across
+runs with positive weight. Each of those runs must cover its whole window.
+Waiting time does not count. A task that ends at 10 s and another that starts
+at 10 s give a peak of one. If the second starts at 9 s while the first is
+still under way, the peak is two, even if this happens in just one draw.
+
 ## Equipment and comparison
 
 The study metric `cost_power` relates the CAPEX and the operating power in watts of a
