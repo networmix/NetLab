@@ -2009,6 +2009,7 @@ _HEADER_FIELDS = frozenset({"schema", "row", "coordinates", "status", "source"})
 def _first_fields(text: str) -> dict:
     """The fields that name a record. They stand before all others."""
     decode = json.JSONDecoder(object_pairs_hook=_json_object).raw_decode
+    end = re.compile(r"\s*}").match
 
     def after(at: int, sign: str) -> int:
         """The place behind a sign and the spaces around it."""
@@ -2019,6 +2020,8 @@ def _first_fields(text: str) -> dict:
 
     fields: dict = {}
     at = after(0, "{")
+    if end(text, at):
+        return fields
     while True:
         key, at = decode(text, at)
         if key not in _HEADER_FIELDS:
@@ -2026,6 +2029,8 @@ def _first_fields(text: str) -> dict:
         fields[key], at = decode(text, after(at, ":"))
         if key == "schema":
             _check_schema(fields[key])
+        if end(text, at):
+            return fields
         at = after(at, ",")
 
 
@@ -2042,6 +2047,8 @@ def read_header(path: str | Path, data: BinaryIO | None = None) -> RunHeader:
             if not text.lstrip().startswith("{"):
                 _check_schema(None)
             fields = _first_fields(text)
+            if "schema" not in fields:
+                _check_schema(None)
             source = fields["source"]
             match fields["row"], fields["coordinates"], fields["status"]:
                 case str(row), dict(coordinates), str(status) if status in STATUSES:
