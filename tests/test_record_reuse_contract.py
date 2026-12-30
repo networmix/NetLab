@@ -125,6 +125,22 @@ def test_publication_preserves_previous_file_if_worker_evidence_is_incomplete(tm
         assert reusable(job.output, saved.reuse_key) is not None
 
 
+def test_static_run_reuse_key_tracks_sim_identity(tmp_path):
+    job = ModelJob("row", DIAMOND, tmp_path / "row.json", names=("cut",), workers=1)
+    record = with_wheel_identities(jobs._run_job(job))
+    packages = record["provenance"]["packages"]
+    sim = packages["netlab-sim"]
+    before = jobs._publish(job, deepcopy(record)).reuse_key
+    assert before
+
+    sim["record_sha256"] = fingerprint(sim["record_sha256"])
+    after = jobs._publish(job, deepcopy(record)).reuse_key
+    assert after and after != before
+
+    del packages["netlab-sim"]
+    assert jobs._publish(job, record).reuse_key is None
+
+
 def test_bandwidth_distinguishes_zero_from_missing_delivery_and_missing_draws(tmp_path):
     exact_job = ModelJob(
         "exact", DIAMOND, tmp_path / "exact.json", names=("cut",), workers=1
@@ -444,10 +460,10 @@ def test_a_package_updated_during_the_run_is_not_published(sample):
     _, metadata = sample
     before = run_packages(built=False)
     assert before["sample"]["record_sha256"]
-    assert not recheck_run_packages(before, built=False, timed=False)
+    assert not recheck_run_packages(before, built=False)
     with (metadata / "RECORD").open("a") as record:
         record.write("sample/new.py,sha256=BBBB,3\n")
-    (refused,) = recheck_run_packages(before, built=False, timed=False)
+    (refused,) = recheck_run_packages(before, built=False)
     assert "identity changed before publication" in refused
     # A row that starts now runs the code imported before the update.
     after = run_packages(built=False)["sample"]

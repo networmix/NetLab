@@ -223,6 +223,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   bytecode, which could take more than a second in each command. A package updated during
   a run is still noticed, but a file edited in place is not. See [what identifies a
   package](docs/run_record_identity.md#what-identifies-a-package).
+- **Reuse identity**: The NetLab-Sim manifest enters every solve's reuse key, including
+  static runs. NetGraph uses NetLab-Sim to calculate static BGP routes.
 - **Earlier start of a worker**: `netlab run` and `netlab build` start their first worker process
   at once, so it loads Python and the packages while the command reads the files.
 - **One check of each answer**: a run checks a finished answer once, just before it writes the

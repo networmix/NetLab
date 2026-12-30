@@ -42,13 +42,12 @@ def solve(tmp_path, monkeypatch):
     monkeypatch.setattr(
         jobs, "_run_questions", lambda *a, **k: solved.append(1) or questions(*a, **k)
     )
-    packages = reuse.run_packages
+    packages = jobs.run_packages
 
     def installed(**stage):
         record = {"provenance": {"packages": packages(**stage)}}
         return with_wheel_identities(record)["provenance"]["packages"]
 
-    monkeypatch.setattr(reuse, "run_packages", installed)
     monkeypatch.setattr(jobs, "run_packages", installed)
 
     def row(name, model, previous=None, *, row_name="row", **settings):
@@ -217,7 +216,7 @@ def test_reuse_checks_the_build_installation_and_the_built_capacity(
 ):
     from netlab import pipeline
 
-    packages = reuse.run_packages
+    packages = jobs.run_packages
     builder_version = "0.11.0"
 
     def installed(**stage):
@@ -235,7 +234,6 @@ def test_reuse_checks_the_build_installation_and_the_built_capacity(
 
     monkeypatch.setattr(jobs.TaskQueue, "submit", local_submit)
     monkeypatch.setattr(pipeline, "run_packages", installed)
-    monkeypatch.setattr(reuse, "run_packages", installed)
     monkeypatch.setattr(jobs, "run_packages", installed)
     monkeypatch.setattr(jobs, "recheck_run_packages", lambda *args, **kwargs: [])
 
@@ -308,14 +306,14 @@ def test_a_custom_build_neither_takes_nor_gives_answers(tmp_path, monkeypatch):
         future.set_result(function(*args))
         return future
 
-    run_packages = reuse.run_packages
+    run_packages = jobs.run_packages
 
     def attested(**stage):
         record = {"provenance": {"packages": run_packages(**stage)}}
         return with_wheel_identities(record)["provenance"]["packages"]
 
     monkeypatch.setattr(jobs.TaskQueue, "submit", local_submit)
-    for module in (jobs, pipeline, reuse):
+    for module in (jobs, pipeline):
         monkeypatch.setattr(module, "run_packages", attested)
     monkeypatch.setattr(jobs, "recheck_run_packages", lambda *args, **kwargs: [])
 

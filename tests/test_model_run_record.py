@@ -965,6 +965,7 @@ def test_build_record_hashes_effective_document_and_preserves_steps(tmp_path):
     assert set(packages) == {
         "netlab",
         "netlab-model",
+        "netlab-sim",
         "ngraph",
         "netgraph-core",
         "netlab-topogen",

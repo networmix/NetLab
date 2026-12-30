@@ -17,7 +17,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, BinaryIO, TypedDict
 
-from .artifacts import fingerprint
+from .artifacts import _SOLVE_PACKAGES, fingerprint
 
 if TYPE_CHECKING:
     from netlab_model import (
@@ -1830,12 +1830,17 @@ def _check_record(
     return model, complete, timed, outputs, time_outputs
 
 
-def _reuse_key(record: dict, complete: bool, timed: bool) -> str | None:
+def _reuse_key(
+    record: dict, complete: bool, timed: bool, *, recorded: bool = False
+) -> str | None:
     if not complete or record.get("reuse_refusal"):
         return None
     provenance = record["provenance"]
     packages = provenance["packages"]
-    required = {"netlab", "netlab-model", "ngraph", "netgraph-core"}
+    required: set[str] = set(_SOLVE_PACKAGES)
+    if recorded and not timed:
+        # Older static records can be read but lack the Sim identity required for reuse.
+        required.remove("netlab-sim")
     build = record.get("build")
     if build is not None:
         required.add("netlab-topogen")
@@ -1844,8 +1849,6 @@ def _reuse_key(record: dict, complete: bool, timed: bool) -> str | None:
             for name, identity in build["packages"].items()
         ):
             return None
-    if timed:
-        required.add("netlab-sim")
     if not required <= packages.keys() or any(
         not identity.get("record_sha256")
         or not identity["version"]
@@ -1963,7 +1966,8 @@ def _decode_record(record: dict) -> Run:
         model, complete, timed, outputs, time_outputs = _check_record(record)
         reuse = record.get("reuse_key", False)
         if reuse is not None and (
-            not isinstance(reuse, str) or reuse != _reuse_key(record, complete, timed)
+            not isinstance(reuse, str)
+            or reuse != _reuse_key(record, complete, timed, recorded=True)
         ):
             raise ValueError("reuse_key does not match the checked inputs")
         if record.get("content_sha256") != _content_digest(record):
