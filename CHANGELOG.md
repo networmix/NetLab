@@ -20,6 +20,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Physical routes**: model checks count links without a `via` between the
   ends of carriers that a declared failure can cut, including chains of `segments`
   and ends in a room when a node is placed in the building.
+- **Unread facts**: model checks warn if no routing reads an `asn` or a timer of a
+  routing domain, for example without `routing: bgp`.
 - **Installation**: **BREAKING** Require `ngraph>=0.30.0,<0.31`,
   `netlab-model>=0.5.0,<0.6`, `netlab-topogen>=0.11.0,<0.12` and
   `netlab-sim>=0.4.0,<0.5`. NetLab-Sim now comes with every installation, because

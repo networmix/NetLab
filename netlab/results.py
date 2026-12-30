@@ -310,7 +310,7 @@ def _refusal_issues(error: Refused) -> tuple[Issue, ...]:
 def _warning_records(
     model: Model, locate: Callable[[ModelPlace], ModelPlace]
 ) -> list[_Data]:
-    from netlab_model import QuantityWarning, number_text
+    from netlab_model import QuantityWarning, UnreadField, number_text
 
     from ._model_warnings import (
         RefusedRouteWarning,
@@ -337,6 +337,18 @@ def _warning_records(
             if warning.count > 1:
                 row.update(count=warning.count, examples=list(warning.examples))
             records.append(row)
+            continue
+        if isinstance(warning, UnreadField):
+            records.append(
+                {
+                    "code": warning.code,
+                    "place": _issue_place(warning.place, warning.code),
+                    "record": warning.record,
+                    "field": warning.field,
+                    "others": warning.others,
+                    "needs": list(warning.needs),
+                }
+            )
             continue
         if isinstance(warning, QuantityWarning):
             row = {
@@ -396,6 +408,7 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
         QuantityWarning,
         UnpairedEnd,
         UnpairedLinkEnds,
+        UnreadField,
         read_fraction,
     )
 
@@ -412,7 +425,11 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
         ),
     )
     warning: (
-        QuantityWarning | UnpairedLinkEnds | RefusedRouteWarning | UnroutedLinkWarning
+        QuantityWarning
+        | UnpairedLinkEnds
+        | UnreadField
+        | RefusedRouteWarning
+        | UnroutedLinkWarning
     )
     if record["code"] == "unpaired-link-ends":
         ends = tuple(
@@ -437,8 +454,18 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
         )
     elif record["code"] == UnroutedLinkWarning.code:
         warning = UnroutedLinkWarning(
-            location, record["record"], record.get("count", 1),
+            location,
+            record["record"],
+            record.get("count", 1),
             tuple(record.get("examples", ())),
+        )
+    elif record["code"] == UnreadField.code:
+        warning = UnreadField(
+            location,
+            record["record"],
+            record["field"],
+            record["others"],
+            tuple(record["needs"]),
         )
     else:
         warning = QuantityWarning(

@@ -1089,6 +1089,8 @@ class _CheckedModel:
 
 
 def _readable_warning(warning: object) -> bool:
+    from netlab_model import UnreadField
+
     from ._model_warnings import UnroutedLinkWarning
 
     if (
@@ -1116,6 +1118,16 @@ def _readable_warning(warning: object) -> bool:
             and len(examples) == min(count, 3)
             and all(_input_name(name) for name in examples)
             and examples[0] == warning["record"]
+        )
+    if warning["code"] == UnreadField.code:
+        return (
+            warning.keys() == {"code", "place", "record", "field", "others", "needs"}
+            and _input_name(warning["field"])
+            and type(warning["others"]) is int
+            and warning["others"] >= 0
+            and isinstance(warning["needs"], list)
+            and len(warning["needs"]) > 0
+            and all(map(_input_name, warning["needs"]))
         )
     if warning["code"] in (
         "traffic-exceeds-links",

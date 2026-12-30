@@ -178,3 +178,29 @@ def test_carrier_warning_uses_via_place_matching(tmp_path, same_building):
     assert warning["record"] == "spare"
     assert warning.get("count", 1) == 1
     assert ": Link 'spare'" in warning["message"]
+
+
+def test_unread_as_number_warns_in_check_and_in_the_saved_run(tmp_path, capsys):
+    source = tmp_path / "unread.yaml"
+    text = _MODEL.replace("B: {}}", "B: {asn: 65001}, C: {asn: 65002}}") + (
+        "domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}\n"
+        "questions: {fit: {type: placement, demands: flow}}\n"
+    )
+    source.write_text(text)
+    main(["check", str(source), "--json"])
+    checked = json.loads(capsys.readouterr().out)["data"]["warnings"]
+    (unread,) = [row for row in checked if row["code"] == "unread-field"]
+    assert (unread["record"], unread["field"], unread["others"]) == ("B", "asn", 1)
+    assert "routing: bgp" in unread["message"]
+    main(["run", str(source), "--output-dir", str(tmp_path), "--json"])
+    capsys.readouterr()
+    output = tmp_path / "unread.run.json"
+    assert unread in read_run(output).warnings
+
+    record = json.loads(output.read_text())
+    stored = record["provenance"]["model"]["warnings"]
+    (row,) = [row for row in stored if row["code"] == "unread-field"]
+    row["others"] = -1
+    output.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="invalid entry"):
+        read_run(output)

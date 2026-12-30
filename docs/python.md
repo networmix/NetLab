@@ -598,6 +598,11 @@ the demands. `platform-too-small` compares the `attrs.capacity` that TopoGen wri
 a platform with the capacity of the links attached to it, each counted by its larger
 direction.
 
+`unread-field` names a routing fact that no routing reads, such as the `asn` of a node
+that no domain with `routing: bgp` holds, or a `decision_delay` in a domain without
+BGP. There is one warning for each `field`. `record` is the first node or domain that
+writes it, `others` counts the rest, and `needs` lists what would read it.
+
 `own-as-refused` tells that a node, the `record`, has no route to a `destination` of a
 demand under BGP, although nothing has failed. The `neighbour` announced one, but its
 `as_path` has the node's own `asn` as many times as `occurrences` says, which is more than
