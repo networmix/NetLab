@@ -8392,6 +8392,7 @@ def check_study_question_scope(
         unanswered = page.locator(".page.study p.note[role=status]").get_by_text(
             "Question refused", exact=True
         )
+        all_read(page)
         unanswered.hover()
         tooltip = page.get_by_role("tooltip")
         expect(tooltip).to_contain_text("question 'east' must state demands")
@@ -9174,6 +9175,7 @@ def check_run_event_words(
             expect(
                 breakdown.locator(".run-roster.works .run-participant")
             ).to_contain_text(["Lost during", "0 Gb"])
+            all_read(page)
             breakdown.get_by_text("Lost during", exact=True).hover()
             expect(popup).to_contain_text(
                 "The same loss can appear under both a failure and maintenance."
@@ -12770,6 +12772,7 @@ questions:
         expect(details.get_by_text("No failure", exact=True)).to_be_visible()
         expect(details).not_to_contain_text("some/modes/")
         failure = details.get_by_text("1 link", exact=True).first
+        all_read(page)
         failure.hover()
         expect(page.get_by_role("tooltip")).to_contain_text("some/modes/")
 
