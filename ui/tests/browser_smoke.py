@@ -830,7 +830,7 @@ def check_tables_opening(
             ),
         ) as page:
             page.set_viewport_size({"width": width, "height": 900})
-            for _ in range(100):
+            for _ in range(WAIT // 100):
                 if len(asked) > 1:
                     break
                 page.wait_for_timeout(100)
@@ -1548,7 +1548,7 @@ def check_model_immediate_edit(
                 first = model_text(page)
                 assert "Spare-2:" in first
                 if action in ("undo", "save"):
-                    for _ in range(120):
+                    for _ in range(WAIT // 50):
                         if held:
                             break
                         page.wait_for_timeout(50)
@@ -1803,7 +1803,7 @@ def check_model_metric_choices(
             with page.expect_response("**/api/v1/jobs") as started:
                 run.click()
             assert started.value.ok
-            expect(page).to_have_url(re.compile(r"#/study"), timeout=30_000)
+            expect(page).to_have_url(re.compile(r"#/study"), timeout=JOB_WAIT)
             assert file.read_text(encoding="utf-8") == original
             assert not any(
                 urlsplit(request.url).path == "/api/v1/preview/metrics"
@@ -4397,6 +4397,7 @@ def moments_with_cables(page: Page, record: str) -> None:
             ("7000000002/10000000", 0),
         ):
             screen(page, f"run?record={record}&question=duct-timeline&run=0&at={at}")
+            all_read(page)
             expect(run.locator(".wire.failed")).to_have_count(2 * failed)
             expect(run.locator(".cable")).to_have_count(failed)
             expect(run.locator(".cable.failed")).to_have_count(failed)
@@ -4606,6 +4607,8 @@ def press_in_status(status: Locator, name: str) -> None:
 def explains(name: Locator, reason: str | re.Pattern[str], touch: bool) -> None:
     """The tooltip of a name says the reason, by touch or by mouse."""
     tooltip = name.page.get_by_role("tooltip")
+    # What is drawn late can move the name away from the mouse, and nobody points again.
+    all_read(name.page)
     # The tooltip of the name before may lie over this one.
     if not touch:
         name.page.mouse.move(0, 0)
@@ -7260,11 +7263,11 @@ def check_held_run(
 
 
 def wait_until(page: Page, done: Callable[[], object]) -> None:
-    for _ in range(50):
+    for _ in range(WAIT // 100):
         if done():
             return
         page.wait_for_timeout(100)
-    raise AssertionError("it did not happen in five seconds")
+    raise AssertionError(f"it did not happen in {WAIT // 1000} seconds")
 
 
 @contextmanager
@@ -7820,6 +7823,7 @@ def check_study_comparison_explanations(
 
 
 def check_study_tip(page: Page, target: Locator, *explanations: str) -> None:
+    all_read(page)
     target.evaluate("node => node.scrollIntoView({block: 'center'})")
     target.tap()
     tooltip = page.get_by_role("tooltip")
@@ -7896,6 +7900,7 @@ def check_study_overview_review(
         foreign.write_bytes(good.read_bytes())
         damaged.write_text("{", encoding="utf-8")
         screen(page, f"study?record={own}&{question}&versus={other}")
+        all_read(page)
         details = page.locator(".study-network-differences")
         expect(status).to_contain_text("Not compared · 3 of 9 pairs")
         disclosure = details.get_by_text("Differences by row", exact=True)
@@ -7909,6 +7914,7 @@ def check_study_overview_review(
                 page, details.get_by_text(f"Other run · {label}", exact=True), message
             )
         screen(page, f"study?record={other}&{question}&versus={own}")
+        all_read(page)
         marker = page.get_by_role("status", name="Study progress")
         for text in (
             "6 of 9 runs finished",
@@ -8379,6 +8385,7 @@ def check_study_question_scope(
         browser, entrypoint, root / "study-question-unanswered-ui", partial.parent
     ) as page:
         screen(page, f"study?record={partial.name}")
+        all_read(page)
         progress(page, "3 of 3 runs finished")
         link(page, "east").click()
         expect(link(page, "east")).to_have_attribute("aria-current", "true")
@@ -8988,6 +8995,7 @@ def check_run_event_return(
             page.locator('main a[href^="#/run?"]:visible').first.click()
             period = page.locator(".run-events:visible .run-event-time").first
             expect(period).to_be_visible()
+            all_read(page)
             destination = period.get_attribute("href")
             assert destination and "#/run?" in destination and "from=" in destination
             before = page.url
@@ -9075,6 +9083,7 @@ def check_run_event_words(
             page.set_viewport_size({"width": width, "height": 844})
             popup = page.get_by_role("tooltip")
             screen(page, "run?record=tunnels.run.json&question=timed&run=1&order=time")
+            all_read(page)
             page.locator(".run-event-group summary").click()
             installed = page.get_by_role("link", name=re.compile("Controller cycle 1"))
             fields = ["wan", "Read 30 s", "Tunnels −4 +3"]
@@ -9100,6 +9109,7 @@ def check_run_event_words(
             fits(page)
 
             screen(page, "run?record=gated.run.json&question=timed&run=0&tab=work")
+            all_read(page)
             waits = (
                 page.locator(".run-work [data-tip]:visible")
                 .filter(has_text="Gate operating/one-more")
@@ -9113,6 +9123,7 @@ def check_run_event_words(
                 "forecast loss for gold 8 Gb/s at 0 s in a case of one-link, limit 0 Gb/s"
             )
             screen(page, "run?record=gated.run.json&question=timed&run=0&tab=events")
+            all_read(page)
             waits = open_event(open_events(page), "Gate operating/one-more")
             expect(waits).to_contain_text(
                 "0 s · loss · gold · 8 Gb/s · Limit 0 Gb/s · one-link"
@@ -9179,6 +9190,7 @@ def check_run_event_words(
             )
 
             screen(page, f"run?{rollout}&tab=work")
+            all_read(page)
             detail = page.locator(".run-details > details")
             if not detail.evaluate("node => node.open"):
                 detail.locator(":scope > summary").click()
@@ -9198,6 +9210,7 @@ def check_run_event_words(
             wait.hover()
             expect(popup).to_contain_text(f"{limit}, 1 of 1 used")
             screen(page, f"run?{rollout}&tab=events")
+            all_read(page)
             events = open_events(page)
             for target, label in (
                 ("os on S[1]", "Maintenance started"),
@@ -12191,6 +12204,7 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 fits(page)
             # The mouse presses what lies on top, and the address tells what was chosen.
             page.goto(f"{address}#/case?record=corner.run.json&question=placed&case=1")
+            all_read(page)
             case = page.locator("section.page.case:not([hidden])")
             # The diagram of the page before has a cross and a chosen link too.
             expect(case.locator(".canvas.map")).to_have_count(1)
@@ -12344,6 +12358,7 @@ questions:
                         page,
                         f"case?record={name}.run.json&question=timed&run=1&tab={tab}",
                     )
+                    all_read(page)
                     side = page.locator("section.page.case:not([hidden]) .side-body")
                     missing = side.get_by_text("Not recorded", exact=True)
                     expect(missing).to_have_count(1)
@@ -12548,6 +12563,7 @@ questions:
         ) as page:
             page.set_viewport_size({"width": 390 if touch else 1280, "height": 844})
             screen(page, "results?record=falls.run.json&question=placed")
+            all_read(page)
             row = page.locator("table.losses tbody tr")
             number = row.locator("[data-tip]", has_text="35.3%")
             if touch:
@@ -12564,6 +12580,7 @@ questions:
             screen(
                 page, "case?record=falls.run.json&question=timed&run=1&at=10&tab=loss"
             )
+            all_read(page)
             row = page.locator(
                 "tr.opens:visible", has=page.locator("[href*='demand=']")
             ).first
@@ -12614,6 +12631,7 @@ questions:
                 page,
                 "study?record=falls.run.json&question=timed&failures=cut&tab=cases",
             )
+            all_read(page)
             cases = table(page, "Cases")
             expect(button(cases, "Lost volume")).to_be_visible()
             period = button(cases, re.compile(r"^Lost (?:·|over) 100 ms"))
@@ -12664,6 +12682,7 @@ questions:
         ]
 
         screen(page, study_address.replace("tab=demands", "tab=cases"))
+        all_read(page)
         cases = table(page, "Cases")
         failure = link(cases, "1 link").first
         failure.tap()
@@ -12781,6 +12800,7 @@ questions:
             page,
             f"tables?record=falls.run.json&table=demands&selection={complete}&group={grouping}",
         )
+        all_read(page)
         demands = table(page, "Demands")
         maximum = demands.locator("tbody a[data-tip]").first
         maximum.hover()
@@ -13081,6 +13101,7 @@ questions:
                 "Traffic over time was not saved."
             )
             screen(page, "run?record=storm.run.json&question=both&run=0&order=time")
+            all_read(page)
             summary = page.locator(".run-event-group summary").filter(has_text="+6")
             group = summary.locator("xpath=../..")
             first = group.locator(".run-event-link").first
