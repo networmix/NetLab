@@ -1308,12 +1308,19 @@ def _published_pair(tmp_path, documents, report=None, **options):
     ]
 
 
-def test_expanded_failure_groups_change_the_readings(tmp_path):
+def test_what_a_failed_domain_holds_changes_the_readings(tmp_path):
     from copy import deepcopy
 
-    from tests.test_failure_laws import _design, _policy
+    from netlab._failure_laws import law_difference, read_law
+    from tests.test_failure_laws import _design
 
-    first = _design(law=_policy(links="upper") | {"expand_groups": True})
+    law = {
+        "modes": [
+            {"weight": 1, "failures": [{"domains": "together"}]},
+            {"weight": 3, "failures": []},
+        ]
+    }
+    first = _design(law=law)
     first["domains"]["together"] = {"links": ["upper", "direct"], "failure": {}}
     second = deepcopy(first)
     second["domains"]["together"]["links"] = ["upper"]
@@ -1330,7 +1337,11 @@ def test_expanded_failure_groups_change_the_readings(tmp_path):
     compared = variants_view(
         own, answer_question=question, other=beside, other_question=question
     )["other"]
-    assert not compared["matching"] and not compared["paired"]
+    # The readings are shown side by side, but the gain has no price.
+    assert compared["matching"] == [question] and compared["paired"]
+    assert law_difference(*(read_law(run.model, "cuts") for run in runs)) == (
+        "other elements fail together with the failed ones"
+    )
 
 
 def test_gate_reads_the_limits_of_its_named_questions(tmp_path):

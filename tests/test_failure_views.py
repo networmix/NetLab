@@ -710,7 +710,7 @@ def test_a_failure_group_names_the_elements_that_fail_alike(small):
     case = small.failures()["list"]["rows"][0]["case"]
     keys = FailureGroups(small._run.model)
     (cause,) = small._run["static"].cases[case].causes
-    key = keys.add(cause, expand=False)
+    key = keys.add(cause)
     view = small.failure("static", case=case, failure_group=key)["group"]
     known = {tuple(wire["identity"]) for wire in small.network()["wires"]}
     assert view["members"] == len(view["wires"]) == 1

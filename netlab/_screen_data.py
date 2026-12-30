@@ -1193,25 +1193,8 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
                 else:
                     entry = _static(answer, observation, ref, study, next(scales, None))
                 if entry.causes:
-                    expand = failure_groups.expands(entry.study)
-                    sampled = (
-                        {
-                            object_key(cause)
-                            for cause in study["runs"][i]["case"]["causes"]
-                        }
-                        if timed and expand
-                        else None
-                    )
                     entry = replace(
-                        entry,
-                        group_keys=tuple(
-                            failure_groups.add(
-                                cause,
-                                expand=expand
-                                and (sampled is None or object_key(cause) in sampled),
-                            )
-                            for cause in entry.causes
-                        ),
+                        entry, group_keys=tuple(map(failure_groups.add, entry.causes))
                     )
                 observations.append(replace(entry, several_events=several))
                 if units is not None:

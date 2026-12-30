@@ -562,9 +562,7 @@ class SiteMap:
                     from netlab_model import FailureEffects
 
                     effects = FailureEffects(model)
-                choice = effects.resolve(
-                    cause, expand_groups=effects.expands(case.study)
-                )
+                choice = effects.resolve(cause)
                 if choice is None:
                     continue
                 for row, _, _ in choice.action.wire_rows:

@@ -3872,14 +3872,11 @@ questions:
     def physical(name):
         return {"failure": "probe", "effect": "down", "element": {"physical": name}}
 
-    one, two = (groups.add(physical(name), expand=False) for name in ("first", "other"))
+    one, two = (groups.add(physical(name)) for name in ("first", "other"))
     assert one != two
-    node = groups.add(
-        {"failure": "probe", "effect": "down", "element": {"node": "a"}}, expand=False
-    )
+    node = groups.add({"failure": "probe", "effect": "down", "element": {"node": "a"}})
     wire_only = groups.add(
-        {"failure": "probe", "effect": "down", "element": {"domain": "both-links"}},
-        expand=False,
+        {"failure": "probe", "effect": "down", "element": {"domain": "both-links"}}
     )
     assert groups.groups[node]["wires"] == groups.groups[wire_only]["wires"]
     assert node != wire_only
@@ -3888,20 +3885,16 @@ questions:
     del smaller["network"]["links"]["main"]
     circuits = FailureGroups(build_model(smaller))
     small_loss, large_loss = (
-        circuits.add(physical(name), expand=False) for name in ("first", "other")
+        circuits.add(physical(name)) for name in ("first", "other")
     )
     assert circuits.groups[small_loss]["wires"] == circuits.groups[large_loss]["wires"]
     assert small_loss != large_loss
-    assert circuits.add(physical("unused-a"), expand=False) != circuits.add(
-        physical("unused-b"), expand=False
-    )
+    assert circuits.add(physical("unused-a")) != circuits.add(physical("unused-b"))
     drop = groups.add(
-        {"failure": "probe", "effect": "drop", "element": {"link": "main"}},
-        expand=False,
+        {"failure": "probe", "effect": "drop", "element": {"link": "main"}}
     )
     down = groups.add(
-        {"failure": "probe", "effect": "down", "element": {"link": "main"}},
-        expand=False,
+        {"failure": "probe", "effect": "down", "element": {"link": "main"}}
     )
     assert drop != down
 
@@ -4280,14 +4273,38 @@ def test_node_holders_use_the_outermost_whole_node_across_models():
         resolver = FailureGroups(model)
         candidates = [
             resolver.add(
-                {"failure": "probe", "element": {"node": address}, "effect": "down"},
-                expand=False,
+                {"failure": "probe", "element": {"node": address}, "effect": "down"}
             )
             for address in ("site", "site/rack", "site/rack/r0")
         ]
         assert candidates[0] == candidates[1] != candidates[2]
         signatures.append(candidates[0])
     assert len(set(signatures)) == 1
+
+
+def test_a_cause_takes_down_what_it_names():
+    from netlab_model import build_model
+
+    from netlab._screen_groups import FailureGroups
+    from tests.test_failure_laws import _design
+
+    document = _design(
+        law={
+            "modes": [
+                {"weight": 1, "failures": [{"domains": "duct"}]},
+                {"weight": 1, "failures": [{"links": "direct"}]},
+            ]
+        }
+    )
+    document["domains"]["duct"] = {"links": ["direct", "upper"], "failure": {}}
+    groups = FailureGroups(build_model(document))
+    lines = {}
+    for i, element in enumerate(({"domain": "duct"}, {"link": "direct"})):
+        cause = {"failure": f"cuts/modes/[{i}]/failures/[0]", "effect": "down"}
+        key = groups.add(cause | {"element": element})
+        lines[i] = [name for name, *_ in groups.groups[key]["wires"]]
+    # A port fails alone, also when its line runs in the duct.
+    assert lines == {0: ["direct", "upper"], 1: ["direct"]}
 
 
 def test_a_ratio_near_one_keeps_its_side():

@@ -27,7 +27,7 @@ const labels = {
 const special = {
   link: { via: "Cable" }, campaign: { via: "Cable" }, health: { for: "Unhealthy for" },
   question: { at: "At time", iterations: "Random cases", seed: "Random seed", scale: "Traffic scale", up_to: "Search up to" }, demand: { scale: "Traffic scale" },
-  failure: { from: "From node", expand_groups: "Whole groups fail", modes: "Kinds of failure", probability: "Chance of each", weight_by: "Chance in proportion to" },
+  failure: { from: "From node", modes: "Kinds of failure", probability: "Chance of each", weight_by: "Chance in proportion to" },
 };
 const variable = value => typeof value === "string" && value.startsWith("$");
 

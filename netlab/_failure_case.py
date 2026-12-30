@@ -2350,8 +2350,7 @@ class Failures:
         if self._groups is None:
             self._groups = FailureGroups(self.run.model)
         groups = self._groups
-        expand = groups.expands(listed.name)
-        if key not in [groups.add(dict(cause), expand=expand) for cause in one.causes]:
+        if key not in [groups.add(dict(cause)) for cause in one.causes]:
             raise ValueError("This failure group has no element of this failure")
         group = groups.groups[key]
         members = groups.complete(

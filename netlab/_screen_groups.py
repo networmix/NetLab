@@ -319,7 +319,7 @@ class FailureGroups:
         self.model = model
         self.effects = FailureEffects(model) if model is not None else None
         self.groups: dict[str, Object] = {}
-        self.cache: dict[tuple[str, bool], str] = {}
+        self.cache: dict[str, str] = {}
         self._locations: dict[int, tuple[tuple[str, str], ...]] = {}
         self._wires: dict[int, WireKey] = {}
         self._wire_labels: dict[
@@ -330,9 +330,6 @@ class FailureGroups:
     @cached_property
     def _labels(self) -> LinkLabels:
         return LinkLabels(self.model)
-
-    def expands(self, study: str | None) -> bool:
-        return self.effects is not None and self.effects.expands(study)
 
     def _wire(self, row: int) -> WireKey:
         assert self.model is not None and self.effects is not None
@@ -448,10 +445,9 @@ class FailureGroups:
             member["direct"] = False
         return member
 
-    def describe_causes(self, causes: Sequence[Object], study: str | None) -> list[str]:
+    def describe_causes(self, causes: Sequence[Object]) -> list[str]:
         """Name recorded causes using the same captions as Failures involved."""
-        expand = self.expands(study)
-        groups = [self.add(cause, expand=expand) for cause in causes]
+        groups = [self.add(cause) for cause in causes]
         result = []
         for cause, key in zip(causes, groups, strict=True):
             element = cause["element"]
@@ -463,15 +459,11 @@ class FailureGroups:
             result.append(f"{caption(self.groups[key])} {effect}")
         return result
 
-    def add(self, cause: Object, *, expand: bool) -> str:
+    def add(self, cause: Object) -> str:
         item_key = object_key(cause)
-        if (item_key, expand) in self.cache:
-            return self.cache[item_key, expand]
-        choice = (
-            None
-            if self.effects is None
-            else self.effects.resolve(cause, expand_groups=expand)
-        )
+        if item_key in self.cache:
+            return self.cache[item_key]
+        choice = None if self.effects is None else self.effects.resolve(cause)
         action = None if choice is None else choice.action
         group = _identity(cause, action)
         if group not in self.groups:
@@ -489,7 +481,7 @@ class FailureGroups:
                 "members": {},
             }
         self.groups[group]["members"][item_key] = self._member(cause, choice)
-        self.cache[item_key, expand] = group
+        self.cache[item_key] = group
         return group
 
     def complete(

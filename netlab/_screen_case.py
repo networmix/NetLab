@@ -625,7 +625,7 @@ def record_case_view(
     if causes:
         statement.update(
             _cause_statement(
-                FailureGroups(run.model).describe_causes(causes, source_study),
+                FailureGroups(run.model).describe_causes(causes),
                 [cause_address(cause) for cause in causes],
                 None if timed else _cause_weights(current),
                 state,
