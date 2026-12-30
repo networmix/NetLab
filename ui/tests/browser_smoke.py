@@ -4536,6 +4536,8 @@ def all_read(page: Page) -> None:
     page.evaluate(
         "() => new Promise(done => requestAnimationFrame(() => setTimeout(done)))"
     )
+    # Before its first page the frame has neither tabs nor a word about the reading.
+    expect(page.locator("header nav.tabs")).to_be_attached()
     status = page.locator("footer.status")
     expect(status.locator(".waiting")).to_have_count(0)
     expect(status).not_to_contain_text("Loading")
@@ -12253,6 +12255,8 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 cross.click()
                 expect(drawing.locator(".wire.chosen.failed")).to_have_count(1)
                 expect(case.get_by_text("Failed", exact=True).last).to_be_visible()
+                # The answer about the link stands above the list before the next press.
+                expect(case.locator(".side-body dl.object").first).to_be_visible()
                 cross.click()
                 expect(drawing.locator(".chosen")).to_have_count(0)
                 # The list moves up when the answer without the link comes.
