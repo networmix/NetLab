@@ -103,6 +103,12 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   domain with `routing: bgp` can give another answer. Before, the LSPs ran from the source
   to the destination across all AS numbers. They now stay inside each AS and follow the
   exits that BGP chooses. Run such questions again.
+- **One-way links under BGP**: **BREAKING** A static question uses an internal link only
+  while it has capacity in both directions, with either IGP. If a direction goes down,
+  traffic follows another route or is lost. Time questions refuse a one-way link or
+  a directional `down`. Give the link capacity in both directions or remove it.
+  Select the whole link for a carrier outage, or use directional `drop` if routing
+  messages should still pass.
 - **Meshes in time questions**: **BREAKING** Before and after a failure, a run now settles
   at the rates that a placement question gives. In 0.11.0 the two could differ, mostly
   by a unit of `resolution` for a demand and by more in two cases: demands of a mesh with
