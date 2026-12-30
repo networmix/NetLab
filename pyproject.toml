@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "netlab"
 version = "0.12.0"
-description = "In-process network model runs and metrics on run records."
+description = "Run and compare network studies from the command line, Python or a local browser workspace."
 readme = "README.md"
 authors = [{ name = "Andrey Golovanov" }]
 license = "MIT"
@@ -17,6 +17,9 @@ license-files = [
 requires-python = ">=3.11"
 
 classifiers = [
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering",
+    "Topic :: System :: Networking",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -37,7 +40,9 @@ dependencies = [
 
 [project.urls]
 Repository = "https://github.com/networmix/NetLab"
+Documentation = "https://github.com/networmix/NetLab/blob/main/README.md"
 Changelog = "https://github.com/networmix/NetLab/blob/main/CHANGELOG.md"
+Issues = "https://github.com/networmix/NetLab/issues"
 
 [project.optional-dependencies]
 geography = ["netlab-topogen[geography]"]
