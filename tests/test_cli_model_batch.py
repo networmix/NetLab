@@ -1292,6 +1292,76 @@ def test_run_can_keep_less_from_a_time_question(tmp_path, flags, delivery, recov
     assert study.worst_loss.amount == 4
 
 
+@pytest.mark.parametrize("kind", ["model", "recipe", "study"])
+@pytest.mark.parametrize(
+    ("flags", "readings"),
+    [
+        ([], (True, True)),
+        (["--delivery"], (True, True)),
+        (["--no-delivery"], (False, True)),
+        (["--recovery"], (True, True)),
+        (["--no-recovery"], (True, False)),
+        (["--delivery", "--recovery"], (True, True)),
+        (["--delivery", "--no-recovery"], (True, False)),
+        (["--no-delivery", "--recovery"], (False, True)),
+        (["--no-delivery", "--no-recovery"], (False, False)),
+        (["--loads"], (True, True)),
+        (["--loads", "--delivery"], (True, True)),
+        (["--loads", "--no-delivery"], None),
+        (["--loads", "--recovery"], (True, True)),
+        (["--loads", "--no-recovery"], (True, False)),
+        (["--loads", "--delivery", "--recovery"], (True, True)),
+        (["--loads", "--delivery", "--no-recovery"], (True, False)),
+        (["--loads", "--no-delivery", "--recovery"], None),
+        (["--loads", "--no-delivery", "--no-recovery"], None),
+        (["--delivery", "--no-delivery"], (False, True)),
+        (["--no-delivery", "--delivery"], (True, True)),
+        (["--recovery", "--no-recovery"], (True, False)),
+        (["--no-recovery", "--recovery"], (True, True)),
+    ],
+)
+def test_run_combines_time_options(tmp_path, capsys, kind, flags, readings):
+    document = yaml.safe_load(Path("tests/data/models/drawn_time.yaml").read_text())
+    if kind == "recipe":
+        document["recipe"] = [{"add": {"physical": {"marker": {}}}}]
+    if kind == "study":
+        document["study"] = {"time_outputs": {"tables_at": [1], "recovery": True}}
+    source = tmp_path / "timed.yaml"
+    source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    command = ["run", str(source), "--output-dir", str(tmp_path), "--jobs", "1", *flags]
+    record = tmp_path / "timed.run.json"
+    loads = "--loads" in flags
+    if loads and "--no-delivery" in flags:
+        message = "--loads records delivery and cannot be used with --no-delivery"
+    elif kind == "study" and any(flag != "--loads" for flag in flags):
+        message = "set delivery and recovery in study.time_outputs"
+    else:
+        message = None
+    if message:
+        with pytest.raises(SystemExit) as refused:
+            main(command)
+        assert refused.value.code == 2
+        assert message in capsys.readouterr().err
+        assert not record.exists()
+        return
+
+    main(command)
+    if kind == "study":
+        expected = netlab.TimeSelection(
+            loads=loads, delivery=loads, recovery=True, tables_at=[1]
+        )
+    else:
+        delivery, recovery = readings
+        expected = netlab.TimeSelection(
+            loads=loads, delivery=delivery, recovery=recovery, fullest=True
+        )
+    saved = netlab.read_run(record)
+    assert saved.time_outputs == expected
+    for study in saved["timed"].time_studies:
+        for observed in study.runs:
+            assert (observed.recovery is not None) == expected.recovery
+
+
 @pytest.mark.parametrize(
     ("flags", "message"),
     [

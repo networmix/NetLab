@@ -7,11 +7,12 @@
 | `netlab inspect` | Print a saved record, one of its questions or a single case |
 | `netlab diff` | Show what changed between two results |
 | `netlab compare` | Compare the rows of a study with its saved plan |
-| `netlab screens` | Export the data behind the Study, Tables and Case screens |
-| `netlab ui` | Open the [local workspace](../ui/README.md) |
+| `netlab screens` | Export the data behind the Study overview, charts, tables or case view |
+| `netlab ui` | Open the [local workspace](#open-the-local-workspace) |
 
 The commands print text for people. With `--json`, all of them except `ui` print [one
-JSON object](#published-records-and-exit-codes) instead. The examples on this page use
+JSON object](#published-records-and-exit-codes) instead. Put `-v` before the command to
+enable debug logging. It overrides `NETLAB_LOG_LEVEL`. The examples on this page use
 the [models of the tests](../tests/data/README.md), so run them from the NetLab source
 tree with the [development environment](development.md) active.
 
@@ -20,9 +21,11 @@ tree with the [development environment](development.md) active.
 `netlab check FILE` validates a model and lists its questions, for example `netlab check
 tests/data/models/placement_diamond.yaml`. It solves nothing and writes no record. For a
 [study file](study_file.md) it checks every row. If the file has a recipe, it runs the
-build steps, and `--deadline SECONDS` limits their time. Warnings about the model go to
-stderr. So does a warning for each name that a step with `unused_names: allow` left out in every
-row, such as a misspelt role in the `platforms` of `equipment`.
+build steps, and `--deadline SECONDS` limits the build of each row. Pass
+[`--input`](#limit-the-files-that-a-recipe-reads) for each other file it reads.
+Warnings about the model go to stderr, along with a warning for each name that
+a step with `unused_names: allow` left out in every row, such as a misspelt role
+in the `platforms` of `equipment`.
 
 When a declared failure can cut a physical carrier, checking the model warns
 about links without a `via` whose node locations match opposite ends of that carrier.
@@ -77,12 +80,22 @@ records and plans.
 
 ### Choose the questions
 
-By default NetLab runs every question of the model, including those inside groups.
+By default NetLab selects all questions, including those inside groups. If other
+questions are available, it leaves questions that need a moment in time to the
+maintenance gates that ask them.
 `--question SELECTOR` runs only the one that you name, with the questions that it
 depends on. Repeat the option to select several. A selector must match exactly one
 question in each model, such as `/healthy`, or `'**/grow'` if there is one nested
 question with this name. The answers come in the order of the model. See [question
 selection](python.md#select-questions).
+
+For one model file with neither a recipe nor a study, `--seeds SEED [SEED ...]`
+runs a separate row for each distinct non-negative seed, with at least one drawn
+time question selected. See [repeat a drawn time question](time_runs.md#repeat-a-drawn-time-question-with-several-seeds).
+For a model without a study, `--no-delivery` and `--no-recovery` omit those time
+readings, which are kept by default. In a study set them in `study.time_outputs`.
+`--loads` enables recording of delivery and link loads over time. It cannot be
+combined with `--no-delivery`.
 
 ## Raise the row limit
 
@@ -231,9 +244,10 @@ A search that ends at `up_to` or fits every multiple names no bottleneck.
 
 A model can have a `recipe` whose steps generate a part of it, and a `study` that varies
 its values. [A study in one file](study_file.md) describes both sections. `netlab run`,
-`netlab build` and `netlab check` accept the same files. `build` differs from `run` in
-two ways: it can save the finished model with `--save-model`, and it does not have the
-options `--question`, `--seeds` and `--loads`.
+`netlab build` and `netlab check` accept the same files. `build` uses the default
+question selection and can save the finished model with `--save-model`. To select questions,
+repeat drawn time questions with different seeds, or set which time readings to save
+from the command line, use `run`.
 
 This example copies a model of the tests and adds a step that reads the geography of a
 metro from a file. Paths in a recipe are relative to the file with the recipe.
@@ -327,9 +341,9 @@ netlab diff results/capacity-1 results/capacity-2
 netlab diff results/capacity-1 results/capacity-2 --json
 ```
 
-The links of 8 and 10 Gb/s were already full, so all of the additional 4 Gb/s is lost
-there. With 16 Gb/s all of it arrives. Each line gives the value before and after and
-the difference, after minus before.
+In the 8 and 10 Gb/s rows the link was already full, so each loses the additional
+4 Gb/s. In the 16 Gb/s row all the additional traffic arrives. The report gives the
+values before and after and, for comparable values, their difference.
 
 You can also compare two records, for example two rows of one study:
 
@@ -529,12 +543,13 @@ by definition across corresponding rows of the selected slice, then by a unique 
 of name and type, then by a unique match of type. With different coordinates, matching
 definitions must be invariant within each slice. To choose the question explicitly, set
 `other_scope` to an object with `question` and
-`study`.
+`study`. From the directory of the [two runs above](#compare-two-runs-after-an-edit),
+open the second run with the first as its reference.
 
 ```bash
 printf '{}\n' > request.json
-netlab screens variants before/*.run.json --plan before/plan.json \
-  --other-runs after/*.run.json --other-plan after/plan.json \
+netlab screens variants results/capacity-2/*.run.json --plan results/capacity-2/capacity.plan.json \
+  --other-runs results/capacity-1/*.run.json --other-plan results/capacity-1/capacity.plan.json \
   --request request.json
 ```
 
@@ -645,6 +660,7 @@ names the field.
 | Screen | Request | Where to look in the answer |
 | --- | --- | --- |
 | `study` | `selection` (required), `axis`, `metric`, `limits` | `choices` lists the questions, `axes` the coordinates that vary and `metrics` the names of the metrics. `variants[].values` has the numbers, `claims` the verdicts and `cost` the equipment cost. |
+| `variants` | An empty object for the default overview, or fields such as `axis`, `question`, `coordinates` and `other_scope` | `variants` lists the selected variants, `metrics` gives the plan's measurements and `other` holds the reference readings and comparisons, if requested. |
 | `table` | `selection` (required), `table`, `filters`, `sort`, `group_by`, `pivot`, `value`, `limit`, `cursor`, `format` | `tables` lists the tables and `available_columns` the columns for filters and grouping. `rows` has one page of up to `limit` rows, and `next` is the `cursor` of the next page. |
 | `case` | `ref` (required), `demand`, `map`, `loads` | `statement` says what was lost and `losses` by which demands. `cases` lists the other cases, `timeline` the intervals of a time run, and `map` and `loads` the drawing and the [link loads](#link-loads-in-a-record). |
 
@@ -672,12 +688,25 @@ summary are read side by side. `screens`, `compare` and `diff` choose the number
 largest file, the free memory and the processors, and `--jobs N` sets it. A case, and
 link loads that are not in the record, always need the full record.
 
+## Open the local workspace
+
+`netlab ui [PROJECT]` opens a project folder or a single file. Without a path,
+it opens the Shared duct example. Use `--no-browser` to print the local URL
+without opening it. Stop the workspace with Ctrl-C.
+
+Set `--solve-seconds` (1–3600) or `--build-seconds` (1–600) to change a time
+limit. The defaults are 60 seconds per solve or build and 600 seconds for a
+Census map. `--rows-at-once` (1–6) and `--row-memory-mib` replace the
+automatic concurrency and memory budgets. See [workspace limits](../ui/README.md#limits).
+
 ## Published records and exit codes
 
 `run` and `build` write one file `NAME.run.json` for each row. `NAME` is the name of the
-input without its extension, followed for a study by a hyphen and the number of the row,
-starting at 1. A row is saved in one step when it is finished, also if it was refused or
-timed out. A completed row can still have questions without an answer.
+input without its extension. If a study varies coordinates, each row adds a hyphen and
+its number, starting at 1.
+Rows from `--seeds` add `__seed` followed by the seed. A row is saved in one step
+when it finishes, including on refusal or timeout. A completed row can still have
+questions without an answer.
 
 On Linux, visible container CPU quotas can lower the processor budget. A fractional
 quota counts in whole processors, with a minimum of one.

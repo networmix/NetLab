@@ -512,12 +512,40 @@ def _table_inputs(
     return tuple(tables), snapshots, files
 
 
+def _select_time_outputs(
+    job: ModelJob,
+    *,
+    loads: bool = False,
+    delivery: bool | None = None,
+    recovery: bool | None = None,
+) -> ModelJob:
+    """Apply the readings for a timed ordinary job or explicit CLI options."""
+    from .results import TimeSelection, _time_settings
+
+    stated = job.time_outputs
+    if stated is None:
+        defaults = not job._declares_study()
+        stated = TimeSelection(delivery=defaults, recovery=defaults, fullest=defaults)
+    outputs = TimeSelection(
+        delivery=loads or (stated.delivery if delivery is None else delivery),
+        tables_at=stated.tables_at,
+        loads=True if loads else stated.loads,
+        recovery=stated.recovery if recovery is None else recovery,
+        fullest=stated.fullest,
+    )
+    study = job._study
+    if loads and study is not None and "metrics" in study["settings"]:
+        # The report and its rows must agree on what was recorded.
+        settings = {**study["settings"], "time_outputs": _time_settings(outputs)}
+        study = {**study, "settings": settings}
+    return replace(job, time_outputs=outputs, _study=study)
+
+
 def _time_defaults(job: ModelJob, model: Model) -> ModelJob:
     """Set the time readings of an ordinary job when it selects a time question."""
     from netlab_model import Refused
 
     from ._planned import run_order
-    from .results import TimeSelection
 
     if (
         job.time_outputs is not None
@@ -537,9 +565,7 @@ def _time_defaults(job: ModelJob, model: Model) -> ModelJob:
         kinds.value_at(int(row)) == "loss_over_time"
         for row in model.questions.rows(selected)
     ):
-        return replace(
-            job, time_outputs=TimeSelection(delivery=True, recovery=True, fullest=True)
-        )
+        return _select_time_outputs(job)
     return job
 
 

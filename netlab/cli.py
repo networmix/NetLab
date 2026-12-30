@@ -334,10 +334,9 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
 def _run_rows(args: argparse.Namespace, _machine: bool) -> _Reply:
     from netlab_model import Refused
 
-    from .jobs import ModelJob, _check_paths
+    from .jobs import ModelJob, _check_paths, _select_time_outputs
     from .pipeline import InputError, preview
-    from .results import TimeSelection
-    from .study_file import read_study_file, record_loads
+    from .study_file import read_study_file
 
     build = args.command == "build"
     loads = not build and args.loads
@@ -347,16 +346,7 @@ def _run_rows(args: argparse.Namespace, _machine: bool) -> _Reply:
         args.parser.error(
             "--loads records delivery and cannot be used with --no-delivery"
         )
-    readings = (
-        TimeSelection(
-            delivery=delivery is not False,
-            recovery=recovery is not False,
-            loads=loads,
-            fullest=True,
-        )
-        if delivery is not None or recovery is not None or loads
-        else None
-    )
+    chooses_readings = loads or delivery is not None or recovery is not None
     source: Path = args.source
     seeds: tuple[int, ...] = tuple(args.seeds) if not build else ()
     directory = source.is_dir()
@@ -406,10 +396,10 @@ def _run_rows(args: argparse.Namespace, _machine: bool) -> _Reply:
                 )
             ]
         for job in expanded:
-            if loads and (job._declares_study() or job.recipe):
-                job = record_loads(job)
-            elif readings is not None:
-                job = replace(job, time_outputs=readings)
+            if chooses_readings:
+                job = _select_time_outputs(
+                    job, loads=loads, delivery=delivery, recovery=recovery
+                )
             if seeds and job._study is not None:
                 args.parser.error(
                     "--seeds requires a plain model; use study.vars for a study"
@@ -1114,7 +1104,7 @@ def _parser() -> _Parser:
     build = command(
         "build",
         _cmd_model,
-        "Build models from TopoGen recipes and answer their questions",
+        "Build and answer models, recipes and studies, with optional model export",
     )
     for child, source in ((run, "FILE_OR_DIR"), (build, "FILE_OR_DIR")):
         child.add_argument(
@@ -1153,22 +1143,25 @@ def _parser() -> _Parser:
         nargs="+",
         default=(),
         metavar="SEED",
-        help="Repeat the drawn time questions with each seed, in a row of its own",
+        help="Run one model file with neither a recipe nor a study once per distinct "
+        "non-negative seed for drawn time questions",
     )
     run.add_argument(
         "--loads",
         action="store_true",
-        help="Record delivery and link loads over time and print where traffic was lost",
+        help="Record delivery and link loads over time and print where traffic was lost "
+        "(incompatible with --no-delivery)",
     )
     run.add_argument(
         "--delivery",
         action=argparse.BooleanOptionalAction,
-        help="Keep delivered and excused traffic over time for plain models (default: on)",
+        help="Keep delivered and excused traffic over time for models and recipes "
+        "without a study (default: on)",
     )
     run.add_argument(
         "--recovery",
         action=argparse.BooleanOptionalAction,
-        help="Keep recovery steps for plain models (default: on)",
+        help="Keep recovery steps for models and recipes without a study (default: on)",
     )
     inputs(run)
     inputs(build)
@@ -1180,7 +1173,7 @@ def _parser() -> _Parser:
     )
 
     check = command(
-        "check", _cmd_check, "Check a model or recipe without answering its questions"
+        "check", _cmd_check, "Validate a model, recipe or study without solving it"
     )
     check.add_argument(
         "source", type=Path, metavar="FILE", help="Model, study or recipe file"
@@ -1259,7 +1252,7 @@ def _parser() -> _Parser:
     screens = command(
         "screens",
         _cmd_screens,
-        "Print the data behind the Study, Tables and Case screens",
+        "Print the data behind the Study overview, charts, tables or case view",
     )
     screens.add_argument(
         "screen", choices=("study", "variants", "table", "case"), help="Screen to print"
