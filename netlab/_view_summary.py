@@ -300,10 +300,28 @@ def placement_excused(study: StaticStudy) -> tuple[Case, Fraction] | None:
     return largest if largest and largest[1] > 0 else None
 
 
+def scale_excused(study: StaticStudy) -> tuple[Case, Fraction] | None:
+    """The first case with the greatest positive excused rate at a scale of 1, and weight."""
+    largest = max(
+        (
+            (case, case.offer.excused.amount)
+            for case in study.judged_cases
+            if case.weight > 0
+        ),
+        key=lambda item: item[1],
+        default=None,
+    )
+    return largest if largest and largest[1] > 0 else None
+
+
 def _excused_view(case: Case, bound: str = "exact") -> dict:
     """The rate that a case excuses, and what its demands would send without failures."""
-    excused = case._total("excused")
-    whole = case._total("offered") + excused
+    if case.kind == "max_scale":
+        offer = case.offer
+        excused, offered = offer.excused.amount, offer.offered.amount
+    else:
+        excused, offered = case._total("excused"), case._total("offered")
+    whole = offered + excused
     return {
         "value": _exact(excused, case.rate_unit),
         "of": _exact(whole, case.rate_unit),
@@ -1407,12 +1425,8 @@ def _placement(outcome: Outcome, report: Mapping) -> dict:
 
 def _fit(worst: Case | None) -> str:
     """What the search established: which multiples of the offer fit."""
-    if worst is None:
+    if worst is None or worst.stop_reason == "unbounded":
         return "every_multiple"
-    if worst.stop_reason == "unbounded":
-        return (
-            "every_multiple" if scale_stop(worst) == "scale-no-demand" else "unbounded"
-        )
     if worst.scale is None:
         return "none"
     return "at_least" if worst.stop_reason in _SEARCH_LIMITS else "largest"
@@ -1651,6 +1665,29 @@ def _unbounded_notes(
     return notes
 
 
+def _scale_excused(
+    studies: Sequence[StaticStudy], offsets: Mapping[int, int]
+) -> tuple[dict | None, list[_AnswerLine]]:
+    """The case that excuses the most, since a scale of less traffic says less."""
+    found = [one for study in studies if (one := scale_excused(study)) is not None]
+    if not found:
+        return None, []
+    case, _ = max(found, key=lambda item: item[1])
+    offset = offsets[id(case)]
+    view = {"ref": _case_ref(case, offset), **_excused_view(case)}
+    place = None
+    if len(studies) == 1 and len(studies[0].judged_cases) == 1:
+        text = f"{_excused_text(view)} excused at scale 1"
+    else:
+        label = _study_label(case.study, case.state) if len(studies) > 1 else ""
+        place = _case_place(case, offset, _study_of(case, studies))
+        text = f"most excused {_excused_text(view)} at scale 1, case {offset}{label}"
+    fact = _fact(
+        "Most traffic excused at scale 1", view["value"], of=view["of"], case=place
+    )
+    return view, [_AnswerLine(text, facts=[fact])]
+
+
 def _scale_fact(label: str, case: Case | None, place: Mapping | None = None) -> dict:
     """The scale of a case. ``place`` names the case if it is one of several."""
     from ._bottleneck import case_scale_digits
@@ -1724,12 +1761,15 @@ def _scale_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine]]:
             said = _scale_text(found_case)
             text.append(_AnswerLine(said, name=name, capitalize=False, facts=facts))
         text.extend(_unbounded_notes(cases, offsets, index, label))
+    excused, lines = _scale_excused(studies, offsets)
+    text.extend(lines)
     if drawn is not None:
         said = f"uncertain demand, taken at its mean: {drawn}"
         text.append(_AnswerLine(said, facts=_drawn_facts(outcome.drawn_scales)))
     return {
         **view,
         "drawn_scales": _drawn_view(outcome.drawn_scales),
+        "largest_excused": excused,
         "bottleneck": held,
         "studies": [
             {
@@ -2317,6 +2357,8 @@ def answer_readings(
                     },
                 }
             )
+            if (most := scale_excused(study)) is not None:
+                answers.append(_excused_reading(study, *most, complete=True))
         return answers
     if outcome.type not in {"placement", "replay"}:
         return []
@@ -2351,24 +2393,27 @@ def answer_readings(
                     }
                 )
         if (excused := placement_excused(study)) is not None:
-            other, amount = excused
             complete = len(judged) == len(answered)
-            result.append(
-                {
-                    "study": study.name,
-                    **_fields(study, "state"),
-                    "basis": "most_excused",
-                    "case": other.index,
-                    "complete": complete,
-                    "values": {
-                        "excused": {
-                            **_exact(amount, other.rate_unit),
-                            "bound": "exact" if complete else "at_least",
-                        }
-                    },
-                }
-            )
+            result.append(_excused_reading(study, *excused, complete=complete))
     return result
+
+
+def _excused_reading(
+    study: StaticStudy, case: Case, amount: Fraction, *, complete: bool
+) -> dict:
+    return {
+        "study": study.name,
+        **_fields(study, "state"),
+        "basis": "most_excused",
+        "case": case.index,
+        "complete": complete,
+        "values": {
+            "excused": {
+                **_exact(amount, case.rate_unit),
+                "bound": "exact" if complete else "at_least",
+            }
+        },
+    }
 
 
 def _time(outcome: Outcome) -> dict:
@@ -3486,7 +3531,10 @@ def answer_lines(case: Case) -> list[str]:
     if case.failure is not None:
         return [f"no answer: {case.failure.message}"]
     if case.kind == "max_scale":
-        return [_scale_text(case)]
+        line = _scale_text(case)
+        if case.offer.excused.amount:
+            line += f" · {_excused_text(_excused_view(case))} excused at scale 1"
+        return [line]
     if case.kind == "max_flow":
         flows = _in_order([pair.flow.amount for pair in case.pairs], 6)
         return [

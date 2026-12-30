@@ -240,7 +240,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   calculated, but `BW@90` and `BAC` compare with the healthy delivery and [count it as
   missing](metrics.md#loss-of-a-failed-site). A line in which nothing else is lost says so
   in one breath, as in `no case loses offered traffic · most excused 80 of 160 Gb/s, case
-  1`, and planned work and `inspect --case` name it too. The **Run** page gives the
+  1`, and planned work and `inspect --case` name it too. A `max_scale` question names the
+  most excused traffic at a scale of 1, since a case that asks for less can hold a larger
+  scale. `Case.offer` has both rates in Python. The **Run** page gives the
   excused volume of a run or of a chosen interval beside its lost volume.
 - **Demands inside separate planes**: **BREAKING** NetLab-Model refuses a question whose
   demands lie in networks that no link joins if a failure or work can take out an end of

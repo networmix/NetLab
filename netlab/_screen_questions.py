@@ -88,6 +88,8 @@ def _descriptive_readings(
     for reading in readings:
         study = studies[dumps([reading["study"], reading["state"]])]
         if outcome.type == "max_scale":
+            if reading["basis"] == "most_excused":
+                continue
             case = study.worst_scale_case
             unbounded = _unbounded_cases(study)
             if unbounded:

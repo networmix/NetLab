@@ -610,6 +610,7 @@ def test_run_prints_verdict_lines_and_keeps_exit_codes(tmp_path, capsys):
         "  healthy        healthy 100 Gb/s",
         "  margin_m3      scale 1.1 (worst: case 0, no failure)",
         "                 66 Gb/s of capacity, 66.6016 needed at 1.11",
+        "                 most excused 10 of 100 Gb/s at scale 1, case 1",
         "  margin_none    scale 1.1",
         "                 66 Gb/s of capacity, 66.6016 needed at 1.11",
         "  none           held",

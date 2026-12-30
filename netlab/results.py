@@ -157,6 +157,18 @@ class Pair:
 
 
 @dataclass(frozen=True, slots=True)
+class ScaleOffer:
+    """What the demands of a ``max_scale`` case ask at a scale of 1.
+
+    The scale multiplies ``offered``. ``excused`` is the rate of the traffic whose
+    sources or destinations have all failed.
+    """
+
+    offered: Quantity
+    excused: Quantity
+
+
+@dataclass(frozen=True, slots=True)
 class Delay:
     """Measured delivery within a group's limit, or the group's refusal.
 
@@ -875,10 +887,6 @@ class Case:
     _live: _LiveStudy | None = field(default=None, repr=False)
     _delay_bounds: tuple[_DelayBound, ...] = field(default=(), repr=False)
     _ref: CaseRef | None = field(default=None, repr=False, kw_only=True)
-    _scale_source: Callable[[], Request | None] | None = field(
-        default=None, repr=False, kw_only=True
-    )
-    _scale_study: int = field(default=0, repr=False, kw_only=True)
 
     @property
     def ref(self) -> CaseRef | None:
@@ -1293,6 +1301,25 @@ class Case:
         if self._live is not None:
             return _fraction(self._live.study.value("scale", self.index))
         return _fraction(self._case["scale"])
+
+    @property
+    def offer(self) -> ScaleOffer:
+        """The rates that this case offers and excuses, also if it has no answer."""
+        from netlab_model import read_fraction
+
+        if self._kind != "max_scale":
+            raise self._error("offer", f"inapplicable to {self._kind}")
+        if self._live is not None:
+            found = self._live.study.offer(self.index)
+            offered, excused = found.offered, found.excused
+        else:
+            offered, excused = (
+                self._case["offer"][name] for name in ("offered", "excused")
+            )
+        return ScaleOffer(
+            Quantity(read_fraction(offered), self._unit),
+            Quantity(read_fraction(excused), self._unit),
+        )
 
     def _search(self, name: Literal["stop_reason", "bound", "best_probe"]) -> Any:
         self._check(name, "max_scale")
@@ -2626,22 +2653,6 @@ class Outcome:
             if item.bound == "max_delay"
         )
 
-    @cached_property
-    def _growth_request(self) -> Request | None:
-        from netlab_model import MissingInput, Refused, ask
-
-        if self.answer is not None:
-            return self.answer.request
-        if self._model is None:
-            return None
-        try:
-            return ask(self._model, self.name)
-        except (MissingInput, Refused):
-            return None
-
-    def _read_growth_request(self) -> Request | None:
-        return self._growth_request
-
     def _published_cases(self, index: int | None = None) -> tuple[Case, ...]:
         """Read the checked cases of one study, or all studies in order."""
         q, unit = self.q, self.rate_unit
@@ -2661,10 +2672,6 @@ class Outcome:
                 self._time_unit,
                 self._has_loads,
                 _delay_bounds=bounds,
-                _scale_source=self._read_growth_request
-                if self.type == "max_scale"
-                else None,
-                _scale_study=study_index,
                 _ref=None
                 if revision is None
                 else CaseRef(
@@ -2701,7 +2708,7 @@ class Outcome:
         demands = request.demand_names
         bounds = self._delay_bounds(request.model) if request.delay_bounds else ()
         cases = []
-        for study_index, study in enumerate(cast("tuple[Study, ...]", answer.studies)):
+        for study in cast("tuple[Study, ...]", answer.studies):
             live = _LiveStudy(study, request, demands)
             cases.extend(
                 Case(
@@ -2714,10 +2721,6 @@ class Outcome:
                     self._has_loads,
                     live,
                     _delay_bounds=bounds,
-                    _scale_source=self._read_growth_request
-                    if self.type == "max_scale"
-                    else None,
-                    _scale_study=study_index,
                     model=request.model,
                     question=self.name,
                 )

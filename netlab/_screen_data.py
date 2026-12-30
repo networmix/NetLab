@@ -878,6 +878,8 @@ def _static(
     if "scale" in case:
         assert scale_case is not None
         reading["scale"] = _scale(case, scale_case)
+        excused = read_fraction(case["offer"]["excused"])
+        reading["excused"] = Reading(excused, answer["rate_unit"])
     has_loads = (
         isinstance(case["selected_loads"], list)
         if "selected_loads" in case

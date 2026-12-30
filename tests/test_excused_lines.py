@@ -48,6 +48,18 @@ MODEL = {
             "demands": "**",
             "maintenance": {"work": {"any": 1}},
         },
+        "grow": {
+            "type": "max_scale",
+            "demands": "**",
+            "failures": "site",
+            "resolution": 0.25,
+        },
+        "grow_in_work": {
+            "type": "max_scale",
+            "demands": "**",
+            "maintenance": {"work": {"any": 1}},
+            "resolution": 0.25,
+        },
     },
 }
 
@@ -67,8 +79,10 @@ def said(capsys, *arguments):
 
 
 def test_inspect_names_excused_traffic_beside_no_loss(record, capsys):
-    _, link, *_, site, work = (
-        line for line in said(capsys, "inspect", record) if "chance" not in line
+    lines = [line for line in said(capsys, "inspect", record) if "chance" not in line]
+    link, site, work = (
+        next(line for line in lines if line.startswith(f"{name} "))
+        for name in ("link", "site", "work")
     )
     assert "worst 40 (lost 67%), case 1 · BW" in link and "excused" not in link
     assert "no case loses offered traffic · most excused 80 of 120 Gb/s, case 1" in site
@@ -111,3 +125,51 @@ def test_the_case_screen_does_not_say_that_nothing_is_lost(record):
     statement = screen["statement"]
     assert statement["text"] == "No offered traffic is lost"
     assert statement["details"][0] == "Excused 80 Gb/s"
+
+
+def test_a_maximum_scale_names_the_traffic_that_its_cases_excuse(record, capsys):
+    """Without B the case only has to carry 40, so its scale of 1.5 is no better."""
+    lines = said(capsys, "inspect", record)
+    at = next(i for i, line in enumerate(lines) if line.startswith("grow "))
+    assert "scale 1.25 (worst: case 0, no failure)" in lines[at]
+    assert "most excused 80 of 120 Gb/s at scale 1, case 1" in lines[at:]
+    assert "80 of 120 Gb/s excused at scale 1" in lines
+    for case, line in (
+        (0, "scale 1.25"),
+        (1, "scale 1.5 · 80 of 120 Gb/s excused at scale 1"),
+    ):
+        shown = said(capsys, "inspect", record, "--question", "grow", "--case", case)
+        assert shown[1] == line
+
+
+def test_the_tables_and_their_csv_have_the_excused_traffic_of_a_scale(record):
+    study = ScreenStudy.from_runs([netlab.read_run(record)])
+    text = table_view(
+        study, selection={"question": "grow"}, table="cases", format="csv"
+    )
+    rows = list(csv.DictReader(StringIO(text)))
+    assert [(row["scale"], float(row["excused (Gb/s)"])) for row in rows] == [
+        ("1.25", 0),
+        ("1.5", 80),
+    ]
+
+
+@pytest.mark.parametrize("live", (True, False))
+def test_python_has_the_offer_of_each_case_of_a_scale(record, live):
+    run = (
+        netlab.run(nm.build_model(MODEL), names="grow")
+        if live
+        else netlab.read_run(record)
+    )
+    outcome = run["grow"]
+    offers = [(case.offer.offered, case.offer.excused) for case in outcome.cases]
+    assert offers == [
+        (netlab.Quantity(120, "Gb/s"), netlab.Quantity(0, "Gb/s")),
+        (netlab.Quantity(40, "Gb/s"), netlab.Quantity(80, "Gb/s")),
+    ]
+    worst, excused = netlab.answer_readings(outcome)
+    assert worst["basis"] == "worst" and worst["values"]["scale"]["exact"] == "5/4"
+    assert (excused["basis"], excused["case"]) == ("most_excused", 1)
+    assert excused["values"]["excused"]["exact"] == "80/1"
+    with pytest.raises(ValueError, match="inapplicable to placement"):
+        _ = netlab.run(nm.build_model(MODEL), names="site")["site"].cases[0].offer

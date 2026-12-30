@@ -191,12 +191,6 @@ These items are not scheduled. Each entry says what the item is and why it waits
   endpoints. Its large-network grid gives less route context. Revisit when users with coordinate-free
   networks need to follow shared ducts or buildings directly in the drawing.
 
-- **Report excused traffic beside a maximum scale.** Failed endpoints can remove demand from a case
-  and let that case fit a larger scale than moving its traffic elsewhere. In an example from the
-  preparation of 0.12.0, `scale 1.25 (worst: case 0, no failure)` omitted that another case excused
-  half the demand. The `max_scale` answer has no excused rate. When the answer format
-  next changes, ask Model for that rate at each case's scale so the CLI, tables and CSV can report the largest.
-
 - **Reduce exact arithmetic work on large time pages.** While preparing 0.12.0, `read_run` took 3.3 CPU
   seconds for a record with 9,900 demands, 100 failures, delivery and recovery. The first run page took
   another 1.7 CPU seconds, mostly creating about a million `Fraction` objects. Reopening the page took

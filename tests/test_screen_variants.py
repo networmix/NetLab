@@ -1480,7 +1480,8 @@ questions: {grow: {type: max_scale, demands: '*', failures: node, resolution: 0.
     )
     (variant,) = view["descriptive"]["descriptions"]
     (row,) = variant["rows"]
-    (reading,) = row["readings"]
+    reading, excused = row["readings"]
+    assert excused["values"]["excused"]["exact"] == "1/1"
     assert reading["values"]["scale"]["exact"] == "10/1"
     assert reading["unbounded_cases"] == 2
     assert "every scale is feasible" in reading["note"]

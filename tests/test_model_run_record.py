@@ -582,6 +582,7 @@ def test_a_case_where_every_multiple_fits_sets_no_limit(tmp_path):
         "under lose-d: scale 1.5",
         "case 1 under lose-d, node D down: every scale is feasible, no demand is left under it",
         "under lose-ab: scale 1.5",
+        "most excused 4 of 4 Gb/s at scale 1, case 1 under lose-d",
     ]
 
 
@@ -606,7 +607,8 @@ def test_unbounded_scale_has_a_reason_and_opens_its_case(tmp_path):
         _ = lost.loads
     sdk_scale = case_view(record["most"], 1)["scale"]["value"]
     assert (sdk_scale["factor"], sdk_scale["text"]) == (None, reason)
-    (reading,) = netlab.answer_readings(record["most"], studies={"lose-d"})
+    reading, excused = netlab.answer_readings(record["most"], studies={"lose-d"})
+    assert excused["values"]["excused"]["exact"] == "4/1"
     assert (
         "case 1, node D down: every scale is feasible, no demand is left under it"
         in reading["note"]

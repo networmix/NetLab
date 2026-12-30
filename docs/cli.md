@@ -112,6 +112,7 @@ netlab run tests/data/models/failover.yaml --question under_cut \
 failover
   margin_m3      scale 1.1 (worst: case 0, no failure) · bottleneck proof: M1, out, 1 corridor
                  66 Gb/s of capacity, 66.6016 needed at 1.11
+                 most excused 10 of 100 Gb/s at scale 1, case 1
   sampled_links  violated in 11 of 16 draws: max_loss 0 Gb/s · healthy 100 Gb/s · worst 10 (lost 90%), case 4 · BW@90 0.400 · BAC 0.700
                  traffic lost in 68.8% of draws, 30.0% of the offered volume · 90% of draws with positive demand deliver at least 40.0% of their demand
                  max_loss 0 Gb/s broken in 68.8% of draws
@@ -199,6 +200,12 @@ range. A case whose search finds no upper limit sets no limit on the question.
 If the case leaves no demand, the diagnosis says so. If all judged cases have no
 upper limit and the question has no `up_to`, the command reports a refusal and exits
 with code 1.
+
+A failed site takes its own demand with it, so the case has less to carry and can hold a
+larger scale. The answer then names the case that excuses the most, as in
+`most excused 80 of 120 Gb/s at scale 1, case 1`. Both rates are those that the model
+asks for, before the scale multiplies them. The case tables and their CSV have the
+excused rate of every case in the `excused` column, also at a scale of 1.
 
 ### What holds the maximum scale
 

@@ -80,9 +80,11 @@ affected.
 For a placement, `case.offered`, `case.delivered` and `case.excused` have a quantity for
 each demand address, with an exact `Fraction` as `amount` and a `unit`. `case.leaves`
 has the rates of each expanded flow. For a maximum flow, `case.pairs` has each pair of
-source and destination. The multiplier of a maximum scale has no unit. A value of zero
-is a measured quantity. If a case failed, it has a `failure`, and reading a number from
-it raises `ValueError`.
+source and destination. The multiplier of a maximum scale has no unit. `case.offer` of
+such a case has the `offered` rate that the scale multiplies and the `excused` rate of
+the traffic whose ends failed, both at a scale of 1. A value of zero is a measured
+quantity. If a case failed, it has a `failure`, and reading a number of its answer
+raises `ValueError`.
 
 The solver works in whole units of the answer's quantum `q`, and the quantities already
 include it. With q = 1/2 Gb/s, for example, a link of 79.9 Gb/s carries at most 159
@@ -1916,7 +1918,7 @@ tie. `case` is the index of that case or run.
 |---|---|
 | `placement`, `replay` | `offered`, `delivered` and `lost` traffic. The `most_excused` entry has the `excused` rate. |
 | `max_flow` | `flow`, without a `case` |
-| `max_scale` | `scale`, with a `note` that says how the search ended |
+| `max_scale` | `scale`, with a `note` that says how the search ended. The `most_excused` entry has the `excused` rate at a scale of 1. |
 | `loss_over_time` | `lost_volume`, `worst_loss`, `time_with_loss`, `convergence`, the time from an event until routes stop changing, and `stable_from`, the moment from which they rest, with the `covered` interval, the `horizon` and the `convergence_reason` beside them. The `most_excused` entry has `excused_volume` over its measured time. |
 
 An excused maximum has `bound: "at_least"` if some positive-weight case or run
