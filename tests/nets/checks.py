@@ -224,9 +224,11 @@ class Answered:
         """What failed for the whole run. An outage from the start can name it too."""
         shown = _causes(run.causes)
         failed = {
-            _cause({"failure": event["cause"], "element": event["element"]})
+            _cause({"failure": event["cause"]["failure"], "element": event["element"]})
             for event in run.events
-            if event["kind"] == "failed" and not event["instant"].amount
+            if event["kind"] == "failed"
+            and not event["instant"].amount
+            and event["cause"]["kind"] == "case"
         }
         fits = [
             causes
