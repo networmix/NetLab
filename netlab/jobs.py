@@ -1789,6 +1789,7 @@ def _publish(
         len(data) if staged is None else staged.size,
         result.projection if isinstance(result, _SealedJob) else None,
         result.readings if isinstance(result, _SealedJob) else None,
+        written_path=job.output.absolute(),
     )
     if row.projection is None and project_run is not None:
         row = replace(row, projection=project_run(row.open() if run is None else run))

@@ -324,13 +324,14 @@ def _warning_records(
     ):
         warning = replace(warning, place=locate(warning.place))
         if isinstance(warning, UnroutedLinkWarning):
-            records.append(
-                {
-                    "code": warning.code,
-                    "place": _issue_place(warning.place, warning.code),
-                    "record": warning.record,
-                }
-            )
+            row = {
+                "code": warning.code,
+                "place": _issue_place(warning.place, warning.code),
+                "record": warning.record,
+            }
+            if warning.count > 1:
+                row.update(count=warning.count, examples=list(warning.examples))
+            records.append(row)
             continue
         if isinstance(warning, QuantityWarning):
             row = {
@@ -428,7 +429,10 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
             place=location, **{**facts, "as_path": tuple(record["as_path"])}
         )
     elif record["code"] == UnroutedLinkWarning.code:
-        warning = UnroutedLinkWarning(location, record["record"])
+        warning = UnroutedLinkWarning(
+            location, record["record"], record.get("count", 1),
+            tuple(record.get("examples", ())),
+        )
     else:
         warning = QuantityWarning(
             record["code"],
@@ -2992,11 +2996,14 @@ class _PublishedRow:
     file_size: int
     projection: dict | None = None
     readings: _FileReadings | None = None
+    written_path: Path | None = None
 
     def open(self) -> Run:
         from .run_record import _read_published
 
-        return _read_published(self.path, self.row, self.content_sha256)
+        return _read_published(
+            self.path, self.row, self.content_sha256, fallback=self.written_path
+        )
 
     def unchanged(self) -> bool:
         """Whether the file still has the bytes that the worker wrote."""

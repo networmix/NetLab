@@ -113,3 +113,29 @@ def test_conduit_cut_warns_only_about_link_without_an_inter_site_route(tmp_path,
 
     source.write_text(_CUT.replace("physical: duct", "physical: west"), encoding="utf-8")
     assert not warnings(read_model(source))
+
+
+def test_carrier_ends_distinguish_buildings_and_group_the_warning(tmp_path, capsys):
+    source = tmp_path / "metro.yaml"
+    text = _CUT.replace(
+        "  east:\n    physical: {room1: {}, room2: {}}\n  west: {}",
+        "  city:\n    attrs: {kind: metro}\n    physical:\n"
+        "      east:\n        physical: {room1: {}, room2: {}}\n      west: {}",
+    ).replace("ends: [east, west]", "ends: [city/east, city/west]")
+    text = text.replace("location: east/", "location: city/east/").replace(
+        "location: west", "location: city/west"
+    )
+    links = "".join(
+        f"    extra{i:02}: {{ends: [b, a], capacity: 10}}\n" for i in range(49)
+    )
+    source.write_text(text.replace("domains:", links + "domains:", 1), encoding="utf-8")
+    (warning,) = warnings(read_model(source))
+    assert warning["count"] == 50
+    assert len(warning["examples"]) == 3
+    assert "local" not in warning["examples"]
+    assert "50 links" in warning["message"]
+    main(["run", str(source), "--output-dir", str(tmp_path / "out"), "--json"])
+    row = json.loads(capsys.readouterr().out)["data"]["rows"][0]
+    assert row["warnings"] == [warning]
+    (record,) = (tmp_path / "out").glob("*.run.json")
+    assert list(read_run(record).warnings) == [warning]
