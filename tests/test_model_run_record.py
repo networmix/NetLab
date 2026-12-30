@@ -768,19 +768,8 @@ def test_a_gate_can_use_the_measured_limit_as_a_literal(tmp_path):
     assert losses(4) == [2]
 
 
-def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
-    report = {
-        "metrics": ["alpha_star"],
-        "max_scale": "most",
-        "max_scale_study": "lose-d",
-    }
-    record = _open_scale(tmp_path, **report)
-    assert netlab.measure(record, report=report)["alpha_star"] == {
-        "status": "established",
-        "value": Fraction(3, 2),
-    }
-    # NetLab-Model's document check has no model, so it accepts a healthy case
-    # in which every multiple fits; only the demands' rates rule it out.
+def test_unbounded_scale_with_positive_offer_is_refused_when_reading_record(tmp_path):
+    _open_scale(tmp_path)
     path = tmp_path / "open.json"
     wire = json.loads(path.read_text())
     (outcome,) = wire["questions"]
@@ -798,19 +787,8 @@ def test_a_healthy_case_where_every_multiple_fits_has_no_alpha_star(tmp_path):
     del wire["content_sha256"]
     wire["content_sha256"] = fingerprint(wire)
     path.write_text(json.dumps(wire))
-    record = read_run(path)
-    assert netlab.measure(record, report=report)["alpha_star"] == {
-        "status": "not established",
-        "reason": "The search found no upper limit",
-    }
-    # The study then sets no limit; the other study's healthy case is the worst.
-    offset = len([c for c in record["most"].cases if c.study == "lose-d"])
-    assert answer_text(record, "most") == [
-        f"scale 1.5 (worst: case {offset} under lose-ab, no failure)",
-        "case 0 under lose-d, no failure: the search found no upper limit",
-        "case 1 under lose-d, node D down: every scale is feasible, no demand is left under it",
-        "under lose-ab: scale 1.5",
-    ]
+    with pytest.raises(netlab.RecordError, match="stop 'unbounded' contradicts an offer of 4"):
+        read_run(path)
 
 
 def test_diamond_search_finds_exact_healthy_bound_and_places_it():
