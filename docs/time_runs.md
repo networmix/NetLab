@@ -35,12 +35,12 @@ run`](../README.md#run-and-build-models-from-the-command-line). A question witho
 answer, or a run that does not reach the end of its window, is saved with the reason,
 and the command exits with code 1.
 
-An ordinary model run keeps delivered traffic over time and the steps of routing
-recovery. It also keeps the link direction with the highest utilization in each interval,
-which is a small part of the loads of all links. This is the default for **Run** in the workspace, `netlab run` (including
-`--seeds`), and Python's `run_jobs` with `ModelJob(time_outputs=None)`. The record can
-show the loss chart, loss by period of convergence, and forwarding changes. Link
-loads over time and snapshots at specified instants are optional.
+An ordinary model run keeps delivered traffic over time, the steps of routing recovery,
+and the link direction with the highest utilization in each interval. This is the default
+for **Run** in the workspace, `netlab run` (including `--seeds`), and Python's `run_jobs`
+with `ModelJob(time_outputs=None)`. The record can show the loss chart, loss by period of
+convergence, and forwarding changes. The loads of all links over time and snapshots at
+specified instants are optional.
 
 To keep a smaller record, clear **Delivered traffic over time** or **Recovery steps**
 under **Run options** → **Keep in the results**. On the command line use
@@ -206,20 +206,23 @@ With `TimeSelection(recovery=True, delivery=True, loads=True)` a run also shows 
 routing recovered:
 
 - `recovery.table("A", at)` has the routes that are installed at node A at an instant,
-  including the changes of that instant, and without `at` the initial ones. A route with
-  the protocol `local` delivers at the node itself. It can be absent while the node
-  rebuilds after a restart. The table of a mesh also says whether the node can
-  decapsulate arriving tunnels, and has the weights of the tunnels and the share without
-  an LSP. The route of the node to itself lists the links with an installed adjacency
-  SID, without which a tunnel cannot take its next segment. It also lists
-  `tunnel_continuations`, the installed binding SID IDs of the router. A tunnel's
-  `continuations` are pairs of links already crossed and the required ID.
+  including the changes of that instant, and without `at` the initial ones. The instant
+  is a number in the time unit of the run or a `Quantity` in that unit. A route with the
+  protocol `local` delivers at the node itself. It can be absent while the node rebuilds
+  after a restart. With `mesh="wan/gold"` you get the table of the mesh `gold` in the
+  domain `wan`. It also says whether the node can decapsulate arriving tunnels, and has
+  the weights of the tunnels and the share without an LSP. The route of the node to
+  itself lists the links with an installed adjacency SID, without which a tunnel cannot
+  take its next segment. It also lists `tunnel_continuations`, the installed binding SID
+  IDs of the router. A tunnel's `continuations` are pairs of links already crossed and
+  the required ID.
 - `recovery.walk(leaf, at)` follows one of `TimeRun.leaves` through these tables. Each
-  path has its nodes, its links and its exact share of the split, and says whether it
-  delivers, lacks a route, meets a direction that is down or loops. The shares are those
-  of the routes and LSP groups. A missing continuation ends its branch at that
-  router with `no_route`. A branch that uses the same adjacency without the
-  continuation can still cross it. How much traffic really arrived is in `delivery`.
+  path has its nodes, its links, its exact share of the split and an `outcome`:
+  `delivered`, `no_route`, `loop`, or `blackhole` if it meets a router or a direction
+  that is down or drops traffic. The shares are those of the routes and LSP groups. A
+  missing continuation ends its branch at that router with `no_route`. A branch that
+  uses the same adjacency without the continuation can still cross it. How much traffic
+  really arrived is in `delivery`.
 - `traffic` has the offered, delivered, excused and lost rates of all demands together
   in each interval.
 - `convergence_periods` divides the run into half-open intervals, each with the events
@@ -303,11 +306,11 @@ If the placement has no failure to follow, set its `failures` or choose a
 placement with failures. If the copied selections resolve differently, name
 the demands explicitly or choose one failure of the original placement.
 
-`runs` of the answer is the number of failures to simulate, and the time of the simulation grows with
-it. When the answers are in one record, `RunExplorer.failures` puts each run beside its
-static case, by what failed. `during` in a row, the loss before the new routes, needs the
-delivery, so run the model with `TimeSelection(delivery=True)`. If NetLab-Sim refuses one
-of the runs, the whole question has no answer.
+`runs` of the answer is the number of failures to simulate, and the time of the
+simulation grows with it. When the answers are in one record, `RunExplorer.failures` puts
+each run beside its static case, by what failed. `during` in a row, the loss before the
+new routes, needs the delivery, so run the model with `TimeSelection(delivery=True)`. If
+NetLab-Sim refuses one of the runs, the whole question has no answer.
 
 The answer is a `TimeQuestion`:
 
@@ -325,9 +328,10 @@ The answer is a `TimeQuestion`:
   the runs of all its rows, and `ask_runs` is the number for the whole question.
 - `times` lists every time that the simulation uses, in the unit of the model, with the
   defaults of the routers and the horizon. `stated` says whether the model states it.
-- `convergence` is the time from the failure until forwarding is stable, if these times
-  alone tell it: with shortest paths, the same times at all routers and no controller.
-  It is 4 here. Otherwise it is `None`, and the run tells it.
+- `convergence` is an upper bound on the time from the failure until forwarding is
+  stable: the longest detection, SPF and FIB times of the network added up, 4 here. It is
+  `None` with BGP, Open/R or a controller, or if a router or domain does not state one of
+  these times. The run then tells how long it takes.
 
 Without a stated `horizon`, a new question runs for twice the time that detection,
 routing, installation, controller and propagation are estimated to take, plus the time
@@ -355,12 +359,12 @@ supports](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/docs/reference.md#
 limits these questions like any other.
 
 Some placements cannot be followed over time, whatever times the model states. They are
-refused with the rule `no-time-question`: a placement with `scale`, `at`, `maintenance`
-or replayed `forwarding`, demand that is drawn or changes with time, a chosen demand
-with `exclude`, routing such as `headroom` or `centralized_te` outside a mesh, and a
-failure of a domain with the effect `drop`. A link can go down only in both directions,
-while `drop` can act on one. `netlab_model.time_question_refusal` gives the reason
-without preparing a question. Every other refusal names what to change, such as a
+refused with the rule `no-time-question`: a placement with a `scale` other than 1, `at`,
+`maintenance` or replayed `forwarding`, demand that is drawn or changes with time, a
+chosen demand with `exclude`, routing such as `headroom` or `centralized_te` outside a
+mesh, and a failure of a domain with the effect `drop`. A link can go down only in both
+directions, while `drop` can act on one. `netlab_model.time_question_refusal` gives the
+reason without preparing a question. Every other refusal names what to change, such as a
 missing `detection_time`.
 
 ## See where traffic was lost
@@ -902,7 +906,8 @@ list several phases itself.
 
 A placement or maximum-scale question about the domain gives the state in which such a run
 settles, for each failure and maintenance state, and needs no timers. A maintenance `gate`
-can ask one, and its work does not start if the outcome can depend on earlier failures. Use `loss_over_time` for what is lost on the way there. NetLab-Model
+can ask one, and its work does not start if the outcome can depend on earlier failures.
+Use `loss_over_time` for what is lost on the way there. NetLab-Model
 [describes](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#settled-bgp)
 how the routes settle and which static questions are refused. [Two sites over parallel
 backbone planes](patterns.md#two-sites-over-parallel-backbone-planes) is a complete
