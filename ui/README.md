@@ -34,12 +34,14 @@ each variant. **Average available bandwidth (BAC area)** is 0% for `shared` and
 both links, and a separate route does.
 
 To see the cut itself, open the menu at the file name in the header and choose **Browse
-files and folders**. The results are in a folder `results-…`, which the menu lists by the
-model and the time of the run, such as `shared.yaml, 30 Dec, 13:44`. It has a record for
-each variant, `1.run.json` to `3.run.json`, and the plan of the study. Open the record of
-`shared.yaml`, whose name ends with `1.run.json`. The results have a tab for each kind of
-failure and begin with the first that lost traffic, **One cable fails (1)**. Choose
-**duct** in the list. The page of this case shows the network with the cut:
+files and folders**. The results are in a folder, which the menu lists as `results-…/`, or,
+once the workspace has read its records, by the model and the time of the run, such as
+`shared.yaml, 30 Dec, 13:44`. Open this folder. It has a record for each variant,
+`1.run.json` to `3.run.json`, and the plan of the study, `plan.json`. The menu lists them by
+model and time as well, and the plan also under `shared.yaml`. The tooltip of an entry gives
+its path. Open the entry of `1.run.json`. The results have a tab for each kind of failure
+and begin with the first that lost traffic, **One cable fails (1)**. Choose **duct** in the
+list. The page of this case shows the network with the cut:
 
 - **Loss** says that the demand from DC1 to DC2 delivers 0 of 80 Gb/s, because no path is
   left;
@@ -159,8 +161,10 @@ more arrives. These are medians of the five seeds.
 
 **Overview** has a column for each variant. **More metrics** shows every metric that the
 study has, such as the bandwidth at 90%, and **Baseline**. If you choose a baseline there,
-each value of the other variants gets its ratio to it, taken seed by seed. The other tabs
-depend on what the study asks. The last three are links under **More metrics**:
+the other variants also show their ratio to it, calculated from the pairs of runs with the
+same seed. A pair whose baseline is zero has no ratio, and the cell says how many such
+pairs there are. The other tabs depend on what the study asks. The last three are links
+under **More metrics**:
 
 | Tab | Shows | Needs |
 | --- | --- | --- |

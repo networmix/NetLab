@@ -196,8 +196,10 @@ in compact JSON, with the SHA-256 of that text and the digest of the model's
 network view. Each input file has the digest of the bytes that were parsed. If
 the text of the model file differs from the effective model,
 `provenance.source_text` keeps it too, so that the file can be restored from
-the record. The files of a declared study are in its plan instead, as
-`source_texts`.
+the record. The plan of a declared study has the text of the file that declares
+it, in `source_texts`. For the other files that the study reads, such as its
+libraries and results, the plan has only the kind, the path and the digest, in
+the `files` of each row.
 
 A row built by a recipe also has the files that its steps read, in order, and
 for each step its parameters, the digests of its input and output, and the time
@@ -582,12 +584,16 @@ then shows `large.js` in place of the editor. It checks the saved file through
 After each change `check.js` sends the text to `/api/v1/preview/drawing`, which builds one
 row, up to the step `upto` if it is given. The answer has the drawing, the rows of the study
 and the `warnings`, each with its place in the text. The last accepted drawing stays while a
-text is refused. `/api/v1/preview/row` then builds the other rows and says only whether each
-is accepted. It takes the first 40 of them, or all while the step `equipment` is open, whose
-panel lists the optics of every variant. It is a reading in the background: any other request
-stops it, and the page asks again. `/api/v1/preview/changes` lists what the draft changes in
-its file. The libraries and results that a model is read with are chosen by the person, and
-the address keeps them as `libraries` and `results`.
+text is refused. `/api/v1/preview/row` then builds the other rows one at a time. The answer
+for a row has its `warnings`, its optics as `fabric_optics` for the panel of the step
+`equipment`, the `report_issues` of the study report and, if the request sets
+`metric_choices`, the metrics that the row can have. The page sets it for the displayed row
+when the drawing was built only up to a step. The page asks for the first 40 rows, or for
+all while the step `equipment` is open, whose panel lists the optics of every variant. This
+is a reading in the background: any other request stops it, and the page asks again.
+`/api/v1/preview/changes` lists what the draft changes in its file. The libraries and
+results that a model is read with are chosen by the person, and the address keeps them as
+`libraries` and `results`.
 
 A step `geography_from_census` takes longer than a check may, so no check begins it. The
 checks get the folder of the steps that were built before as `reuse` of `netlab.preview`,
