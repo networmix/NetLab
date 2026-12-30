@@ -206,7 +206,8 @@ has no path costs, and the output that latency needs makes the solver refuse it,
 such questions in rows without this metric.
 
 The numbers of a campaign, a plan, a deadline or a health policy are taken over the runs
-of a time study, each with its weight. Every run must cover its whole window.
+of a time study by their weights. Runs with zero weight do not count, and each of the
+others must cover its whole window.
 
 | Reading of `campaigns` | Meaning |
 |---|---|
@@ -277,11 +278,13 @@ whose row did not finish.
 If the jobs ran without a report, use `compare(batch.plan, batch, report=report)` with
 all rows of the plan, including refused ones. This comparison is descriptive. It
 computes the claims, but nothing shows that they were chosen before the run. Each has
-`post_hoc: True` and an estimate without an interval or a `p`. Its conclusion is
-`descriptive`, or `not established` for a single pair, which allows no test. The records
-are checked against the jobs, but not against a receipt of their publication, so use
-this form only for records whose origin you trust. For records from someone else use a
-[study plan](study_plan.md) and a digest of it that you kept separately.
+`post_hoc: True`, and its estimate comes without an interval or a `p`. The conclusion is
+`descriptive` if the pairs would allow a test. If they do not, it is `zero spread` when
+all of them have the same effect, and otherwise `not established`, as with a single pair
+or with a pair that has no value. The records are checked against the jobs, but not
+against a receipt of their publication, so use this form only for records whose origin
+you trust. For records from someone else use a [study plan](study_plan.md) and a digest
+of it that you kept separately.
 
 The rows of a study plan can also be compared in a way that it did not declare, for
 example with another baseline:
