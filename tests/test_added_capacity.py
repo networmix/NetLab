@@ -564,6 +564,41 @@ def test_a_run_keeps_the_links_that_a_recipe_raised(tmp_path):
     assert raised["augmented_links"] == {"ab": {"before": 10, "after": 30}}
 
 
+def test_a_run_keeps_the_links_that_one_device_takes_whole(tmp_path):
+    routers = {"count": 2, "attrs": {"edge": True, "role": "core"}}
+    job = ModelJob(
+        "wired",
+        {
+            "network": {
+                "nodes": {site: {"attrs.role": "pop"} for site in "AB"},
+                "links": {
+                    name: {
+                        "ends": ["A", "B"],
+                        "capacity": rate,
+                        "metric": 1,
+                        "attrs.kind": "inter_metro_corridor",
+                    }
+                    for name, rate in (("thin", 100), ("wide", 200))
+                },
+            },
+            "blueprints": {"pair": {"nodes": {"r": routers}}},
+        },
+        tmp_path / "wired.run.json",
+        recipe=({"wiring": {"pop": "pair", "wire_capacity": 100}},),
+        workers=1,
+    )
+    run_jobs([job])
+    run = read_run(job.output)
+    assert run.status == "completed", run.issues
+    (step,) = run_view(run, detail=True)["provenance"]["build"]["steps"]
+    # The two wires of the other link end on both devices of each site.
+    (link,) = step["single_device_links"]
+    assert link == "thin"
+    devices = step["single_device_links"][link]
+    assert devices.keys() == {"A", "B"}
+    assert all(device.startswith(f"{site}/r") for site, device in devices.items())
+
+
 def _screen(result_batch, **request):
     _, batch = result_batch
     study = batch.study

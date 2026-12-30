@@ -86,7 +86,13 @@ def _text_keys(value: object) -> bool:
     return True
 
 
-_STEP_FACTS = ("failure_pools", "augmented_links", "unused_names", "assumptions")
+_STEP_FACTS = (
+    "failure_pools",
+    "augmented_links",
+    "unused_names",
+    "assumptions",
+    "single_device_links",
+)
 """What a step of a build trace can add to its digests."""
 
 
