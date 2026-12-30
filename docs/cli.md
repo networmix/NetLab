@@ -655,6 +655,8 @@ input without its extension, followed for a study by a hyphen and the number of 
 starting at 1. A row is saved in one step when it is finished, also if it was refused or
 timed out. A completed row can still have questions without an answer.
 
+On Linux, visible container CPU quotas can lower the processor budget. A fractional
+quota counts in whole processors, with a minimum of one.
 Without `--jobs`, the command uses free memory and processors to set the number of
 workers. With several rows it prints the limit before they start, for example
 `rows: 4 at a time, then up to 20 as memory allows (27 processors and 98 GiB to share)`.

@@ -140,6 +140,54 @@ def test_a_refused_affinity_leaves_the_number_of_processors(monkeypatch):
     assert machine.available_processors() == 6
 
 
+@pytest.mark.parametrize(
+    ("leaf", "parent", "top", "affinity", "processors"),
+    [
+        ("max 100000", "250000 100000", "400000 100000", 8, 2),
+        ("25000 50000", "max 100000", "max 100000", 8, 1),
+        ("300000 100000", "max 100000", "300000 200000", 8, 1),
+        ("max 100000", "600000 100000", "max 100000", 4, 4),
+        (PermissionError(), "200000 100000", "bad data", 8, 2),
+        ("100000 0", "max 100000", "max 100000", 8, 8),
+    ],
+)
+def test_cpu_quota_limits_affinity_in_nested_groups(
+    monkeypatch, leaf, parent, top, affinity, processors
+):
+    _linux(
+        monkeypatch,
+        {
+            "/proc/self/cgroup": "0::/pod/work/ui\n",
+            "/proc/self/mountinfo": V2.replace(" / ", " /pod "),
+            "/sys/fs/cgroup/work/ui/cpu.max": leaf,
+            "/sys/fs/cgroup/work/cpu.max": parent,
+            "/sys/fs/cgroup/cpu.max": top,
+        },
+    )
+    monkeypatch.setattr(
+        machine.os, "sched_getaffinity", lambda _: range(affinity), raising=False
+    )
+    assert machine.available_processors() == processors
+
+
+def test_cpu_quota_in_a_legacy_cpu_group(monkeypatch):
+    _linux(
+        monkeypatch,
+        {
+            "/proc/self/cgroup": "4:cpu,cpuacct:/work\n0::/other\n",
+            "/proc/self/mountinfo": V2
+            + "40 23 0:30 / /groups/cpu rw - cgroup cgroup rw,cpu,cpuacct\n",
+            "/groups/cpu/work/cpu.cfs_quota_us": "-1",
+            "/groups/cpu/cpu.cfs_quota_us": "300000",
+            "/groups/cpu/cpu.cfs_period_us": "100000",
+        },
+    )
+    monkeypatch.setattr(
+        machine.os, "sched_getaffinity", lambda _: range(8), raising=False
+    )
+    assert machine.available_processors() == 3
+
+
 def test_truncated_memory_counter_is_unavailable(monkeypatch):
     monkeypatch.setattr(machine.sys, "platform", "linux")
     monkeypatch.setattr(Path, "read_text", lambda _: "MemAvailable:\n")

@@ -134,6 +134,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 #### Studies and text
 
+- **Container CPU quotas**: on Linux, the scheduler uses the CPU quota of the
+  process and its visible parent groups when counting usable processors.
 - **Time runs**: **Run** in the workspace, `netlab run` and Python's `ModelJob` keep
   delivered traffic over time and recovery steps for ordinary models. Keeping delivery
   also lets you read the volume of excused traffic. `--no-delivery` and `--no-recovery`

@@ -116,12 +116,38 @@ def record_memory(file_size: int) -> int:
 
 
 def available_processors() -> int:
-    """The processors that this process may use."""
-    with suppress(OSError):
+    """The processors available to this process within its affinity and CPU quota."""
+    try:
         if (affinity := getattr(os, "sched_getaffinity", None)) is not None:
-            return len(affinity(0))
-        return getattr(os, "process_cpu_count", os.cpu_count)() or 1
-    return os.cpu_count() or 1
+            processors = len(affinity(0)) or 1
+        else:
+            processors = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    except OSError:
+        processors = os.cpu_count() or 1
+    if sys.platform == "linux":
+        with suppress(OSError, ValueError, LookupError):
+            old, groups = _control_groups("cpu")
+            for group in groups:
+                with suppress(OSError, ValueError):
+                    if (ceiling := _group_processors(old, group)) is not None:
+                        processors = min(processors, ceiling)
+    return processors
+
+
+def _group_processors(old: bool, group: Path) -> int | None:
+    if old:
+        quota = (group / "cpu.cfs_quota_us").read_text().strip()
+        if quota == "-1":
+            return None
+        period = (group / "cpu.cfs_period_us").read_text()
+    else:
+        quota, period = (group / "cpu.max").read_text().split()
+        if quota == "max":
+            return None
+    quota_us, period_us = int(quota), int(period)
+    if quota_us <= 0 or period_us <= 0:
+        return None
+    return max(1, quota_us // period_us)
 
 
 def peak_memory() -> int:
@@ -155,7 +181,7 @@ def _mac_memory_available() -> int:
     return pages * os.sysconf("SC_PAGE_SIZE")
 
 
-def _memory_groups() -> tuple[bool, list[Path]]:
+def _control_groups(controller: str) -> tuple[bool, list[Path]]:
     """The control groups that limit this process, and whether they are of version 1.
 
     The inner group comes first. An error means that there may be a limit out of sight.
@@ -163,7 +189,7 @@ def _memory_groups() -> tuple[bool, list[Path]]:
     place = None
     for line in Path("/proc/self/cgroup").read_text().splitlines():
         _, controllers, path = line.split(":", 2)
-        if "memory" in controllers.split(","):
+        if controller in controllers.split(","):
             place = True, path
             break
         if not controllers:
@@ -177,7 +203,7 @@ def _memory_groups() -> tuple[bool, list[Path]]:
         fields, _, system = line.partition(" - ")
         kind, _, options = system.split(" ", 2)
         if kind != ("cgroup" if old else "cgroup2") or (
-            old and "memory" not in options.split(",")
+            old and controller not in options.split(",")
         ):
             continue
         # The kernel writes a space in a path as \040, and so on.
@@ -189,7 +215,7 @@ def _memory_groups() -> tuple[bool, list[Path]]:
         if ".." not in inner.parts and inner.is_relative_to(root):
             mounts.append((len(root), Path(mount), inner.relative_to(root)))
     if not mounts:
-        raise LookupError("The memory group of this process is not in sight")
+        raise LookupError(f"The {controller} group of this process is not in sight")
     # The mount that starts nearest to the top shows the most limits.
     _, top, group = min(mounts)
     return old, [top / group, *(top / one for one in group.parents)]
@@ -224,7 +250,7 @@ def _linux_memory_available() -> int:
         if line.startswith("MemAvailable:")
     )
     # A control group may give this process less memory than the machine has.
-    old, groups = _memory_groups()
+    old, groups = _control_groups("memory")
     left = (_group_memory(old, group) for group in groups)
     return min([available, *(size for size in left if size is not None)])
 

@@ -226,12 +226,6 @@ These items are not scheduled. Each entry says what the item is and why it waits
   [`loss_time`](../netlab/_view_summary.py). If users frequently open records this large, test integer
   multiples of the recorded time and rate quanta and preserve exact totals and coverage.
 
-- **Respect container CPU quotas in automatic scheduling.** [`available_processors`](../netlab/machine.py)
-  can see more processors than the CPU time allowed by a quota such as `docker run --cpus 4`. Automatic
-  scheduling can then admit more work than fits the quota even though it also checks memory and caps
-  row counts. Rows compete for CPU time and their answers stay the same. When batches need this, read
-  the Linux cgroup's `cpu.max` alongside the memory limit and check nested limits and manual overrides.
-
 - **Pair Differences by row name when requested.** Folder comparisons pair saved answers by their
   coordinates. Two individual records can already be compared directly. If users need to compare
   whole studies whose row names stay stable while coordinates change, add an explicit pairing by name
