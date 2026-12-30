@@ -263,7 +263,8 @@ path of the record. From there you can go on to the model with **Model**, or pre
 **Run** to run it as it is now, with your changes if it is open in the editor. The
 workspace finds the model by the path in the record. If you used `netlab run`, open the
 directory in which you started the command. If you open a single record, the workspace
-cannot reach the files around it and shows its source as **On disk unavailable**.
+cannot reach the files around it, and the status line marks the source as **Unavailable**.
+**Use the model of this run** beside it opens the model that the record keeps.
 
 A model can use libraries and recorded forwarding tables from other files of the project.
 Choose them under **Libraries and results…** in the file menu. If an input has changed
