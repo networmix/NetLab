@@ -460,7 +460,8 @@ jobs built from model files, the plan collects the text from the published
 records. These accessors return `None` when the source text is unavailable.
 
 `model_text_changes(recorded, current)` accepts text or UTF-8 bytes and returns
-the differing written values with their paths. It ignores presentation such as line endings and comments.
+the differing written values with their paths. It ignores line endings and
+comments.
 
 A file that `read_run` or `read_header` refuses raises `RecordError`, a `ValueError` whose `issue` has
 the reason as a code in `rule`:
@@ -509,12 +510,14 @@ Records that were already saved remain.
 
 Pass `plan_path` to save a declared study's plan before the first record.
 NetLab updates the plan as it publishes rows. `batch.plan_sha256` gives the
-digest of the finished plan.
+digest of the finished plan. If the jobs declare no study and you pass no
+`report`, NetLab creates no plan file and `batch.plan_sha256` is `None`.
 
 To [reuse answers after a price change](run_record_identity.md#reuse-answers-after-changing-prices),
-pass `previous={row: path}` with the earlier record for each row. NetLab
-rebuilds the model and checks the inputs, settings and packages. If it cannot
-reuse the answers, it solves the row again.
+pass `previous={row: path}`, where `row` is the row name and `path` is a
+`pathlib.Path` pointing to its earlier record. NetLab rebuilds the model and
+checks the inputs, settings and packages. If it cannot reuse the answers, it
+solves the row again.
 
 `overwrite=True` replaces a file in one step. This can make an [earlier
 plan](study_plan.md#save-the-study) unusable, because it refers to the old record. Any
@@ -547,8 +550,7 @@ read again.
 
 `run_jobs` calls `on_event` with a `JobEvent` for each step of a row. The calls come one
 after another on the thread that called `run_jobs`. Events compare equal when
-`kind`, `row`, `stage` and `status` match. The event kinds follow the row through
-the batch.
+`kind`, `row`, `stage` and `status` match.
 
 - `queued` comes for every row, in the order of the jobs. It comes again for a row that
   was stopped because free memory ran out and that will start once more, which happens
@@ -1041,9 +1043,11 @@ traffic. If none did, it is the first with failures.
 
 NetLab links a time run to every placement case with the same demand
 definitions, draw seed, failed elements and failure time. Two questions can
-offer the same total traffic and still differ in what each demand offers. If several runs match one case, NetLab prefers a run
-whose routes settled. It breaks ties by preferring recorded loss, then the
-case's own failure policy, then record order. The `time` field of `failure()`
+offer the same total traffic and still differ in what each demand offers.
+
+If several runs match one case, NetLab prefers a run whose routes settled.
+It breaks ties by preferring recorded loss, then the case's own failure policy,
+then record order. The `time` field of `failure()`
 identifies the selected question, study and run. To open a specific run, call
 `failure(question, study, run=...)`.
 

@@ -434,10 +434,11 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   answered for domains with `routing: bgp`, with the routes on which the network settles
   after each failure. They need no timers. Without meshes, 0.11.0 refused these
   questions. If the outcome can depend on earlier failures, the case has no result
-  and work whose gate needs it cannot start. Backbone planes can thus be AS numbers that share one demand between two sites
-  and stand in for each other. With `ebgp_export: own` on the sites, no site carries
-  traffic from one plane to another. Planes, or sites, can also share one AS number. Sites
-  that do reach each other with `allowas_in: 1`. The Model page shows both fields in the card
+  and work whose gate needs it cannot start. Backbone planes with different AS
+  numbers can share traffic between two sites and stand in for each other.
+  With `ebgp_export: own` on the sites, no site carries traffic from one plane
+  to another. Planes or sites can also share an AS number. Sites that share
+  one can reach each other with `allowas_in: 1`. The Model page shows both fields in the card
   of a node that runs BGP and among the first fields of its record, as **eBGP export** and
   **Allowas-in**. See [Two sites over parallel backbone
   planes](docs/patterns.md#two-sites-over-parallel-backbone-planes).

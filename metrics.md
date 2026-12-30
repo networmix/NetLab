@@ -186,13 +186,15 @@ priorities, one entry per priority follows. Each entry gives these readings.
 - `lost_volume_ratio` divides weighted loss by weighted offer after exclusions.
 - `satisfied_demand` maps each positive-weight case index to the delivered
   share of its own offer, or `None` if the class offers nothing in that case.
-- `worst_lost_ratio` gives the largest lost share of any positive offer. Like
-  `lost_volume_ratio` it is `None` if there is no such offer.
+- `worst_lost_ratio` is the largest fraction of traffic lost in a case where
+  the class offered traffic. If the class offered nothing in any weighted case,
+  both `worst_lost_ratio` and `lost_volume_ratio` are `None`.
 - `area` and `bandwidth` give the area and curve above, or `None` when unavailable.
 
 Each entry in `limits` has a `violation_rate` for that limit. The study's
-`violation_rate` counts cases breaking any limit once and is `None` without
-limits. For these rates and `loss_probability`, read `share` for the fraction.
+`violation_rate` counts each draw or case that breaks one or more limits once,
+with its weight. It is `None` without limits. For these rates and
+`loss_probability`, read `share` for the fraction.
 Draws also give `count` and `draws`. Setting `significance` adds the exact
 binomial (Clopper–Pearson) interval at confidence 1 − `significance` to each
 sampled share. A positive-weight case without an answer raises `ValueError`.
@@ -301,8 +303,8 @@ The test is a paired Student test. It needs at least two complete pairs and assu
 that the paired effects (differences, ratios or log ratios, as selected) are
 normally distributed. If all pairs have the same effect, the claim keeps its
 estimate and has no p-value. The same can happen when a statistic is too large
-or too small for a float, and the claim then gives the reason. You choose the significance level in the report, and there is no
-default.
+or too small for a float, and the claim then gives the reason. Set the
+significance level in the report. It has no default.
 
 Name the Holm family of claims before you run the rows. A claim that cannot be
 established still counts in the size of its family. To show that two designs are
