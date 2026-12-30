@@ -2275,6 +2275,75 @@ def test_job_control_does_not_wait_for_project_io(tmp_path):
         workspace.close()
 
 
+@pytest.mark.parametrize(
+    ("example", "source", "question", "expected"),
+    [
+        # Each event has its loss during and after convergence and its convergence
+        # time. None stands for a network that converges without delay.
+        ("timed", "timed_outage.yaml", "timed", [(None, 1, None), (None, 0, None)]),
+        ("maintenance", "gated_upgrade.yaml", "timed", [(None, 0, None)] * 4),
+        (
+            "static-timed-cut",
+            "static-timed-cut.yaml",
+            "duct-timeline",
+            [(1, 1, Fraction(1, 4)), (1, 0, Fraction(3, 20))],
+        ),
+    ],
+)
+def test_an_opened_example_shows_what_run_shows(
+    tmp_path, monkeypatch, example, source, question, expected
+):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    project = tmp_path / "project"
+    project.mkdir()
+    workspace = open_workspace(project)
+
+    def file(name):
+        return next(
+            item for item in workspace.project_view()["files"] if item["name"] == name
+        )
+
+    def shown(job):
+        finished = _finished(workspace, job)
+        assert finished["status"] == "completed", finished["reason"]
+        record = Path(finished["location"]) / "1.run.json"
+        workspace.open_file({"id": file(record.parent.name)["id"]})
+        view = workspace.screen_run(
+            {
+                "id": file(record.name)["id"],
+                "question": question,
+                "study": 0,
+                "run": 0,
+            }
+        )
+        return netlab.read_run(record).time_outputs, view["events"]
+
+    def amount(value):
+        return None if value is None else Fraction(value["exact"])
+
+    try:
+        job = workspace.open_file({"example": example})["job"]
+        readings, events = shown(job)
+        assert events["convergence"]
+        for row in events["rows"]:
+            assert (row["peak_during_status"] == "no_delay") == (
+                row["peak_during"] is None
+            )
+        assert [
+            tuple(amount(row[key]) for key in ("peak_during", "peak_after", "duration"))
+            for row in events["rows"]
+        ] == expected
+
+        workspace.open_file({"id": file("..")["id"]})
+        selected = workspace.source({"id": file(source)["id"]})
+        # Run sends no readings when nobody has chosen any.
+        request = {key: selected[key] for key in ("id", "revision")}
+        again = workspace.start({"model": {**request, "questions": [], "settings": {}}})
+        assert shown(again) == (readings, events)
+    finally:
+        workspace.close()
+
+
 def test_opening_an_example_explains_why_a_running_project_stays_open(tmp_path):
     workspace = open_workspace(tmp_path)
     try:

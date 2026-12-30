@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
 
-from netlab import ModelJob, StaticSelection, StudyReport, TimeSelection, readings
+from netlab import ModelJob, StaticSelection, StudyReport, readings
 
 EXAMPLES = {
     "shared": "Shared duct",
@@ -23,7 +22,11 @@ EXAMPLES = {
 
 @dataclass(frozen=True)
 class Example:
-    """The jobs of an example, its report and the files that they may read."""
+    """The jobs of an example, its report and the files that they may read.
+
+    A job with a question over time leaves ``time_outputs`` out. Its record then has
+    the readings that **Run** keeps for the same file.
+    """
 
     jobs: tuple[ModelJob, ...]
     report: StudyReport | None
@@ -129,12 +132,7 @@ def _static_timed_cut(directory: Path) -> Example:
         _variants("static-timed-cut.yaml", {"rerouted.yaml": {"south-via": "bypass"}}),
     )
     jobs = tuple(
-        ModelJob(
-            row,
-            path,
-            directory / f"{row}.run.json",
-            time_outputs=TimeSelection(delivery=True),
-        )
+        ModelJob(row, path, directory / f"{row}.run.json")
         for row, path in zip(("shared", "rerouted"), inputs, strict=True)
     )
     return Example(jobs, None, inputs)
@@ -165,16 +163,9 @@ def _backbone(directory: Path) -> Example:
 
 
 def _time(name: str, directory: Path) -> Example:
-    captures = (Fraction(1, 2), 3) if name == "timed" else ()
     filename = "timed_outage.yaml" if name == "timed" else "gated_upgrade.yaml"
     (source,) = _write_inputs(directory, {filename: _resource(filename)})
-    job = ModelJob(
-        name,
-        source,
-        directory / f"{name}.run.json",
-        names="/timed",
-        time_outputs=TimeSelection(delivery=True, tables_at=captures),
-    )
+    job = ModelJob(name, source, directory / f"{name}.run.json", names="/timed")
     return Example((job,), None, (source,))
 
 
