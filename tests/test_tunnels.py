@@ -546,7 +546,7 @@ def test_the_summary_names_the_largest_gap_of_a_plan(tmp_path):
     for result in (live, read_run(output)):
         assert answer_text(result, "fit") == [
             "control 20 of 22 Gb/s",
-            "plan below demand: one, S1 to T, 13 of 14 Gb/s for the pair, 7 of 8 LSPs up "
+            "plan below demand: one, S1 to T, 13 of 14 Gb/s for the pair, 8 of 8 LSPs up "
             "(largest gap of 2)",
         ]
         (study,) = result["fit"].static_studies

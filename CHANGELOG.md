@@ -94,7 +94,11 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   is planned with less, `count: {up_to: N}` is chosen for each pair, and the next priority
   gets what the plans of the older ones leave, not what their traffic leaves. A mesh with
   `mode: combine` sends a demand to the tails of least metric, in equal shares at one
-  metric, where the tail with the most room came first before. See [how a controller lays
+  metric, where the tail with the most room came first before. If not everything fits,
+  all demands of a priority now share the room in proportion to what they ask, before an
+  LSP is laid: 14 and 8 Gb/s over 20 Gb/s get 13 and 7. A name decides only the last unit
+  of `resolution` and which whole LSP is laid first, so with few LSPs it can still change
+  a loss. See [how a controller lays
   LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
 - **Meshes in placements**: what a demand loses after a failure can change by a unit of
   `resolution` for each LSP, also with `admission: controlled`, and so can a verdict. See
