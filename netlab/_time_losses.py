@@ -337,7 +337,7 @@ class _Operations(_Participants):
             if down is not None:
                 self.holds.append(replace(down, stop=at))
             going_down = False
-            if kind == "task_start" and event.get("set"):
+            if kind == "task_start" and "campaigns" in event:
                 campaigns[subject] = tuple(event["campaigns"])
             if health:
                 action = "health"
