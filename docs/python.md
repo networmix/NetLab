@@ -922,7 +922,8 @@ A maximum scale states `fit`: `largest`, `at_least`, `none` or `every_multiple`.
 `bottleneck` is `None` if no step of the search stopped the healthy network. Otherwise
 it has the `status` `established` or `not_established`, `scale`, `next_scale` and the
 `quantum` of the rounding. Both scales have a `text` with as many digits as tell them
-apart. If the search found a boundary that traffic has to cross,
+apart. `established` means the boundary proves the next step cannot fit. The search can
+stop at a sufficient proof. If the search found a boundary that traffic has to cross,
 `boundary` describes it:
 
 | Field | Meaning |

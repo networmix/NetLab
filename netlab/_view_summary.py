@@ -1447,7 +1447,7 @@ def bottleneck_lines(view: Mapping) -> list[str]:
             map(amount, (boundary["capacity"], boundary["needed_next"])), 6
         )
         return [
-            f"bottleneck: {name}, {corridors} corridor{'s' if corridors != 1 else ''}",
+            f"bottleneck proof: {name}, {corridors} corridor{'s' if corridors != 1 else ''}",
             f"{capacity} {unit} of capacity, {needed} needed at "
             f"{view['next_scale']['text']}",
         ]
@@ -1501,7 +1501,7 @@ def _boundary_facts(view: Mapping) -> list[dict]:
     if established:
         facts = [
             _fact(
-                "Bottleneck",
+                "Boundary proving the limit",
                 name,
                 count=_count(boundary["corridor_count"], None, "corridors"),
             ),

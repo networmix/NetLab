@@ -780,7 +780,7 @@ def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
     held = case("most", 0)["bottleneck"]
     assert (held["name"], held["status"]) == ("A, out", "established")
     assert held["text"] == [
-        "bottleneck: A, out, 1 corridor",
+        "bottleneck proof: A, out, 1 corridor",
         "15 Gb/s of capacity, 16 needed at 1.6",
     ]
     (corridor,) = held["boundary"]["corridors"]

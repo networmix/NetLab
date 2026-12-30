@@ -103,7 +103,7 @@ netlab run tests/data/models/failover.yaml --question under_cut \
 
 ```text
 failover
-  margin_m3      scale 1.1 (worst: case 0, no failure) · bottleneck: M1, out, 1 corridor
+  margin_m3      scale 1.1 (worst: case 0, no failure) · bottleneck proof: M1, out, 1 corridor
                  66 Gb/s of capacity, 66.6016 needed at 1.11
   sampled_links  violated in 11 of 16 draws: max_loss 0 Gb/s · healthy 100 Gb/s · worst 10 (lost 90%), case 4 · BW@90 0.400 · BAC 0.700
                  traffic lost in 68.8% of draws, 30.0% of the offered volume · 90% of draws with positive demand deliver at least 40.0% of their demand
@@ -195,14 +195,16 @@ with code 1.
 
 ### What holds the maximum scale
 
-The line of a `max_scale` question also names the `bottleneck` of the network with
-nothing failed or drained. This is a group of places whose links cannot carry what has
-to cross them at the next step of the search. The places are those of the map: a city,
-or a site that belongs to none. A corridor is all links between two places.
+The line of a `max_scale` question can name a `bottleneck proof` for the network with
+nothing failed or drained. It names a group of places whose links cannot carry what has
+to cross them at the next step of the search. The search can stop at a sufficient proof.
+Several boundaries can prove the same limit and may need attention before capacity can
+grow. The places are the cities on the map or the sites that belong to none. A corridor
+is all links between two places.
 
 | Part | Meaning |
 | --- | --- |
-| `bottleneck: M1, out, 1 corridor` | The place `M1` and the direction. Two places are both named, as in `A and D`, and a larger group by its place with the most capacity across the boundary, as in `Denver Aurora and 8 more places`. The smaller side of the boundary is named: out of it is into the rest. |
+| `bottleneck proof: M1, out, 1 corridor` | The place `M1` and the direction. Two places are both named, as in `A and D`, and a larger group by its place with the most capacity across the boundary, as in `Denver Aurora and 8 more places`. The smaller side of the boundary is named: out of it is into the rest. |
 | `66 Gb/s of capacity, 66.6016 needed at 1.11` | Traffic whose sources are all inside and whose destinations are all outside, or the reverse for `in`, needs more than the links carry. Both numbers are whole units of the answer's `quantum`, rounded as in a placement. With this quantum no routing delivers all of it, so a change of routing cannot help. |
 | `bottleneck not established` | The search found no proof and could not rule one out within its work or numerical limits. |
 | `no boundary between places rules out the next step` | No group of places has to send or receive more than its links to the others carry, so the limit has another cause. The search does not name it. It can be the rules of the paths, the way traffic is placed, several corridors together or links inside a place. |

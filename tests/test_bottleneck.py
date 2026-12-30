@@ -114,7 +114,7 @@ def test_each_direction_of_a_boundary_has_its_own_capacity():
     )
     assert _numbers(view, "needed", "needed_next") == (8, 10)
     assert _text(document) == [
-        "scale 1.5 · bottleneck: B, out, 1 corridor",
+        "scale 1.5 · bottleneck proof: B, out, 1 corridor",
         "9 Gb/s of capacity, 10 needed at 2",
     ]
 
@@ -136,6 +136,38 @@ def test_a_group_crosses_only_when_every_choice_is_across():
     view = _bottleneck(_document(links, {"d": served}, routing="centralized_te"))
     assert {"A", "D"} != set(view["boundary"]["places"])
     assert _numbers(view, "capacity") == (100,)
+
+
+def test_text_calls_a_boundary_that_proves_the_limit_a_proof():
+    links = {
+        ("A", "B"): (17, 13),
+        ("B", "C"): (22, 6),
+        ("B", "D"): (4, 1),
+        ("B", "E"): (23, 14),
+        ("E", "F"): (10, 26),
+    }
+    demands = {
+        name: {
+            "source": list(source),
+            "destination": list(target),
+            "mode": "combine",
+            "rate": rate,
+        }
+        for name, source, target, rate in (
+            ("one", "CE", "B", 8),
+            ("two", "BDA", "EFC", 3),
+            ("three", "ADE", "C", 7),
+        )
+    }
+    document = _document(links, demands, resolution=1, routing="centralized_te")
+    view = _bottleneck(document)
+    # C, D, E, F can send 21 to A, B. C, E, F can send only 20 to A, B, D.
+    # Both cuts have to carry 24 at scale 3, so either proves the same limit.
+    assert _numbers(view, "scale", "next_scale", "capacity", "needed_next") == (
+        2, 3, 21, 24
+    )
+    assert _text(document)[0] == "scale 2 · bottleneck proof: B and A, in, 3 corridors"
+    assert bottleneck_facts(view)[0]["label"] == "Boundary proving the limit"
 
 
 def test_every_scale_is_rounded_over_the_flows_again():
@@ -379,7 +411,7 @@ def test_no_scale_that_fits_can_still_have_a_bottleneck():
     assert (view["status"], view["scale"]) == ("established", None)
     assert view["boundary"]["needed"] is None
     assert _text(document) == [
-        "No scale fits at this resolution · bottleneck: A, out, 1 corridor",
+        "No scale fits at this resolution · bottleneck proof: A, out, 1 corridor",
         "4 Gb/s of capacity, 5 needed at 0.5",
     ]
 
@@ -806,7 +838,7 @@ def test_a_study_joins_the_rows_that_one_boundary_holds(studies):
     first = group["rows"][0]
     assert (first["row"], first["variant"]) == ("old-1", "old")
     assert first["text"] == [
-        "bottleneck: B, in, 1 corridor",
+        "bottleneck proof: B, in, 1 corridor",
         "25 Gb/s of capacity, 30 needed at 3",
     ]
 

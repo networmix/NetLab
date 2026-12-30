@@ -418,8 +418,8 @@ EXAMPLES = [
             [
                 ("Largest scale", "11/10", None, None),
                 ("Largest scale: case", "0", None, None),
-                ("Bottleneck", "M1, out", None, None),
-                ("Bottleneck: count", "1", "corridors", None),
+                ("Boundary proving the limit", "M1, out", None, None),
+                ("Boundary proving the limit: count", "1", "corridors", None),
                 ("Capacity", "66", "Gb/s", None),
                 ("Needed at scale 1.11", "8525/128", "Gb/s", None),
             ],

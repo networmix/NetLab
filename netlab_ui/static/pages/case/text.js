@@ -36,7 +36,7 @@ export const text = {
   history: { title: n => `Events (${n})`, name: "Events", first: n => `First ${n}` },
   twin: (question, lost) => `${question}: ${lost} lost`,
   scale: {
-    back: "Results", links: "Tightest links", between: n => `Between places (${n.toLocaleString("en-US")})`, more: n => `+ ${many(n, "more pair")} of places`,
+    back: "Results", links: "Links across the growth boundary", between: n => `Between places (${n.toLocaleString("en-US")})`, more: n => `+ ${many(n, "more pair")} of places`,
   },
   // What the network without this failure still has at that time.
   withoutUntil: {

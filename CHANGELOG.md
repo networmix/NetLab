@@ -134,6 +134,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 #### Studies and text
 
+- **Maximum scale**: text and screens identify a boundary that proves the next
+  step cannot fit. The search can stop once it has that proof.
 - **Container CPU quotas**: on Linux, the scheduler uses the CPU quota of the
   process and its visible parent groups when counting usable processors.
 - **Time runs**: **Run** in the workspace, `netlab run` and Python's `ModelJob` keep

@@ -874,7 +874,7 @@ def test_the_capacity_of_a_boundary_is_compared_with_what_must_cross():
     }
     facts = [(one["label"], one["value"]) for one in bottleneck_facts(held)]
     assert facts == [
-        ("Bottleneck", "A, out"),
+        ("Boundary proving the limit", "A, out"),
         ("Capacity", "10 Gb/s"),
         ("Needed at scale 2.1", "10.0000001 Gb/s"),
     ]

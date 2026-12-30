@@ -417,7 +417,7 @@ def test_the_record_binds_each_answer_to_its_question_view_and_versions(
 def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
     assert answer_text(diamonds["margin"], "margin") == [
         "scale 1.1 (worst: case 1, link bd down)",
-        "healthy scale 2.2 · bottleneck: A, out, 2 corridors",
+        "healthy scale 2.2 · bottleneck proof: A, out, 2 corridors",
         "22 Gb/s of capacity, 23 needed at 2.21",
     ]
     # Each failure set and maintenance state gets its least scale.
@@ -432,7 +432,7 @@ def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
     ]
     assert answer_text(failover, "margin_two") == [
         "No scale fits at this resolution (worst: case 1 under cut, link m2 down)",
-        "healthy scale 1.1 · bottleneck: M1, out, 1 corridor",
+        "healthy scale 1.1 · bottleneck proof: M1, out, 1 corridor",
         "66 Gb/s of capacity, 66.6016 needed at 1.11",
         "under cut: No scale fits at this resolution",
         "under one-link: No scale fits at this resolution",
@@ -497,7 +497,7 @@ def test_a_line_checks_the_answer_once(tmp_path):
         assert visits.call_count == 0
     assert lines == [
         "No scale fits at this resolution (worst: case 1 under loss-00, link ab down)",
-        "healthy scale 1.1 · bottleneck: A, out, 1 corridor",
+        "healthy scale 1.1 · bottleneck proof: A, out, 1 corridor",
         "11 Gb/s of capacity, 11.1016 needed at 1.11",
         *(f"under {name}: No scale fits at this resolution" for name in names),
     ]

@@ -22,7 +22,9 @@ export function limits({ bottleneck, axis, variants }, link) {
   const named = bottleneck.boundaries.flatMap(group => group.rows.map(row => ({ ...row, name: group.name }))), rows = [...named, ...bottleneck.unnamed];
   const place = row => Object.entries(row.coordinates).filter(([name]) => name !== axis).map(([name, value]) => `${name} ${value}`).join(", ");
   const rank = row => placeOf(variants, row.variant_key);
-  const unknown = row => row.status === "established" ? "" : element("p", { class: "unknown" }, tip(element("span", {}, row.boundary ? words.nearest : words.unknown), row.text.join(" · ")));
+  const status = row => row.status === "established"
+    ? element("span", {}, words.proof)
+    : element("p", { class: "unknown" }, tip(element("span", {}, row.boundary ? words.nearest : words.unknown), row.text.join(" · ")));
   const way = (ends, direction) => (direction === "in" ? ends.toReversed() : ends).join(" → ");
   const corridor = direction => one => element("li", {}, `${way(one.ends, direction)}: ${quantityText(one.load)} / ${amount(one.capacity)}`);
   const tight = ({ boundary, name }) => boundary ? element("details", {}, element("summary", {}, name), element("ul", { "aria-label": words.corridors }, ...boundary.corridors.map(corridor(boundary.direction)))) : "";
@@ -31,7 +33,7 @@ export function limits({ bottleneck, axis, variants }, link) {
   return element("section", {}, element("h2", {}, words.limits), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.limits },
     element("thead", {}, element("tr", {}, ...names.map(one => element("th", { scope: "col" }, one)))),
     element("tbody", {}, ...rows.sort((a, b) => rank(a) - rank(b)).map(row => element("tr", {}, element("th", { scope: "row" }, variantHeading(axis, variants[rank(row)])), element("td", {}, row.question), element("td", { class: "place" }, place(row)), element("td", { class: "number" }, largest(row)),
-      element("td", {}, unknown(row), tight(row)), element("td", { class: "number" }, times(row.boundary?.limit)), element("td", { class: "number" }, amount(row.boundary?.capacity)), element("td", { class: "number" }, lacks(row))))))));
+      element("td", {}, status(row), tight(row)), element("td", { class: "number" }, times(row.boundary?.limit)), element("td", { class: "number" }, amount(row.boundary?.capacity)), element("td", { class: "number" }, lacks(row))))))));
 }
 
 /** A reason of NetLab with the name that Model gives to the field of the file in it. */
@@ -73,7 +75,7 @@ export function tightest(rows, target, boundary, network, choose, link) {
     element("thead", {}, element("tr", {}, ...[words.corridors, words.amount(words.capacity, unit), words.amount(words.load(scale), unit)]
       .map(name => element("th", { scope: "col" }, name)))),
     element("tbody", {}, ...lines, ...(boundary.corridors.length === boundary.corridor_count ? [total] : [])))) : "";
-  const proof = row.status === "established" ? "" : tip(element("span", {}, words.unproven), row.text.join(" · "));
+  const proof = tip(element("span", {}, row.status === "established" ? words.proof : words.unproven), row.text.join(" · "));
   return element("section", { class: "tightest" }, element("h2", {}, words.limits), header, table,
     boundary || proof ? element("p", { class: "note" }, boundary ? tip(element("span", {}, `${words.allow} `, element("strong", {}, times(boundary.limit))), `${boundaryOf(row)}. ${words.allowTip}`) : "",
       boundary && proof ? " · " : "", proof) : "", boundary ? sidesKey() : "");

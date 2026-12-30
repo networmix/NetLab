@@ -197,13 +197,6 @@ These items are not scheduled. Each entry says what the item is and why it waits
   endpoints. Its large-network grid gives less route context. Revisit when users with coordinate-free
   networks need to follow shared ducts or buildings directly in the drawing.
 
-- **Report the tightest boundary at maximum scale.** [`_Search.find`](../netlab/_bottleneck.py) can stop
-  before the exact search when a quick boundary proves the limit. In a NetLab 0.11.0 test of 2,000 random
-  networks of 4 to 8 places with demands between groups, another boundary had a lower ratio of capacity
-  to the traffic that had to cross it in four networks. The proof held in all four. If users choose
-  upgrades from this ranking, have the integer program minimize the ratio for every answer. Its current
-  objective is the capacity difference.
-
 - **Report excused traffic beside a maximum scale.** Failed endpoints can remove demand from a case
   and let that case fit a larger scale than moving its traffic elsewhere. In an example from the
   preparation of 0.12.0, `scale 1.25 (worst: case 0, no failure)` omitted that another case excused

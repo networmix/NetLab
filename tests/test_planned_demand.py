@@ -68,7 +68,7 @@ def test_a_bottleneck_counts_the_demand_of_its_hour(hour, scale, needed):
     most = {"type": "max_scale", "resolution": 0.1, "at": hour}
     run = netlab.run(nm.build_model(_document(DAY_AND_NIGHT, most=most)))
     text = summary_text(summary_view(run))
-    assert f"scale {scale} · bottleneck: A, out" in text
+    assert f"scale {scale} · bottleneck proof: A, out" in text
     assert f"100 Gb/s of capacity, {needed} needed at" in text
 
 
