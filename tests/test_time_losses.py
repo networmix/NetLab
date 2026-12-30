@@ -1209,44 +1209,6 @@ def test_ambiguous_simultaneous_return_has_no_sole_participant(tmp_path):
     assert (work.key["name"], work.lost.amount, work.alone.amount) == ("m", 16, 0)
 
 
-def test_unknown_routes_in_a_legacy_operation_trace(tmp_path):
-    doc = _maintenance_document(phase=[{"drain": "hard"}], start=10)
-    doc["demands"]["new"]["destination"] = "X"
-    run = _run(tmp_path, doc)
-    row = run._row
-    recovery = row["recovery"]
-    legacy = replace(
-        run,
-        _row={
-            **row,
-            "events": [
-                {
-                    field: value
-                    for field, value in event.items()
-                    if field != "work_effect"
-                }
-                for event in row["events"]
-            ],
-            "recovery": {
-                **recovery,
-                "changes": [
-                    {
-                        **{k: v for k, v in change.items() if k != "event"},
-                        "cause": "unknown",
-                    }
-                    if Fraction(change["instant"]) >= 20
-                    else change
-                    for change in recovery["changes"]
-                ],
-            },
-        },
-    )
-    tail = netlab.losses(legacy, by="operation", within=(20, 22))
-    assert tail.lost.amount == tail.unknown.amount == 16
-    assert tail.no_failure.amount == 0
-    assert all(row.alone.amount == 0 for row in tail.rows)
-
-
 def test_campaign_is_a_field_on_the_operation_row(tmp_path):
     source = Path(__file__).parent / "data/models/release.yaml"
     doc = yaml.safe_load(source.read_text())

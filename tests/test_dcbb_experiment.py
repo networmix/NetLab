@@ -324,7 +324,7 @@ def _no_scale(record):
 @pytest.mark.parametrize(
     "change,message",
     [
-        (lambda r: r.clear(), "expected a netlab-run/10 record"),
+        (lambda r: r.clear(), "expected netlab-run/10, got"),
         (lambda r: r.update(status="failed"), "issues"),
         (
             lambda r: _cases(r)[0]["down"]["links"].append({"link": "wan-a1"}),

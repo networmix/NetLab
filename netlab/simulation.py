@@ -198,23 +198,18 @@ def _time_document_error(name: str, error: Exception) -> Refused:
 
 
 def _check_time_document(
-    model: Model,
     answer: Answer[TimeStudy],
     document: dict,
     selection: TimeSelection | None,
 ) -> None:
-    import netlab_model as model_api
+    from netlab_model import Refused, check_prepared_time_answer
 
     from .run_record import _check_time_outputs
 
     request = answer.request
     assert request is not None
     try:
-        check_prepared = getattr(model_api, "check_prepared_time_answer", None)
-        if check_prepared is None:
-            model_api.build_answers(document, model=model)
-        else:
-            check_prepared(request, document)
+        check_prepared_time_answer(request, document)
         _check_time_outputs({"name": answer.question}, document, selection)
         selected = request.network.bind_loads(
             False if selection is None else selection.loads
@@ -224,7 +219,7 @@ def _check_time_document(
             study.scopes != (None if limited else selected) for study in answer.studies
         ) or (limited and selected is None):
             raise ValueError("load series do not match the selected link directions")
-    except model_api.Refused:
+    except Refused:
         raise
     except (ValueError, TypeError, LookupError) as error:
         raise _time_document_error(answer.question, error) from error
@@ -276,7 +271,7 @@ def _run_questions(
         Results,
         ask,
         attach,
-        version_mismatch,
+        prepare_time_answer,
     )
 
     from ._planned import run_order
@@ -335,25 +330,7 @@ def _run_questions(
         question_types = {
             model.questions.addresses[row]: kind for row, kind in selected_types
         }
-        first_time = next(
-            (row for row, kind in selected_types if kind == "loss_over_time"), None
-        )
-        if first_time is not None:
-            name = model.questions.addresses[first_time]
-            place = model.place(int(kinds.place[first_time]))
-            if mismatch := version_mismatch("netlab", "netlab_sim"):
-                needed, installed = mismatch.needed, mismatch.installed
-                raise Refused(
-                    (
-                        Refusal(
-                            "sim-version",
-                            f"Question {name!r} requires NetLab-Sim {needed}, and "
-                            f"{installed} is installed. Run `pip install -U netlab`",
-                            places=(place,),
-                            elements=(name,),
-                        ),
-                    )
-                )
+        if "loss_over_time" in question_types.values():
             from netlab_sim.frontend import run as run_time
 
             time_readings = _sim_outputs(time_selection)
@@ -408,10 +385,6 @@ def _run_questions(
                 question_start = ready[2]
             failure_seeds = tuple(study.seed for study in request.studies)
             if request.solver == "netlab-sim":
-                from importlib.metadata import version
-
-                import netlab_model as model_api
-
                 assert run_time is not None
                 try:
                     if ready:
@@ -431,16 +404,11 @@ def _run_questions(
                             repeatable_controller=True,
                         )
                     versions = {"netlab-sim": version("netlab-sim")}
-                    prepare = getattr(model_api, "prepare_time_answer", None)
-                    if prepare is None:
-                        attached = attach(model, request, timed)
-                        document = model_api.project_answers(
-                            model, (attached,), versions=versions, check=False
-                        )
-                    else:
-                        attached, document = prepare(request, timed, versions=versions)
+                    attached, document = prepare_time_answer(
+                        request, timed, versions=versions
+                    )
                     if time_documents is None:
-                        _check_time_document(model, attached, document, time_selection)
+                        _check_time_document(attached, document, time_selection)
                 except (Refused, MissingInput):
                     raise
                 except (ValueError, TypeError, LookupError) as error:

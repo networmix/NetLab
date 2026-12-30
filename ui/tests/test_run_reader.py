@@ -259,9 +259,9 @@ def test_record_worker_restores_thresholds_after_a_failed_read(monkeypatch, step
     import netlab
 
     issue = netlab.RecordError(
-        "The record has an old version.",
-        "record-version",
-        {"found": "netlab-run/7", "supported": "netlab-run/8"},
+        "expected netlab-run/10, got 'netlab-run/7'",
+        "not-a-record",
+        {"found": "netlab-run/7", "supported": "netlab-run/10"},
     )
     steps.read_run.side_effect = issue
     monkeypatch.setattr(netlab, "read_run", steps.read_run)
@@ -273,7 +273,7 @@ def test_record_worker_restores_thresholds_after_a_failed_read(monkeypatch, step
     assert steps.mock_calls == _relaxed_read(path)
     (reply,) = send.send_bytes.call_args_list
     assert json.loads(reply.args[0]) == {
-        "error": [str(issue), "record-version", [issue.issue], 400, []]
+        "error": [str(issue), "not-a-record", [issue.issue], 400, []]
     }
     receive.recv_bytes.assert_not_called()
 

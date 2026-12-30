@@ -1123,9 +1123,7 @@ def _read_plan(
             )
         )
         if data.get("schema") != _SCHEMA:
-            raise ValueError(
-                f"Expected {_SCHEMA}, got {data.get('schema')!r}. Rerun the study to write a new plan."
-            )
+            raise ValueError(f"expected {_SCHEMA}, got {data.get('schema')!r}")
         _object(data, ("schema", "report", "rows", "receipts", "source_texts"))
         jobs = []
         unavailable = []

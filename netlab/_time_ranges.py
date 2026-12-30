@@ -109,7 +109,7 @@ def _can_split(job: ModelJob) -> bool:
 
 
 def _question(model: Model, job: ModelJob) -> Request | None:
-    from netlab_model import ask, version_mismatch
+    from netlab_model import ask
 
     from ._planned import run_order
 
@@ -119,8 +119,6 @@ def _question(model: Model, job: ModelJob) -> Request | None:
         return None
     (name,) = ordered
     if model.questions.value("type", model.questions.row(name)) != "loss_over_time":
-        return None
-    if version_mismatch("netlab", "netlab_sim") is not None:
         return None
     return ask(model, name)
 

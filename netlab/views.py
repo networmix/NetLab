@@ -2482,7 +2482,6 @@ class RunExplorer:
             else {
                 key: _deepcopy(study[key])
                 for key in ("sha256", "settings", "definition")
-                if key in study
             }
         )
 

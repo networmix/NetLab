@@ -2516,7 +2516,7 @@ def test_saved_result_labels_read_each_unchanged_header_once(tmp_path, monkeypat
                 "row": "one",
                 "coordinates": {},
                 "status": "completed",
-                "source": {"name": model},
+                "source": {"name": model, "sha256": "sha256:" + "1" * 64},
                 "answer": None,
             }
         )
@@ -2571,7 +2571,7 @@ def test_the_file_menu_groups_a_saved_study_from_inside_its_output_folder(tmp_pa
             "row": "one",
             "coordinates": {},
             "status": "completed",
-            "source": {"name": model.name},
+            "source": {"name": model.name, "sha256": "sha256:" + "1" * 64},
             "answer": None,
         }
     )

@@ -426,17 +426,6 @@ def test_sdk_plan_restores_the_model_of_a_published_row(tmp_path, multiple):
             {"name": library.name, "available": True}
         ]
 
-        # A plan saved before it embedded model text can use an adjacent receipted run.
-        legacy = json.loads(plan.read_bytes())
-        legacy["source_texts"] = []
-        plan.write_text(json.dumps(legacy))
-        ref["revision"] = opened.screen_inputs({"id": files[plan.name]})["revision"]
-        saved = opened.screen_inputs({**ref, "restore": True})
-        if multiple:
-            assert set(saved["rows"]) == {"row0", "row1"}
-            saved = opened.screen_inputs({**ref, "restore": True, "row": "row1"})
-        assert saved["text"].encode() == second.read_bytes()
-
 
 def test_restoring_a_renamed_model_keeps_the_available_library(tmp_path):
     source = tmp_path / "model.yaml"

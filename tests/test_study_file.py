@@ -123,12 +123,14 @@ def test_study_changes_uses_the_whole_study_saved_with_one_row(tmp_path):
     )
     saved = RunExplorer(record).recorded_study()
     assert study_changes(saved, current) == expected
-    del saved["definition"]
-    assert study_changes(saved, job) is None
-    assert study_changes(saved, current) == {
-        "settings": expected["settings"],
-        "definition_unavailable": True,
-    }
+    from netlab.run_record import _content_digest
+
+    wire = json.loads(job.output.read_bytes())
+    del wire["study"]["definition"]
+    wire["content_sha256"] = _content_digest(wire)
+    job.output.write_text(json.dumps(wire))
+    with pytest.raises(ValueError, match="invalid study source or coordinates"):
+        read_run(job.output)
 
 
 def test_product_defaults_and_parameters_are_separate_from_start(tmp_path):

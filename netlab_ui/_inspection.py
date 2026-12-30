@@ -666,8 +666,6 @@ def _render(operation: str, values: tuple) -> dict:
                 if text is None and row is None
                 else []
             )
-            if text is None and not choices and receipt is None:
-                text, choices = _published_plan_source(plan, artifact, row, staging)
             artifact.check()
             return {
                 "revision": revision,
@@ -1132,53 +1130,6 @@ def _plan_sources(plan: Any) -> list[dict]:
         {**one, "input_files": tuple(one["input_files"].values())}
         for one in sources.values()
     ]
-
-
-def _published_plan_source(
-    plan: Any, artifact: Artifact, row: str | None, staging: Path
-) -> tuple[str | None, list[str]]:
-    """Read the source of an older SDK plan from a sibling record with a receipt."""
-    receipts = plan.receipts
-    candidates = {}
-    for job, published in zip(plan.rows, plan.publications, strict=True):
-        if job.row not in receipts or (row is not None and job.row != row):
-            continue
-        model = next(
-            (fact for fact in plan.row_input_files(job.row) if fact["kind"] == "model"),
-            None,
-        )
-        if model is not None and file_kind(published.name) == "run":
-            candidates.setdefault((model["path"], model["sha256"]), []).append(
-                (job.row, published.name, model)
-            )
-    if len(candidates) > 1:
-        return None, [name for rows in candidates.values() for name, _, _ in rows]
-    if not candidates:
-        return None, []
-    target = staging / "published.run.json"
-    with closing(ProjectFiles(artifact.root)) as project:
-        if project.identity != artifact.identity:
-            return None, []
-        for name, filename, model in next(iter(candidates.values())):
-            try:
-                record = project.artifact((*artifact.relative[:-1], filename))
-                if record.parent != artifact.parent:
-                    continue
-                _snapshot(record, target)
-                run = _read_run(target)
-                if (
-                    run.row == name
-                    and run.content_sha256 == receipts[name]
-                    and model in run.input_files
-                    and (text := run.model_text) is not None
-                ):
-                    record.check()
-                    return text, []
-            except (OSError, ValueError, WorkspaceError):
-                continue
-            finally:
-                target.unlink(missing_ok=True)
-    return None, []
 
 
 def _brief_value(value: object) -> object:

@@ -341,18 +341,6 @@ def _time_runs(observation: dict):
     )
 
 
-def _older_controller_trace(observation: dict) -> bool:
-    try:
-        return any(
-            isinstance(controller := change.get("controller"), dict)
-            and controller.keys() == {"cycle", "read", "ready"}
-            for _, row in _time_runs(observation)
-            for change in row.get("recovery", {}).get("changes", ())
-        )
-    except (AttributeError, KeyError, TypeError, ValueError):
-        return False
-
-
 def _complete_time_window(row: dict) -> bool:
     from netlab_model import read_fraction
 
@@ -407,15 +395,7 @@ def _check_document(
         _required(question, "expected.answer_sha256", str)
     kind = observation["kind"]
     document = observation["document"]
-    try:
-        checked = document if fresh_time else build_answers(document, model=model)
-    except ValueError as error:
-        if kind == "loss_over_time" and _older_controller_trace(observation):
-            raise RecordError(
-                "The tunnel recovery trace was made by an earlier build. Rerun the job.",
-                "record-version",
-            ) from error
-        raise
+    checked = document if fresh_time else build_answers(document, model=model)
     answers = checked["answers"]
     versions = checked["provenance"]["versions"]
     packages = provenance["packages"]
@@ -772,14 +752,14 @@ def _check_time_outputs(
                 "does not match settings.time_outputs or baseline status",
             )
         if recovery and any(
-            "controller" not in change
-            and "event" in change
+            "event" in change
             and row["events"][change["event"]]["kind"] == "tunnels_installed"
             for change in row["recovery"]["changes"]
         ):
-            raise RecordError(
-                "The tunnel recovery trace was made by an earlier build. Rerun the job.",
-                "record-version",
+            raise _invalid(
+                question,
+                "observation.document recovery",
+                "a tunnel installation must name its controller cycle",
             )
         if ("tables_at" in row) != bool(offsets) or [
             read_fraction(at["instant"]) for at in row.get("tables_at", ())
@@ -856,10 +836,9 @@ def record_error_files(error: BaseException) -> tuple[Path, ...]:
 def _check_schema(schema: object) -> None:
     if schema == RUN_SCHEMA:
         return
-    old = isinstance(schema, str) and schema.startswith("netlab-run/")
     raise RecordError(
-        f"expected a {RUN_SCHEMA} record, got {schema!r}. Rerun the job.",
-        "record-version" if old else "not-a-record",
+        f"expected {RUN_SCHEMA}, got {schema!r}",
+        "not-a-record",
         {"found": schema if isinstance(schema, str) else None, "supported": RUN_SCHEMA},
     )
 
@@ -1243,10 +1222,10 @@ def _checked_model(
 
 
 def _check_study_source(value: object, coordinates: object) -> dict:
-    fields = {"path", "sha256", "settings", "coordinates", "expansion"}
+    fields = {"path", "sha256", "settings", "coordinates", "expansion", "definition"}
     if (
         not isinstance(value, dict)
-        or value.keys() - {"definition"} != fields
+        or value.keys() != fields
         or not _input_name(value["path"])
         or not isinstance(value["settings"], dict)
         or not _same_typed(value["coordinates"], coordinates)
@@ -1256,29 +1235,28 @@ def _check_study_source(value: object, coordinates: object) -> dict:
         )
     ):
         raise ValueError("invalid study source or coordinates")
-    if "definition" in value:
-        definition = value["definition"]
-        if (
-            not isinstance(definition, dict)
-            or definition.keys() != {"rows", "axes", "vars"}
-            or type(definition["rows"]) is not int
-            or definition["rows"] < 1
-            or not isinstance(definition["axes"], list)
-            or not isinstance(definition["vars"], dict)
-            or not all(
-                isinstance(axis, list)
-                and len(axis) == 2
-                and _input_name(axis[0])
-                and isinstance(axis[1], str)
-                and _SOURCE_DIGEST(axis[1])
-                for axis in definition["axes"]
-            )
-            or not all(
-                _input_name(key) and isinstance(digest, str) and _SOURCE_DIGEST(digest)
-                for key, digest in definition["vars"].items()
-            )
-        ):
-            raise ValueError("invalid study definition")
+    definition = value["definition"]
+    if (
+        not isinstance(definition, dict)
+        or definition.keys() != {"rows", "axes", "vars"}
+        or type(definition["rows"]) is not int
+        or definition["rows"] < 1
+        or not isinstance(definition["axes"], list)
+        or not isinstance(definition["vars"], dict)
+        or not all(
+            isinstance(axis, list)
+            and len(axis) == 2
+            and _input_name(axis[0])
+            and isinstance(axis[1], str)
+            and _SOURCE_DIGEST(axis[1])
+            for axis in definition["axes"]
+        )
+        or not all(
+            _input_name(key) and isinstance(digest, str) and _SOURCE_DIGEST(digest)
+            for key, digest in definition["vars"].items()
+        )
+    ):
+        raise ValueError("invalid study definition")
     return value
 
 
@@ -1764,7 +1742,9 @@ def _check_record(
             model_digest=provenance["model"]["sha256"] if model is not None else None,
         )
     _check_sources(provenance, required=completed)
-    if "source" in record and record["source"] != _source_header(provenance):
+    if (recorded or "source" in record) and record["source"] != _source_header(
+        provenance
+    ):
         raise ValueError("source header does not match the captured input")
     sources = [f for f in provenance.get("input_files", ()) if f["kind"] == "study"]
     if "study" in record:
@@ -2072,7 +2052,7 @@ def read_header(path: str | Path, data: BinaryIO | None = None) -> RunHeader:
             if not text.lstrip().startswith("{"):
                 _check_schema(None)
             fields = _first_fields(text)
-            source = fields.get("source")
+            source = fields["source"]
             match fields["row"], fields["coordinates"], fields["status"]:
                 case str(row), dict(coordinates), str(status) if status in STATUSES:
                     return RunHeader(
@@ -2080,7 +2060,7 @@ def read_header(path: str | Path, data: BinaryIO | None = None) -> RunHeader:
                         MappingProxyType(coordinates),
                         status,
                         None if source is None else str(source["name"]),
-                        None if source is None else source.get("sha256"),
+                        None if source is None else source["sha256"],
                     )
             raise ValueError("invalid run header")
     except RecordError:

@@ -1492,7 +1492,7 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
         reasons = {item["row"]: item for item in current["missing"]}
         assert {name: item["reason"] for name, item in reasons.items()} == {
             missing.row: "record-missing",
-            version.row: "record-version",
+            version.row: "not-a-record",
             damaged.row: "record-damaged",
             another.row: "record-foreign",
         }

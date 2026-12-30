@@ -456,9 +456,8 @@ the reason as a code in `rule`:
 
 | `rule` | The file |
 |---|---|
-| `record-version` | is a record of another format. `args` has its format in `found` and the one that this version reads in `supported` |
 | `record-damaged` | is cut short or changed, or its content does not match its digest |
-| `not-a-record` | is empty or something else |
+| `not-a-record` | is empty, uses a schema other than `netlab-run/10`, or is something else |
 
 `record_error_files(error)` returns the `Path` locations named by a run or plan
 reader's error. It returns an empty tuple when the error has no file location.
@@ -1963,7 +1962,6 @@ of the study differ from those with which a row was run: the number of rows, the
 and their order, the default variables, and settings such as `baseline` and `outputs`.
 It is `None` if nothing differs. The record has only fingerprints of the axes and
 variables, so the answer names those that changed without their old values.
-`definition_unavailable` means that an older record cannot show whether they changed.
 
 The network and the demands are compared separately, by the models that NetLab builds
 for the same coordinates:

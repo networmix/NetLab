@@ -72,7 +72,7 @@ def test_study_keeps_missing_foreign_damaged_and_version_distinct(study):
             ("b1", "missing", "record-missing"),
             ("a2", "refused", "record-foreign"),
             ("b2", "refused", "record-damaged"),
-            ("a3", "refused", "record-version"),
+            ("a3", "refused", "not-a-record"),
             ("b3", "ready", None),
         ]
         assert observed.rows[2].coordinates == {"choice": "a", "seed": 2}

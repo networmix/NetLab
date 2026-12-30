@@ -7,22 +7,18 @@ from pickle import dumps, loads
 import pytest
 
 from netlab import ModelJob, RecordError, read_header, read_run, run_jobs
+from netlab.run_record import _content_digest
 
 
-@pytest.mark.parametrize(
-    "found, rule",
-    (
-        ("netlab-run/7", "record-version"),
-        ("netlab-plan/4", "not-a-record"),
-    ),
-)
-def test_foreign_or_old_schema_is_structured(tmp_path, found, rule):
+@pytest.mark.parametrize("found", ["netlab-run/7", "netlab-run/11", "netlab-plan/4"])
+def test_only_the_current_run_schema_is_recognized(tmp_path, found):
     path = tmp_path / "result.run.json"
     path.write_text(json.dumps({"schema": found}))
     for reader in (read_header, read_run):
         with pytest.raises(RecordError) as error:
             reader(path)
-        assert error.value.issue["rule"] == rule
+        assert error.value.message == f"expected netlab-run/10, got {found!r}"
+        assert error.value.issue["rule"] == "not-a-record"
         assert error.value.issue["args"] == {
             "found": found,
             "supported": "netlab-run/10",
@@ -70,6 +66,14 @@ def test_the_header_of_a_record_is_read_without_the_rest(tmp_path):
     with path.open("rb") as file:
         assert read_header(path, file) == header
         assert not file.closed
+
+    wire = json.loads(data)
+    del wire["source"]
+    wire["content_sha256"] = _content_digest(wire)
+    path.write_text(json.dumps(wire))
+    for reader in (read_header, read_run):
+        with pytest.raises(RecordError, match="missing field 'source'"):
+            reader(path)
 
     # A model that is given as an object has no file.
     model = {"network": {"nodes": {"A": {}}}}

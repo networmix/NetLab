@@ -106,8 +106,7 @@ def study_changes(
     For changed axes and default variables, the result lists their names.
     None means that the comparison found no differences in those study declarations.
     Use ``netlab_model.changes`` with a preview of the matching row to compare the
-    effective models, including the result of recipe steps. Older records may lack
-    the evidence needed to compare row definitions.
+    effective models, including the result of recipe steps.
     """
     saved: Mapping[str, Any] | None
     if isinstance(recorded, Run):
@@ -132,12 +131,8 @@ def study_changes(
         for key in sorted(old.keys() | new.keys())
         if key not in old or key not in new or not _same_typed(old[key], new[key])
     ]
-    first, second = saved.get("definition"), after.get("definition")
+    first, second = saved["definition"], after["definition"]
     result: dict[str, Any] = {"settings": settings} if settings else {}
-    if first is None or second is None:
-        if saved.get("sha256") != after["sha256"]:
-            result["definition_unavailable"] = True
-        return result or None
     if first["rows"] != second["rows"]:
         result["rows"] = {"before": first["rows"], "after": second["rows"]}
     for key in ("axes", "vars"):

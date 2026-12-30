@@ -370,17 +370,6 @@ class _Operations(_Participants):
                 or (kind in _STARTS and bool(phases[name]))
             )
             effect = event.get("work_effect")
-            participates = (
-                has_phase
-                or effect not in (None, "none")
-                or (
-                    effect is None
-                    and (
-                        traced[index]
-                        or (kind == "task_end" and "capacity" in event.get("set", {}))
-                    )
-                )
-            )
             if previous is not None:
                 self.changes[at].append((running.pop(subject), -1))
             names = (
@@ -388,7 +377,7 @@ class _Operations(_Participants):
                 if kind in _ENDS
                 else campaigns.get(subject, ())
             )
-            if not participates:
+            if not has_phase and effect in (None, "none"):
                 continue
             key: dict[str, object] = {
                 "kind": action,

@@ -1407,9 +1407,7 @@ def _seal_time_questions(
                 expected, observation, limit = _time_answer(answer, document)
             except (ValueError, TypeError, LookupError) as error:
                 raise _time_document_error(name, error) from error
-            _check_time_document(
-                solved.model, answer, observation["document"], selection
-            )
+            _check_time_document(answer, observation["document"], selection)
         except Refused as error:
             issues = _located_issues(_refusal_issues(error), names)
             if job._document is not None:

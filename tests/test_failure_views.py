@@ -23,7 +23,7 @@ from netlab._screen_data import pack_summary, summarize, unpack_summary
 from netlab._screen_groups import FailureGroups
 from netlab._view_moment import steps
 from netlab.artifacts import fingerprint
-from netlab.run_record import RecordError, _content_digest
+from netlab.run_record import _content_digest
 from netlab.views import RunExplorer
 from tests.record_samples import fail_placement
 
@@ -430,35 +430,6 @@ def test_controller_convergence_follows_the_last_event_before_read(
         ("controller", 5, 11),
         ("tunnel_installation", 11, 12),
     ]
-
-
-@pytest.mark.parametrize("per_router", [False, True])
-def test_an_earlier_tunnel_recovery_record_requires_a_rerun(tmp_path, per_router):
-    _publish(tmp_path, _tunnel_model(5, 0.5, 1), **_ALL)
-    path = tmp_path / "failures.run.json"
-    record = json.loads(path.read_text())
-    question = next(row for row in record["questions"] if row["name"] == "timed")
-    document = question["observation"]["document"]
-    run = document["answers"][0]["result"]["studies"][0]["runs"][-1]
-    (change,) = (row for row in run["recovery"]["changes"] if "controller" in row)
-    if per_router:
-        del change["controller"]["events"]
-    else:
-        event = next(
-            i
-            for i, row in enumerate(run["events"])
-            if row["kind"] == "tunnels_installed"
-        )
-        del change["controller"]
-        change["event"] = event
-        assert change["instant"] == run["events"][event]["instant"]
-    question["expected"]["answer_sha256"] = fingerprint(document)
-    record["content_sha256"] = _content_digest(record)
-    path.write_text(json.dumps(record))
-
-    with pytest.raises(RecordError, match="earlier build.*Rerun the job") as error:
-        read_run(path)
-    assert error.value.issue["rule"] == "record-version"
 
 
 @pytest.mark.parametrize(

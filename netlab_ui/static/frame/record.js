@@ -29,7 +29,7 @@ export function currentRecord(page, state, comparison = false) {
 
 export const isRecordChange = error => error.code === "record_changed" || error.code === "comparison_changed";
 
-const unreadable = ["record-damaged", "record-version", "not-a-record"];
+const unreadable = ["record-damaged", "not-a-record"];
 /** Whether the file of a record is there, but cannot be read. */
 export const isUnreadable = error => unreadable.includes(error.code);
 /** What to say of an error: for a damaged record first what to do, because its reason names only the file and a place in it. */
@@ -67,7 +67,6 @@ export function launchInputVersions(changes) {
       study.axis_order ? row("Axis order", study.axis_order.after.join(", "), `Previous order: ${study.axis_order.before.join(", ")}`) : "",
       study.vars ? `Variables changed for ${study.vars.join(", ")}` : "",
       ...(study.settings ?? []).map(one => row(one.field, value(one.after), `Previous value: ${value(one.before)}`)),
-      study.definition_unavailable ? tip(element("span", {}, "Definitions not recorded"), "This record does not preserve the original row definitions or variables.") : "",
     ];
     return element("details", { open: true }, element("summary", {}, "Study changes"),
       element("ul", {}, ...lines.filter(Boolean).map(line => element("li", {}, line))));
