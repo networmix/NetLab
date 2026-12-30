@@ -96,6 +96,7 @@ def test_saved_runs_are_compared_as_the_search_compares_them(tmp_path):
     assert group["pairs"][0]["answers"] == compare_answers(*rows)
 
 
+@pytest.mark.timeout(120)
 def test_every_field_is_written_or_has_a_reason():
     found = set[str]()
     for seed in range(500):
@@ -507,6 +508,7 @@ def test_a_scale_that_no_cut_refutes_is_seen(monkeypatch, steps, paths):
 
 @pytest.mark.parametrize("seed", range(8))
 @pytest.mark.parametrize("part", ["failures", "limits"])
+@pytest.mark.timeout(120)
 def test_no_change_that_shortens_a_case_blames_a_right_answer(part, seed):
     """A small case is invalid, or its answers are right: nothing was broken here."""
     rng, counts = random.Random(seed), Counter()

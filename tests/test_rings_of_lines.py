@@ -242,6 +242,7 @@ def in_a_run(capacities, demands, meet=None):
     return dict(got)
 
 
+@pytest.mark.timeout(120)
 def test_both_engines_come_to_one_state():
     outcomes = Counter()
     # Rounds from the full load, over all links at once, take other ways through the

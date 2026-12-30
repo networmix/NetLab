@@ -244,6 +244,7 @@ def test_the_numbers_of_a_row_do_not_count_for_its_time_limit(tmp_path):
     assert seen[-1].projection == {"status": "completed"}
 
 
+@pytest.mark.timeout(120)
 def test_no_row_starts_beside_others_while_the_free_memory_is_unknown(
     tmp_path, monkeypatch
 ):

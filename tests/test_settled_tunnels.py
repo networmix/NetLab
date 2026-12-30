@@ -344,6 +344,7 @@ def course(doc):
     return course
 
 
+@pytest.mark.timeout(120)
 def test_a_failure_elsewhere_changes_nothing():
     """Two parts without a link between them share the controller and its meshes."""
     for seed in range(20):
