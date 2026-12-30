@@ -319,9 +319,8 @@ def workspace(
             errors: list[str] = []
             rejected: list[str] = []
             left: set[str] = set()
-            saves: list[Request] = []
-            checks: list[Request] = []
-            overtaken: set[Request] = set()
+            replaced: set[tuple[str, str]] = set()
+            conflicts: list[tuple[tuple[str, str], str]] = []
             with browser_context(browser, touch=touch) as context:
                 context.set_default_timeout(WAIT)
 
@@ -337,28 +336,19 @@ def workspace(
                 page = context.new_page()
 
                 def request_seen(request: Request) -> None:
-                    path = urlsplit(request.url).path
-                    if path == "/api/v1/inspection/cancel":
+                    if urlsplit(request.url).path == "/api/v1/inspection/cancel":
                         left.add(request.post_data_json["id"])
-                    if path != "/api/v1/save" and path not in DRAFT_CHECKS:
-                        return
-                    file = request.post_data_json.get("id")
-                    if path == "/api/v1/save":
-                        saves.append(request)
-                        overtaken.update(
-                            one for one in checks if one.post_data_json["id"] == file
-                        )
-                    elif file is not None:
-                        checks.append(request)
-                        if any(one.post_data_json.get("id") == file for one in saves):
-                            overtaken.add(request)
+
+                def file_version(request: Request) -> tuple[str, str] | None:
+                    sent = request.post_data_json
+                    return (sent["id"], sent["revision"]) if sent.get("id") else None
 
                 def response_seen(response: Response) -> None:
                     path = urlsplit(response.url).path
                     status = response.status
-                    for one in (saves, checks):
-                        if response.request in one:
-                            one.remove(response.request)
+                    if path == "/api/v1/save" and response.ok:
+                        if version := file_version(response.request):
+                            replaced.add(version)
                     if status < 400 or (path, status) == ("/favicon.ico", 404):
                         return
                     detail = ""
@@ -397,14 +387,22 @@ def workspace(
                             ):
                                 cancelled_requests.remove(response.request)
                                 return
-                            # A check that was under way during a save names the
-                            # file as it was before, and the page asks again.
+                            # A check can name the version of the file that a save
+                            # of this page replaces, and the page then asks again.
+                            # The answer about the save may still be under way.
                             if (
                                 status == 409
+                                and path in DRAFT_CHECKS
                                 and path not in refusals
-                                and response.request in overtaken
                                 and error_code(body) == "conflict"
+                                and not (
+                                    allow_refusal and allow_refusal(path, status, body)
+                                )
+                                and (version := file_version(response.request))
                             ):
+                                conflicts.append(
+                                    (version, f"HTTP {status} for {path}\n{body}")
+                                )
                                 return
                             # Whoever leaves a model that is still being opened
                             # cancels exactly that opening.
@@ -463,6 +461,7 @@ def workspace(
                     said = clean_error(error, token)
                     raise RuntimeError(f"{said}\n{page_state(page, errors)}") from error
             assert sorted(rejected) == sorted(refusals), f"Refused requests: {rejected}"
+            errors += [said for version, said in conflicts if version not in replaced]
             assert not errors, "\n".join(errors)
             assert not cancelled_requests, "Expected cancellation did not arrive"
         except Exception as error:
@@ -1611,6 +1610,9 @@ def check_model_immediate_edit(
                         assert model_text(page) == original
                         pending.continue_()
                         page.unroute(pattern)
+                        # A later check may have come while this one was held.
+                        for route in held:
+                            route.continue_()
                         expect(status).not_to_contain_text("Checking")
                         expect(page.locator(".model .issues")).to_be_hidden()
                         expect(page.locator("[data-action=run]")).to_be_enabled()
@@ -1635,6 +1637,9 @@ def check_model_immediate_edit(
                         assert file.read_bytes() == first.encode("utf-8")
                         pending.fulfill(response=reply)
                         page.unroute(pattern)
+                        # A later check may have come while this one was held.
+                        for route in held:
+                            route.continue_()
                         expect(status).not_to_contain_text("Checking")
                         expect(page.locator(".model .issues")).to_be_hidden()
                         expect(page.locator("[data-action=run]")).to_be_enabled()
@@ -7576,6 +7581,7 @@ def check_study_comparison_labels(
         expect(drawing).to_be_visible()
         end()
         button(page, "More metrics").click()
+        all_read(page)
         for label, explanation in (
             ("Worst loss share", "The greatest share of its offered traffic"),
             ("Delivery in 90% of draws", "Draws that offer nothing do not count."),
@@ -11595,6 +11601,8 @@ def check_keyboard(
             expect(editor).to_contain_text("demand")
             press(button(page, "Undo"))
             expect(page.locator("header [data-action=save]")).to_be_disabled()
+            # The refusal of the incomplete demand is judged by its text.
+            expect(page.locator("footer.status")).to_contain_text("No errors")
     print("PASS Files, Help and a structural edit work from the keyboard", flush=True)
 
     walked = root / "keyboard-walk"
