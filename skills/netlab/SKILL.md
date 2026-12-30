@@ -21,18 +21,18 @@ netlab --json inspect records/shared.run.json --question /duct-cut --case 1
 
 For another run, omit `--output-dir`: NetLab creates `results/plans-1`, then `results/plans-2` and so on, and prints the directory on stderr. In a directory that you name, the names of the records and plans must be unused. `run_jobs` and `write_plan` in Python also refuse to replace files by default.
 
-`--json` writes one `netlab-cli/1` object to stdout with `command`, `ok`, `data` and `issues`. Progress and diagnostics go to stderr. Start with `summary` in each row of `run` and in the `data` of `inspect` and `compare`: it gives the healthy delivery, the worst case, BAC and loss with exact numbers.
+For commands other than `ui`, `--json` writes one `netlab-cli/1` object to stdout with `command`, `ok`, `data` and `issues`. Progress and diagnostics go to stderr. Start with `summary` in each row of `run` and in the `data` of `inspect` and `compare`: it gives the healthy delivery, the worst case, BAC and loss with exact numbers.
 
 Check the exit status:
 
-- 0: the command completed.
-- 1: execution or publication failed, a row did not succeed, a question has no answer, or a time run did not cover its whole window.
+- 0: the command completed. This includes inspecting a refused run or comparing designs with an unestablished claim.
+- 1: execution or publication failed, or `run` or `build` had an unsuccessful row, an unanswered question or a time run that did not cover its whole window.
 - 2: the usage, the input or a record is invalid.
 - 130: the command was interrupted.
 
-A refusal is published with its reason and its place in the source. Correct the input or the missing prerequisite, if you are authorized to change it, and publish a new run before you use the result as evidence.
+A published refusal gives the reason and, when available, a location in the source. If validation or publication fails before a record is written, read `issues` in the reply. Correct the input or the missing prerequisite, if you are authorized to change it, and publish a new run before you use the result as evidence.
 
-A violated bound is a completed answer and not an error. Inspect the case that violates it, and compare the same question after a change. Case offsets are zero-based positions in the checked outcome. In this example the cut of `duct` takes down links `a` and `b` in the shared and upgraded designs, which leaves 0 Gb/s of the 80 Gb/s offer. The bypass keeps link `b` up and delivers all 80 Gb/s. All three designs deliver 80 Gb/s when healthy and when only `a` is down.
+A violated bound is a completed answer. Inspect the case that violates it and compare the same question after a change. Case offsets are zero-based positions in the checked outcome. In this example the cut of `duct` takes down links `a` and `b` in the shared and upgraded designs, which leaves 0 Gb/s of the 80 Gb/s offer. The bypass keeps link `b` up and delivers all 80 Gb/s. All three designs deliver 80 Gb/s when healthy and when only `a` is down.
 
 ## Build a recipe
 
@@ -58,13 +58,15 @@ netlab --json check metro.yml --input metro.yaml
 netlab --json build metro.yml --input metro.yaml --output-dir records
 ```
 
-`check` reads only the file you name and the paths you grant with `--input`. Grant every file that the recipe reads, including those next to it. A recipe names these files relative to its own directory, but `--input` takes a path relative to the directory where you run the command, or an absolute one. For `recipes/metro.yml` that reads `metro.yaml`, the grant is therefore `--input recipes/metro.yaml`. `build` has the same restriction once you give it an `--input`. Without one it can read any file, so use it that way only for recipes you trust. In Python, pass the authorized paths as `inputs`, or map each path to the SHA-256 of the revision you selected. Keep output files separate from inputs.
+`check` reads only the file you name and the paths you grant with `--input`. Grant every file that the recipe reads, including those next to it. A recipe names these files relative to its own directory, but `--input` takes a path relative to the directory where you run the command, or an absolute one. For `recipes/metro.yml` that reads `metro.yaml`, the grant is therefore `--input recipes/metro.yaml`. With at least one `--input`, `build` and `run` apply the same restriction. Without one they can read any file, so use that form only for recipes you trust. In Python, pass the authorized paths as `inputs`, or map each path to the SHA-256 of the revision you selected. Keep output files separate from inputs.
 
 ## Compare two saved runs
 
 After an edit, repeat `netlab run` without `--output-dir` and use the `netlab diff BEFORE AFTER` command that it suggests. BEFORE and AFTER can also be two run records, such as two rows of one study. With `--json` the answer has the paths of the edits, the pairs of coordinates, the rows without a pair and the reasons for missing differences.
 
-`BW@90` and `BAC` count the failures that a question asks about, not time, and the traffic of a site that is itself down as missing, which `max_loss` excuses. Do not report them as uptime or as loss. Before you report a difference, check the delivery without failures behind BAC and the offered load behind shares of loss. A changed set of elements that can fail, or a new draw, can shift an answer even if the failure law looks the same. To judge a study against its pinned baseline, use `compare` instead.
+`BW@90` and `BAC` compare delivery with the healthy network, counting excused traffic as missing. `max_loss` excuses a flow if all its sources or all its destinations are down. The weights behind BW and BAC describe the cases in the question. Interpret them as shares of time only when the cases represent network states at a random instant, as with `probability: steady_state` for all failures. Draws give estimates.
+
+Before you report a difference, check the delivery without failures behind BAC and the offered load behind shares of loss. A changed set of elements that can fail, or a new draw, can shift an answer even if the failure law looks the same. To judge a study against its pinned baseline, use `compare` instead.
 
 ## Reopen a comparison
 

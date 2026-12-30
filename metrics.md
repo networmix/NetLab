@@ -47,14 +47,15 @@ mean of these fractions, and this is the number printed as `BAC`. For two equall
 likely events that deliver 10 and 5 Gb/s against a healthy delivery of 10 Gb/s the
 area is 3/4.
 
-An event in which nothing arrives counts as zero. The curve has no value if no case
-has a weight, if the healthy network delivers nothing, or if a weighted case has no
-answer.
+An event in which nothing arrives counts as zero. The curve requires a named
+failure study with fixed demand, positive healthy delivery and at least one
+positive-weight case. Every such case needs an answer. For drawn demand, use
+`satisfied_demand` to read delivery against each case's own offer.
 
 #### Shares of events and shares of time
 
-The shares count the events that the question asks about, by weight. They are not
-shares of time. With `failures` that cut one cable in every case, BW@99 is what the
+The shares count the events that the question asks about, by weight. With
+`failures` that cut one cable in every case, BW@99 is what the
 network keeps in 99% of the cuts, and how rarely a cable is cut has no influence on it.
 Such a question cannot show that a network is up for several nines of the year.
 [Failure laws](docs/failure_law.md) put the events of several designs on one scale, but
@@ -71,22 +72,21 @@ failure is not in it. Drawn cases give an estimate.
 
 #### Loss of a failed site
 
-The curve and the verdict of a question read a failed site differently. If a site that
-sends or receives traffic is itself down, `max_loss` [excuses](#verdicts-in-a-model-study)
-this traffic, because no network could deliver it. The curve compares with the healthy
-network and counts it as missing. Suppose a site sends 50 Gb/s to each of two others and
-one of these fails. Then `max_loss: 0` holds and no case loses offered traffic, but the case
-keeps only half of the healthy delivery, so BW@90 and BAC are 0.5. A low BW with a held
-verdict thus does not say that links or routes are missing: look at `excused` in the
-cases. To judge excused traffic, write `max_excused`.
+If all sources or all destinations of a flow are down, `max_loss` excuses its
+traffic. The curve compares with healthy delivery and counts that traffic as
+missing. Suppose a site delivers 50 Gb/s to each of two others and exactly one
+of the two destinations fails in every draw. If the other site still receives
+50 Gb/s, `max_loss: 0` holds, yet each draw keeps only half the healthy delivery.
+Both BW@90 and BAC are 0.5. Check `excused` in the cases before attributing low
+BW to a shortage of links or routes. Use `max_excused` to limit excused traffic.
 
 ### Bandwidth at an availability level
 
-`BW@p` is the largest delivery that the network reaches or exceeds in at least the share
-p of the events, by weight. For n equally likely results in ascending order it is the one at the
-zero-based position `n - ceil(n*p)`. For ten results of 0 to 9 Gb/s and p = 90% that
-is position 1, or 1 Gb/s. NetLab reports it as a share of the healthy delivery, so
-with 9 Gb/s healthy `bw_at(0.9)` returns 1/9. The number of draws limits the levels
+`BW@p` is the largest share of healthy delivery reached in at least a fraction
+p of the events by weight, capped at 1. Sort n equally likely shares in ascending
+order and take the one at zero-based position `n - ceil(n*p)`. For ten results
+from 0 to 9 Gb/s and p = 90%, this selects position 1, or 1 Gb/s. With 9 Gb/s
+healthy, `bw_at(0.9)` returns 1/9 as a float. The number of draws limits the levels
 that mean something: with 999 draws BW@99.9 is the worst draw, and with 1,000 it is
 the second worst.
 
@@ -161,11 +161,12 @@ flow are down. A site that a link failure cuts off is still up, so the traffic t
 counts as lost. BW and BAC excuse nothing and [count the traffic of a failed
 site](#loss-of-a-failed-site) as missing.
 
-The functions below read one published `Run`, from `run_jobs` or `read_run`. They
-return `None` if the row did not complete or the question has no answer, for example
-because it was refused. A question that the row does not have, or that has another
-type, raises `ValueError`. If a question has several failure studies, name one with
-`study`. A name that several maintenance states share is ambiguous and is refused.
+Both placement functions below accept a published `Run` from `run_jobs` or
+`read_run`. `placement_losses` also accepts a result from `run`. They return
+`None` for an incomplete row or an unanswered question. A missing question or
+one of another type raises `ValueError`. If the question has several failure
+studies, select one with `study`. A name shared by several maintenance states
+is ambiguous and raises `ValueError`.
 
 `placement_bandwidth(record, question, *, study=None, probabilities)` in
 `netlab.metrics.model` gives the healthy delivery with its unit, the area under the
@@ -175,25 +176,29 @@ default set, and an empty list leaves the shares out. The function also returns 
 if availability has no value, as for a question without failures or with drawn demand.
 
 `placement_losses(record, question, *, study=None,
-significance=None)` in `netlab.metrics.losses` counts the draws of one study, or adds
-up the exact chances of its cases if it has no `iterations`; `basis` says which. The
-healthy reference counts only by a weight of its own. For all demands together, and for
-each value of `priority` if there are several, it gives the following, where a share of
-draws is the sum of the chances of the cases if `basis` is `cases`:
+significance=None)` in `netlab.metrics.losses` counts draws (`basis="draws"`)
+or sums exact case probabilities (`basis="cases"`). The healthy reference counts
+only with its own weight. Without weighted cases or draws the result is `None`.
+Otherwise `classes[0]` describes all demands together. If there are several
+priorities, one entry per priority follows. Each entry gives these readings.
 
-- `loss_probability`, the share of draws that lose traffic;
-- `lost_volume_ratio`, the volume lost over all draws divided by the volume offered;
-- `satisfied_demand`, the delivered share of each draw's own offer after exclusions,
-  or `None` where nothing is offered;
-- `worst_lost_ratio`, the greatest share of its offer that it loses in one draw or case;
-- the area and the curve described above.
+- `loss_probability` gives the probability of losing traffic.
+- `lost_volume_ratio` divides weighted loss by weighted offer after exclusions.
+- `satisfied_demand` maps each positive-weight case index to the delivered
+  share of its own offer, or `None` if the class offers nothing in that case.
+- `worst_lost_ratio` is the largest fraction of traffic lost in a case where
+  the class offered traffic. If the class offered nothing in any weighted case,
+  both `worst_lost_ratio` and `lost_volume_ratio` are `None`.
+- `area` and `bandwidth` give the area and curve above, or `None` when unavailable.
 
-For each limit of the question it gives `violation_rate`, the share of draws that
-break it. With a `significance` every share of draws also has the exact binomial
-(Clopper-Pearson) interval at confidence 1 − `significance`, and without one only its
-count. Exact chances have no interval, because nothing was sampled. A draw or case
-without an answer would make every share wrong, so it raises `ValueError`. The study
-metric `draw_losses` reads the same numbers.
+Each entry in `limits` has a `violation_rate` for that limit. The study's
+`violation_rate` counts each draw or case that breaks one or more limits once,
+with its weight. It is `None` without limits. For these rates and
+`loss_probability`, read `share` for the fraction.
+Draws also give `count` and `draws`. Setting `significance` adds the exact
+binomial (Clopper–Pearson) interval at confidence 1 − `significance` to each
+sampled share. A positive-weight case without an answer raises `ValueError`.
+The study metric `draw_losses` reads the same numbers.
 
 `equipment_totals(record)` in `netlab.metrics.model` gives the exact
 CAPEX and power of a completed row. They come from the record if the row was run with
@@ -209,14 +214,20 @@ group of demands keeps its limit if at least `delay_percentile` percent of its o
 volume, 100 by default, arrives in time. Traffic that arrives exactly at the limit is
 in time, and lost traffic is not.
 
-`case.delay_within` has a `Delay` for each group with its limit and the rates offered,
-delivered and delivered in time, or the refusal of the group. `Delay.share` is the
-rate in time divided by the offer. `netlab run` gives the smallest share of each
-study, and names its case and group if several cases are judged. Groups without an
-offer or with a refusal are left out, and the first case and then the first group wins
-a tie. The healthy reference can be the worst case even if it has no weight.
+`case.delay_within` gives a `Delay` for each group with its limit, offered
+and delivered rates, and the rate delivered in time (`within`), or the group's
+refusal. `share` divides the timely rate by the offer. When the solver proves
+a range, `within` and `share` each give a pair of lower and upper bounds.
 
-In [delay_bound.yaml](tests/data/models/delay_bound.yaml) New York sends 80 Gb/s to
+`StaticStudy.least_delay_share` covers the healthy reference even at zero
+weight and every positive-weight case. It skips failed cases and groups with
+no measured share. It takes the smallest lower bound and the smallest upper
+bound independently, returning a single value when they coincide. For example,
+ranges of 70–95% and 80–90% give a minimum of 70–90%. The second group proves
+the upper bound. `worst_delay_case` and `worst_delay` identify that case and
+group. Ties favor an exact reading, then the first case and the first group.
+
+In `ny-chi-10ms` of [delay_bound.yaml](tests/data/models/delay_bound.yaml), New York sends 80 Gb/s to
 Chicago through Cleveland (6.5 ms, metric 20), Pittsburgh (6.8 ms, 30) or Atlanta
 (12.5 ms, 30). The first cable of each route fails with a chance of 1/50, and 95% of
 the traffic must arrive within 10 ms. The eight cases deliver shares of 1, 1, 1, 0, 1,
@@ -243,17 +254,26 @@ The reason is `resolution` if the next multiple of the grid was tried and does n
 `up_to` or `offer_range` the scale is a lower bound and `case.bound` is `None`. The
 published outcome's `evidence` has every multiplier that the search tried.
 
-The search excuses traffic whose own source or destination is down, as a placement
-does. It also rounds as a placement does, in whole units of the rate quantum `q`:
-offers up and capacities down, so that a capacity of 10.5 counts as 10 at `q = 1`. The
-scale is therefore a result at that quantum. In `failover.yaml`, question `margin_m3`
-finds 11/10 for the healthy network and also with M3 down, and reports the healthy case
-because it comes first.
+The search excuses a flow if all its sources or all its destinations are down.
+It rounds offers up and capacities down to whole units of the rate quantum `q`,
+so a capacity of 10.5 counts as 10 at `q = 1`. The scale depends on that quantum.
+In [failover.yaml](tests/data/models/failover.yaml), `margin_m3` finds 11/10 for
+the healthy network and also with M3 down. The healthy case comes first and
+wins the tie.
 
 For the healthy network NetLab also names the
 [bottleneck](docs/cli.md#what-holds-the-maximum-scale), the places whose links cannot
 carry the traffic that has to cross them at the next step. It does so even when a
 failure sets the least scale.
+
+## Simultaneous maintenance tasks
+
+The [study metric](docs/studies.md#what-a-report-can-read) `maintenance.max_concurrent`
+gives the largest number of tasks of one plan in progress at any instant across
+runs with positive weight. Each of those runs must cover its whole window.
+Waiting time does not count. A task that ends at 10 s and another that starts
+at 10 s give a peak of one. If the second starts at 9 s while the first is
+still under way, the peak is two, even if this happens in just one draw.
 
 ## Equipment and comparison
 
@@ -261,15 +281,16 @@ The study metric `cost_power` relates the CAPEX and the operating power in watts
 design to what it delivers. `cost_per_healthy_delivery` and
 `power_per_healthy_delivery` divide by the healthy delivery.
 `cost_per_reliable_delivery` and `power_per_reliable_delivery` divide by the healthy
-delivery times the BW share at the report's `reliable_bw_level`, a [share of events and
-not of time](#shares-of-events-and-shares-of-time). A CAPEX of 1,000, a
+delivery times the BW share at the report's `reliable_bw_level`, a
+[share of events](#shares-of-events-and-shares-of-time). A CAPEX of 1,000, a
 healthy delivery of 100 Gb/s and a share of 0.8 give 10 per Gb/s of healthy delivery
 and 12.5 per Gb/s of reliable delivery. The reading records the rate unit and the
 level.
 
-If nothing is delivered reliably at that level, the reliable rates are infinite. That
-is a result and not a missing value, so a median still orders it after every number,
-and the reading says why. A claim needs finite numbers and has no value for such a row.
+Zero healthy delivery leaves the rates undefined. With positive healthy delivery
+and a BW share of zero, the reliable rates are infinite. A median orders them
+after every finite number. A claim requires finite numbers, so it cannot use
+such a row.
 
 A claim compares each row of a variant with the baseline row at the same coordinates.
 A `difference` is tested against zero and a `ratio` against one. A `log_ratio` needs
@@ -279,11 +300,11 @@ combined exactly, and `exact_estimate` keeps the exact result beside the rounded
 ratio, leaves the claim not established.
 
 The test is a paired Student test. It needs at least two complete pairs and assumes
-that the differences, or the logarithms of the ratios, are normally distributed. If all
-pairs have the same effect, the claim keeps its estimate and has no p-value. The same
-can happen when a statistic is too large or too small for a float, and the claim then
-gives the reason. You choose the significance level in the report, and there is no
-default.
+that the paired effects (differences, ratios or log ratios, as selected) are
+normally distributed. If all pairs have the same effect, the claim keeps its
+estimate and has no p-value. The same can happen when a statistic is too large
+or too small for a float, and the claim then gives the reason. Set the
+significance level in the report. It has no default.
 
 Name the Holm family of claims before you run the rows. A claim that cannot be
 established still counts in the size of its family. To show that two designs are

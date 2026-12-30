@@ -227,7 +227,7 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   at once, so it loads Python and the packages while the command reads the files.
 - **One check of each answer**: a run checks a finished answer once, just before it writes the
   record, by the same rules as when the record is opened. It checked every answer twice.
-  `netlab.run` in Python checks an answer in time before it returns, so a wrong one refuses
+  `netlab.run` in Python checks each time answer before it returns, so a wrong one refuses
   its question. A run no longer builds the model again from the text in the record, unless
   `NETLAB_CHECK_EVERY_BUILD=1` is set. Equipment totals that are not those of the model are
   now refused, also in a record that is opened.
@@ -242,9 +242,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   comparison of variants has a row for it among the losses, with the largest value of each
   variant and a link to its case. Excused traffic is taken out of the offer before loss is
   calculated, but `BW@90` and `BAC` compare with the healthy delivery and [count it as
-  missing](metrics.md#loss-of-a-failed-site). A line in which nothing else is lost says so
-  in one breath, as in `no case loses offered traffic · most excused 80 of 160 Gb/s, case
-  1`, and planned work and `inspect --case` name it too. A `max_scale` question names the
+  missing](metrics.md#loss-of-a-failed-site). If nothing else is lost, the summary reads
+  `no case loses offered traffic · most excused 80 of 160 Gb/s, case 1`. Planned work
+  and `inspect --case` also report the excused rate. A `max_scale` question names the
   most excused traffic at a scale of 1, since a case that asks for less can hold a larger
   scale. `Case.offer` has both rates in Python. The **Run** page gives the
   excused volume of a run or of a chosen interval beside its lost volume.
@@ -311,8 +311,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Limits of a calculation**: studies can have more than 32 rows and run
   without the former 180-second limit on the whole study. Builds have more
   time, rows can run together, and their memory budgets follow available
-  memory. Study and Tables keep reading during a run. See the [workspace
-  limits](ui/README.md#limits) for draft and run budgets and how to set them.
+  memory. Study and Tables keep reading during a run. Set the [workspace
+  limits](ui/README.md#limits) with `netlab ui --build-seconds`, `--solve-seconds`,
+  `--row-memory-mib` and `--rows-at-once`.
 - **Run options** selects the questions of a single model. The file of a study says itself
   which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.
@@ -378,6 +379,13 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   `curve_share` for the cumulative share in the direction that `distribution.curve` names,
   and `weight` for the weight at the value of the point. `steps` of a series has the curve
   as it is drawn, as `[cases, value]` from the best value to 99.9% of the cases.
+- **Logging**: **BREAKING** `netlab.log_config.configure_from_env()` takes no
+  arguments. It reads `NETLAB_LOG_LEVEL` and uses `INFO` if the variable is blank
+  or unset. To choose the level in Python, call `set_global_log_level(level)`.
+- **SVG drawings**: **BREAKING** `GraphVisualizer.draw_box` in `netlab.visualize`
+  draws a stroke of width 1 and no longer takes `stroke_width`. `compute_bounds`
+  derives the padding from the node radius and half the group padding, so omit
+  the `padding` argument.
 - **Removed**: **BREAKING** `StudyPlan.source_paths` is gone. `StudyPlan.input_files` has
   the path and the SHA-256 of each input that the study used. It does not permit reading
   them, so pass the files as `inputs` to `preview` or `run_jobs` as before. In place of
@@ -424,12 +432,13 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   [Check a source before running](docs/cli.md#check-a-source-before-running).
 - **BGP in placements**: `placement` and `max_scale` questions, and gates of planned work, are
   answered for domains with `routing: bgp`, with the routes on which the network settles
-  after each failure, and need no timers. 0.11.0 refused them. If the outcome can depend
-  on earlier failures, the case has no result, and a work whose gate needs it does not
-  start. Backbone planes can thus be AS numbers that share one demand between two sites
-  and stand in for each other. With `ebgp_export: own` on the sites, no site carries
-  traffic from one plane to another. Planes, or sites, can also share one AS number. Sites
-  that do reach each other with `allowas_in: 1`. The Model page shows both fields in the card
+  after each failure. They need no timers. Without meshes, 0.11.0 refused these
+  questions. If the outcome can depend on earlier failures, the case has no result
+  and work whose gate needs it cannot start. Backbone planes with different AS
+  numbers can share traffic between two sites and stand in for each other.
+  With `ebgp_export: own` on the sites, no site carries traffic from one plane
+  to another. Planes or sites can also share an AS number. Sites that share
+  one can reach each other with `allowas_in: 1`. The Model page shows both fields in the card
   of a node that runs BGP and among the first fields of its record, as **eBGP export** and
   **Allowas-in**. See [Two sites over parallel backbone
   planes](docs/patterns.md#two-sites-over-parallel-backbone-planes).
@@ -460,7 +469,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   [What extra capacity buys](docs/studies.md#what-extra-capacity-buys).
 - **Study metrics for work**: `maintenance`, `health`, `campaigns` and `finish_by`
   compare variants. Name the plan, policy, campaign or field if the question has
-  several.
+  several. Use [`maintenance.max_concurrent`](metrics.md#simultaneous-maintenance-tasks)
+  to compare how many tasks each plan runs at once at its peak.
 - **Reuse of answers**: `run_jobs(previous=…)` takes over checked answers after a change of
   component prices or power, if the prepared model and the installed packages give the
   questions the same inputs.
@@ -598,8 +608,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   networks fills in as the records are read. See [See what a change of the network
   gives](ui/README.md#see-what-a-change-of-the-network-gives).
 - **Results and their model**: the pages of a result name the model that was run and can
-  run it again. If the model was read from a file, a run and a study plan keep its text,
-  checked against the digest of the file. **Use the model of this run** in the file menu
+  run it again. NetLab checks the original text against the file digest and saves
+  it in the run for a single model or in the plan for a file that declares a study.
+  **Use the model of this run** in the file menu
   copies it into the editor, where Undo takes it back, and a study with several sources
   offers a choice of row. The pages then also show which values of the model differ from
   the file on disk. Results, Study and Case show which input files have changed since
@@ -673,9 +684,11 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Studies with missing records**: `read_study` checks a saved study and keeps missing,
   foreign and damaged rows with their reasons, and `compare` uses the pairs that there are.
   `study_changes` compares the saved rows and settings of a study with its current file.
-- **Refused records**: `RecordError.issue` says in a code whether a file is a record of
-  another format, a damaged one or no record. See [saved
-  records](docs/python.md#run-model-jobs-in-python).
+- **Refused records**: `read_run` and `read_header` set `RecordError.issue["rule"]`
+  to `not-a-record` for an empty file or an unrecognized format, including another
+  schema, and to `record-damaged` for damage to a [run record](docs/python.md#run-model-jobs-in-python).
+- **Cached views**: `run_jobs(keep_screens=True)` saves the Study view and the first
+  page of each record in the workspace cache as the workers finish.
 - **Report of a running study**: the `published` event of `run_jobs` has the `report` of
   the study with the questions that its metrics read. `compare_report_selections` checks
   two resolved selections and locates a mismatch in the study source.
