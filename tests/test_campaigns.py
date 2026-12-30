@@ -397,7 +397,10 @@ def test_the_time_axis_shows_the_campaign_the_values_and_the_work_of_each_plan(c
 def test_the_time_axis_shows_when_each_element_failed(closed):
     down = {"change": {"down": {"nodes": ["A"], "links": [], "edges": []}}}
     drop = {"change": {"drop": {"nodes": ["B"], "links": [], "edges": []}}}
+    defect = {"kind": "value", "failure": "defect"}
     cut = {"failure": "cut", "effect": "drop", "element": {"node": "B"}}
+    outage_start = "34001/3"
+    outage = {"cause": cut, "interval": [outage_start, 12000]}
     last_position = closed._row["events"][-1]["position"]
     closed._row["events"] += [
         {
@@ -410,9 +413,9 @@ def test_the_time_axis_shows_when_each_element_failed(closed):
         }
         for position, (at, name, kind, cause, more) in enumerate(
             (
-                (3600, "A", "failed", "defect", down),
-                (10800, "A", "repaired", "defect", {}),
-                (Fraction(34001, 3), "B", "outage_start", {"cause": cut}, drop),
+                (3600, "A", "failed", defect, down),
+                (10800, "A", "repaired", defect, {}),
+                (outage_start, "B", "outage_start", outage, drop),
             ),
             start=last_position + 1,
         )
