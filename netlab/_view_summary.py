@@ -57,7 +57,16 @@ if TYPE_CHECKING:
     from .jobs import ModelJob
     from .metrics.losses import ClassLosses, EventShare, LimitLosses, PlacementLosses
     from .metrics.model import StaticStudy
-    from .results import Case, LspPlan, Outcome, Quantity, Run, TimeRun, _StateTask
+    from .results import (
+        Case,
+        Delay,
+        LspPlan,
+        Outcome,
+        Quantity,
+        Run,
+        TimeRun,
+        _StateTask,
+    )
     from .study import StudyReport
 
 _LEVEL = 0.9
@@ -477,20 +486,40 @@ def _limits_text(outcome: Outcome, study: StaticStudy) -> str:
     return f"{text}: {', '.join(map(limit_text, _broken_views(outcome, study)))}"
 
 
-def _delay_text(
-    study: StaticStudy, view: Mapping, held: bool, *, labelled: bool
+def _in_time_text(
+    within: Fraction | tuple[Fraction, Fraction],
+    offered: Fraction,
+    unit: str,
 ) -> str:
     from netlab_model import fraction_text
 
-    case, delay = study.worst_delay_case, study.worst_delay
-    assert case is not None and delay is not None
+    endpoints = within if isinstance(within, tuple) else (within,)
+    amount = " to ".join(fraction_text(end) for end in endpoints)
+    return f"{amount} of {fraction_text(offered)} {unit}"
+
+
+def _delay_reading_text(delay: Delay, unit: str) -> str:
+    from netlab_model import fraction_text
+
     assert delay.within is not None and delay.offered is not None
     group = "" if delay.demands is None else f" for {delay.demands}"
-    said = (
-        f"{fraction_text(delay.within.amount)} of "
-        f"{fraction_text(delay.offered.amount)} {delay.offered.unit}{group} "
+    if isinstance(delay.within, tuple):
+        low, high = delay.within
+        amount = low.amount, high.amount
+    else:
+        amount = delay.within.amount
+    return (
+        f"{_in_time_text(amount, delay.offered.amount, unit)}{group} "
         f"within {fraction_text(delay.limit.amount)} {delay.limit.unit}"
     )
+
+
+def _delay_text(
+    study: StaticStudy, view: Mapping, held: bool, *, labelled: bool
+) -> str:
+    case, delay = study.worst_delay_case, study.worst_delay
+    assert case is not None and delay is not None
+    said = _delay_reading_text(delay, case.rate_unit)
     # A broken limit is named with this share already.
     percent = delay_percentile(case.model, case.question)
     if held and percent != 100:
@@ -499,12 +528,14 @@ def _delay_text(
         return f" · {said}"
     causes = _case_causes(case, view, labelled=labelled)
     known = "worst" if _answered(study) is None else "worst answered"
+    if isinstance(study.least_delay_share, tuple):
+        known = "delay bound"
     return f" ({known}: case {view['ref']['offset']}, {causes}; {said})"
 
 
 def _fact(
     label: str | None,
-    value: Mapping | str | int | None = None,
+    value: Mapping | Sequence[Mapping] | str | int | None = None,
     *,
     metric: str | None = None,
     bound: str | None = None,
@@ -775,13 +806,24 @@ def _placement_facts(
         chosen = f" for {delay['demands']}" if delay["demands"] else ""
         within, offered = delay["within"], delay["offered"]
         if len(judged) > 1:
-            share = _exact(_amount(within) / _amount(offered))
+            least = study.least_delay_share
+            assert least is not None
+            bounded = isinstance(least, tuple)
+            if isinstance(least, tuple) and some:
+                share = _exact(least[1])
+            elif isinstance(least, tuple):
+                share = [
+                    _written(end, text)
+                    for end, text in zip(least, _percents(least), strict=True)
+                ]
+            else:
+                share = _exact(least)
             facts += [
                 # A case without an answer can have less in time.
                 _fact(
-                    f"Least in time{chosen}",
+                    f"Least in time{'' if bounded else chosen}",
                     share,
-                    bound="at_most" if some else "exact",
+                    bound="at_most" if some else None if bounded else "exact",
                     count=some,
                     case=case(delay["ref"]),
                 ),
@@ -3462,9 +3504,16 @@ def case_lines(outcome: Outcome, offset: int) -> list[str]:
     """Describe one static case: its size, its answer and what failed."""
     case = outcome.cases[offset]
     label = _study_label(case.study, case.state)
+    lines = answer_lines(case)
+    if case.has_delay_reading:
+        lines.extend(
+            _delay_reading_text(delay, case.rate_unit)
+            for delay in case.delay_within
+            if isinstance(delay.within, tuple)
+        )
     return [
         f"{outcome.name} case {offset}{label}, {size_text(case)}",
-        *(f"  {line}" for line in answer_lines(case)),
+        *(f"  {line}" for line in lines),
         *(
             f"  {name}"
             for name in _cause_names(case.causes)

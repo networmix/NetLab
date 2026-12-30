@@ -1249,6 +1249,14 @@ those that have more than 64 ends. `navigation.omitted` counts the rest by secti
 `offset`, `total` and `items`. For the next page, add the number of returned items to
 the offset.
 
+For a proved range of delivery within a delay limit, `Case.delay_within`
+gives two `Quantity` endpoints in `Delay.within` and two exact fractions in
+`Delay.share`. Exact readings use a single value. A `max_delay` violation
+has the corresponding range of late shares in `value`, in ascending order.
+`StaticStudy.least_delay_share` gives the least share over the answered cases.
+With overlapping ranges, its lower and upper bounds can come from different
+cases. `worst_delay_case` gives the case that proves the upper bound.
+
 Some sections of `facts` take another argument:
 
 - `segments` needs a physical object as `focus` and returns its whole route in order,

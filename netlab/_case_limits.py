@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from ._limits import delay_percentile, limit_unit
 from ._place_names import demand_labels
 from ._screen_loads import solved_again
-from ._view_summary import beside_limit, limit_text, limit_view
+from ._view_summary import _in_order, beside_limit, limit_text, limit_view
 from .views import _exact
 
 if TYPE_CHECKING:
@@ -30,7 +30,8 @@ def limits_view(
     A limit of the delay has the share in time there, and always ``within`` and
     ``offered``, the traffic in time and all of it, and ``late`` the demands that it
     leaves out. If the record cannot tell them, they are
-    None, ``can_find_late`` is true and ``late`` solves the case again.
+    None. For exact counts, ``can_find_late`` allows ``late`` to solve the case again.
+    A bounded count and share give the two endpoints. They do not identify late demands.
     """
     stated = outcome._limits
     if not stated or case.failure is not None:
@@ -59,11 +60,13 @@ def limits_view(
         }
         delay = delays.get(key) if bound == "max_delay" else None
         if delay is not None:
-            leaves = _covered(run, limit.rows, case)
-            found = _known_late(delay, leaves)
-            if found is None and late:
-                solved = solved or _in_time(run, outcome, study, case)
-                found = _late(leaves, solved, Fraction(limit.limit))
+            found = None
+            if not isinstance(delay.within, tuple):
+                leaves = _covered(run, limit.rows, case)
+                found = _known_late(delay, leaves)
+                if found is None and late:
+                    solved = solved or _in_time(run, outcome, study, case)
+                    found = _late(leaves, solved, Fraction(limit.limit))
             row |= _delay_row(delay, found, percentile / 100)
             if row["late"]:
                 labels = demand_labels(
@@ -119,6 +122,8 @@ def _covered(run: Run, chosen: Iterable[int] | None, case: Case) -> list[Leaf]:
 
 def _known_late(delay: Delay, leaves: list[Leaf]) -> list[tuple[Leaf, Fraction]] | None:
     """The late demands, if all traffic of the group is in time, or none, or it is one flow."""
+    if isinstance(delay.within, tuple):
+        return None
     if delay.within is None or delay.offered is None:
         return []
     missing = delay.offered.amount - delay.within.amount
@@ -169,14 +174,26 @@ def _delay_row(
         refusal = delay.refusal or {}
         return {"within": None, "offered": None, "reason": refusal.get("message")}
     unit = delay.offered.unit
+    within, share = delay.within, delay.share
+    bounded = isinstance(within, tuple)
+    if isinstance(share, tuple):
+        digits = _in_order([*(100 * end for end in share), 100 * least, 0, 100], 6)
+        value = [
+            {**_exact(end), "text": f"{text}%"}
+            for end, text in zip(share, digits[:2], strict=True)
+        ]
+    else:
+        value = _beside(share, least, None) if share is not None else None
     view: dict[str, Any] = {
-        "value": _beside(delay.within.amount / delay.offered.amount, least, None)
-        if delay.offered.amount
-        else None,
-        "within": _exact(delay.within.amount, unit),
+        "value": value,
+        "within": (
+            [_exact(end.amount, unit) for end in within]
+            if isinstance(within, tuple)
+            else _exact(within.amount, unit)
+        ),
         "offered": _exact(delay.offered.amount, unit),
         "late": None,
-        "can_find_late": late is None,
+        "can_find_late": late is None and not bounded,
     }
     if late is not None:
         late = sorted(late, key=lambda one: -one[1])

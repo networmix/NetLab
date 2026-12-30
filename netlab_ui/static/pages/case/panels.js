@@ -52,9 +52,14 @@ const limitName = ({ bound, text: said }) => said.replace(bound, text.limits.bou
 /** What the case has beside a limit. A rounded share that would read as the limit itself keeps its digits. */
 function besideLimit({ bound, value, limit }) {
   if (!value) return null;
-  const share = value.unit ? value.text : percent(value), said = share === percent(limit) ? value.text : share;
+  const share = one => one.unit ? one.text : percent(one);
+  const said = Array.isArray(value) ? joinedAmounts(value, one => one.text) :
+    share(value) === percent(limit) ? value.text : share(value);
   return bound === "max_delay" ? text.limits.inTime(said) : said;
 }
+/** Read both endpoints of a range, or the exact amount of a single observation. */
+const joinedAmounts = (value, format) => (Array.isArray(value) ? value : [value]).map(format).join(" to ");
+
 /** Whether the case keeps the limits of its question, or a line for each broken one. */
 export const verdictOf = ({ verdict, rows }) => verdict === "violated" ? rows.filter(one => one.broken).map(one => {
   const name = text.limits.bounds[one.bound] ?? one.bound;
@@ -66,8 +71,15 @@ export function limitsPanel({ limits, link, chosen, findLate, names = addresses 
   if (!limits) return [];
   const { rows } = limits, words = text.limits, said = one => {
     if (one.reason) return tip(element("span", {}, text.notCalculated), one.reason);
-    const value = one.value && tip(element("span", { class: "limit-value" }, one.value.text), exactText(one.value));
-    return one.offered ? [words.within(amount(one.within.approx), amount(one.offered.approx, one.offered.unit)), ...value ? [", ", value] : []] : value ?? "";
+    const value = one.value && tip(
+      element("span", { class: "limit-value" }, joinedAmounts(one.value, end => end.text)),
+      joinedAmounts(one.value, end => exactText(end)),
+    );
+    if (!one.offered) return value ?? "";
+    const bounded = Array.isArray(one.within);
+    const within = bounded ? joinedAmounts(one.within, end => exactText(end, false)) : amount(one.within.approx);
+    const offered = bounded ? exactText(one.offered) : amount(one.offered.approx, one.offered.unit);
+    return [words.within(within, offered), ...value ? [", ", value] : []];
   };
   const late = rows.filter(one => one.late?.total);
   return [

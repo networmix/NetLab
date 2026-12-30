@@ -437,6 +437,14 @@ others. When one of them fails, the other still gets its full 80 Gb/s, and the l
 
 ## Inspect and compare saved results
 
+A placement delay limit can have a proved range of rates in time. For
+example, `96 to 97 of 98 Gb/s within 4 ms` gives both ends of the count.
+`netlab inspect --question NAME --case N` displays the proved range for
+the selected case. The Cases table and its CSV give the reading under
+**In time**. The Case screen gives the corresponding range of shares.
+A range can decide whether the limit held, while leaving its exact
+delivery and late demands open.
+
 `netlab inspect RECORD` prints the summary of a saved run again. It needs only the
 record. For the [shared-duct
 example](../README.md#run-and-build-models-from-the-command-line), `netlab inspect

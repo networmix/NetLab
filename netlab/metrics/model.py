@@ -53,6 +53,7 @@ class StaticStudy:
     worst_delay_case: Case | None
     worst_delay: Delay | None
     _violations: tuple[dict[str, Any], ...] = field(repr=False)
+    least_delay_share: Fraction | tuple[Fraction, Fraction] | None = None
 
     @property
     def state(self) -> tuple[_StateTask, ...]:
@@ -156,17 +157,35 @@ def worst_scale_case(studies: Iterable[StaticStudy]) -> Case | None:
     )
 
 
-def _worst_delay(cases: tuple[Case, ...]) -> tuple[Case | None, Delay | None]:
-    least = None
+def _worst_delay(
+    cases: tuple[Case, ...],
+) -> tuple[Case | None, Delay | None, Fraction | tuple[Fraction, Fraction] | None]:
+    """Find the least share's bounds and the case proving its upper bound."""
+    low = high = None
     witness = group = None
     for case in cases:
         if not case.has_delay_bounds or case.failure is not None:
             continue
         for delay in case.delay_within:
             share = delay.share
-            if share is not None and (least is None or share < least):
-                least, witness, group = share, case, delay
-    return witness, group
+            if share is None:
+                continue
+            left, right = share if isinstance(share, tuple) else (share, share)
+            low = left if low is None else min(low, left)
+            if (
+                high is None
+                or right < high
+                or (
+                    right == high
+                    and left == right
+                    and group is not None
+                    and isinstance(group.within, tuple)
+                )
+            ):
+                high, witness, group = right, case, delay
+    if low is None or high is None:
+        return None, None, None
+    return witness, group, low if low == high else (low, high)
 
 
 def _static_studies(outcome: Outcome) -> tuple[StaticStudy, ...]:
@@ -188,7 +207,7 @@ def _static_studies(outcome: Outcome) -> tuple[StaticStudy, ...]:
                 key=_scale_key,
                 default=None,
             )
-        delay_case, delay = _worst_delay(judged)
+        delay_case, delay, least = _worst_delay(judged)
         studies.append(
             StaticStudy(
                 name,
@@ -203,6 +222,7 @@ def _static_studies(outcome: Outcome) -> tuple[StaticStudy, ...]:
                     for row in violations
                     if row["study"] == name and row["state"] == state
                 ),
+                least,
             )
         )
     return tuple(studies)

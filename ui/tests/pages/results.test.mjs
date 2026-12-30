@@ -586,6 +586,14 @@ test("a case starts with its limits, and names the demands that are late", () =>
   const unknown = { ...rows[2], late: null, can_find_late: true };
   assert.match(shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows: [unknown] } })), /Find late demands$/);
   assert.deepEqual(limitsPanel({ ...parts, limits: null }), []);
+  const bounded = {
+    ...rows[2], late: null,
+    within: [{ ...rate(96), exact: "96/1" }, { ...rate(97), exact: "97/1" }],
+    offered: { ...rate(98), exact: "98/1" },
+    value: [{ ...exact("48/49"), text: "97.959184%" }, { ...exact("97/98"), text: "98.979592%" }],
+  };
+  assert.match(shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows: [bounded] } })), /96 to 97 of 98 Gb\/s in time, 97.959184% to 98.979592%/);
+  assert.match(verdictOf({ verdict: "violated", rows: [bounded] })[0], /97.959184% to 98.979592% in time/);
 });
 
 test("a demand is told from the others between its ends wherever it is named", () => {
@@ -708,6 +716,7 @@ test("a value of an answer stands with its whole, the draws behind it, its inter
   assert.deepEqual(shown(worst), ["Largest loss 2 Gb/s (25.0%), case 3 · Delivered in this case 6 of 8 Gb/s · BAC 87.5%", []]);
   assert.equal(shown([fact("Delivered in time", rate(14), { of: rate(38) }), fact("max_delay", { exact: "2/1", approx: 2, unit: "ms", text: "2 ms" }), fact("Needed in time", { ...share(0.3), text: "30%" }, { bound: "at_least" })])[0],
     "Delivered in time 14 of 38 Gb/s · max_delay 2 ms · Needed in time at least 30%");
+  assert.equal(shown([fact("Delivered in time", [rate(96), rate(97)], { of: rate(98) })])[0], "Delivered in time 96 to 97 of 98 Gb/s");
   assert.equal(shown([fact("Capacity", { ...rate(16), text: "16 Gb/s" }), fact("Scale across the boundary", { exact: "2/1", approx: 2, unit: null, text: "2" }, { bound: "at_most" }), fact("Needed at scale 1.25", { ...rate(10), text: "10 Gb/s" })])[0], "Capacity 16 Gb/s · Scale across the boundary up to 2 · Needed at scale 1.25: 10 Gb/s");
   // Over cases of which some have no answer, a largest or least value is a bound, and the numbers of its case are not.
   const answered = { count: 6, total: 8, kind: "cases answered" };

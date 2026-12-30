@@ -162,21 +162,26 @@ class Delay:
 
     ``key`` is the place of the limit in the question's list and ``demands`` says
     what it selects. Both are None for a single number, which covers every demand.
+    A pair in `within` or `share` gives the proven lower and upper bounds.
     """
 
     key: int | None
     demands: str | None
     limit: Quantity
-    within: Quantity | None = None
+    within: Quantity | tuple[Quantity, Quantity] | None = None
     delivered: Quantity | None = None
     offered: Quantity | None = None
     refusal: Mapping[str, Any] | None = None
 
     @property
-    def share(self) -> Fraction | None:
-        if self.within is not None and self.offered is not None and self.offered.amount:
-            return self.within.amount / self.offered.amount
-        return None
+    def share(self) -> Fraction | tuple[Fraction, Fraction] | None:
+        if self.within is None or self.offered is None or not self.offered.amount:
+            return None
+        offered = self.offered.amount
+        if isinstance(self.within, tuple):
+            lower, upper = self.within
+            return lower.amount / offered, upper.amount / offered
+        return self.within.amount / offered
 
 
 def _fraction(value: _Amount | None) -> Fraction | None:
@@ -405,7 +410,9 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
             for step in place["key_path"]
         ),
     )
-    warning: QuantityWarning | UnpairedLinkEnds | RefusedRouteWarning | UnroutedLinkWarning
+    warning: (
+        QuantityWarning | UnpairedLinkEnds | RefusedRouteWarning | UnroutedLinkWarning
+    )
     if record["code"] == "unpaired-link-ends":
         ends = tuple(
             UnpairedEnd(
@@ -1311,12 +1318,18 @@ class Case:
         for group, (key, chosen, limit) in zip(groups, self._delay_bounds, strict=True):
             quantity = Quantity(limit, self._time_unit)
             if "within" in group:
+                within = group["within"]
+                if isinstance(within, (list, tuple)):
+                    lower, upper = within
+                    reading = self._rate(lower), self._rate(upper)
+                else:
+                    reading = self._rate(within)
                 readings.append(
                     Delay(
                         key,
                         chosen,
                         quantity,
-                        self._rate(group["within"]),
+                        reading,
                         self._rate(group["delivered"]),
                         self._rate(group["offered"]),
                     )
@@ -2487,6 +2500,12 @@ class Outcome:
         """
         from netlab_model import read_fraction
 
+        def value(number: Any) -> Fraction | tuple[Fraction, Fraction]:
+            if isinstance(number, (list, tuple)):
+                lower, upper = number
+                return read_fraction(lower), read_fraction(upper)
+            return read_fraction(number)
+
         if self._inner is not None:
             assert self._model is not None
             if not self._inner.get("violations"):
@@ -2495,7 +2514,7 @@ class Outcome:
             return tuple(
                 {
                     **named_violation(_facts(row), limits),
-                    "value": read_fraction(row["value"]),
+                    "value": value(row["value"]),
                     "limit": read_fraction(row["limit"]),
                 }
                 for row in self._inner.get("violations", ())
@@ -2514,7 +2533,7 @@ class Outcome:
                 "study": witness.study,
                 "case": witness.case,
                 "bound": witness.bound,
-                "value": Fraction(witness.value),
+                "value": value(witness.value),
                 "limit": Fraction(witness.limit),
             }
             if witness.key is not None:

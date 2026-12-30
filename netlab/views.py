@@ -634,6 +634,11 @@ def _static_study(
     if delay is not None and study.worst_delay is not None:
         result["worst_delay"] = {
             "ref": _case_ref(delay, positions[id(delay)]),
+            **(
+                {"least_share": json_value(study.least_delay_share)}
+                if isinstance(study.least_delay_share, tuple)
+                else {}
+            ),
             **_fields(
                 study.worst_delay,
                 "key",
@@ -808,6 +813,7 @@ def _witness(item: Mapping, rate_unit: str | None) -> dict:
     from netlab_model import QUESTION_LIMITS, read_fraction
 
     bound = item["bound"]
+    value = item["value"]
     if bound not in QUESTION_LIMITS:
         raise ValueError(f"Unknown violation bound {bound!r}")
     # Delay violations compare shares of late traffic, not durations.
@@ -815,7 +821,11 @@ def _witness(item: Mapping, rate_unit: str | None) -> dict:
     return {
         **_items(item, "bound", "key", "demands"),
         **({"edge": _element(item["edge"])} if "edge" in item else {}),
-        "value": _exact(read_fraction(item["value"]), unit),
+        "value": (
+            [_exact(read_fraction(end), unit) for end in value]
+            if isinstance(value, (list, tuple))
+            else _exact(read_fraction(value), unit)
+        ),
         "limit": _exact(read_fraction(item["limit"]), unit),
     }
 

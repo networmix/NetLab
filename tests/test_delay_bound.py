@@ -41,7 +41,7 @@ from netlab.metrics.model import (
     scale_worst_case,
 )
 from netlab.results import Case, Delay, Quantity, Run
-from netlab.run_record import _seal_record
+from netlab.run_record import _content_digest, _seal_record
 from netlab.views import summary_text, summary_view
 from tests.record_samples import (
     answer_of,
@@ -199,6 +199,7 @@ def _merge_then_split():
                 "demands": "d",
                 "failures": "cut",
                 "max_delay": 4,
+                "delay_percentile": 50,
             }
         },
     }
@@ -1242,3 +1243,95 @@ def test_published_limit_must_match_the_position_in_the_model(tmp_path):
     question["expected"]["answer_sha256"] = fingerprint(document)
     with pytest.raises(ValueError, match="max_delay"):
         _seal_record(record)
+
+
+def test_checked_delay_bounds_keep_both_endpoints(delay_wire, tmp_path):
+    changed = deepcopy(delay_wire)
+    question = "ny-chi-10ms"
+    answer = answer_of(changed, question)
+    counts = measured_column(answer, "case.delay_within", 5)[0][0]
+    counts["within"] = [39, 41]
+    row = next(row for row in answer["violations"] if row["case"] == 5)
+    row["value"] = ["39/80", "41/80"]
+    outcome = _outcome(changed, question)
+    outcome["expected"]["answer_sha256"] = fingerprint(
+        outcome["observation"]["document"]
+    )
+    changed["content_sha256"] = _content_digest(changed)
+    record = _record_file(tmp_path / "bounded.json", changed)
+    case = record[question].cases[5]
+    (delay,) = case.delay_within
+    assert delay.within == (
+        Quantity(Fraction(39), "Gb/s"),
+        Quantity(Fraction(41), "Gb/s"),
+    )
+    assert delay.share == (Fraction(39, 80), Fraction(41, 80))
+    row = next(row for row in record[question].violations if row["case"] == 5)
+    assert row["value"] == (Fraction(39, 80), Fraction(41, 80))
+
+
+@pytest.mark.parametrize(("percentile", "verdict"), [(30, "held"), (70, "violated")])
+def test_bounded_delay_in_readers_and_exports(tmp_path, capsys, percentile, verdict):
+    from csv import DictReader
+    from io import StringIO
+
+    from netlab._case_limits import limits_view
+    from netlab.cli import main
+    from netlab.views import ScreenStudy, case_view, screen_summary, table_view
+
+    model = _merge_then_split()
+    model["questions"]["refused"]["delay_percentile"] = percentile
+    job = ModelJob("delay", model, tmp_path / "delay.json", workers=1)
+    result = run_jobs([job])["delay"]
+    reopened = read_run(job.output)
+    for record in (result, reopened):
+        outcome = record["refused"]
+        assert outcome.verdict == verdict
+        case = outcome.cases[1]
+        (delay,) = case.delay_within
+        share = Fraction(1, 3), Fraction(2, 3)
+        assert delay.share == outcome.static_studies[0].least_delay_share == share
+        assert [row["value"] for row in outcome.violations] == (
+            [share] if verdict == "violated" else []
+        )
+        (limit,) = limits_view(record, outcome, 0, case, late=True)["rows"]
+        assert [part["exact"] for part in limit["within"]] == ["1/1", "2/1"]
+        assert [part["exact"] for part in limit["value"]] == ["1/3", "2/3"]
+        assert limit["late"] is None and not limit["can_find_late"]
+        view = case_view(outcome, 1)
+        if verdict == "violated":
+            (violation,) = view["violations"]
+            assert [part["exact"] for part in violation["value"]] == ["1/3", "2/3"]
+        assert "1 to 2 of 3 Gb/s within 4 ms" in answer_text(record, "refused")[0]
+    main(["inspect", str(job.output), "--question", "refused", "--case", "1"])
+    assert "1 to 2 of 3 Gb/s within 4 ms" in capsys.readouterr().out
+    study = ScreenStudy.from_summaries([screen_summary(reopened)])
+    query = {"selection": {"question": "refused"}, "table": "cases"}
+    table = table_view(study, **query)
+    row = next(row for row in table["rows"] if row["case"] == 1)
+    assert row["in_time"] == "1 to 2 of 3 Gb/s within 4 ms"
+    exported = DictReader(StringIO(table_view(study, **query, format="csv")))
+    assert (
+        next(row for row in exported if row["case"] == "1")["in_time"] == row["in_time"]
+    )
+
+
+def test_least_timely_share_can_take_its_endpoints_from_different_cases():
+    from types import SimpleNamespace
+
+    from netlab.metrics.model import _worst_delay
+
+    limit, offered = Quantity(Fraction(3), "ms"), Quantity(Fraction(10), "Gb/s")
+
+    def case(low, high):
+        within = Quantity(Fraction(low), "Gb/s"), Quantity(Fraction(high), "Gb/s")
+        delay = Delay(None, None, limit, within, offered, offered)
+        return SimpleNamespace(
+            has_delay_bounds=True, failure=None, delay_within=(delay,)
+        )
+
+    first, second = case(5, 8), case(6, 7)
+    for cases in ((first, second), (second, first)):
+        found, delay, least = _worst_delay(cases)
+        assert found is second and delay is second.delay_within[0]
+        assert least == (Fraction(1, 2), Fraction(7, 10))

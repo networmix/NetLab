@@ -3,7 +3,7 @@ import { element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricText } from "../../metrics/text.js";
 import { readingText } from "../../metrics/reading.js";
-import { readableReadingFormatter } from "../../quantity.js";
+import { exactText, readableReadingFormatter } from "../../quantity.js";
 import { text } from "./text.js";
 
 /** The words of a line as NetLab prints them. A name keeps its spelling. */
@@ -14,6 +14,10 @@ export function answerLine({ text: said, name, capitalize }) {
 
 /** A value, or the part of a whole in the unit of both. */
 function amountText({ value, bound, of }) {
+  if (Array.isArray(value)) {
+    if (of) return text.ofWhole(value.map(end => exactText(end, false)).join(" to "), exactText(of));
+    return value.map(end => end.text ?? readingText({ value: end })).join(" to ");
+  }
   if (value === null || typeof value !== "object") return String(value ?? "");
   if (value.text) return readingText({ value, bound }, { format: () => [value.text] });
   if (!value.unit) return readingText({ value, bound });

@@ -833,6 +833,8 @@ def _base_rows(
             base["_loss_reading"] = loss, lower_bound
             if table == "runs" and lower_bound:
                 base["recorded_loss"] = loss
+        if table == "cases" and observation.in_time is not None:
+            base["in_time"] = observation.in_time
         if table in {"cases", "case_summary"}:
             key = "excused_volume" if ref.timed else "excused"
             base[key] = observation.readings.get(key, unavailable)
@@ -2318,6 +2320,8 @@ def table_view(
             case_readings=case_readings,
         )
     )
+    if table == "cases" and any("in_time" in row for row in bases):
+        columns = (*columns, Column("in_time", "In time", groupable=False))
     if table == "runs" and any("recorded_loss" in row for row in bases):
         columns = (
             *columns,

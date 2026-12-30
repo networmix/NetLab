@@ -560,6 +560,7 @@ class Observation:
     # Whether a run of the same study follows several events in place of one failure.
     several_events: bool = False
     time_gap: ReadingGap | None = None
+    in_time: str | None = None
 
     @property
     def time_stop(self) -> Object | None:
@@ -802,6 +803,36 @@ def _scale(case: Object, selected: Case) -> Reading:
     return Reading(scale, digits=scale_digits(scale, refused))
 
 
+def _case_in_time(answer: Object, case: Object) -> str | None:
+    """The exact or bounded rate within each recorded delay limit."""
+    from netlab_model import fraction_text, read_fraction
+
+    from ._view_summary import _in_time_text
+
+    readings = case.get("delay_within")
+    if not readings:
+        return None
+    unit, quantum = answer["rate_unit"], read_fraction(answer["q"])
+    result = answer["result"]
+    lines = []
+    for group, limit in zip(readings, result["delay_bounds"], strict=True):
+        if "within" not in group:
+            continue
+        count = group["within"]
+        if isinstance(count, (list, tuple)):
+            lower, upper = count
+            within = lower * quantum, upper * quantum
+        else:
+            within = count * quantum
+        amount = _in_time_text(within, group["offered"] * quantum, unit)
+        chosen = (
+            f" for {', '.join(limit['demands'])}" if limit["key"] is not None else ""
+        )
+        limit_amount = fraction_text(read_fraction(limit["limit"]))
+        lines.append(f"{amount}{chosen} within {limit_amount} {result['time_unit']}")
+    return " · ".join(lines) or None
+
+
 def _static(
     answer: Object,
     observation: Object,
@@ -867,6 +898,7 @@ def _static(
         cause_weights,
         failure=case.get("failed", {}).get("message"),
         has_loads=has_loads,
+        in_time=_case_in_time(answer, case),
     )
 
 
@@ -1335,6 +1367,7 @@ def pack_summary(row: ScreenRow) -> Object:
                 has_loads=entry.has_loads,
                 **({"several_events": True} if entry.several_events else {}),
                 **({"group_keys": list(entry.group_keys)} if entry.group_keys else {}),
+                **({"in_time": entry.in_time} if entry.in_time is not None else {}),
                 time_stop=entry.time_stop,
                 cause_weights=None
                 if entry.cause_weights is None
@@ -1370,7 +1403,7 @@ def pack_summary(row: ScreenRow) -> Object:
 _SUMMARY_FIELDS = {item.name for item in fields(ScreenRow)} | {"failure_wires"}
 _OBSERVATION_FIELDS = (
     {item.name for item in fields(Observation)}
-    - {"group_keys", "several_events", "time_gap"}
+    - {"group_keys", "several_events", "time_gap", "in_time"}
 ) | {"time_stop"}
 
 
@@ -1497,6 +1530,7 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
                 tuple(item.get("group_keys", ())),
                 item.get("several_events", False),
                 _read_time_gap(item.get("time_stop")),
+                item.get("in_time"),
             )
             for item in row["observations"]
         ),

@@ -64,6 +64,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Failure events**: `TimeRun.events` identifies case, campaign value and random
   process failures in a structured `cause`. A failure set can share a name with
   the failed element.
+- **Delay limits**: Placement can judge a limit from a proved range of timely
+  delivery. The readers give both endpoints in Python, in text, in Case and
+  Results and in the Cases table and its CSV.
 
 - **Capacities from `sizing`**: **BREAKING** the same recipe can give the links of a site other
   capacities, and so another cost and other losses. The step now sizes for the whole shortest
