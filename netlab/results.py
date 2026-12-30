@@ -309,8 +309,10 @@ def _warning_records(
 
     from ._model_warnings import (
         RefusedRouteWarning,
+        UnroutedLinkWarning,
         platform_warnings,
         route_warnings,
+        unrouted_link_warnings,
     )
 
     records = []
@@ -318,8 +320,18 @@ def _warning_records(
         *model.warnings,
         *platform_warnings(model),
         *route_warnings(model),
+        *unrouted_link_warnings(model),
     ):
         warning = replace(warning, place=locate(warning.place))
+        if isinstance(warning, UnroutedLinkWarning):
+            records.append(
+                {
+                    "code": warning.code,
+                    "place": _issue_place(warning.place, warning.code),
+                    "record": warning.record,
+                }
+            )
+            continue
         if isinstance(warning, QuantityWarning):
             row = {
                 "code": warning.code,
@@ -381,7 +393,7 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
         read_fraction,
     )
 
-    from ._model_warnings import RefusedRouteWarning
+    from ._model_warnings import RefusedRouteWarning, UnroutedLinkWarning
 
     place = record["place"]
     location = Place(
@@ -393,7 +405,7 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
             for step in place["key_path"]
         ),
     )
-    warning: QuantityWarning | UnpairedLinkEnds | RefusedRouteWarning
+    warning: QuantityWarning | UnpairedLinkEnds | RefusedRouteWarning | UnroutedLinkWarning
     if record["code"] == "unpaired-link-ends":
         ends = tuple(
             UnpairedEnd(
@@ -415,6 +427,8 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
         warning = RefusedRouteWarning(
             place=location, **{**facts, "as_path": tuple(record["as_path"])}
         )
+    elif record["code"] == UnroutedLinkWarning.code:
+        warning = UnroutedLinkWarning(location, record["record"])
     else:
         warning = QuantityWarning(
             record["code"],

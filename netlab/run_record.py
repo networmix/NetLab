@@ -1089,6 +1089,8 @@ class _CheckedModel:
 
 
 def _readable_warning(warning: object) -> bool:
+    from ._model_warnings import UnroutedLinkWarning
+
     if (
         not isinstance(warning, dict)
         or not {"code", "place", "record"} <= warning.keys()
@@ -1100,6 +1102,8 @@ def _readable_warning(warning: object) -> bool:
         or not _input_name(warning["record"])
     ):
         return False
+    if warning["code"] == UnroutedLinkWarning.code:
+        return warning.keys() == {"code", "place", "record"}
     if warning["code"] in (
         "traffic-exceeds-links",
         "power-max-below-power",

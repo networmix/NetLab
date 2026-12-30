@@ -181,12 +181,6 @@ These items are not scheduled. Each entry says what the item is and why it waits
   in node order. Check that opening all nodes preserves the endpoints and the ability to select each link.
   [Schematic layout](../netlab_ui/static/map/layout.js)
 
-- **Warn about links with no route in a conduit-cut study.** A link with no `via` has no conduit route
-  and cannot be reached by that kind of failure. In a backbone study while 0.12.0 was prepared, `BAC` rose
-  from 0.733 to 0.990 solely because the added lines had no `via`. In the checks before a run, flag links
-  that no mode of the study can reach when comparable links between the same places can be cut. Keep the
-  warning silent for links within a building and check it against studies with other failure selectors.
-
 - **Show forwarding recovery after an outage by router.** For an interval with loss after an outage ends,
   [the Case map](../netlab/_screen_case.py) says `Forwarding updates by router were not recorded`.
   Recorded snapshots and aggregate recovery cannot establish when each router stopped using its old

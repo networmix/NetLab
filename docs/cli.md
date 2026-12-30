@@ -24,6 +24,11 @@ build steps, and `--deadline SECONDS` limits their time. Warnings about the mode
 stderr. So does a warning for each name that a step with `unused_names: allow` left out in every
 row, such as a misspelt role in the `platforms` of `equipment`.
 
+When a declared failure can cut a physical route between two sites, checking the
+model also warns about links between those sites without a `via`. Write the actual
+carrier in `via` so its cuts reach the link. Links within a site need no route for this
+check.
+
 With `--json` each row has its `warnings` and its full `topology`, as Python's
 `topology_view(topology(model))` gives it. Names left out in every row are listed in
 `unused_names`, each with its `step`, `option`, `name` and `message`. For a limited part of a large network, use

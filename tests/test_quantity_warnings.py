@@ -18,6 +18,27 @@ network:
 demands: {flow: {source: A, destination: B, rate: 6, scale: 2}}
 """
 
+_CUT = """units: {rate: Gb/s, resolution: 1}
+physical:
+  east:
+    physical: {room1: {}, room2: {}}
+  west: {}
+  duct: {ends: [east, west]}
+network:
+  nodes:
+    a: {location: east/room1}
+    b: {location: west}
+    c: {location: east/room2}
+  links:
+    main: {ends: [a, b], capacity: 10, via: duct}
+    spare: {ends: [a, b], capacity: 10}
+    local: {ends: [a, c], capacity: 10}
+domains: {transport: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {flow: {source: a, destination: b, rate: 6}}
+failures: {cut: {physical: duct}}
+questions: {fit: {type: placement, demands: flow, failures: cut}}
+"""
+
 
 @pytest.mark.parametrize("with_question", [False, True])
 def test_model_check_run_and_preview_warn_with_same_values(
@@ -74,3 +95,21 @@ questions: {busy: {type: placement, demands: flow}}
         assert place == expected["place"]
         prefix = f"{place['source']}:{place['line']}:{place['column']}: "
         assert prefix + actual["message"] == expected["message"]
+
+
+def test_conduit_cut_warns_only_about_link_without_an_inter_site_route(tmp_path, capsys):
+    source = tmp_path / "cut.yaml"
+    source.write_text(_CUT, encoding="utf-8")
+    (warning,) = warnings(read_model(source))
+    assert (warning["code"], warning["record"]) == ("unrouted-inter-site-link", "spare")
+    assert "write it in via" in warning["message"]
+    assert warning["place"]["source"] == str(source)
+
+    main(["run", str(source), "--output-dir", str(tmp_path / "out"), "--json"])
+    row = json.loads(capsys.readouterr().out)["data"]["rows"][0]
+    assert row["warnings"] == [warning]
+    (record,) = (tmp_path / "out").glob("*.run.json")
+    assert list(read_run(record).warnings) == [warning]
+
+    source.write_text(_CUT.replace("physical: duct", "physical: west"), encoding="utf-8")
+    assert not warnings(read_model(source))
