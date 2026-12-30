@@ -8849,6 +8849,8 @@ def check_run_event_return(
         run = page.locator(".page.run")
         order = run.locator('[data-action="run-sort-time"]')
         limits = button(run, "Time range")
+        # What the page draws late would move the table after its place was noted.
+        all_read(page)
         expect(order).to_be_visible()
         limits.click()
         order.evaluate("el => el.scrollIntoView({block: 'center'})")
