@@ -197,9 +197,9 @@ network view. Each input file has the digest of the bytes that were parsed. If
 the text of the model file differs from the effective model,
 `provenance.source_text` keeps it too, so that the file can be restored from
 the record. The plan of a declared study has the text of the file that declares
-it, in `source_texts`. For the other files that the study reads, such as its
-libraries and results, the plan has only the kind, the path and the digest, in
-the `files` of each row.
+it, in `source_texts`. The other files that the study reads, such as its
+libraries and results, are not copied. The `files` of each row name them with
+their kind, path and digest.
 
 A row built by a recipe also has the files that its steps read, in order, and
 for each step its parameters, the digests of its input and output, and the time
