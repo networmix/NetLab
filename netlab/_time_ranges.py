@@ -169,7 +169,7 @@ def _probe_time(
                 source.name,
                 files[0]["sha256"],
                 _digest(document.encode()),
-                run_packages(built=False, timed=True),
+                run_packages(built=False),
             )
             prepare_seconds = perf_counter() - start
             first = _Part(attempt, runs.run_range(0, sample_runs))
@@ -213,7 +213,7 @@ def _time_range(
 
         if (
             _digest(source_bytes) != attempt.source_digest
-            or run_packages(built=False, timed=True) != attempt.packages
+            or run_packages(built=False) != attempt.packages
         ):
             raise PublicationError("Time run inputs or package identities changed")
         model = build_model(
@@ -247,7 +247,7 @@ def _finish_time(
     prepared, _prepared = _prepared, None
     if prepared is None or prepared.attempt != attempt:
         raise PublicationError("Time run preparation is absent from its worker")
-    if run_packages(built=False, timed=True) != attempt.packages:
+    if run_packages(built=False) != attempt.packages:
         raise PublicationError("Time run package identities changed before assembly")
     position = 0
     for part in parts:

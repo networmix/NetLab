@@ -53,7 +53,7 @@ def _without_times(value):
         return {
             key: _without_times(item)
             for key, item in value.items()
-            if key not in ("duration", "content_sha256", "row", "created_at")
+            if key not in ("duration", "content_sha256", "created_at")
         }
     return (
         [_without_times(item) for item in value] if isinstance(value, list) else value
@@ -61,9 +61,9 @@ def _without_times(value):
 
 
 def test_a_run_writes_the_record_of_the_strict_way(tmp_path, monkeypatch):
-    _, plain = _seal(tmp_path, "plain")
+    _, plain = _seal(tmp_path, "row")
     monkeypatch.setenv("NETLAB_CHECK_EVERY_BUILD", "1")
-    _, strict = _seal(tmp_path, "strict")
+    _, strict = _seal(tmp_path, "row")
     assert _without_times(plain.record) == _without_times(strict.record)
 
 

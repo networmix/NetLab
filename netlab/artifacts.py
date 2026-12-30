@@ -31,7 +31,7 @@ _RUN_MODULES = {
     "netgraph-core": "netgraph_core",
 }
 _INSTALLATION_CHANGED = "installation changed during the run"
-_SOLVE_PACKAGES = ("netlab", "netlab-model", "ngraph", "netgraph-core")
+_SOLVE_PACKAGES = ("netlab", "netlab-model", "ngraph", "netgraph-core", "netlab-sim")
 _BUILD_PACKAGES = ("netlab", "netlab-model", "netlab-topogen")
 
 
@@ -439,15 +439,11 @@ def _installed_identity(
     return identity
 
 
-def run_packages(
-    *, built: bool, timed: bool = False
-) -> dict[str, dict[str, str | None]]:
+def run_packages(*, built: bool) -> dict[str, dict[str, str | None]]:
     """Identify the packages of a producer, as they were when it imported NetLab."""
     from . import _IMPORTED_RECORDS
 
     required = _BUILD_PACKAGES if built else _SOLVE_PACKAGES
-    if timed:
-        required += ("netlab-sim",)
     return {
         package: _installed_identity(package, expected=_IMPORTED_RECORDS)
         for package in required
@@ -455,7 +451,7 @@ def run_packages(
 
 
 def recheck_run_packages(
-    expected: Mapping[str, Mapping[str, str | None]], *, built: bool, timed: bool
+    expected: Mapping[str, Mapping[str, str | None]], *, built: bool
 ) -> list[str]:
     """Verify the installation still matches the producers just before publication."""
     from . import _IMPORTED_RECORDS
@@ -463,8 +459,6 @@ def recheck_run_packages(
     required: set[str] = set(_SOLVE_PACKAGES)
     if built:
         required.update(_BUILD_PACKAGES)
-    if timed:
-        required.add("netlab-sim")
     if required != expected.keys():
         return [
             "Worker result has different package identities than its stages require"

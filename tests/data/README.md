@@ -18,7 +18,7 @@ Static questions:
 | `models/mini_dcbb.yaml` | Two backbone planes with two paths each, and a variable for the capacity of the second path |
 | `models/uncertain_demand.yaml` | A study of three capacities under a drawn demand, with a limit on the share of loss |
 
-Questions of loss over time, which need NetLab-Sim:
+Time questions, solved by NetLab-Sim:
 
 | Fixture | Used for |
 | --- | --- |

@@ -574,6 +574,17 @@ class StaticSelection(Mapping[str, bool]):
         return len(self._enabled)
 
 
+def _read_offset(value: object, name: str) -> Fraction:
+    """Read an instant that is given as a number in the run's time unit."""
+    from netlab_model import read_fraction
+
+    if type(value) not in (int, float, Fraction) or (
+        type(value) is float and not isfinite(value)
+    ):
+        raise ValueError(f"{name}: expected a finite number, got {value!r}")
+    return read_fraction(cast(_Offset, value))
+
+
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
     """What a time run keeps: its delivery, forwarding tables and link loads.
@@ -1903,10 +1914,7 @@ class TimeLoads:
         """
         from netlab_model import read_fraction
 
-        if type(offset) not in (int, float, Fraction) or (
-            type(offset) is float and not isfinite(offset)
-        ):
-            raise ValueError(f"offset: expected a finite number, got {offset!r}")
+        instant = _read_offset(offset, "offset")
         if self.status != "observed":
             return LoadReading(self.status)
         position = self._source.positions.get((link, from_, to))
@@ -1914,7 +1922,6 @@ class TimeLoads:
             return LoadReading("not_selected")
         run = self._row["run"]
         covered = tuple(map(read_fraction, run["covered"]))
-        instant = read_fraction(offset)
         if not covered[0] <= instant < covered[1]:
             return LoadReading(
                 "outside_coverage",

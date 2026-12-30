@@ -1,10 +1,10 @@
 # Failure policies for a model study
 
 A failure policy lists modes, such as "one router fails" or "one cable is cut",
-and gives each a weight. The chance of a mode is its share of the total weight. The
-designs of a study often differ in equipment, and policies
-written for each of them separately are then hard to compare: a design with twice
-as many routers should also lose a router twice as often.
+and gives each a weight. The chance of a mode is its share of the total weight. Designs
+with different equipment need a common total to compare those chances. For example,
+twice as many routers with the same per-router failure rate give twice the weight to
+the mode in which a router fails.
 `netlab.failure_law.build_failure_policies` writes the policies of all designs
 together, from one table of failure rates and on one scale of weights.
 
@@ -61,10 +61,10 @@ zero and no failures.
 The rate of cuts along a road is usually known per kilometre. For such a mode write
 `physical`, `any: 1` and `weight_by: length`. The weight of the mode is then the total
 length of the pool times the intensity, and a longer segment is cut more often in
-proportion. No other `weight_by` is accepted. The rate is per unit of length of the
-model, per kilometre unless `units.length` is `m`. Lengths are not converted, so all
-designs of a row that has such a mode must use the same unit, and other rows are
-refused.
+proportion. Each selected element needs a length. This is the only supported form of
+`weight_by`. Give the rate per kilometre, or per metre if `units.length` is `m`.
+Lengths are not converted. When the law includes a length-weighted mode, the
+function refuses to compare designs that use different length units.
 
 The common total is the largest total weight among the designs. Every policy ends
 with a mode without failures that makes up the difference to it, even when that is
@@ -75,12 +75,13 @@ time](../metrics.md#shares-of-events-and-shares-of-time).
 ## Rates
 
 Give a `Rate` for every mode, including one whose pool is empty in some design. Its
-`source` says where the frequency comes from and must not be empty. With a
-`repair_time` the intensity is the frequency times the repair time, and without one it
-is the frequency alone. State repair times for all modes or for none: a table that has
-only some is refused, and the error names the modes without one. All frequencies and
-repair times must use the same unit of time, which the function cannot check. Rates
-that leave every design with a total of zero are refused too.
+`source` must name where the frequency comes from. Frequency and repair time must be
+finite and nonnegative. With a `repair_time` the intensity is the frequency times the
+repair time, and without one it is the frequency alone. Use the same time unit
+throughout, for example failures per hour and repair times in hours. The function
+does not check units. Give repair times for all modes or omit them for all modes. If
+only some are given, the error names the modes missing one. At least one design must
+have a positive total weight.
 
 Weights are exact. A Python float is read as the decimal number that it prints, so
 `0.1` is one tenth. Use `Decimal` for more digits than a float keeps and `Fraction`

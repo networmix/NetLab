@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 import yaml
 
-from netlab import TimeSelection, read_run
+from netlab import TimeSelection, read_plan, read_run
 from netlab._view_summary import loss_places
 from netlab.cli import main
 from netlab.results import TimeRun
@@ -153,10 +153,16 @@ def test_exceeded_size_limit_is_named(monkeypatch):
     ]
 
 
-@pytest.mark.parametrize("stated", [None, {"tables_at": [50]}])
-def test_the_command_records_loads_for_a_study_with_metrics(tmp_path, capsys, stated):
+@pytest.mark.parametrize(
+    "stated",
+    [None, {"tables_at": [50], "recovery": True, "fullest": True}, {"recovery": False}],
+)
+@pytest.mark.parametrize("recipe", [False, True])
+def test_the_command_records_loads_for_a_study_with_metrics(
+    tmp_path, capsys, stated, recipe
+):
     # Half of the 10 or 4 Gb/s meets the failed link for 50 ms. The author's own
-    # tables stay.
+    # readings stay.
     model = yaml.safe_load((MODELS / "timed_loads.yaml").read_text())
     model["vars"] = {"rate": 10}
     model["demands"]["d"]["rate"] = "$rate"
@@ -167,14 +173,20 @@ def test_the_command_records_loads_for_a_study_with_metrics(tmp_path, capsys, st
         "baseline": {"rate": 10},
         **({"time_outputs": stated} if stated else {}),
     }
+    if recipe:
+        model["recipe"] = [
+            {"add": {key: model.pop(key) for key in ("demands", "questions")}}
+        ]
+        model["study"]["shared_through"] = "start"
     path = tmp_path / "rates.yaml"
     path.write_text(yaml.safe_dump(model))
     main(["run", str(path), "--loads", "--output-dir", str(tmp_path / "out")])
     text = capsys.readouterr().out
     assert "out B-D from B to D: 250 Mb, down, priority 0" in text
     assert "out B-D from B to D: 100 Mb, down, priority 0" in text
-    for number in (1, 2):
-        run = read_run(tmp_path / "out" / f"rates-{number}.run.json")
-        assert run.time_outputs == TimeSelection(
-            delivery=True, loads=True, tables_at=[50] if stated else []
-        )
+    expected = TimeSelection(delivery=True, loads=True, **(stated or {}))
+    plan = read_plan(tmp_path / "out" / "rates.plan.json")
+    assert plan.report["time_outputs"] == expected
+    for row in plan.rows:
+        assert row.time_outputs == read_run(tmp_path / "out" / row.output).time_outputs
+        assert row.time_outputs == expected

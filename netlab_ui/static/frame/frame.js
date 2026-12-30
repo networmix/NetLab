@@ -98,7 +98,6 @@ export async function openFrame(root, { transport, files, pages }) {
     /** Opens a page in a state. */
     open: go,
     say, refresh, leaving, help: help.open,
-    /** Opens the menu with the files of the project. */
     /**
      * Saves or runs what was checked and is shown, see `send.js`. The frame then follows the run. Its results open in the
      * end, or the page that `then` names: { page, state, row }, with the record of that row of a study.

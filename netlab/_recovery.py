@@ -10,7 +10,7 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
-from .results import Quantity
+from .results import Quantity, _Offset, _read_offset
 
 if TYPE_CHECKING:
     from .results import TimeRun
@@ -113,20 +113,24 @@ class Recovery:
         return tuple(reversed(found))
 
     def table(
-        self, node: str, at: Quantity | None = None, *, mesh: str | None = None
+        self,
+        node: str,
+        at: Quantity | _Offset | None = None,
+        *,
+        mesh: str | None = None,
     ) -> dict[str, Route]:
         """Return the routes of a node after applying changes through `at`.
 
-        Without `at` this returns the initial table. Supply the run's time
-        unit and an instant in its covered half-open interval for a later table.
+        Without `at` this returns the initial table. For a later one give an
+        instant of the covered half-open interval, as a number in the run's time
+        unit or as a `Quantity` in that unit.
         """
-        if at is not None:
-            self._check_instant(at)
+        instant = None if at is None else self._instant(at)
         plain = dict(self.initial.get(node, {}))
         meshed = dict(self.initial_mesh.get(node, {}))
-        if at is not None:
+        if instant is not None:
             for change in self.changes:
-                if change.instant.amount > at.amount:
+                if change.instant.amount > instant:
                     break
                 if change.node == node:
                     if mesh is None:
@@ -154,18 +158,26 @@ class Recovery:
             or route.tunnel_continuations
         }
 
-    def _check_instant(self, at: Quantity) -> None:
+    def _instant(self, at: Quantity | _Offset) -> Fraction:
+        """Read a covered instant as an amount of the run's time unit."""
         from netlab_model import fraction_text
 
         start, end = self.covered
+        if not isinstance(at, Quantity):
+            at = Quantity(_read_offset(at, "at"), start.unit)
         if at.unit != start.unit or not start.amount <= at.amount < end.amount:
             raise ValueError(
                 f"at must lie in [{fraction_text(start.amount)}, "
                 f"{fraction_text(end.amount)}) {start.unit}"
             )
+        return at.amount
 
-    def walk(self, leaf: tuple[str, int], at: Quantity) -> tuple[RecoveryPath, ...]:
+    def walk(
+        self, leaf: tuple[str, int], at: Quantity | _Offset
+    ) -> tuple[RecoveryPath, ...]:
         """Walk the installed routes for a time leaf using exact forwarding shares.
+
+        Give the instant as in `table`.
 
         Shares describe the recorded split. Actual rates can also depend on
         whole traffic units, congestion and other traffic sharing these routes.
@@ -176,13 +188,13 @@ class Recovery:
 class _Walks:
     """Walk many leaves at one instant, optionally retaining a router's old table."""
 
-    def __init__(self, recovery: Recovery, at: Quantity) -> None:
+    def __init__(self, recovery: Recovery, at: Quantity | _Offset) -> None:
         from netlab_model import ask
 
         from ._view_moment import steps
         from .results import _without_capacity
 
-        recovery._check_instant(at)
+        instant = recovery._instant(at)
         run = recovery._run
         if run is None or run._rate_quantum is None:
             raise ValueError("Walking routes needs the recorded run and its quantum")
@@ -213,7 +225,7 @@ class _Walks:
             )
 
         state = steps(run)
-        held = state[bisect_right(state, at.amount, key=lambda step: step.start) - 1]
+        held = state[bisect_right(state, instant, key=lambda step: step.start) - 1]
         self._closed = _without_capacity(
             model, held.consequences, run._rate_quantum, held.capacities
         )
@@ -237,9 +249,9 @@ class _Walks:
         self._before: dict[tuple[str, str | None, str], Route] = {}
         self._now: dict[tuple[str, str | None, str], tuple[Route, RoutingChange]] = {}
         for change in recovery.changes:
-            if change.instant.amount > at.amount:
+            if change.instant.amount > instant:
                 break
-            now = change.instant.amount == at.amount
+            now = change.instant.amount == instant
             for target, route in change.routes.items():
                 key = change.node, None, target
                 if now:

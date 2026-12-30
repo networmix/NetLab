@@ -19,6 +19,9 @@ from netlab import (
 )
 from netlab_ui.examples import EXAMPLES, make_example
 
+# What Run keeps of a question over time when nobody has chosen.
+RUN_READINGS = TimeSelection(delivery=True, recovery=True, fullest=True)
+
 
 def test_shared_duct_is_a_fresh_editable_study(tmp_path):
     example = make_example("shared", tmp_path)
@@ -123,19 +126,13 @@ def test_failed_copy_removes_only_its_created_inputs(tmp_path, monkeypatch):
     assert len(make_example("shared", tmp_path).jobs) == 3
 
 
-@pytest.mark.parametrize(
-    ("name", "captures"),
-    [("timed", (Fraction(1, 2), 3)), ("static-timed-cut", ())],
-)
-def test_time_example_keeps_its_outputs_and_runs(tmp_path, name, captures):
+@pytest.mark.parametrize("name", ["timed", "maintenance", "static-timed-cut"])
+def test_a_timed_example_leaves_its_readings_to_the_run(tmp_path, name):
     example = make_example(name, tmp_path)
     for job, path in zip(example.jobs, example.inputs, strict=True):
+        assert job.time_outputs is None
         model = preview(job, source=path.read_bytes())
-        assert isinstance(job.time_outputs, TimeSelection)
-        assert job.time_outputs.delivery
-        assert job.time_outputs.tables_at == captures
-        outcome = run(model, names=job.names, workers=1, time_outputs=job.time_outputs)
-        assert outcome.status == "completed"
+        assert run(model, names=job.names, workers=1).status == "completed"
 
 
 def test_static_timed_cut_sources_can_be_edited_and_reopened(tmp_path):
@@ -186,7 +183,7 @@ def test_static_timed_cut_records_static_and_timed_delivery(tmp_path):
         record = read_run(job.output)
         check_row(job, record)
         assert record.status == "completed"
-        assert record.time_outputs == TimeSelection(delivery=True, tables_at=())
+        assert record.time_outputs == RUN_READINGS
         assert tuple(record) == ("duct-cut", "duct-timeline")
         placement, timeline = record["duct-cut"], record["duct-timeline"]
         assert placement.status == timeline.status == "answered"
@@ -271,28 +268,20 @@ def test_static_timed_cut_records_static_and_timed_delivery(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("name", "source", "expected_loss", "tables"),
+    ("name", "source", "expected_loss"),
     [
-        ("timed", "timed_outage.yaml", 4, (Fraction(1, 2), 3)),
-        ("maintenance", "gated_upgrade.yaml", 0, ()),
+        ("timed", "timed_outage.yaml", 4),
+        ("maintenance", "gated_upgrade.yaml", 0),
     ],
 )
-def test_time_examples_publish_timing_and_gates(
-    tmp_path, name, source, expected_loss, tables
-):
+def test_time_examples_publish_timing_and_gates(tmp_path, name, source, expected_loss):
     example = make_example(name, tmp_path)
     assert example.report is None
     assert example.inputs == (tmp_path / source,)
     (job,) = example.jobs
-    assert isinstance(job.time_outputs, TimeSelection)
-    assert job.time_outputs.delivery
-    assert job.time_outputs.tables_at == tables
-    assert tuple(map(type, job.time_outputs.tables_at)) == tuple(map(type, tables))
     run_jobs(example.jobs, processes=1)
     checked = read_run(job.output)
-    assert isinstance(checked.time_outputs, TimeSelection)
-    assert checked.time_outputs == job.time_outputs
-    assert tuple(map(type, checked.time_outputs.tables_at)) == tuple(map(type, tables))
+    assert checked.time_outputs == RUN_READINGS
     check_row(job, checked)
     answer = checked["timed"]
     assert answer.cases == ()
@@ -303,11 +292,8 @@ def test_time_examples_publish_timing_and_gates(
         expected_loss,
         ("Gb/s", "s"),
     )
+    assert realization.tables_at is None
     if name == "timed":
-        captures = realization.tables_at
-        assert captures is not None
-        assert tuple(table.instant.amount for table in captures) == tables
-        assert all(table.status == "recorded" and table.table for table in captures)
         assert tuple(q.amount for q in realization.covered) == (0, 4)
         assert realization.stable_from is not None
         assert realization.stable_from.amount == 3
@@ -317,7 +303,6 @@ def test_time_examples_publish_timing_and_gates(
             for obs in realization.delivery
         ] == [((0, 1), 2), ((1, 3), 0), ((3, 4), 2)]
     else:
-        assert realization.tables_at is None
         assert tuple(q.amount for q in realization.covered) == (0, 200)
         assert [
             (event["element"]["task"][-1], event["instant"].amount)

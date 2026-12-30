@@ -145,9 +145,9 @@ You can also measure a live `run` before publishing it. It gives every metric ex
 |---|---|---|
 | `delivered` | `placement` question | Healthy delivered quantity and its rate unit |
 | `alpha_star` | `max_scale` question, and `max_scale_study` when the question has several studies | Scale of the healthy case where its search stopped at the question's `resolution`; not established when no scale fits, when every multiple fits (stop `unbounded`), or when the search stopped at `up_to` or at the offer range, where the scale is only a lower bound |
-| `bac` | `placement` question with failures, `failure_study` when it has several studies, and `bw_levels` | Bandwidth availability curve over the [events of the study, not over time](../metrics.md#shares-of-events-and-shares-of-time), exact area and bandwidth shares, with the healthy delivery and unit. Traffic of a [failed site](../metrics.md#loss-of-a-failed-site) counts as missing. Not established for [drawn demand](uncertain_demand.md#what-the-lines-say). |
+| `bac` | `placement` question with failures, its `failure_study`, and `bw_levels` | Bandwidth availability curve over the [events of the study, not over time](../metrics.md#shares-of-events-and-shares-of-time), exact area and bandwidth shares, with the healthy delivery and unit. Traffic of a [failed site](../metrics.md#loss-of-a-failed-site) counts as missing. Not established for [drawn demand](uncertain_demand.md#what-the-lines-say). |
 | `draw_losses` | `placement` question with failures or `iterations`, `failure_study` when it has several studies, and `bw_levels` for the demand satisfied at these levels | [How often and how much the draws lose](uncertain_demand.md), or the cases if the question lists its failures: `loss_probability`, `lost_volume_ratio`, `worst_lost_ratio`, `violation_rate` and `satisfied_at_…`, with all of them by `priority` and by limit in the value |
-| `cost_power` | `placement` question with failures, `failure_study` when it has several studies, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
+| `cost_power` | `placement` question with failures, its `failure_study`, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery. With [drawn demand](uncertain_demand.md#what-the-lines-say) only the healthy delivery has a price. |
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
 | `time_metrics` | `loss_over_time` question, and `time_study` when the question has several studies | Worst and weighted loss and the longest time from an event until routes stop changing. That time needs `recovery: true` under `study.time_outputs` if several events in a run change the network, such as a failure and a later outage. See the [time readings](time_runs.md). |
 | `campaigns` | `loss_over_time` question, `time_study` when the question has several studies, `campaign` when it has several campaigns, and `campaign_field` when they set several fields | How the runs of a study ended for one campaign, how many targets it affected, and how long its versions were mixed |
@@ -160,18 +160,19 @@ the report and in `ModelJob.names`. A job without a selection runs every questio
 question that the report names must be in the run.
 
 If a question has several failure studies, name the one to read: `failure_study` for a
-placement, `max_scale_study` for a maximum scale and `time_study` for a time question.
-For `bac` and `cost_power`, NetLab infers the name when the placement question has one
-failure study. The resolved questions and failure studies must have the same names in
-every variant. The Model page can check up to 40 rows in advance, and during a run
-NetLab compares the names as it builds each row's model, using the report's explicit
-failure study name across all rows when one is given. To vary a failure study, keep its
-name and use `vars` to change its contents. A name must select exactly one study, so a
-name that several maintenance states share is refused. To look at such
-states separately, read the cases by `study`, `state` and `index`. If the question
-itself was refused, its metrics are not established and give the reason of the refusal.
-The report then checks only that the named study is a failure set or policy of the
-model.
+placement, `max_scale_study` for a maximum scale and `time_study` for a time question. In
+Python `bac` and `cost_power` need `failure_study` even if there is only one. A [study
+file](study_file.md#coordinates-and-readings) can leave out the names of the question and
+of its failure study if only one of each fits the metrics. The names that NetLab then
+finds must be the same in every variant. The Model page can check up to 40 rows in
+advance, and a run compares the names as it builds the model of each row. To vary a
+failure study, keep its name and use `vars` to change its contents.
+
+A name must select exactly one study, so a name that several maintenance states share is
+refused. To look at such states separately, read the cases by `study`, `state` and
+`index`. If the question itself was refused, its metrics are not established and give the
+reason of the refusal. The report then checks only that the named study is a failure set
+or policy of the model.
 
 [Read NetLab metrics](../metrics.md) defines the metrics of delivery, scale, latency and
 cost. A claim names one number of a metric. `delivered` and `alpha_star` are single
@@ -205,12 +206,13 @@ has no path costs, and the output that latency needs makes the solver refuse it,
 such questions in rows without this metric.
 
 The numbers of a campaign, a plan, a deadline or a health policy are taken over the runs
-of a time study, each with its weight. Every run must cover its whole window.
+of a time study by their weights. Runs with zero weight do not count, and each of the
+others must cover its whole window.
 
 | Reading of `campaigns` | Meaning |
 |---|---|
 | `finished`, `closed` | Share of runs in which the campaign was finished, or closed, at the end of the window. In the others it had not started, was still running or was displaced by a later one |
-| `time_to_finish` | Mean time from the start of the campaign to its first finish. It has a value only if the campaign finished in every run, because a mean over the runs that did would favour a campaign that fails often |
+| `time_to_finish` | Mean time from the start of the campaign to its first finish. It has a value only if the campaign is finished at the end of every run, because a mean over the runs that did finish would favour a campaign that fails often |
 | `mean_affected`, `most_affected` | Mean and largest number of different targets that were unhealthy with the values of the campaign |
 | `mean_sick` | Mean time in which the campaign was unhealthy |
 | `most_values` | Most different values of the field at once in any run |
@@ -222,6 +224,7 @@ of a time study, each with its weight. Every run must cover its whole window.
 | `mean_interrupted` | Mean number of times that a failure ended the work |
 | `mean_end` | Mean time at which the last task ended. It has a value only if every run had work of the plan and finished it |
 | `mean_waited` | Mean of the waits of all tasks added up: two tasks that wait together for 60 s give 120 s |
+| `max_concurrent` | Largest number of tasks under way at the same time in any run |
 
 | Reading of `finish_by` | Meaning |
 |---|---|
@@ -275,11 +278,13 @@ whose row did not finish.
 If the jobs ran without a report, use `compare(batch.plan, batch, report=report)` with
 all rows of the plan, including refused ones. This comparison is descriptive. It
 computes the claims, but nothing shows that they were chosen before the run. Each has
-`post_hoc: True`, the conclusion `descriptive` and an estimate without an interval or a
-`p`. The records are checked against the jobs, but not against a receipt of their
-publication, so use this form only for records whose origin you trust. For records from
-someone else use a [study plan](study_plan.md) and a digest of it that you kept
-separately.
+`post_hoc: True`, and its estimate comes without an interval or a `p`. The conclusion is
+`descriptive` if the pairs would allow a test. If they do not, it is `zero spread` when
+all of them have the same effect, and otherwise `not established`, as with a single pair
+or with a pair that has no value. The records are checked against the jobs, but not
+against a receipt of their publication, so use this form only for records whose origin
+you trust. For records from someone else use a [study plan](study_plan.md) and a digest
+of it that you kept separately.
 
 The rows of a study plan can also be compared in a way that it did not declare, for
 example with another baseline:

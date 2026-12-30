@@ -33,11 +33,15 @@ each variant. **Average available bandwidth (BAC area)** is 0% for `shared` and
 `upgraded` and 100% for `rerouted`: twice the capacity does not help when one cut takes
 both links, and a separate route does.
 
-To see the cut itself, open the menu at the file name in the header and enter the folder
-`results-…`. It has the runs of the plan as `1.run.json` to `3.run.json`, in the order of
-the variants. Open `1.run.json`. The results have a tab for each kind of failure and begin
-with the first that lost traffic, **One cable fails (1)**. Choose **duct** in the list.
-The page of this case shows the network with the cut:
+To see the cut itself, open the menu at the file name in the header and choose **Browse
+files and folders**. The results are in a folder, which the menu lists as `results-…/`, or,
+once the workspace has read its records, by the model and the time of the run, such as
+`shared.yaml, 30 Dec, 13:44`. Open this folder. It has a record for each variant,
+`1.run.json` to `3.run.json`, and the plan of the study, `plan.json`. The menu lists them by
+model and time as well, and the plan also under `shared.yaml`. The tooltip of an entry gives
+its path. Open the entry of `1.run.json`. The results have a tab for each kind of failure
+and begin with the first that lost traffic, **One cable fails (1)**. Choose **duct** in the
+list. The page of this case shows the network with the cut:
 
 - **Loss** says that the demand from DC1 to DC2 delivers 0 of 80 Gb/s, because no path is
   left;
@@ -74,15 +78,19 @@ If you prefer to write the model as text, choose **YAML** above the outline.
 The outline on the left has all parts of the model and a `+` to add one. The drawing, the
 panel of the selected object, the page **Settings** and the text show the same file. A
 change in one of them appears in the others, and your comments and the order of the file
-stay. NetLab checks the model after every change and shows a problem at the field that
-caused it. During the check, the status shows elapsed time and the previous drawing
-stays available in muted colors. Outline counts and object lists wait for the drawing
-of the current draft. Press **Run** to start after the check. Press it again
-to cancel. An edit, a change of variant or a check error also cancels the request.
-The **Run** button waits for the selected variant. As the other variants are checked,
-the status shows how many have answered. A known difference in the question or failure
-study names disables **Run**. Starting a study checks those names as each variant is
-prepared.
+stay.
+
+NetLab checks the model after every change and shows a problem at the field that caused
+it. During the check the status line shows the elapsed time, and the previous drawing stays
+usable in muted colors, while the counts in the outline and the lists of objects wait for
+the new one. If you press **Run** during the check, the run starts when the check has
+succeeded. Pressing it again cancels this, and so does an edit, a change of variant or an
+error in the draft.
+
+In a comparison, **Run** waits only for the variant on the screen. NetLab goes on to check
+the others, and the status line shows how many are done. The metrics of a study need the
+same question and the same failures, by name, in every variant. **Run** is off when two
+checked variants differ in this, and the study itself checks each variant once more.
 
 The sample in **Paste a list** makes a good first model:
 
@@ -120,9 +128,9 @@ see the paths, the loads and the forwarding tables at any moment.
 A question over time can also describe a whole series of failures, repairs and planned
 work. Choose the example **Timed outage** in the file menu, and **Results** when it has
 finished. The question has only one run, so the page of this run opens at once. The link is
-down from 1 s to 3 s, and 4 Gb are lost. In the table of events, choose the time **1 s** to
-limit the page to the interval until the repair, or the event **A – B down** to open the
-network at that moment.
+down from 1 s to 3 s, and 4 Gb are lost. The page gives the times of so short a run in
+milliseconds. In the table of events, choose the time **1,000 ms** to limit the page to the
+interval until the repair, or the event **A – B down** to open the network at that moment.
 [Time runs](../docs/time_runs.md) explains these questions.
 
 ## Compare variants in a study
@@ -131,8 +139,8 @@ A study runs one model with different values and compares the answers by metrics
 ARPANET model from above and ask how much of its traffic survives a random failure of a
 link, at 150 kb/s and at 306 kb/s:
 
-1. Open the question and enter 100 as **Random cases** and 1 as **Random seed**. Each run then draws
-   100 failures instead of listing every link once.
+1. Open the question and enter 100 as **Random cases** and 1 as **Random seed**. Each run
+   then draws 100 failures instead of taking every link once.
 2. Open the demand, choose **Vary between runs** in the `⋯` menu beside **Rate**, then
    **New list of values**, and enter `150, 306`. If several fields change together, name
    the variants and give each field a value for every name.
@@ -148,14 +156,15 @@ Use **Variant** to choose which network the editor draws. The list and the run c
 are available while the selected variant is still being built.
 
 At 150 kb/s the network delivers everything after any of the failures. At 306 kb/s the
-average available bandwidth is 93%, and in 90% of the cases about 80% of the traffic or
+average available bandwidth is 94%, and in 90% of the cases about 80% of the traffic or
 more arrives. These are medians of the five seeds.
 
-**Overview** has a column for each variant, with the ratio to the baseline beside each
-value. **More metrics** shows every metric that the study has, such as the bandwidth at
-90%, and **Baseline**, which chooses the variant with which the others are compared, seed
-by seed. The other tabs depend on what the study asks. The last three are links under
-**More metrics**:
+**Overview** has a column for each variant. **More metrics** shows every metric that the
+study has, such as the bandwidth at 90%, and **Baseline**. If you choose a baseline there,
+the other variants also show their ratio to it, calculated from the pairs of runs with the
+same seed. A pair whose baseline is zero has no ratio, and the cell says how many such
+pairs there are. The other tabs depend on what the study asks. The last three are links
+under **More metrics**:
 
 | Tab | Shows | Needs |
 | --- | --- | --- |
@@ -176,20 +185,23 @@ and the seed is one of them: `design Small · load high · seed 2`.
 If you choose one value of the traffic beside **Compare**, all the runs have it, and it is
 not repeated.
 
-Follow a number to the rows behind it. On **Cases**, the draw count says whether it has
-all seeds of the variant or, while some runs have no answer, how many of its runs, and
-timed loss shares name the run period. **Most traffic excused in one case** links to the
-case that supplies that amount. Its case number and source run are also in the CSV.
-**Overview** has the largest such amount of each variant in the row **Most traffic excused**,
-or **Most volume excused** for a question about time.
-**Tables** beside **CSV** opens the source rows
-for the selected question, variant and seed.
-**Tables** has tables for cases, demands, runs and link loads. You can filter and sort a column,
-group the rows, set one dimension as columns with **Pivot by**, and download the result as CSV. In the Shared duct example, group **Cases**
-of `duct-cut · duct-down` by **design**: 100% in the row of `rerouted` leads to its two
-cases, with and without the cut.
-Study **Demands** finds the largest loss among cases with positive weight, and **Tables**
-includes the row without failures in its maximum and row count even when it has zero weight.
+**Tables** leads from a number to the rows behind it. It has tables for cases, demands,
+runs and link loads. You can filter and sort a column, group the rows, set one dimension as
+columns with **Pivot by**, and download the result as CSV. In the Shared duct example,
+group **Cases** of `duct-cut · duct-down` by **design**: 100% in the row of `rerouted`
+leads to its two cases, with and without the cut. The link **Tables** beside **CSV** on a
+tab of Study opens the source rows for the question, variant and seed chosen there. The two
+can count differently: **Demands** in Study takes the largest loss among the cases with a
+positive weight, while **Tables** also counts the case without failures, whose weight can
+be zero.
+
+On **Cases**, the number of draws says whether it comes from all seeds of the variant or,
+while some runs have no answer, from how many of its runs. For a question over time, the
+share of the lost traffic names the period of the run. If the sources or the destinations
+of a demand have failed, its traffic is excused and does not count as lost. **Most traffic
+excused in one case** links to the case with the largest such amount, and the CSV has the
+number of this case and its run. **Overview** has the largest amount of each variant in the
+row **Most traffic excused**, or **Most volume excused** for a question about time.
 
 While a study is running, its pages show the runs that are ready. If you stop it, the
 finished runs stay.
@@ -255,7 +267,8 @@ path of the record. From there you can go on to the model with **Model**, or pre
 **Run** to run it as it is now, with your changes if it is open in the editor. The
 workspace finds the model by the path in the record. If you used `netlab run`, open the
 directory in which you started the command. If you open a single record, the workspace
-cannot reach the files around it and shows its source as **On disk unavailable**.
+cannot reach the files around it, and the status line marks the source as **Unavailable**.
+**Use the model of this run** beside it opens the model that the record keeps.
 
 A model can use libraries and recorded forwarding tables from other files of the project.
 Choose them under **Libraries and results…** in the file menu. If an input has changed

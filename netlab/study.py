@@ -929,6 +929,10 @@ def _check_requested_outputs(record: Run, report: StudyReport) -> None:
         )
         if time.loads is not False and not (found and found.loads is not False):
             missing.append("time output loads")
+        if time.recovery and not (found and found.recovery):
+            missing.append("time output recovery")
+        if time.fullest and not (found and found.fullest):
+            missing.append("time output fullest")
     if missing:
         raise _not_kept(record, missing)
 

@@ -78,10 +78,11 @@ The comparison at the end of the output puts the rows side by side:
   share of draws losing traffic, 140: in 0.20% of draws (95% interval 0.02% to 0.72%), 1000 draws
 ```
 
-Judge a row by the upper end of its interval. Suppose that losing traffic in 2% of cases
-is acceptable. A link of 120 Gb/s lost traffic in 1.8% of the draws, but the interval
-allows up to 2.8%, so these draws do not show that it is enough. A link of 140 Gb/s is
-enough, with at most 0.72%. More draws make the intervals narrower.
+Judge a row by the upper end of its confidence interval. Suppose the acceptable loss
+probability is 2%. For 120 Gb/s, the observed share is 1.8%, but the upper end of the
+95% confidence interval is 2.8%. These draws do not establish that the risk meets the
+limit at that confidence level. For 140 Gb/s, the entire interval lies below the limit,
+with an upper end of 0.72%. More draws generally narrow the intervals.
 
 The three rows have the same demand in each draw, so the difference between them comes
 from the capacity alone. If the draws differed, the comparison would say [in how

@@ -11,7 +11,6 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import TYPE_CHECKING
 
-from .artifacts import run_packages
 from .run_record import (
     RUN_SCHEMA,
     _decode_record,
@@ -130,9 +129,7 @@ def earlier_answers(
         return None
     old = record["provenance"]
     timed = "time_captures" in old
-    solve_packages = (
-        run_packages(built=False, timed=True) if timed else provenance["packages"]
-    )
+    solve_packages = provenance["packages"]
     if build_packages is not None and record["build"]["packages"] != build_packages:
         return None
     if old["packages"] != {**(build_packages or {}), **solve_packages}:
