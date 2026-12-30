@@ -135,7 +135,7 @@ export function limitPanel({ scale, moment, units, link, chosen = () => false, n
   };
   return [
     ...chosenDemand(moment, units, names), element("dl", { class: "object" }, ...bottleneck.facts.flatMap(({ label, value, message }) => [element("dt", {}, label), element("dd", {}, tip(element("span", {}, value), message))])),
-    ...boundary ? [element("h3", {}, metricName("boundary")), table(text.scale.links, heads(text.scale.between(boundary.corridor_count), number("th", `${text.links.load}, ${boundary.capacity.unit}`), number("th", text.links.capacity)), boundary.corridors.map(row)),
+    ...boundary ? [element("h3", {}, bottleneck.status === "established" ? text.scale.proof : text.scale.nearest), table(text.scale.links, heads(text.scale.between(boundary.corridor_count), number("th", `${text.links.load}, ${boundary.capacity.unit}`), number("th", text.links.capacity)), boundary.corridors.map(row)),
       boundary.corridor_count > boundary.corridors.length ? note(text.scale.more(boundary.corridor_count - boundary.corridors.length)) : ""] : [],
   ];
 }

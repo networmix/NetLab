@@ -17,9 +17,17 @@ class UnroutedLinkWarning:
     code: ClassVar[str] = "unrouted-inter-site-link"
     place: Place
     record: str
+    count: int = 1
+    examples: tuple[str, ...] = ()
 
     @property
     def message(self) -> str:
+        if self.count > 1:
+            names = ", ".join(map(repr, self.examples))
+            return (
+                f"{self.count} links between the ends of cut carriers have no physical "
+                f"route, including {names}. For each link that uses a carrier, write it in via"
+            )
         return (
             f"Inter-site link {self.record!r} has no physical route for a carrier cut to disable. "
             "If it uses a carrier, write it in via"
@@ -56,7 +64,7 @@ def _carrier_cuts(model: Model) -> set[int]:
 
 
 def unrouted_link_warnings(model: Model) -> Iterator[UnroutedLinkWarning]:
-    """Find links with known, distinct sites and no carrier in a model with cuts."""
+    """Find unbound links that join the opposite ends of cut carriers."""
     from functools import cache
 
     from netlab_model import FailureEffects
@@ -68,14 +76,32 @@ def unrouted_link_warnings(model: Model) -> Iterator[UnroutedLinkWarning]:
         return
     physical = model.physical
     parents = cast("ReferenceColumn", physical.column("holder")).targets
+    carrier_a = cast("ReferenceColumn", physical.column("end_a")).targets
+    carrier_b = cast("ReferenceColumn", physical.column("end_b")).targets
+    affected = FailureEffects(model).shared(
+        (("physical", row) for row in cuts), expand_groups=False
+    ).physical
+    opposite: dict[int, set[int]] = defaultdict(set)
+    for row in affected:
+        a, b = int(carrier_a[row]), int(carrier_b[row])
+        if a >= 0 and b >= 0:
+            opposite[a].add(b)
+            opposite[b].add(a)
 
     @cache
-    def site(place: int) -> int:
-        while parents[place] >= 0:
-            if physical.value("attrs.kind", place) in ("building", "site"):
-                return place
+    def holders(place: int) -> frozenset[int]:
+        found = set()
+        while place >= 0:
+            found.add(place)
             place = int(parents[place])
-        return place
+        return frozenset(found)
+
+    @cache
+    def across(left: int, right: int) -> bool:
+        one, other = holders(left), holders(right)
+        # A carrier with a common holder as an end does not distinguish the sides.
+        far = other - one
+        return any(not far.isdisjoint(opposite.get(place, ())) for place in one - other)
 
     links = model.links
     forwards = links.column("forwards")
@@ -84,35 +110,24 @@ def unrouted_link_warnings(model: Model) -> Iterator[UnroutedLinkWarning]:
     first = cast("ReferenceColumn", links.column("end_a")).targets
     second = cast("ReferenceColumn", links.column("end_b")).targets
     addresses = links.column("address")
-    routed: dict[tuple[int, int], set[int]] = defaultdict(set)
-    missing: list[tuple[int, tuple[int, int]]] = []
+    count = 0
+    examples = []
     for row in range(len(links)):
-        if not forwards.value_at(row):
+        if not forwards.value_at(row) or len(runs.targets_at(row)):
             continue
         left, right = int(locations[first[row]]), int(locations[second[row]])
-        if left < 0 or right < 0:
-            continue
-        begin, end = site(left), site(right)
-        if begin == end:
-            continue
-        pair = min(begin, end), max(begin, end)
-        if len(carriers := runs.targets_at(row)):
-            routed[pair].update(carriers.tolist())
-        else:
-            missing.append((row, pair))
-    if not any(pair in routed for _, pair in missing):
-        return
-
-    affected = set(
-        FailureEffects(model).shared(
-            (("physical", row) for row in cuts), expand_groups=False
-        ).physical
-    )
-    for row, pair in missing:
-        if affected.intersection(routed.get(pair, ())):
-            yield UnroutedLinkWarning(
-                model.place(int(addresses.place[row])), links.addresses[row]
-            )
+        if left >= 0 and right >= 0 and across(min(left, right), max(left, right)):
+            count += 1
+            if count <= 3:
+                examples.append(row)
+    if examples:
+        first_row = examples[0]
+        yield UnroutedLinkWarning(
+            model.place(int(addresses.place[first_row])),
+            links.addresses[first_row],
+            count,
+            tuple(links.addresses[row] for row in examples),
+        )
 
 
 @dataclass(frozen=True, slots=True)

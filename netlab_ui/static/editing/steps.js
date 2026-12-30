@@ -1,7 +1,7 @@
 // The steps that generate a network, in their usual order, and their parameters. NetLab-TopoGen has no description of
 // them for a program, so a test runs every step with the parameters of this list.
-const field = (name, label, types, { unit = null, standard = null, needed = false, common = false, about = "", allowed = [], when = null, inner = null, named = null } = {}) =>
-  ({ name, label, types: [types].flat(), unit, standard, needed, common: common || needed, about, allowed, when, inner, named, fields: new Map() });
+const field = (name, label, types, { unit = null, standard = null, needed = false, common = false, about = "", allowed = [], when = null, inner = null, named = null, comma = true } = {}) =>
+  ({ name, label, types: [types].flat(), unit, standard, needed, common: common || needed, about, allowed, when, inner, named, comma, fields: new Map() });
 const shown = { common: true }, needed = { needed: true };
 const near = "Closer pairs get the traffic that they would have at this distance.";
 
@@ -15,13 +15,14 @@ export const steps = [
       field("conus_boundary", "State boundaries", "file", { ...needed, named: /state.*\.zip$/i, about: "The archive cb_2024_us_state_500k.zip of the US Census Bureau." }),
       field("settings", "Settings", "record", { ...shown, inner: [
         field("clustering", "Cities", "record", { ...shown, inner: [
-          field("metro_clusters", "Number of cities", "integer", { standard: 30, ...shown, about: "The urban areas with the most land." }), field("override_metro_clusters", "Always these cities", "texts", { ...shown, about: "Names with commas between them, such as `Nashville, New Orleans`." }),
+          field("metro_clusters", "Number of cities", "integer", { standard: 30, ...shown, about: "The urban areas with the most land." }), field("override_metro_clusters", "Always these cities", "texts", { ...shown, about: "One name on a line, such as `Jackson, MS`." }),
+          field("exclude_metro_clusters", "Never these cities", "texts", { ...shown, about: "One name on a line, such as `McAllen, TX`. Every city that a name fits is left out, and the next largest take their places." }),
           field("max_uac_radius", "Largest radius of a city", "number", { unit: "length" }), field("coordinate_precision", "Coordinate digits", "integer", { standard: 1 }), field("area_precision", "Radius digits", "integer", { standard: 2 })] }),
         field("corridors", "Corridors", "record", { ...shown, inner: [
           field("k_nearest", "Nearest cities to connect", "integer", { standard: 3, ...shown, about: "Each city proposes a corridor to this many of its nearest cities." }), field("k_paths", "Routes for each pair", "integer", { standard: 1, ...shown, about: "The shortest roads between two cities." }),
           field("max_edge", "Longest straight distance", "number", { unit: "length" }), field("max_corridor_distance", "Longest road distance", "number", { unit: "length" }),
           field("max_joined_length", "Join road segments up to", "number", { unit: "length", about: "Joining changes how often a corridor is cut when failures count segments." })] }),
-        field("highway_processing", "Roads", "record", { inner: [field("snap_precision", "Grid for road points", "number", { unit: "length", ...shown, about: "Road points at the same point of the grid become one." }), field("highway_classes", "Road classes", "texts", { ...shown, about: "Codes of the Census Bureau, such as `S1100`." })] }),
+        field("highway_processing", "Roads", "record", { inner: [field("snap_precision", "Grid for road points", "number", { unit: "length", ...shown, about: "Road points at the same point of the grid become one." }), field("highway_classes", "Road classes", "texts", { ...shown, about: "One code of the Census Bureau on a line, such as `S1100`.", comma: false })] }),
         field("validation", "Checks", "record", { inner: [field("max_metro_highway_distance", "Longest way, city to road", "number", { unit: "length", ...shown }), field("max_degree_threshold", "Most roads at one point", "integer", { standard: 1000 }), field("high_degree_warning", "Roads at one point, warning", "integer", { standard: 20, about: "The log of the build warns when a point has more roads." })] }),
         field("projection", "Projection", "record", { inner: [field("target_crs", "Coordinate system", "text", { standard: "EPSG:5070", ...shown, about: "The map projection in which distances are measured." })] })] })] },
   { name: "sites", label: "Sites", group: "Sites", about: "Places PoPs in every metro and a data centre in the chosen ones.", start: { pops: 1, dc_at: [] },

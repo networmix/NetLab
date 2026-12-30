@@ -1201,6 +1201,15 @@ def check_model_issue_click(
         strip = page.locator(".model .issues")
         jump = button(strip, re.compile(r"^Line \d+$"))
         expect(jump).to_be_visible()
+        # A reason of several lines, as that of a map from Census data, leaves the button its room.
+        assert jump.evaluate("""node => {
+            const said = node.closest("p").firstElementChild, before = said.textContent;
+            const width = node.offsetWidth;
+            said.textContent = `${before} `.repeat(12);
+            const same = node.offsetWidth === width;
+            said.textContent = before;
+            return same;
+        }""")
         page.locator(".model .drawing-host .wire").click()
         capacity = page.locator(".model .side").get_by_role("textbox", name="Capacity")
         capacity.fill("800")

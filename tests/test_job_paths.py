@@ -136,6 +136,25 @@ def test_a_link_that_moves_during_a_run_does_not_move_its_files(linked, tmp_path
     assert batch.plan[0].output == row.output
 
 
+def test_a_batch_reads_its_record_after_the_directory_moves(linked, tmp_path):
+    actual, link = linked
+    job = _job(link, "variant.json", names="healthy")
+    batch = run_jobs([job])
+    receipt = batch[job.row].content_sha256
+    moved = actual.rename(tmp_path / "moved")
+    link.unlink()
+    link.symlink_to(moved, target_is_directory=True)
+    assert batch[job.row].content_sha256 == receipt
+
+    other = tmp_path / "other"
+    other.mkdir()
+    run_jobs([replace(job, output=other / job.output.name, coordinates={"cap": 2})])
+    link.unlink()
+    link.symlink_to(other, target_is_directory=True)
+    with pytest.raises(ValueError, match="publication receipt"):
+        batch[job.row]
+
+
 def test_a_new_file_needs_a_directory_even_through_a_link(linked, tmp_path):
     actual, link = linked
     dangling = tmp_path / "dangling"

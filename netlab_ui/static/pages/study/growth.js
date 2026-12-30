@@ -71,7 +71,7 @@ export function tightest(rows, target, boundary, network, choose, link) {
   const address = row.scale && link(row.ref);
   const header = element("div", { class: "tightest-scales" }, rows.length > 1 ? element("label", { class: "picker" },
     element("span", {}, text.run), seed) : "", address ? element("a", { href: address }, words.openScale(scale)) : "");
-  const table = lines.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.limits },
+  const table = lines.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.selectedBoundary },
     element("thead", {}, element("tr", {}, ...[words.corridors, words.amount(words.capacity, unit), words.amount(words.load(scale), unit)]
       .map(name => element("th", { scope: "col" }, name)))),
     element("tbody", {}, ...lines, ...(boundary.corridors.length === boundary.corridor_count ? [total] : [])))) : "";

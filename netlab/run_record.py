@@ -1103,7 +1103,20 @@ def _readable_warning(warning: object) -> bool:
     ):
         return False
     if warning["code"] == UnroutedLinkWarning.code:
-        return warning.keys() == {"code", "place", "record"}
+        fields = {"code", "place", "record"}
+        if warning.keys() == fields:
+            return True
+        if warning.keys() != fields | {"count", "examples"}:
+            return False
+        count, examples = warning["count"], warning["examples"]
+        return (
+            type(count) is int
+            and count > 1
+            and isinstance(examples, list)
+            and len(examples) == min(count, 3)
+            and all(_input_name(name) for name in examples)
+            and examples[0] == warning["record"]
+        )
     if warning["code"] in (
         "traffic-exceeds-links",
         "power-max-below-power",
@@ -2077,11 +2090,22 @@ def _read_record(path: str | Path, data: BinaryIO | None = None) -> dict:
         )
 
 
-def _read_published(path: Path, row: str, receipt: str) -> Run:
+def _read_published(
+    path: Path, row: str, receipt: str, *, fallback: Path | None = None
+) -> Run:
     """Open a row already checked by the worker for this batch."""
     from .results import _from_record
 
-    record = _read_record(path)
+    try:
+        record = _read_record(path)
+    except FileNotFoundError as missing:
+        if fallback is None or fallback == path:
+            raise
+        try:
+            record = _read_record(fallback)
+        except FileNotFoundError:
+            raise missing from None
+        path = fallback
     with _located(Path(path)):
         if (
             not isinstance(record, dict)

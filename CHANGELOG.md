@@ -17,8 +17,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 #### Installation, files and models
 
-- **Physical routes**: model checks warn if a link between sites has no `via`
-  and a declared cut can affect other links between the same sites.
+- **Physical routes**: model checks count links without a `via` between the
+  ends of carriers that a declared failure can cut.
 - **Installation**: **BREAKING** Require `ngraph>=0.30.0,<0.31`,
   `netlab-model>=0.5.0,<0.6`, `netlab-topogen>=0.11.0,<0.12` and
   `netlab-sim>=0.4.0,<0.5`. NetLab-Sim now comes with every installation, because
@@ -503,8 +503,9 @@ with `random_failures` over time and with a recipe that uses `sizing`.
   things under one name, the page shows which variant differs. Without metrics, Study
   compares its default readings.
 - **Map from Census data**: the step `geography_from_census` has all its settings on the
-  Model page. **Build the map** shows the step that it has reached and can be stopped, and
-  later checks use the map until its settings change. The [workspace
+  Model page. **Never these cities** leaves out cities by name, for example one that no
+  connected road reaches. **Build the map** shows the step that it has reached and can be
+  stopped, and later checks use the map until its settings change. The [workspace
   limits](ui/README.md#limits) cover draft builds and builds during a run. If the
   packages of `netlab[geography]` are missing, the page gives the command that
   installs them.

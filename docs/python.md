@@ -506,7 +506,8 @@ output may lead through a symbolic link, but not if you pass `inputs` or
 
 A batch keeps the publication path, status and digest of each record. `batch[name]`
 opens the record in the directory chosen at the start, even if an output symlink now
-points elsewhere. It raises an error if the published file was removed or replaced.
+points elsewhere. If the file is absent there, it tries the written output path.
+In either location the record must match the publication digest.
 If you want to replace the file yourself, keep the `Run` that you opened before.
 
 Use `netlab.artifacts.publication_staging_directory(path, output_parent=(device, inode))`
