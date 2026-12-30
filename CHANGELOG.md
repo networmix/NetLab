@@ -221,7 +221,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 - **Faster start**: NetLab identifies an installed package by its version and its `RECORD`
   file. It no longer reads every installed file or compiles the sources to compare the
   bytecode, which could take more than a second in each command. A package updated during
-  a run is still noticed, but a file edited in place is not. See [what identifies a
+  a run is still noticed, but a file edited in place is not. Static runs now include
+  NetLab-Sim in `provenance.packages` and in any reuse key. See [what identifies a
   package](docs/run_record_identity.md#what-identifies-a-package).
 - **Earlier start of a worker**: `netlab run` and `netlab build` start their first worker process
   at once, so it loads Python and the packages while the command reads the files.

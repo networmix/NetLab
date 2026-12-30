@@ -1447,7 +1447,6 @@ def _seal_time_questions(
         if limit is not None:
             limits[name] = limit
     if accepted:
-        provenance["packages"] = run_packages(built=False, timed=True)
         provenance["time_metrics_version"] = TIME_METRICS_VERSION
     if limits:
         provenance["loads"] = {"questions": limits}
@@ -1770,7 +1769,6 @@ def _publish(
                 problems = recheck_run_packages(
                     expected,
                     built=bool(build_packages),
-                    timed="time_captures" in provenance,
                 )
                 if problems:
                     raise PublicationError("; ".join(problems))

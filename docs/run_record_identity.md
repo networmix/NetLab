@@ -9,19 +9,29 @@ the reason. This page is for readers who find such a reason or build tools on th
 
 ## What identifies a package
 
-A package is identified by its version and the digest of the text of the `RECORD` file that its wheel
-installs. NetLab reads both when a process first imports it, and compares them again when
-a row starts and just before its record is published. If a package is updated in between, a
-row that has not been solved yet gives the reason `installation changed during the run`,
-and one that has is not published, because the new version did not produce its results.
+A package is identified by its version and the SHA-256 of the text of its installed
+`RECORD` file. NetLab computes the digest from the text encoded as UTF-8, with line
+endings normalized to `\n`.
+
+Every solve checks NetLab, NetLab-Model, NetGraph, NetGraph-Core and NetLab-Sim.
+NetLab-Sim answers time questions, and NetGraph uses its BGP implementation for
+static questions.
+
+Each process saves the manifest digests it sees when it imports NetLab and checks
+them as the row starts. A producer that sees a changed manifest reports
+`installation changed during the run`. Before publishing, NetLab compares the
+producer's package identities with those currently installed. If an update changed
+the identities, NetLab blocks publication because the new installation did not
+produce the row.
 
 `RECORD` must also describe the code that runs. An editable install and one from a local
 directory have no fixed contents, so they never give a key. Neither does a package that
 Python loads from another place than the installed one, such as a source tree on
 `PYTHONPATH`. The reason then is `<path>: missing from RECORD`.
 
-NetLab does not read the installed files themselves. If you edit one in place, the key
-stays the same, so install the package again instead.
+The identity check reads the manifest and checks the location of the imported module.
+It does not hash the installed source files. Reinstall a changed package so that the
+manifest describes the code again.
 
 ## Reuse answers after changing prices
 

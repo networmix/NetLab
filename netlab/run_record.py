@@ -17,7 +17,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, BinaryIO, TypedDict
 
-from .artifacts import fingerprint
+from .artifacts import _SOLVE_PACKAGES, fingerprint
 
 if TYPE_CHECKING:
     from netlab_model import (
@@ -1358,8 +1358,15 @@ def _check_sources(provenance: dict, *, required: bool) -> None:
             raise ValueError(f"{label}.captures has invalid entries")
 
 
-def _check_packages(packages: object, label: str) -> None:
-    if not isinstance(packages, dict) or any(
+def _check_packages(
+    packages: object, label: str, *, required: tuple[str, ...] = ()
+) -> None:
+    if not isinstance(packages, dict):
+        raise ValueError(f"{label} has an invalid package identity")
+    missing = sorted(set(required) - packages.keys())
+    if missing:
+        raise ValueError(f"{label} is missing required packages {', '.join(missing)}")
+    if any(
         not isinstance(identity, dict)
         or "version" not in identity
         or not (identity["version"] is None or _input_name(identity["version"]))
@@ -1745,7 +1752,9 @@ def _check_record(
     elif sources:
         raise ValueError("missing study source settings")
     if completed or "packages" in provenance:
-        _check_packages(provenance.get("packages"), "provenance.packages")
+        _check_packages(
+            provenance.get("packages"), "provenance.packages", required=_SOLVE_PACKAGES
+        )
     if (completed or "failure_laws" in provenance) and not isinstance(
         provenance.get("failure_laws"), dict
     ):
@@ -1835,18 +1844,17 @@ def _reuse_key(record: dict, complete: bool, timed: bool) -> str | None:
         return None
     provenance = record["provenance"]
     packages = provenance["packages"]
-    required = {"netlab", "netlab-model", "ngraph", "netgraph-core"}
     build = record.get("build")
-    if build is not None:
-        required.add("netlab-topogen")
-        if not build.get("packages") or any(
+    if build is not None and (
+        "netlab-topogen" not in packages
+        or not build.get("packages")
+        or any(
             packages.get(name) != identity
             for name, identity in build["packages"].items()
-        ):
-            return None
-    if timed:
-        required.add("netlab-sim")
-    if not required <= packages.keys() or any(
+        )
+    ):
+        return None
+    if any(
         not identity.get("record_sha256")
         or not identity["version"]
         or identity.get("reuse_refusal")
