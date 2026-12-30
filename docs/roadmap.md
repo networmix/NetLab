@@ -60,9 +60,8 @@ These items are not scheduled. Each entry says what the item is and why it waits
 
 - **Network planning.** A study evaluates designs it is given. Add a way to choose sites, links and capacity
   at the least cost and energy while carrying every traffic matrix within the sites' hose limits at the promised
-  availability. First agree on the availability test and how to compare cost with energy. Bring the existing
-  planning work onto the released packages, starting with models and a Python API. NetLab-Model owns any
-  language additions. Workspace design can wait for a stable API.
+  availability. First agree on the availability test and how to compare cost with energy. NetLab-Model owns
+  any language additions. Workspace design can wait for a stable Python API.
 
 - **Phone use.** The workspace adapts at 390 px in the Chromium tests. Revisit phone-specific layout, including
   the map's overlaid **No place** list, if people need to do their work from a phone.
@@ -76,16 +75,18 @@ These items are not scheduled. Each entry says what the item is and why it waits
   column units in `_units_in` and formatting numbers in `_csv_number`. Revisit when large exports are
   frequent. Keep CSV values, units, missing-reading reasons and column order when reducing repeated work.
 
-- **Make Simulate refusals actionable.** For a placement named `fit`, [`failure_over_time`](../netlab/_failure_over_time.py)
-  says `fit has no failures` when there is no failure to follow. Tell the user how to choose a case with
-  a failure or what the placement must declare. The generated question can also be refused with
-  `The written demand selection did not give the same demands` or `The question over time did not give the same failures`.
-  Name the affected selection and what the user can check. Model's `A time question has no scale` already
-  points to the declaration.
+- **Make Simulate refusals actionable.** Start with Model's refusal to follow a placement with forwarding
+  and Sim's refusals for unsupported features. Name the setting to change or the supported alternative
+  when there is one. For a placement named `fit`, [`failure_over_time`](../netlab/_failure_over_time.py)
+  says `fit has no failures`. Tell the user how to choose a case with a failure or what the placement must
+  declare. For Model's `A time question has no scale`, keep the declaration location and explain what to remove.
+  If a generated question selects different demands or failures, name the affected selection and what
+  the user can check.
 
-- **Show effective row concurrency.** While a study runs, the workspace counts finished rows.
-  Automatic scheduling changes how many rows may solve at once according to memory and processors.
-  Show how many rows are solving and what limits that number, when the scheduler can report both.
+- **Show effective row concurrency.** With automatic scheduling and several rows, `netlab run` reports
+  the starting limit and the processor and memory budget when known. The workspace counts finished rows.
+  Show the starting limit in the workspace and report changes to the effective limit as the run proceeds
+  in both the CLI and the workspace.
 
 - **Carry the checked model from a recipe to its solver.** When preparing 0.12.0, `_checked_model`
   took 39.4 of 548 command CPU seconds on a 20-row interconnect study run one row at a time, so eliminating
@@ -113,10 +114,10 @@ These items are not scheduled. Each entry says what the item is and why it waits
   Require identical records apart from timing and check that a failed job cannot affect the next one.
 
 - **Give all rows of a study one automatic resolution.** With `resolution: auto`, each row derives its quantum from its own
-  capacities, so added capacity can change how the same offered traffic rounds. Comparisons can report
-  changed rounding or withhold a price when the offers differ. A single quantum must suit every row
-  before the first one runs and stay fixed when the study gains rows. A stated `units.resolution` lets
-  authors choose that quantum today.
+  capacities, so added capacity can change how the same offered traffic rounds. Added capacity has no
+  price in a comparison between different quanta, even for equal offers, because rounding alone can
+  produce a gain. A single quantum must suit every row before the first one runs and stay fixed when the
+  study gains rows. A stated `units.resolution` lets authors choose that quantum today.
 
 - **Resume a recipe after an edit.** [`preview`](../netlab/pipeline.py) can use disk checkpoints. On one
   interconnect row measured while 0.12.0 was prepared, full builds took 19.55 and 22.60 CPU seconds.
@@ -138,8 +139,9 @@ These items are not scheduled. Each entry says what the item is and why it waits
 
 - **Keep Case readers warm while opening other records.** Bulk Study rows have their own reader pool,
   and the workspace retains two direct run readers in `_run_reader`.
-  Opening a third checked record for direct inspection can still evict the less recently used Case reader,
-  so a later request in that tab can reopen its record. Revisit if users frequently move among large
+  Opening a third checked record for direct inspection can evict the less recently used Case reader.
+  Checking or saving a draft, starting a run and opening a plan can close both readers. A later request
+  in either tab can reopen its record. Revisit if users frequently move among large
   records and the cost of reopening warrants more retained memory. [Reader eviction test](../ui/tests/test_screen_workspace.py)
 
 - **Carry checked Study summaries across installations.** Publication with `keep_screens` and the
@@ -151,7 +153,8 @@ These items are not scheduled. Each entry says what the item is and why it waits
   records and summaries, and export and import support. Bind entries to the file digest, plan receipt,
   effective report and summarizer version. Use the fast path only for evidence from trusted publication
   or checked import, with checked reading as fallback. Measure cold opening, publication cost and added
-  size before making summaries portable.
+  size before making summaries portable. Storing every Case on disk was ruled out because it would cost
+  too much time and space and duplicate the effective model and its failure and topology queries.
 
 - **Exercise large models generated from real geography.** TopoGen already exercises national Census
   corridor generation. Keep a reproducible large backbone input and a published NetLab workload that
@@ -203,10 +206,11 @@ These items are not scheduled. Each entry says what the item is and why it waits
   networks need to follow shared ducts or buildings directly in the drawing.
 
 - **Report the tightest boundary at maximum scale.** [`_Search.find`](../netlab/_bottleneck.py) can stop
-  before the exact search when a quick boundary proves the limit. In NetLab 0.11.0, another boundary had
-  a smaller spare capacity share in 4 of 2,000 random networks of 4 to 8 places with demands between
-  groups. The proof held in all four. If users choose upgrades from this ranking, have the integer
-  program minimize the share for every answer. Its current objective is the capacity difference.
+  before the exact search when a quick boundary proves the limit. In a NetLab 0.11.0 test of 2,000 random
+  networks of 4 to 8 places with demands between groups, another boundary had a lower ratio of capacity
+  to the traffic that had to cross it in four networks. The proof held in all four. If users choose
+  upgrades from this ranking, have the integer program minimize the ratio for every answer. Its current
+  objective is the capacity difference.
 
 - **Report excused traffic beside a maximum scale.** Failed endpoints can remove demand from a case
   and let that case fit a larger scale than moving its traffic elsewhere. In an example from the
@@ -225,8 +229,8 @@ These items are not scheduled. Each entry says what the item is and why it waits
 - **Respect container CPU quotas in automatic scheduling.** [`available_processors`](../netlab/machine.py)
   can see more processors than the CPU time allowed by a quota such as `docker run --cpus 4`. Automatic
   scheduling can then admit more work than fits the quota even though it also checks memory and caps
-  row counts. When batches need this, read the Linux cgroup's `cpu.max` alongside the memory limit and
-  check nested limits and manual overrides.
+  row counts. Rows compete for CPU time and their answers stay the same. When batches need this, read
+  the Linux cgroup's `cpu.max` alongside the memory limit and check nested limits and manual overrides.
 
 - **Keep published records readable when an output link moves.** A run writes through a directory
   symlink to the directory resolved at the start. If the link is retargeted, `batch[name]` tries the original
@@ -243,9 +247,10 @@ These items are not scheduled. Each entry says what the item is and why it waits
   whole studies whose row names stay stable while coordinates change, add an explicit pairing by name
   with duplicate and unmatched rows reported.
 
-- **Break down case frequency by cause.** Study can show a case's total draw count, the kinds of failure
-  counted together and the current run's subtotal. When users need to distinguish causes that reach the
-  same case, show the draw weight of each cause set for the selected runs, using one denominator.
+- **Break down case frequency by cause.** For cases from studies over time, the Case page can show the
+  total draw count, the kinds of failure counted together and the current run's subtotal. When users
+  need to distinguish causes that reach the same case, show the draw weight of each cause set for the
+  selected runs, using one denominator.
 
 - **Measure what path costs add to records.** Stretch metrics request delivered traffic by path cost
   and the healthy reference costs. Many distinct costs across demands and failure cases can increase
