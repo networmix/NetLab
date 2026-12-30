@@ -666,15 +666,19 @@ class Course:
         """The instants at which the ways of one leaf change, each with the first way."""
         assert self.recovery is not None
         _, (destination, *_) = self.ends[leaf]
-        times = {self.start} | self._continuation_changes | {
-            change.instant.amount
-            for change in self.changes
-            if self.start <= change.instant.amount < self.end
-            and (
-                destination in change.routes
-                or any(to == destination for _, to in change.mesh_routes)
-            )
-        }
+        times = (
+            {self.start}
+            | self._continuation_changes
+            | {
+                change.instant.amount
+                for change in self.changes
+                if self.start <= change.instant.amount < self.end
+                and (
+                    destination in change.routes
+                    or any(to == destination for _, to in change.mesh_routes)
+                )
+            }
+        )
         told: list[dict] = []
         last = None
         for at in sorted(times)[:_UPDATES]:

@@ -164,7 +164,10 @@ def test_text_calls_a_boundary_that_proves_the_limit_a_proof():
     # C, D, E, F can send 21 to A, B. C, E, F can send only 20 to A, B, D.
     # Both cuts have to carry 24 at scale 3, so either proves the same limit.
     assert _numbers(view, "scale", "next_scale", "capacity", "needed_next") == (
-        2, 3, 21, 24
+        2,
+        3,
+        21,
+        24,
     )
     assert _text(document)[0] == "scale 2 · bottleneck proof: B and A, in, 3 corridors"
     assert bottleneck_facts(view)[0]["label"] == "Boundary proving the limit"

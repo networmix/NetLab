@@ -789,7 +789,9 @@ def test_unbounded_scale_with_positive_offer_is_refused_when_reading_record(tmp_
     del wire["content_sha256"]
     wire["content_sha256"] = fingerprint(wire)
     path.write_text(json.dumps(wire))
-    with pytest.raises(netlab.RecordError, match="stop 'unbounded' contradicts an offer of 4"):
+    with pytest.raises(
+        netlab.RecordError, match="stop 'unbounded' contradicts an offer of 4"
+    ):
         read_run(path)
 
 

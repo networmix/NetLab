@@ -598,7 +598,9 @@ def _failures(run: TimeRun) -> tuple[Object | None, list[Object]]:
             Quantity(start, unit),
             covered if stop is None else Quantity(stop, unit),
         )
-        source = "random failure" if cause.get("kind") == "process" else cause["failure"]
+        source = (
+            "random failure" if cause.get("kind") == "process" else cause["failure"]
+        )
         text = f"{name} {cause['effect']}, {source}"
         found.setdefault(name, []).append(_bar("failed", interval, text))
     rows = [_row(name, "failures", bars) for name, bars in found.items()]

@@ -863,7 +863,9 @@ def test_lines_that_change_sets_are_not_subtracted(tmp_path):
     assert _reason(tmp_path, a, b) == "different failure selections"
 
 
-@pytest.mark.parametrize("picks", [{"domains": "group"}, {"links": "ab"}], ids=["domain", "link"])
+@pytest.mark.parametrize(
+    "picks", [{"domains": "group"}, {"links": "ab"}], ids=["domain", "link"]
+)
 def test_a_new_line_in_a_domain_of_all_lines_is_comparable(tmp_path, picks):
     a, _ = _spreading("failures", {"links": "**"}, picks)
     b = deepcopy(a)

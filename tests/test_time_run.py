@@ -1688,8 +1688,14 @@ def test_failure_events_distinguish_a_case_name_from_the_same_link():
     case = {"kind": "case", "failure": "ab"}
     process = {"kind": "process"}
     events = [
-        dict(kind="failed", instant="0", position=0, cause=case, element=link,
-             change={"down": {"links": [link]}}),
+        dict(
+            kind="failed",
+            instant="0",
+            position=0,
+            cause=case,
+            element=link,
+            change={"down": {"links": [link]}},
+        ),
         dict(kind="failed", instant="1", position=1, cause=process, element=link),
         dict(kind="repaired", instant="2", position=2, cause=process, element=link),
     ]
@@ -1699,4 +1705,6 @@ def test_failure_events_distinguish_a_case_name_from_the_same_link():
     first, second = failure_spans(row)
     assert (first.cause, first.start, first.stop) == (picked, 0, None)
     assert (second.cause, second.start, second.stop) == (random, 1, 2)
-    assert [json.loads(cause) for cause in _lasting(SimpleNamespace(_row=row))] == [picked]
+    assert [json.loads(cause) for cause in _lasting(SimpleNamespace(_row=row))] == [
+        picked
+    ]

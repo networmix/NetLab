@@ -441,8 +441,7 @@ def _same_groups(*asked: tuple[Model, tuple[ValueSource, ...]]) -> bool:
     every = [_elements(model, _KINDS) for model, _ in asked]
     shared = every[0] & every[1]
     old, new = (
-        failure_spread(model, value_failure_rows(values))
-        for model, values in asked
+        failure_spread(model, value_failure_rows(values)) for model, values in asked
     )
     alone: Object = {"group": frozenset(), "fallen": frozenset(), "holders": {}}
     return all(

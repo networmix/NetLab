@@ -585,9 +585,12 @@ def test_a_group_with_other_members_is_another_law():
         "other elements fail together with the failed ones"
     )
     member = _policy(links="upper")
-    assert law_difference(
-        law("upper", "direct", policy=member), law("upper", "lower", policy=member)
-    ) is None
+    assert (
+        law_difference(
+            law("upper", "direct", policy=member), law("upper", "lower", policy=member)
+        )
+        is None
+    )
 
 
 def _grouped(capex, domains, modes):
@@ -608,7 +611,9 @@ def test_each_input_of_the_draw_is_in_the_law():
     whole = {"weight": 1, "failures": [{"domains": "outer", "any": 1}]}
     outer = {"outer": {"links": "idle"}}
     nested = [
-        _grouped(100, {"outer": {"domains": {"inner": {"links": links}}}}, [whole, idle])
+        _grouped(
+            100, {"outer": {"domains": {"inner": {"links": links}}}}, [whole, idle]
+        )
         for links in (["main", "idle"], ["idle"])
     ]
     assert _outcomes(nested[0]) != _outcomes(nested[1])

@@ -264,7 +264,11 @@ class Answered:
                 if separate:
                     _equal("weight of a draw", run.weight, 1)
                 elif draws is not None:
-                    _equal("aggregated run", (run.occurrence, run.weight.denominator), (None, 1))
+                    _equal(
+                        "aggregated run",
+                        (run.occurrence, run.weight.denominator),
+                        (None, 1),
+                    )
         _equal("draws", study.iterations, draws)
         _equal("one control run", sum(run.control for run in study.runs) <= 1, True)
         expected = range(draws) if separate else dict.fromkeys(numbers)
