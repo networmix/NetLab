@@ -33,7 +33,9 @@ it has room for all 80 Gb/s.
 
 ## Install
 
-NetLab runs on macOS and Linux with Python 3.11, 3.12 or 3.13.
+NetLab runs on macOS and Linux and requires Python 3.11 or later. CI tests
+Python 3.11, 3.12 and 3.13 on Ubuntu and runs the UI checks on both Ubuntu
+and macOS with Python 3.12.
 
 ```bash
 python3 -m venv .venv
