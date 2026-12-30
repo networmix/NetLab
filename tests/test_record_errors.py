@@ -42,6 +42,21 @@ def test_a_file_without_a_whole_record_is_refused_by_a_code(tmp_path, content, r
         assert str(restored) == error.value.issue["message"]
 
 
+@pytest.mark.parametrize("document", ({}, {"a": 1}, {"row": "example"}))
+def test_an_object_without_a_schema_is_not_a_record(tmp_path, document):
+    path = tmp_path / "result.run.json"
+    path.write_text(json.dumps(document))
+    for reader in (read_header, read_run):
+        with pytest.raises(RecordError) as error:
+            reader(path)
+        assert error.value.issue["rule"] == "not-a-record"
+        assert error.value.issue["args"] == {
+            "found": None,
+            "supported": "netlab-run/10",
+        }
+        assert error.value.locations[0] == path
+
+
 def test_the_header_of_a_record_is_read_without_the_rest(tmp_path):
     source = tmp_path / "input.yaml"
     source.write_text(
