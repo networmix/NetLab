@@ -135,9 +135,26 @@ test("a list of cities has one name on a line, and takes the list of a refusal a
     // As NetLab-TopoGen writes the cities that no connected road reaches.
     const refused = "'^McAllen, TX$', '^St\\. Louis, MO--IL$'", patterns = ["^McAllen, TX$", "^St\\. Louis, MO--IL$"];
     for (const said of [refused, `[${refused}]`]) assert.deepEqual(typed(`${said}\nAkron`), [...patterns, "Akron"]);
-    for (const said of ["'McAllen, TX", "[McAllen, TX]", `[${refused}], or`, `clustering.${name}: [${refused}]`]) assert.equal(typed(said), text.record.needNames, said);
-    for (const names of [patterns, ["'s Town", "[AB]"]]) assert.deepEqual(typed(shown(names)), names, "what the field shows is what the model has");
+    const [one, other] = refused.split(", '");
+    for (const said of [`[\n  ${one},\n  '${other}\n]`, `[${one},\n'${other},]`]) assert.deepEqual(typed(`Akron\n${said}\nToledo`), ["Akron", ...patterns, "Toledo"], said);
+    for (const said of ["'McAllen, TX", "[McAllen, TX]", "[Akron]", `[${refused}], or`, `clustering.${name}: [${refused}]`, "[", "Akron\n]", `[\n${one},`, "[\nAkron\n]", `[\n${one}\n], or`, "[McAllen,\nTX]", "- Akron", `${name}: [\n${one}\n]`])
+      assert.equal(typed(said), text.record.needNames, said);
+    assert.deepEqual(typed("[A-Z]\n^[^A-Za-z]\n'[AB]'"), ["[A-Z]", "^[^A-Za-z]", "[AB]"]);
+    assert.deepEqual([typed("$skip"), typed("$skip\nAkron")], ["$skip", ["$skip", "Akron"]], "a variable alone is the whole list");
+    for (const names of [patterns, ["'s Town", "[AB]"], ["$skip"], ["[", "]", "- a", "a\\"]]) assert.deepEqual(typed(shown(names)), names, "what the field shows is what the model has");
     assert.equal(shown(patterns), patterns.join("\n"));
+  }
+});
+
+test("a road class has no comma", () => {
+  const spec = steps.find(one => one.name === "geography_from_census").fields.find(one => one.name === "settings").inner.find(one => one.name === "highway_processing").inner.find(one => one.name === "highway_classes");
+  for (const [said, expected] of [["S1100\nS1200, S1400", text.record.needCodes], ["S1100\nS1200", ["S1100", "S1200"]], ["['S1100', 'S1200']", ["S1100", "S1200"]]]) {
+    let saved;
+    const node = control(spec, ["S1100"], next => { saved = next; });
+    node.after = line => { saved = line.children[0].textContent; };
+    node.value = said;
+    node.listeners.change();
+    assert.deepEqual(saved, expected);
   }
 });
 

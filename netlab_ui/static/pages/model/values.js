@@ -28,26 +28,46 @@ export function listed(said) {
 /** The same list as text. A name has quotes where it would be read as something else without them. */
 export const typed = values => values.map(one => typeof one !== "string" || /^['"]|,/.test(one) || loose(one) !== one ? flow(one) : one).join(", ");
 
-/**
- * The names of a text with one on each line. A line with quotes or brackets around it is a list, as a file or a refusal
- * writes it. It is undefined if a line looks like a list and cannot be read as one of names in quotes.
- */
-function namesIn(said) {
-  const all = said.split("\n").map(one => one.trim()).filter(Boolean).flatMap(one => {
-    if (!/^['"]|\[\s*['"]|^\[.*\]$/.test(one)) return [one];
-    const tree = parseDocument(one.startsWith("[") ? one : `[${one}]`), { items = [] } = tree.contents ?? {};
-    return !tree.errors.length && items.length && items.every(each => /^QUOTE/.test(each.type)) ? tree.toJS() : [undefined];
-  });
-  return all.includes(undefined) ? undefined : all;
+/** The names of a list in brackets, or undefined if it is not a whole list of names in quotes. */
+function quotedNames(said) {
+  const tree = parseDocument(said), { items = [] } = tree.contents ?? {};
+  return !tree.errors.length && items.length && items.every(one => /^QUOTE/.test(one.type)) ? tree.toJS() : undefined;
 }
 
-/** A field of several lines, with a name on each. */
-function lines(value, set) {
-  const shown = [value ?? []].flat().map(String).map(one => { const read = namesIn(one); return read?.length === 1 && read[0] === one ? one : JSON.stringify(one); });
+// A name or a pattern whose brackets are closed. A line that is all brackets is a pattern only if it has ranges, as [A-Z].
+const closed = /^(?:\\.|[^[\]\\]|\[\^?\]?(?:\\.|[^\]\\])*\])+$/, ranges = /^\[\^?(?:[^\\\],]-[^\\\],])+\]$/;
+const isName = said => closed.test(said) && !/^['"]|\[\s*['"]|^-(\s|$)/.test(said) && (!/^\[[^\]]*\]$/.test(said) || ranges.test(said));
+
+/**
+ * The names of a text with one on each line. It can also have lists as a file or a refusal writes them: names in quotes,
+ * with brackets around them on the same line or on others. It is undefined if a part is neither a name nor such a list.
+ */
+function namesIn(said) {
+  const rows = said.split("\n").map(one => one.trim()), found = [];
+  for (let at = 0; at < rows.length; at += 1) {
+    if (!rows[at] || isName(rows[at])) { if (rows[at]) found.push(rows[at]); continue; }
+    let end = at, names = /^['"]/.test(rows[at]) ? quotedNames(`[${rows[at]}]`) : undefined;
+    if (rows[at].startsWith("[")) for (; end < rows.length && !(names = quotedNames(rows.slice(at, end + 1).join("\n"))); end += 1);
+    if (!names) return undefined;
+    found.push(...names);
+    at = end;
+  }
+  return found;
+}
+
+/** A field of several lines, with a name on each. The names of `spec` may have no commas if it says so. */
+function lines(value, set, { comma }) {
+  const alone = one => { const read = namesIn(one); return read?.length === 1 && read[0] === one; }, all = [value ?? []].flat().map(String);
+  // One line with a variable is the whole list, so a list of one variable has quotes.
+  const shown = all.map(one => alone(one) && !(Array.isArray(value) && all.length === 1 && one.startsWith("$")) ? one : JSON.stringify(one));
   const node = element("textarea", { rows: String(Math.min(14, Math.max(2, shown.length))), spellcheck: "false" }, shown.join("\n"));
   return entry(node, () => {
-    const said = node.value.trim(), next = !said ? undefined : said.startsWith("$") ? loose(said) : namesIn(said);
-    return next === undefined && said ? words.needNames : set(next);
+    const said = node.value.trim();
+    if (!said) return set(undefined);
+    if (/^\$.*$/.test(said)) return set(loose(said));
+    const next = namesIn(said);
+    if (!next) return words.needNames;
+    return comma === false && next.some(one => one.includes(",")) ? words.needCodes : set(next);
   });
 }
 
@@ -199,7 +219,7 @@ export function control(spec, value, set, names = []) {
       };
       return line(value, set, { read, bad: has("number") ? words.needNumber : words.needWhole, placeholder: spec.standard ?? null, inputmode: mixed ? null : "decimal", options: [...spec.allowed, ...names], write: one => typeof one === "object" ? flow(one) : String(one) });
     }
-    if (has("texts")) return lines(value, set);
+    if (has("texts")) return lines(value, set, spec);
     if (["name", "text", "path", "share", "any", "Free", "file", "matrix", "design", "per_mega"].some(has)) return line(value, set, { read: loose, options: names, write: one => typeof one === "object" ? flow(one) : String(one) });
     return raw(value, set);
   }
