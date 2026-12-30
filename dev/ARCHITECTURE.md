@@ -149,8 +149,17 @@ runs and treats their files as protected inputs. A refusal or a timeout is
 published like any other outcome of a row.
 
 After Ctrl-C the pool is stopped and the interruption passed on. Published
-records stay, and unfinished rows are not published. NetLab does not retry a
-row or reuse an earlier result.
+records stay, and unfinished rows are not published. NetLab starts a row again
+only if it has stopped that row to free memory. A row that was refused, timed
+out or lost its worker is not repeated.
+
+`run_jobs(previous=...)` names earlier records whose answers a row may take
+over, for example after a change of prices. The worker still prepares the model
+from the current inputs, and it solves the row unless the record matches it.
+[Reuse answers after changing
+prices](../docs/run_record_identity.md#reuse-answers-after-changing-prices) has
+the conditions. A row that took over its answers is a new record, with the
+`content_sha256` of the earlier one in `provenance.answers_from`.
 
 ### Recipes
 
@@ -184,7 +193,11 @@ where the answers came from.
 The record has the optional `ModelJob.coordinates`, such as the design and the
 seed of a generator. It stores the effective model as NetLab-Model writes it,
 in compact JSON, with the SHA-256 of that text and the digest of the model's
-network view. Each input file has the digest of the bytes that were parsed.
+network view. Each input file has the digest of the bytes that were parsed. If
+the text of the model file differs from the effective model,
+`provenance.source_text` keeps it too, so that the file can be restored from
+the record. The files of a declared study are in its plan instead, as
+`source_texts`.
 
 A row built by a recipe also has the files that its steps read, in order, and
 for each step its parameters, the digests of its input and output, and the time
@@ -288,16 +301,17 @@ nothing is solved again.
 `reuse_key` identifies what was asked, so that data derived from a checked
 record can be stored under it, together with the content digest and the options
 of the view. It covers the name and coordinates of the row, the settings with
-their limits but without the number of solver threads, the inputs in order, the
-package identities, the steps of the build, the failure laws, the metric
-versions, and the names and study seeds of the questions. For time runs it also
-covers the captures and the version of the time metrics. The answers are not
-part of it, nor are the measured durations, which the check of a record against
-its plan ignores as well.
+their limits but without the number of solver threads, the effective model, the
+inputs in order, the package identities, the steps of the build, the failure
+laws, the metric versions, and the names and study seeds of the questions. For
+time runs it also covers the captures and the version of the time metrics. The
+answers are not part of it, nor are the measured durations, which the check of a
+record against its plan ignores as well.
 
 A run that is empty, unanswered or unfinished has no key, nor has one from an
 unverified installation. NetLab checks a key that is present when it opens the
-record. Jobs never use it to skip work: a submitted row always runs.
+record. It never looks for a record with the same key: a submitted row runs
+unless the caller names an earlier record in `previous`.
 
 ### Link loads in a record
 
@@ -403,7 +417,7 @@ cumulative share in the direction of the curve.
 `frame/focus.js` decides where the focus goes when its control is gone: the nearest thing of the same place, else the
 heading of the page. A page that opens a card calls `enterCard`, and the card gives the focus back when it closes. All of
 this is for the keyboard only.
-`pages/index.js` lists the pages. Each page is a folder that nothing else reads:
+`pages/index.js` lists the pages. Each page is a folder:
 
 | File | Content |
 | --- | --- |
@@ -412,14 +426,30 @@ this is for the keyboard only.
 | `text.js` | its words: names, values and questions, one sentence at most |
 | `help.txt` | its topics of Help, one with the id of the page |
 
-`mount` runs once, when the page is opened for the first time, and the page then stays,
-so that it keeps what a person has not saved. It returns `show(state, visit, { again })`,
-which draws the page for an address, where `again` asks to read the file again, and if needed `actions()` for the header, `status()` for the status
-line, `numbers`, which of its numbers depend on which names in the address, `menu()` for its own entries in the file menu, `drawing()`, the map that it shows, for
-the first control of the page, which leads there, and `up(state)`, the address one level
-up for Escape. An action has `id`, `label`
-and `run`, and `icon`, `disabled`, `primary` and `about` if it needs them. The keys for
-save, undo and redo press the actions `save`, `undo` and `redo`.
+A larger page has further modules in its folder. Pages that show the same thing share such
+a module: the page of a run draws its time axis with `pages/case/timeline.js`, and the
+frame names records with `pages/results/labels.js`.
+
+`mount` runs once, when the page is opened for the first time, and the page then stays, so
+that it keeps what a person has not saved. It returns an object with
+`show(state, visit, { again })`, which draws the page for an address; `again` asks to read
+the file again. The other members are optional:
+
+| Member | What the frame takes from it |
+| --- | --- |
+| `actions()` | the actions in the header |
+| `status()` | the parts of the status line |
+| `numbers` | which numbers of the page depend on which names in the address |
+| `menu()` | entries of the page in the file menu |
+| `drawing()` | the map, to which the first control of the page leads |
+| `up(state)` | the address one level up, for Escape |
+| `beside(step)` | the address of the failure or event before or after, for the arrow keys |
+| `chosenRows()` | the rows of the plan that the page shows |
+
+An action has `id`, `label` and `run`, and `icon`, `disabled`, `primary` and `about` if it
+needs them. The keys for save, undo and redo press the actions `save`, `undo` and `redo`.
+The model page has more members. With them the frame offers **Run** for the open draft on
+the pages of its results, and puts the text of an earlier run back into the draft.
 
 Everything that a person can return to is in the address: `#/case?record=…&case=12&at=3.2`
 has the page and its state as texts by name. A page therefore changes what it shows only
@@ -519,7 +549,6 @@ address of the failure belongs to what the answer depends on, so another case cl
 The frame follows a run on every page, and opens the record when it is ready if the person
 is still where they pressed Run. The last argument of `app.run` names a page to open in place
 of the results.
-`app.choose()` opens the file menu.
 
 ### Words
 
@@ -553,8 +582,9 @@ then shows `large.js` in place of the editor. It checks the saved file through
 After each change `check.js` sends the text to `/api/v1/preview/drawing`, which builds one
 row, up to the step `upto` if it is given. The answer has the drawing, the rows of the study
 and the `warnings`, each with its place in the text. The last accepted drawing stays while a
-text is refused. `/api/v1/preview/row` then builds the other rows, the first 40 at most, and
-says only whether each is accepted. It is a reading in the background: any other request
+text is refused. `/api/v1/preview/row` then builds the other rows and says only whether each
+is accepted. It takes the first 40 of them, or all while the step `equipment` is open, whose
+panel lists the optics of every variant. It is a reading in the background: any other request
 stops it, and the page asks again. `/api/v1/preview/changes` lists what the draft changes in
 its file. The libraries and results that a model is read with are chosen by the person, and
 the address keeps them as `libraries` and `results`.
