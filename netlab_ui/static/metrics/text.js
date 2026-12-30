@@ -74,7 +74,7 @@ const list = {
     "NetLab searches for the largest multiple of all demands that is still delivered in full, to the precision set in the model."],
   max_scale_factor: () => ["Maximum traffic with failures", "How many times the traffic can be multiplied before the worst failure case loses any.",
     "NetLab runs the same search in every case and takes the smallest result."],
-  boundary: () => ["Growth boundary", "These links join two parts of the network. When the traffic that must cross them exceeds their capacity, this boundary proves that the next scale cannot fit.",
+  boundary: () => ["Boundary", "These links join two parts of the network. When the traffic that must cross them exceeds their capacity, this boundary proves that the next scale cannot fit.",
     "The capacity of the links is divided by the traffic that has to cross them. Traffic can stop growing earlier for another reason, for example because it is split equally over several paths."],
   stretch: share => [`Path stretch (p${share.slice(0, -1)})`, `How many times longer than the shortest path the traffic goes: ${share} of the traffic of a case stays within this value.`,
     "The routing cost of a path is divided by the lowest cost for that pair without failures. Over the cases NetLab takes the median. The cost is the routing metric and not a time."],

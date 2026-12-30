@@ -239,13 +239,16 @@ test("loads are computed on demand only where they can be, and otherwise the cas
 test("the page of the largest scale starts with the links that limit it, and says when none is found", () => {
   const corridor = (from, to, wires, load) => ({ ends: [to, from], from, to, wires, load: { approx: load }, capacity: { approx: 60 } });
   const boundary = { capacity: { approx: 100, unit: "Gb/s" }, corridor_count: 3, corridors: [corridor("Chicago", "Denver", [["c1", "chi", "den"], ["c2", "chi", "den"]], 58.75), corridor("Atlanta", "Denver", [["a1", "atl", "den"]], 0)] };
-  const scale = { text: "scale 1.27", bottleneck: { facts: [{ label: "Bottleneck", value: "Denver, in", message: null }, { label: "Capacity", value: "100 Gb/s", message: null }, { label: "Needed at scale 1.28", value: "100.001 Gb/s", message: null }], boundary } };
+  const scale = { text: "scale 1.27", bottleneck: { status: "established", facts: [{ label: "Bottleneck", value: "Denver, in", message: null }, { label: "Capacity", value: "100 Gb/s", message: null }, { label: "Needed at scale 1.28", value: "100.001 Gb/s", message: null }], boundary } };
   const said = shown(limitPanel({ ...parts, moment: { demands: null }, scale }));
   assert.match(said, /^BottleneckDenver, inCapacity100 Gb\/sNeeded at scale 1\.28100\.001 Gb\/s\|/);
   assert.match(said, /Chicago → Denverc1c258\.7560/);
   // Two of the three pairs are listed, and the header counts all.
   assert.match(said, /Between places \(3\)/);
   assert.match(said, /\+ 1 more pair of places$/);
+  const heading = status => limitPanel({ ...parts, moment: { demands: null }, scale: { ...scale, bottleneck: { ...scale.bottleneck, status } } }).find(node => node.tag === "h3").textContent;
+  assert.equal(heading("established"), "Boundary proving the limit");
+  assert.equal(heading("unestablished"), "Nearest boundary");
   assert.deepEqual(limiting({ scale }).map(([id]) => id), ["c1", "c2", "a1"]);
   // The search can stop at its own limit, and then nothing is known to hold the traffic.
   const open = { text: "scale at least 4 (max_scale)", bottleneck: null };

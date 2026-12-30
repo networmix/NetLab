@@ -58,7 +58,7 @@ function saidFor(cell) {
 /** The cells that belong to one run, which they name. */
 function ofOneRun(cell) {
   const table = cell.up(tag("table")), name = table?.attributes["aria-label"];
-  if (name === "Tightest links") return true;
+  if (name === "Boundary" || name === "Boundary of the selected run") return true;
   return (name === "Cost" || name === "Power") && cell.up(tag("tbody"))?.tag === "tbody";
 }
 

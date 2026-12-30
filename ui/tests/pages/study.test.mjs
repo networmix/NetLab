@@ -514,7 +514,7 @@ test("Growth marks a boundary that only appears to hold the network", () => {
   const rate = approx => ({ approx, exact: `${approx}/1`, unit: "Gb/s" }), boundary = { capacity: rate(10), needed_next: rate(11), corridors: [] };
   const bottleneck = { boundaries: [{ name: "Link A–B", rows: [{ ...nearest, boundary }, { ...established, boundary }] }], unnamed: [] };
   const rows = limits({ bottleneck, variants }, () => null).find("tbody")[0].find("tr");
-  assert.deepEqual(rows[0].find("p").map(one => [one.attributes.class, one.textContent]), [["unknown", "Nearest boundary only"]]);
+  assert.deepEqual(rows[0].find("p").map(one => [one.attributes.class, one.textContent]), [["unknown", "Nearest boundary found"]]);
   assert.deepEqual(rows[1].find("p"), []);
 });
 
@@ -530,9 +530,9 @@ test("a reason that names a field of the file also names it as Model does", () =
   assert.equal(noteOf("median of 2 of 5 pairs"), "median of 2 of 5 pairs");
 });
 
-test("Tightest links adds one row for the whole corridor", () => {
+test("the selected run's boundary adds one row for the whole corridor", () => {
   const rate = value => ({ approx: value, exact: String(value), unit: "Gb/s" });
-  const row = { row: "many", coordinates: {}, scale: rate(1), status: "established" };
+  const row = { row: "many", coordinates: {}, scale: rate(1), status: "established", text: ["established"] };
   const links = ["a-b1", "a-b2"].map(address => ({
     wire: [address], from: "b", to: "a", capacity: rate(6), load: rate(2),
   }));
