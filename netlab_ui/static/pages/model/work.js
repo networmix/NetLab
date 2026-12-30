@@ -1026,17 +1026,19 @@ export function createWork(host, app) {
 
   const rowName = at => nameOfRow(desk.view.rows[at]);
   /** The state of the runs that are not on the screen. */
-  function variants() {
-    const all = desk.view.rows.length;
-    if (!valid || all < 2) return [];
-    const checked = built.size + (desk.partial ? 0 : 1);
-    const progress = checked < all ? element("span", { "data-status": "checked-runs" }, text.status.built(checked, all)) : "";
+  function checkedRuns() {
+    const all = desk.view.rows.length, checked = built.size + (desk.partial ? 0 : 1);
+    return valid && all > 1 && checked < all ? element("span", { "data-status": "checked-runs" }, text.status.built(checked, all)) : "";
+  }
+
+  function refusedRuns() {
+    if (!valid || desk.view.rows.length < 2) return [];
     const bad = desk.partial ? [] : [...built].filter(([at, issue]) => issue && desk.view.rows[at]);
     if (reportMismatch && reportMismatch.row !== row) bad.unshift([reportMismatch.row, reportMismatch.issue]);
     const named = ([at, issue]) => (unbuilt([issue]) ? text.census.variant : text.status.variant)(rowName(at));
     const go = ([at, issue]) => button(named([at, issue]), () => app.move({ row: at ? String(at) : null }, { replace: true }), { class: "quiet problem", title: issue.message });
     return [...bad.length ? [go(bad[0])] : [],
-      ...bad.length > 1 ? [element("span", { class: "problem" }, text.more(bad.length - 1))] : [], progress];
+      ...bad.length > 1 ? [element("span", { class: "problem" }, text.more(bad.length - 1))] : []];
   }
 
   /** The settings that look like a slip, over all variants that are checked. */
@@ -1148,15 +1150,16 @@ export function createWork(host, app) {
         { class: "quiet edit-total", title: value, "aria-label": value, "aria-haspopup": "dialog", "data-action": `edit-total:${name}` })),
         more ? button(text.status.moreTotals(more), openTotals,
           { class: "quiet more-edit-totals", "aria-haspopup": "dialog", "data-action": "more-edit-totals" }) : "");
-      if (waiting) return [summary, group(checkClock, ...variants())];
+      if (waiting) return [summary, group(checkClock, ...refusedRuns(), checkedRuns())];
       return [summary,
       group(
         ...said.filter(([, value]) => value).map(([name, value]) => tip(element("span", { class: name === "error" && !needsMap ? "problem" : null }, value), name === "before" ? beforeTip : "")),
         besides.length && !readOnly() ? tip(button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet" }), text.inputs.title) : "",
-        ...variants(),
+        ...refusedRuns(),
         lines.length ? tip(button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet model-status-warnings" }), text.warnings.tip) : "",
         draft.id && draft.changed && valid ? tip(button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet" }), text.changes.tip) : "",
-        good ? element("span", { class: "model-status-good" }, frameText.run.good) : "")];
+        // This changes with each answer of the check. What stands before it keeps its place under the mouse.
+        checkedRuns(), good ? element("span", { class: "model-status-good" }, frameText.run.good) : "")];
     },
   };
 }

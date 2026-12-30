@@ -8,7 +8,9 @@ const notes = new WeakMap(), own = "button, a, input, select, textarea, summary"
 const controls = `${own}, [role=button], [role=link], [role=tab], [contenteditable=true], [data-opens-row]`;
 /** The tooltip that the pointer has opened, and that of the node with the focus: { node, box, closed, position }. */
 let pointed = null, focused = null;
-let timer = null, resting = null, frame = null, openTopic = () => {};
+let timer = null, resting = null, since = 0, frame = null, openTopic = () => {};
+/** Where the mouse is, or null after a touch. A redraw takes the node from under the mouse without any event. */
+let at = null;
 /** Help calls this to open its topics from tooltips. */
 export const onHelp = action => { openTopic = action; };
 
@@ -72,10 +74,11 @@ function moved() {
 }
 
 /** Shows the tooltip of the node where the mouse comes to rest, or closes the open one when there is none. */
-function rest(node) {
+function rest(node, start = performance.now()) {
   moved();
   resting = node;
-  timer = setTimeout(() => node?.matches(":hover") ? point(node) : leave(), node ? 350 : 200);
+  since = start;
+  timer = setTimeout(() => node?.matches(":hover") ? point(node) : leave(), node ? Math.max(0, start + 350 - performance.now()) : 200);
 }
 
 export function hideTip() {
@@ -86,10 +89,25 @@ export function hideTip() {
 
 const gone = node => node && (!node.isConnected || node.closest("[hidden]") !== null);
 
-/** Closes tips whose controls were replaced or hidden by a page update. */
+/** What a redraw has put in the place of a node: the same name with an explanation, still under the mouse. */
+function successor(node) {
+  const next = at && document.elementFromPoint(at.x, at.y)?.closest("[data-tip]");
+  return next && notes.has(next) && next.tagName === node.tagName && next.textContent === node.textContent ? next : null;
+}
+
+/** Closes tips whose controls were replaced or hidden by a page update. A name drawn again under the mouse keeps its tip. */
 export function dropDetachedTips() {
-  if (gone(resting)) moved();
-  if (gone(pointed?.node)) pointed = drop(pointed);
+  if (gone(resting)) {
+    const next = successor(resting);
+    if (next) rest(next, since);
+    else moved();
+  }
+  if (gone(pointed?.node)) {
+    const { node } = pointed;
+    pointed = drop(pointed);
+    const next = successor(node);
+    if (next) pointed = open(next, "tip");
+  }
   if (gone(focused?.node)) focused = drop(focused);
   follow();
 }
@@ -186,7 +204,10 @@ export function watchTips() {
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
   // Use pointerdown to identify touch even when the browser reports the ensuing click as a MouseEvent.
   let pressedTip = null, touched = false;
+  const follows = ({ pointerType, clientX: x, clientY: y }) => { at = pointerType === "touch" ? null : { x, y }; };
+  document.addEventListener("pointermove", follows, { capture: true, passive: true });
   document.addEventListener("pointerdown", event => {
+    follows(event);
     pressedTip = null;
     touched = event.pointerType === "touch";
     if (event.pointerType !== "touch") return;
@@ -205,9 +226,11 @@ export function watchTips() {
   }, true);
   document.addEventListener("pointerover", event => {
     if (event.pointerType === "touch") return;
+    follows(event);
+    const node = held(event);
+    if (node && node === resting) return;
     moved();
     if (inBox(event.target)) return;
-    const node = held(event);
     if (node && node === pointed?.node) return;
     rest(node);
   });

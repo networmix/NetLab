@@ -2977,10 +2977,29 @@ def check_model_tooltips(
             replace_source(editor, TOOLTIP_VARIANTS.replace("[10, 20]", "[10, 20, 30]"))
             expect(status).to_contain_text("Not saved")
             expect(status).to_contain_text("No errors")
+            checks: list[Route] = []
+
+            def later(route: Route, _request: Request, held=checks) -> None:
+                held.append(route)
+
+            page.route("**/api/v1/preview/row", later)
             show("file=variants.yaml&row=2")
+            expect(status).to_contain_text("Checked 1 of 3 runs")
+            changed = button(status, "Changes")
             if not phone:
-                changed = button(status, "Changes")
                 explains(changed, "What differs from the saved file.", touch=False)
+            # Each answer draws the status line again. The tooltip stays with the mouse.
+            for said in ("Checked 2 of 3 runs", "No errors"):
+                for _ in range(WAIT // 50):
+                    if checks:
+                        break
+                    page.wait_for_timeout(50)
+                assert checks, "The page did not ask for the other variant"
+                checks.pop().continue_()
+                expect(status).to_contain_text(said)
+                if not phone:
+                    assert page.get_by_role("tooltip").count() == 1, said
+            page.unroute("**/api/v1/preview/row", later)
             button(status, "Changes").click()
             explains(
                 sheet.get_by_text("Not in the saved file"),
