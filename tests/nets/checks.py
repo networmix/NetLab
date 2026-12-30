@@ -249,6 +249,9 @@ class Answered:
         weights: Counter[Any] = Counter()
         losses, numbers, alone = [], [], []
         draws, horizon = self.timed.get("iterations"), self.timed["horizon"]
+        # The generated models have constant demand. Without a failure clock,
+        # Model counts repeated draws of the same initial case in one run.
+        separate = draws is not None and "random_failures" in self.timed
         for run in study.runs:
             causes = self._failure_of(run)
             expected = self.lost_in_time[causes]
@@ -263,13 +266,14 @@ class Answered:
             if run.weight:
                 weights[causes] += run.weight
                 losses.append((run.weight, expected))
-                numbers.append(run.index if draws is None else run.occurrence)
-                # Every draw keeps a run of its own, also one that repeats another.
-                if draws is not None:
+                numbers.append(run.occurrence if separate else run.index)
+                if separate:
                     _equal("weight of a draw", run.weight, 1)
+                elif draws is not None:
+                    _equal("aggregated run", (run.occurrence, run.weight.denominator), (None, 1))
         _equal("draws", study.iterations, draws)
         _equal("one control run", sum(run.control for run in study.runs) <= 1, True)
-        expected = range(draws) if draws is not None else dict.fromkeys(numbers)
+        expected = range(draws) if separate else dict.fromkeys(numbers)
         _equal("numbers of runs", sorted(numbers), sorted(expected))
         if draws is None:
             _equal("timed weights", dict(weights), chances)

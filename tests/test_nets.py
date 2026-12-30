@@ -206,6 +206,14 @@ def test_the_count_by_hand_of_two_failures_that_overlap_in_time():
 OVERLAP_TIME = OVERLAP["questions"]["timed"]
 
 
+def test_the_count_accepts_repeated_draws_without_a_failure_clock():
+    document = deepcopy(OVERLAP)
+    document["failures"]["one"] = {"physical": "road/s1"}
+    document["questions"]["timed"].update(iterations=3, seed=1)
+    result = _result("failures", {"document": document})
+    assert result["status"] == "ok", result
+
+
 def test_a_chance_that_moves_between_equal_failures_needs_no_warning():
     from netlab._diff_answers import compare_answers
 
