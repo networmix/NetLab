@@ -489,6 +489,16 @@ test("a proposal shows its changes at once, and is ready when the simulator has 
   assert.deepEqual(steps, ["checking", "ready"]);
 });
 
+test("a check that gave way to another reading of the page is made again", async () => {
+  const { asked, steps, proposal, turn } = proposing({ changes }), work = proposal.fill();
+  asked[0].reject(Object.assign(new Error("The operation was cancelled."), { code: "cancelled" }));
+  await turn();
+  assert.deepEqual([asked.length, asked[1].path, asked[1].text, steps], [2, "/preview/over-time/check", asked[0].text, ["checking"]]);
+  asked[1].resolve({});
+  await work;
+  assert.deepEqual(steps, ["checking", "ready"]);
+});
+
 test("a refusal of the simulator is told, and a question of the file needs no check", async () => {
   const refused = proposing({ changes }), work = refused.proposal.fill();
   refused.asked[0].reject(Object.assign(new Error("ab has no metric"), { code: "invalid" }));

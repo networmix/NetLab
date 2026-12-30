@@ -34,6 +34,14 @@ export function createProposal({ body, first, disk, request, holds, place, onCha
   const { text, inputs, libraries, results } = body, seen = createSeen({ holds, place, changed: onReady });
   let work = null, state = null;
   const set = next => { state = next; onChange(state); };
+  /** A check gives way when the page reads anything else meanwhile, and then the same is checked again. */
+  async function check(asked, signal) {
+    while (true) {
+      try { return await request("/preview/over-time/check", asked, { signal }); } catch (error) {
+        if (error.code !== "cancelled" || signal.aborted) throw error;
+      }
+    }
+  }
   return {
     get state() { return state; },
     /** Whether what the fields hold was checked and is shown. */
@@ -64,7 +72,7 @@ export function createProposal({ body, first, disk, request, holds, place, onCha
         const { file } = now.next;
         if (file !== disk) {
           set({ step: "checking", ...now });
-          const said = await request("/preview/over-time/check", { ...body, text: file }, { signal });
+          const said = await check({ ...body, text: file }, signal);
           signal.throwIfAborted();
           complete(said);
         }

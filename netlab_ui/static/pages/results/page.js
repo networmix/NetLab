@@ -302,9 +302,13 @@ export function mount(host, app) {
 
   /** Follows every failure of the question over time. The question can have more lists than the one that is shown. */
   function simulateAll(view, list) {
-    const count = list.ask_runs, at = app.state, visit = shownBy;
-    const start = () => simulate(app, { ask: list.ask, source: view.source, still: () => app.state === at && !visit.signal.aborted, started: redraw }, text.simulate(count), visit)
-      .catch(error => { if (error.name !== "AbortError") app.say(error.message); });
+    const count = list.ask_runs;
+    // A return to the same record keeps this drawing until the new answer comes, so a press belongs to the visit of its moment.
+    const start = () => {
+      const at = app.state, visit = shownBy;
+      return simulate(app, { ask: list.ask, source: view.source, still: () => app.state === at && !visit.signal.aborted, started: redraw }, text.simulate(count), visit)
+        .catch(error => { if (error.name !== "AbortError") app.say(error.message); });
+    };
     // A list has one row for its failures that leave the same network, and each of these has a run of its own.
     const merged = view.lists.filter(one => one.question === list.question).reduce((sum, one) => sum + one.runs.total - one.failures, 0);
     return [button(text.overTime, start, { disabled: simulated(view) === list.question ? "" : null }), merged > 0 ? note(text.merged(count, count - merged), text.mergedHelp) : text.count(count)];
