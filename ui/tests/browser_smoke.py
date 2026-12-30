@@ -20,7 +20,13 @@ import subprocess
 import sys
 import sysconfig
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager, nullcontext, suppress
+from contextlib import (
+    AbstractContextManager,
+    closing,
+    contextmanager,
+    nullcontext,
+    suppress,
+)
 from functools import partial
 from importlib import import_module, metadata
 from importlib.resources import files as package_files
@@ -31,10 +37,12 @@ from traceback import extract_tb
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
 
 from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
+    APIResponse,
     Browser,
     BrowserContext,
     BrowserType,
     ConsoleMessage,
+    Error,
     Locator,
     Page,
     Request,
@@ -180,6 +188,57 @@ def browser_context(
             yield context
 
 
+@contextmanager
+def changed_answers(
+    page: Page, url: str, change: Callable[[Route], None]
+) -> Iterator[None]:
+    """Let `change` answer the requests to `url`, and at the end wait for its last answer.
+
+    When a route is taken away or its page closes, Playwright gives up the request that
+    the handler still works on, and the page waits for an answer that never comes.
+    """
+    changing, running = True, 0
+
+    def answer(route: Route) -> None:
+        nonlocal running
+        if not changing:
+            route.fallback()
+            return
+        running += 1
+        try:
+            change(route)
+        finally:
+            running -= 1
+
+    page.route(url, answer)
+    yield
+    changing = False
+    deadline = monotonic() + WAIT / 1000
+    while running:
+        assert monotonic() < deadline, f"The answer of {url} did not come"
+        page.wait_for_timeout(20)
+    page.unroute(url, answer)
+
+
+def keep_answer(page: Page, url: str) -> list[tuple[Route, APIResponse]]:
+    """Let the server answer the next request to `url`, and keep the answer from the page."""
+    kept: list[tuple[Route, APIResponse]] = []
+    page.route(url, lambda route: kept.append((route, route.fetch())), times=1)
+    return kept
+
+
+def scroll_to(target: Locator) -> None:
+    """Scroll as far as needed, also when the page draws the target anew meanwhile."""
+    deadline = monotonic() + WAIT / 1000
+    while True:
+        try:
+            target.scroll_into_view_if_needed()
+            return
+        except Error as error:
+            if "not attached" not in str(error) or monotonic() > deadline:
+                raise
+
+
 def error_code(body: str) -> str | None:
     try:
         return json.loads(body)["error"]["code"]
@@ -240,6 +299,7 @@ def workspace(
             origin, _, token = url.partition("/#")
             errors: list[str] = []
             rejected: list[str] = []
+            left: set[str] = set()
             with browser_context(browser, touch=touch) as context:
                 context.set_default_timeout(WAIT)
 
@@ -253,6 +313,10 @@ def workspace(
 
                 context.route("**/*", route_request)
                 page = context.new_page()
+
+                def request_seen(request: Request) -> None:
+                    if urlsplit(request.url).path == "/api/v1/inspection/cancel":
+                        left.add(request.post_data_json["id"])
 
                 def response_seen(response: Response) -> None:
                     path = urlsplit(response.url).path
@@ -295,6 +359,17 @@ def workspace(
                             ):
                                 cancelled_requests.remove(response.request)
                                 return
+                            # Whoever leaves a model that is still being opened
+                            # cancels exactly that opening.
+                            if (
+                                status == 409
+                                and cancelled_requests is None
+                                and path == "/api/v1/open"
+                                and error_code(body) == "cancelled"
+                                and response.request.post_data_json.get("operation")
+                                in left
+                            ):
+                                return
                             # The page asks again by itself. If it does not, the
                             # section misses what it expects to see.
                             if status == 409 and (
@@ -317,6 +392,7 @@ def workspace(
                     ):
                         errors.append(message.text)
 
+                context.on("request", request_seen)
                 context.on("response", response_seen)
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.on("websocket", lambda _: errors.append("Unexpected WebSocket"))
@@ -3295,11 +3371,16 @@ def check_simulate_rows(
             button(card, "Use").click()
             expect(footer).to_contain_text("Not saved")
             expect(footer).to_contain_text("No errors")
+            # Results stays as it was while its run is read again, and Simulate works there.
+            late = keep_answer(page, "**/api/v1/screens/record")
             page.evaluate("to => { location.hash = to; }", results)
+            wait_until(page, late.__len__)
             simulate.click()
             expect(dialog.locator(heads)).to_have_text(
                 [re.compile("a.*on → off$"), re.compile("b, c.*→ off$")]
             )
+            for route, reply in late:
+                route.fulfill(response=reply)
             # The end of the check draws the rows again, so a tooltip is opened after it.
             expect(save).to_be_enabled(timeout=JOB_WAIT)
             expect(dialog.locator(admission)).to_contain_text("→ none")
@@ -3988,10 +4069,20 @@ def model_actions(page: Page, project: Path, *, new_draft: bool = False) -> None
     actions["run"].click()
     wait_held()
     rate = page.locator('.side [data-field$="/rate"] input').first
-    with page.expect_response("**/api/v1/input"):
+
+    def checked_rate(value: int) -> AbstractContextManager[object]:
+        """The check of the text with this rate starts a moment after the change."""
+        return page.expect_response(
+            lambda response: (
+                urlsplit(response.url).path == drawing
+                and f"rate: {value}" in response.request.post_data_json["text"]
+            )
+        )
+
+    # The check of the new text ends before the save does.
+    with checked_rate(5):
         rate.fill("5")
         rate.press("Tab")
-    # The check of the new text ends before the save does.
     expect(status).not_to_contain_text("Checking")
     release()
     expect(page.locator(".notice")).to_contain_text("has changed")
@@ -4021,8 +4112,9 @@ def model_actions(page: Page, project: Path, *, new_draft: bool = False) -> None
     with page.expect_response("**/api/v1/save"):
         actions["save"].click()
     assert file.read_text(encoding="utf-8") == copied != written
-    rate.fill("8")
-    rate.press("Tab")
+    with checked_rate(8):
+        rate.fill("8")
+        rate.press("Tab")
     with page.expect_response("**/api/v1/save"):
         page.keyboard.press("ControlOrMeta+s")
     assert "rate: 8" in file.read_text(encoding="utf-8")
@@ -4106,7 +4198,7 @@ def run_map_participant(page: Page, width: int, record: str) -> None:
 
     def choose(mark: Locator) -> None:
         if width == 390:
-            page.locator(".run-map").scroll_into_view_if_needed()
+            scroll_to(page.locator(".run-map"))
             point = mark.locator("path.reach").evaluate("""
                 path => {
                     const midpoint = path.getPointAtLength(path.getTotalLength() / 2);
@@ -4158,14 +4250,14 @@ def run_map_without_loss(page: Page, record: str) -> None:
             data["chart"]["volume"]["exact"] = "0"
             route.fulfill(response=reply, json=data)
 
-    page.route("**/api/v1/screens/run", alternative_zero)
-    page.goto(urljoin(page.url, f"/#/run?record={record}&question=quiet&run=0"))
-    expect(page.locator(".run-map svg.drawing")).to_be_visible()
-    expect(page.locator(".run-map .wire").first).to_be_attached()
-    breakdown = page.get_by_role("region", name="Lost volume by")
-    spare = breakdown.get_by_role("link", name="spare", exact=True)
-    expect(spare.locator(".run-participant-lost")).to_have_text("0 Gb")
-    page.wait_for_load_state("networkidle")
+    with changed_answers(page, "**/api/v1/screens/run", alternative_zero):
+        page.goto(urljoin(page.url, f"/#/run?record={record}&question=quiet&run=0"))
+        expect(page.locator(".run-map svg.drawing")).to_be_visible()
+        expect(page.locator(".run-map .wire").first).to_be_attached()
+        breakdown = page.get_by_role("region", name="Lost volume by")
+        spare = breakdown.get_by_role("link", name="spare", exact=True)
+        expect(spare.locator(".run-participant-lost")).to_have_text("0 Gb")
+        page.wait_for_load_state("networkidle")
     assert asked and not any(asked), asked
 
 
@@ -4383,6 +4475,16 @@ WIDTHS = (1280, 390)
 
 def screen(page: Page, address: str) -> None:
     page.goto(urljoin(page.url, f"/#/{address}"), wait_until="domcontentloaded")
+
+
+def all_read(page: Page) -> None:
+    """Wait until the page has followed its address and has read all that it shows."""
+    page.evaluate(
+        "() => new Promise(done => requestAnimationFrame(() => setTimeout(done)))"
+    )
+    status = page.locator("footer.status")
+    expect(status.locator(".waiting")).to_have_count(0)
+    expect(status).not_to_contain_text("Loading")
 
 
 def opened_record(page: Page) -> str:
@@ -4834,23 +4936,28 @@ def check_census_choice(
             touch=width == 390,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
+            without = (
+                changed_answers(page, "**/api/v1/project", without_geography)
+                if available
+                else nullcontext()
+            )
+            with without:
+                if width == 1280:
+                    explains(
+                        button(page, "Draw on the map"),
+                        re.compile(
+                            "^Find a city or click the map, and drag between two"
+                        ),
+                        touch=False,
+                    )
+                button(page, "Generate in steps").click()
+                page.get_by_role("menuitem", name="Map from Census data").click()
+                notice = page.locator(".notice")
+                expect(notice).to_contain_text("pip install 'netlab[geography]'")
+                expect(button(page, "Build the map")).to_be_hidden()
+                expect(page.get_by_text("Urban areas", exact=True)).to_be_hidden()
+                expect(button(page, "Generate in steps")).to_be_visible()
             if available:
-                page.route("**/api/v1/project", without_geography)
-            if width == 1280:
-                explains(
-                    button(page, "Draw on the map"),
-                    re.compile("^Find a city or click the map, and drag between two"),
-                    touch=False,
-                )
-            button(page, "Generate in steps").click()
-            page.get_by_role("menuitem", name="Map from Census data").click()
-            notice = page.locator(".notice")
-            expect(notice).to_contain_text("pip install 'netlab[geography]'")
-            expect(button(page, "Build the map")).to_be_hidden()
-            expect(page.get_by_text("Urban areas", exact=True)).to_be_hidden()
-            expect(button(page, "Generate in steps")).to_be_visible()
-            if available:
-                page.unroute("**/api/v1/project", without_geography)
                 notice.get_by_role("button", name="Close", exact=True).click()
                 button(page, "Generate in steps").click()
                 page.get_by_role("menuitem", name="Map from Census data").click()
@@ -6613,9 +6720,12 @@ def check_results_return(
             page.set_viewport_size({"width": width, "height": 844})
             header = page.locator("header")
             model, results = link(header, "Model"), link(header, "Results")
+            network = page.get_by_role("group", name="Network", exact=True)
             alert = page.get_by_role("main").get_by_role("alert")
             expect(alert).to_have_text(reason)
             model.click()
+            # Once it was open, the tab Model leads to this model also from a missing run.
+            expect(network).to_be_visible()
             fallback = "#/results?file=rerouted.yaml"
             expect(results).to_have_attribute("href", fallback)
             with page.expect_request("**/api/v1/results") as listed:
@@ -6647,6 +6757,7 @@ def check_results_return(
             screen(page, "run?record=missing.run.json")
             expect(alert).to_contain_text("The file missing.run.json is missing")
             model.click()
+            expect(network).to_be_visible()
             expect(results).to_have_attribute("href", good)
 
             hold_read(page, "variants")
@@ -7148,7 +7259,7 @@ def check_held_run(
     print("PASS Tables and Case follow a running study and keep its filter", flush=True)
 
 
-def wait_until(page: Page, done: Callable[[], bool]) -> None:
+def wait_until(page: Page, done: Callable[[], object]) -> None:
     for _ in range(50):
         if done():
             return
@@ -7482,202 +7593,209 @@ def check_study_comparison_explanations(
                 )
             route.fulfill(response=response, json=answer)
 
-        page.route(variants_url, explain_comparison)
-        page.get_by_role("combobox", name="Compare with").select_option(
-            value="after/study.plan.json"
-        )
-        compare = page.locator(".study-versus")
-        expect(compare).to_be_visible()
-        expect(compare.get_by_role("combobox", name="Its question")).to_have_count(0)
-        expect(compare.get_by_role("combobox", name="Its variant")).to_be_visible()
-        hint = compare.locator(".compare-with-label")
-        hint.evaluate("node => node.scrollIntoView({block: 'center'})")
-        hint.tap()
-        explanation = page.get_by_role("tooltip")
-        rounding_note = "Amounts rounded by 1/4 and 1/2 Gb/s"
-        for fact in (
-            "Different units",
-            "Draws use seeds 1 and 2",
-            rounding_note,
-            "Offered traffic in first: 10 Gb/s and in second: 8 Gb/s",
-            "The questions have different types.",
-            "The readings cover different cases or times.",
-        ):
-            expect(explanation).to_contain_text(fact)
-        assert explanation.inner_text().count(rounding_note) == 1
-        page.keyboard.press("Escape")
-        study = page.locator(".page.study")
-        check_study_tip(
-            page,
-            study.get_by_text(
-                "Offered traffic differs · 1 of 3 pairs · Offer unknown · 2 of 3 pairs",
-                exact=True,
-            ),
-            "small 10 Gb/s, large 12 Gb/s",
-            "offered loads unknown in 2 of 3 pairs",
-        )
-        check_study_tip(
-            page,
-            study.locator(".availability").get_by_text("± 0.2%", exact=True),
-            "The displayed bandwidth shares are within 0.2% of the exact curve.",
-        )
+        with changed_answers(page, variants_url, explain_comparison):
+            page.get_by_role("combobox", name="Compare with").select_option(
+                value="after/study.plan.json"
+            )
+            compare = page.locator(".study-versus")
+            expect(compare).to_be_visible()
+            expect(compare.get_by_role("combobox", name="Its question")).to_have_count(
+                0
+            )
+            expect(compare.get_by_role("combobox", name="Its variant")).to_be_visible()
+            hint = compare.locator(".compare-with-label")
+            hint.evaluate("node => node.scrollIntoView({block: 'center'})")
+            hint.tap()
+            explanation = page.get_by_role("tooltip")
+            rounding_note = "Amounts rounded by 1/4 and 1/2 Gb/s"
+            for fact in (
+                "Different units",
+                "Draws use seeds 1 and 2",
+                rounding_note,
+                "Offered traffic in first: 10 Gb/s and in second: 8 Gb/s",
+                "The questions have different types.",
+                "The readings cover different cases or times.",
+            ):
+                expect(explanation).to_contain_text(fact)
+            assert explanation.inner_text().count(rounding_note) == 1
+            page.keyboard.press("Escape")
+            study = page.locator(".page.study")
+            check_study_tip(
+                page,
+                study.get_by_text(
+                    "Offered traffic differs · 1 of 3 pairs · Offer unknown · 2 of 3 pairs",
+                    exact=True,
+                ),
+                "small 10 Gb/s, large 12 Gb/s",
+                "offered loads unknown in 2 of 3 pairs",
+            )
+            check_study_tip(
+                page,
+                study.locator(".availability").get_by_text("± 0.2%", exact=True),
+                "The displayed bandwidth shares are within 0.2% of the exact curve.",
+            )
 
-        # Draw representative API readings with the installed Study renderers.
-        page.evaluate(
-            """async () => {
-              const { comparison, readingTable, pairedReadings, networkDifferences } =
-                await import('/static/pages/study/compare.js');
-              const amount = (approx, bound) => ({ exact: String(approx), approx, unit: 'kb/s', bound });
-              const own = { basis: 'worst', complete: false, cases: { used: 2, planned: 5 },
-                values: { delivered: amount(237, 'at_least'), lost: amount(6, 'at_most'), convergence: null, flow: null },
-                value_states: { flow: { state: 'No traffic', message: 'No traffic was offered.' } },
-                convergence_gap: { kind: 'not_recorded', state: 'Not recorded',
-                  message: 'Routing changes are not recorded: set recovery: true under study.time_outputs.' } };
-              const other = { basis: 'worst', complete: true, values: { delivered: amount(144) } };
-              const entry = (row, network, failures = [], selection = []) =>
-                ({ own: [row], other: [row], network, failures, selection });
-              const host = document.createElement('section');
-              host.id = 'study-explanation-check';
-              Object.assign(host.style, { position: 'fixed', inset: '100px 0 70px', overflow: 'auto',
-                zIndex: '1', background: 'var(--paper)' });
-              const baseline = { type: 'str', value: 'Base' }, variant = { type: 'str', value: 'Test' };
-              const share = (exact, approx) => ({ exact, approx, unit: null });
-              const cell = (variant, median, used) => ({
-                variant, median, runs: { used, planned: 3 },
-                points: [{ row: variant.value, coordinates: [], value: median, included: true }],
-              });
-              const test = { ...cell(variant, share('1/2', 0.5), 1),
-                effect: { normalization: 'ratio', estimate: { approx: 2 }, pairs: { usable: 1, planned: 3 },
-                  unusable: [
-                    { baseline: "Base 1", variant: "Test 1", reason: "Missing reading" },
-                    { baseline: "Base 2", variant: "Test 2", reason: "Missing reading" },
-                  ], zero_pairs: { baseline: 1 } },
-              };
-              const volume = (approx, exact = String(approx)) => ({ approx, exact, unit: ['Mb/s', 's'] });
-              const loss = { ...cell(variant, volume(10005), 3), baseline_ratio: { approx: 0.9995 },
-                baseline_ratio_pairs: { usable: 1, planned: 1 },
-                effect: { normalization: 'difference', estimate: volume(-5),
-                  interval: [{ approx: -6.123456789, unit: ['Mb/s', 's'] }, volume(1)],
-                  text: '-5', interval_text: '-6.12 to 1', pairs: { usable: 3, planned: 3 }, unusable: [] },
-              };
-              host.append(
-                comparison({ axis: 'design', variants: [{ variant: baseline, label: 'Base', baseline: true }, { variant, label: 'Test' }],
-                  metrics: [{ metric: 'draw_losses.lost_volume_ratio', share: true, units: [],
-                    variants: [cell(baseline, share('1/4', 0.25), 3), test] },
-                    { metric: 'time_metrics.lost_volume', label: 'Lost volume',
-                      question_type: 'loss_over_time', share: false, units: ['Mb'],
-                      variants: [cell(baseline, volume(10010), 3), loss] }] },
-                  { wide: true, overview: true, every: true, choose() {} }),
-                ...readingTable([{ label: 'Coverage', rows: [
-                  { row: 'row-1', readings: [own] },
-                  { row: 'row-2', readings: [], reading_state: {
-                    state: 'Question refused', message: 'Write a positive resolution.'
-                  } },
-                  { row: 'row-3', readings: [{ basis: 'worst', complete: true, unbounded_cases: 2,
-                    note: '2 cases: every scale is feasible with no traffic to offer.',
-                    values: { scale: { approx: 10, exact: '10', unit: null } } }] },
-                ] }]),
-                pairedReadings([{ variant: '100', own, other, keys: ['delivered'],
-                  rounding: { quantum: [{ exact: '1/4', unit: 'kb/s' }, { exact: '1', unit: 'kb/s' }] } }],
-                  'First', 'Second'),
-                ...networkDifferences({
-                  network_comparison: { pairs: 2, missing: 1, unavailable: 1 },
-                  network_differences: [
-                    entry('row-1', { missing: { other: {
-                      state: 'Run timed out', message: 'Row exceeded its 0.0005 s limit'
-                    } } },
-                      ['Unmatched links', 'Different failure weights'], [{
-                        side: 'other', kind: 'links', action: 'fails', count: 5,
-                        labels: ['Atlanta ↔ Boston', 'Atlanta ↔ Miami', 'Miami ↔ Tampa'],
-                      }]),
-                    entry('row-2', { reading: { state: 'Not compared', message: 'Reading stopped' } }),
-                  ],
-                }, 'First', 'Second')
-              );
-              document.body.append(host);
-            }"""
-        )
-        host = page.locator("#study-explanation-check")
-        volume = host.locator('[data-metric="time_metrics.lost_volume"]')
-        for value in ("10.01 Gb", "10.005 Gb"):
-            expect(volume.get_by_text(value, exact=True)).to_be_visible()
-        factor = volume.get_by_text("×1.00", exact=True)
-        factor.evaluate("node => node.scrollIntoView({block: 'center'})")
-        factor.tap()
-        tooltip = page.get_by_role("tooltip")
-        expect(tooltip).to_contain_text(re.compile(r"Ratio pairs\s*1 of 1"))
-        expect(tooltip).not_to_contain_text("Pairs in the mean")
-        for explanation in (
-            "Difference from design Base",
-            "−0.005 Gb",
-            "95% interval",
-            "−0.00612 Gb to +0.001 Gb",
-            "Exact",
-            "−0.006123456789 Gb to +0.001 Gb",
-        ):
-            expect(tooltip).to_contain_text(explanation)
-        page.keyboard.press("Escape")
-        expect(host.locator(".answer-variant")).to_contain_text("at least 237 kb/s")
-        expect(host.locator(".answer-variant")).to_contain_text("up to 6 kb/s")
-        expect(host.get_by_role("status")).to_contain_text(
-            "Not compared · 2 of 2 pairs"
-        )
-        rows = host.get_by_text("Differences by row", exact=True)
-        rows.evaluate("node => node.scrollIntoView({block: 'center'})")
-        rows.tap()
-        for label, explanations in (
-            ("· 2 of 5 cases", ["Only cases with an answer are included."]),
-            (
-                "· No limit in 2 cases",
-                ["every scale is feasible with no traffic to offer"],
-            ),
-            (
-                "1 of 3 runs",
-                ["The reading uses measured points shared by all variants."],
-            ),
-            (
-                "Ratio · 1 of 3 pairs",
-                ["The ratio pairs each run with design Base at the same coordinates."],
-            ),
-            (
-                "Zero baseline · 1 of 3 pairs",
-                ["The baseline loses nothing in these pairs"],
-            ),
-            ("×2.00", ["Missing reading", "2 pairs excluded"]),
-            ("No traffic", ["No traffic was offered."]),
-            ("Question refused", ["row-2", "Write a positive resolution."]),
-            (
-                "Not recorded",
-                [
-                    "Routing changes are not recorded",
-                    "set recovery: true under study.time_outputs",
-                ],
-            ),
-            ("100", ["Amounts rounded by 1/4 and 1 kb/s"]),
-            ("Other run · Run timed out", ["Row exceeded its 0.0005 s limit"]),
-            ("Not compared", ["Reading stopped"]),
-        ):
-            check_study_tip(page, host.get_by_text(label, exact=True), *explanations)
-        failures = host.locator("details").get_by_text("Failures differ", exact=True)
-        failures.evaluate("node => node.scrollIntoView({block: 'center'})")
-        failures.tap()
-        tooltip = page.get_by_role("tooltip")
-        expect(tooltip).to_contain_text("Unmatched links")
-        expect(tooltip).to_contain_text("Different failure weights")
-        page.keyboard.press("Escape")
-        selection = host.locator(".study-selection")
-        expect(selection).to_contain_text("Other run · 5 links fail")
-        expect(selection).to_contain_text("Atlanta ↔ Boston")
-        check_study_tip(
-            page,
-            selection.get_by_text("2 more", exact=True),
-            "Atlanta ↔ Boston",
-            "Atlanta ↔ Miami",
-            "Miami ↔ Tampa",
-            "2 more",
-        )
-        host.evaluate("node => node.remove()")
-        page.unroute(variants_url, explain_comparison)
+            # Draw representative API readings with the installed Study renderers.
+            page.evaluate(
+                """async () => {
+                  const { comparison, readingTable, pairedReadings, networkDifferences } =
+                    await import('/static/pages/study/compare.js');
+                  const amount = (approx, bound) => ({ exact: String(approx), approx, unit: 'kb/s', bound });
+                  const own = { basis: 'worst', complete: false, cases: { used: 2, planned: 5 },
+                    values: { delivered: amount(237, 'at_least'), lost: amount(6, 'at_most'), convergence: null, flow: null },
+                    value_states: { flow: { state: 'No traffic', message: 'No traffic was offered.' } },
+                    convergence_gap: { kind: 'not_recorded', state: 'Not recorded',
+                      message: 'Routing changes are not recorded: set recovery: true under study.time_outputs.' } };
+                  const other = { basis: 'worst', complete: true, values: { delivered: amount(144) } };
+                  const entry = (row, network, failures = [], selection = []) =>
+                    ({ own: [row], other: [row], network, failures, selection });
+                  const host = document.createElement('section');
+                  host.id = 'study-explanation-check';
+                  Object.assign(host.style, { position: 'fixed', inset: '100px 0 70px', overflow: 'auto',
+                    zIndex: '1', background: 'var(--paper)' });
+                  const baseline = { type: 'str', value: 'Base' }, variant = { type: 'str', value: 'Test' };
+                  const share = (exact, approx) => ({ exact, approx, unit: null });
+                  const cell = (variant, median, used) => ({
+                    variant, median, runs: { used, planned: 3 },
+                    points: [{ row: variant.value, coordinates: [], value: median, included: true }],
+                  });
+                  const test = { ...cell(variant, share('1/2', 0.5), 1),
+                    effect: { normalization: 'ratio', estimate: { approx: 2 }, pairs: { usable: 1, planned: 3 },
+                      unusable: [
+                        { baseline: "Base 1", variant: "Test 1", reason: "Missing reading" },
+                        { baseline: "Base 2", variant: "Test 2", reason: "Missing reading" },
+                      ], zero_pairs: { baseline: 1 } },
+                  };
+                  const volume = (approx, exact = String(approx)) => ({ approx, exact, unit: ['Mb/s', 's'] });
+                  const loss = { ...cell(variant, volume(10005), 3), baseline_ratio: { approx: 0.9995 },
+                    baseline_ratio_pairs: { usable: 1, planned: 1 },
+                    effect: { normalization: 'difference', estimate: volume(-5),
+                      interval: [{ approx: -6.123456789, unit: ['Mb/s', 's'] }, volume(1)],
+                      text: '-5', interval_text: '-6.12 to 1', pairs: { usable: 3, planned: 3 }, unusable: [] },
+                  };
+                  host.append(
+                    comparison({ axis: 'design', variants: [{ variant: baseline, label: 'Base', baseline: true }, { variant, label: 'Test' }],
+                      metrics: [{ metric: 'draw_losses.lost_volume_ratio', share: true, units: [],
+                        variants: [cell(baseline, share('1/4', 0.25), 3), test] },
+                        { metric: 'time_metrics.lost_volume', label: 'Lost volume',
+                          question_type: 'loss_over_time', share: false, units: ['Mb'],
+                          variants: [cell(baseline, volume(10010), 3), loss] }] },
+                      { wide: true, overview: true, every: true, choose() {} }),
+                    ...readingTable([{ label: 'Coverage', rows: [
+                      { row: 'row-1', readings: [own] },
+                      { row: 'row-2', readings: [], reading_state: {
+                        state: 'Question refused', message: 'Write a positive resolution.'
+                      } },
+                      { row: 'row-3', readings: [{ basis: 'worst', complete: true, unbounded_cases: 2,
+                        note: '2 cases: every scale is feasible with no traffic to offer.',
+                        values: { scale: { approx: 10, exact: '10', unit: null } } }] },
+                    ] }]),
+                    pairedReadings([{ variant: '100', own, other, keys: ['delivered'],
+                      rounding: { quantum: [{ exact: '1/4', unit: 'kb/s' }, { exact: '1', unit: 'kb/s' }] } }],
+                      'First', 'Second'),
+                    ...networkDifferences({
+                      network_comparison: { pairs: 2, missing: 1, unavailable: 1 },
+                      network_differences: [
+                        entry('row-1', { missing: { other: {
+                          state: 'Run timed out', message: 'Row exceeded its 0.0005 s limit'
+                        } } },
+                          ['Unmatched links', 'Different failure weights'], [{
+                            side: 'other', kind: 'links', action: 'fails', count: 5,
+                            labels: ['Atlanta ↔ Boston', 'Atlanta ↔ Miami', 'Miami ↔ Tampa'],
+                          }]),
+                        entry('row-2', { reading: { state: 'Not compared', message: 'Reading stopped' } }),
+                      ],
+                    }, 'First', 'Second')
+                  );
+                  document.body.append(host);
+                }"""
+            )
+            host = page.locator("#study-explanation-check")
+            volume = host.locator('[data-metric="time_metrics.lost_volume"]')
+            for value in ("10.01 Gb", "10.005 Gb"):
+                expect(volume.get_by_text(value, exact=True)).to_be_visible()
+            factor = volume.get_by_text("×1.00", exact=True)
+            factor.evaluate("node => node.scrollIntoView({block: 'center'})")
+            factor.tap()
+            tooltip = page.get_by_role("tooltip")
+            expect(tooltip).to_contain_text(re.compile(r"Ratio pairs\s*1 of 1"))
+            expect(tooltip).not_to_contain_text("Pairs in the mean")
+            for explanation in (
+                "Difference from design Base",
+                "−0.005 Gb",
+                "95% interval",
+                "−0.00612 Gb to +0.001 Gb",
+                "Exact",
+                "−0.006123456789 Gb to +0.001 Gb",
+            ):
+                expect(tooltip).to_contain_text(explanation)
+            page.keyboard.press("Escape")
+            expect(host.locator(".answer-variant")).to_contain_text("at least 237 kb/s")
+            expect(host.locator(".answer-variant")).to_contain_text("up to 6 kb/s")
+            expect(host.get_by_role("status")).to_contain_text(
+                "Not compared · 2 of 2 pairs"
+            )
+            rows = host.get_by_text("Differences by row", exact=True)
+            rows.evaluate("node => node.scrollIntoView({block: 'center'})")
+            rows.tap()
+            for label, explanations in (
+                ("· 2 of 5 cases", ["Only cases with an answer are included."]),
+                (
+                    "· No limit in 2 cases",
+                    ["every scale is feasible with no traffic to offer"],
+                ),
+                (
+                    "1 of 3 runs",
+                    ["The reading uses measured points shared by all variants."],
+                ),
+                (
+                    "Ratio · 1 of 3 pairs",
+                    [
+                        "The ratio pairs each run with design Base at the same coordinates."
+                    ],
+                ),
+                (
+                    "Zero baseline · 1 of 3 pairs",
+                    ["The baseline loses nothing in these pairs"],
+                ),
+                ("×2.00", ["Missing reading", "2 pairs excluded"]),
+                ("No traffic", ["No traffic was offered."]),
+                ("Question refused", ["row-2", "Write a positive resolution."]),
+                (
+                    "Not recorded",
+                    [
+                        "Routing changes are not recorded",
+                        "set recovery: true under study.time_outputs",
+                    ],
+                ),
+                ("100", ["Amounts rounded by 1/4 and 1 kb/s"]),
+                ("Other run · Run timed out", ["Row exceeded its 0.0005 s limit"]),
+                ("Not compared", ["Reading stopped"]),
+            ):
+                check_study_tip(
+                    page, host.get_by_text(label, exact=True), *explanations
+                )
+            failures = host.locator("details").get_by_text(
+                "Failures differ", exact=True
+            )
+            failures.evaluate("node => node.scrollIntoView({block: 'center'})")
+            failures.tap()
+            tooltip = page.get_by_role("tooltip")
+            expect(tooltip).to_contain_text("Unmatched links")
+            expect(tooltip).to_contain_text("Different failure weights")
+            page.keyboard.press("Escape")
+            selection = host.locator(".study-selection")
+            expect(selection).to_contain_text("Other run · 5 links fail")
+            expect(selection).to_contain_text("Atlanta ↔ Boston")
+            check_study_tip(
+                page,
+                selection.get_by_text("2 more", exact=True),
+                "Atlanta ↔ Boston",
+                "Atlanta ↔ Miami",
+                "Miami ↔ Tampa",
+                "2 more",
+            )
+            host.evaluate("node => node.remove()")
         params = {"record": str(before.relative_to(project)), "versus": "gone.run.json"}
         screen(page, f"study?{urlencode(params)}")
         check_study_tip(
@@ -7877,7 +7995,7 @@ def check_study_metric_limits(
             if width == 390:
                 scroller = page.locator(".study-overview-table")
                 limit = oak.get_by_text("limit 15%", exact=True)
-                limit.scroll_into_view_if_needed()
+                scroll_to(limit)
                 scroller.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
                 expect(limit).to_be_in_viewport()
                 effect.tap()
@@ -8704,7 +8822,7 @@ def check_run_event_return(
         ):
             expect(change).to_be_visible()
             page.wait_for_load_state("networkidle")
-            change.scroll_into_view_if_needed()
+            scroll_to(change)
             box.evaluate("el => { el.scrollLeft = 30; }")
             assert box.evaluate("el => el.scrollLeft") == 30
             old = box.element_handle()
@@ -9223,23 +9341,23 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             ]
             route.fulfill(response=response, json=data)
 
-        page.route("**/api/v1/screens/run", loss_below_the_peak)
-        for width in WIDTHS:
-            page.set_viewport_size({"width": width, "height": 844})
-            page.reload()
-            expect(chart).to_be_visible()
-            expect(chart.locator('path[data-cause="loop"]')).to_have_count(0)
-            legend = page.locator(".run-loss-key > span[title]")
-            expect(legend).to_have_count(2)
-            amounts = legend.evaluate_all(
-                "entries => entries.map(entry => entry.title)"
-            )
-            total = loss.get_by_role("status").inner_text()
-            assert all(amount.endswith(" Gb") for amount in amounts), amounts
-            assert (
-                f"{sum(int(amount.removesuffix(' Gb')) for amount in amounts)} Gb"
-                == total
-            )
+        with changed_answers(page, "**/api/v1/screens/run", loss_below_the_peak):
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 844})
+                page.reload()
+                expect(chart).to_be_visible()
+                expect(chart.locator('path[data-cause="loop"]')).to_have_count(0)
+                legend = page.locator(".run-loss-key > span[title]")
+                expect(legend).to_have_count(2)
+                amounts = legend.evaluate_all(
+                    "entries => entries.map(entry => entry.title)"
+                )
+                total = loss.get_by_role("status").inner_text()
+                assert all(amount.endswith(" Gb") for amount in amounts), amounts
+                assert (
+                    f"{sum(int(amount.removesuffix(' Gb')) for amount in amounts)} Gb"
+                    == total
+                )
     print(
         "PASS an outage study opens a timed run and its exact loss interval", flush=True
     )
@@ -10549,32 +10667,31 @@ def check_stopped_run(
                 listing = answer.json()
                 route.fulfill(response=answer, json={**listing, "files": []})
 
-            page.route("**/api/v1/results", keep_results)
-            run.click()
-            expect(page).to_have_url(re.compile(r"#/study"))
-            some = re.compile(r"^Stopped · [1-9]\d* of 60 runs finished")
-            header = page.locator("header").get_by_role("status", name="Progress")
-            expect(header).to_have_text(
-                re.compile(r"^Running · [1-9]\d* of 60 runs finished"),
-                timeout=JOB_WAIT,
-            )
-            ready = len(list(project.glob("results-*/*.run.json")))
-            assert ready
-            # More runs finish while the key is down, and the press still counts.
-            stop.focus()
-            page.keyboard.down("Space")
-            end = monotonic() + 1.5
-            while (
-                len(list(project.glob("results-*/*.run.json"))) < ready + 2
-                and monotonic() < end
-            ):
-                page.wait_for_timeout(50)
-            page.keyboard.up("Space")
-            expect(run).to_be_enabled(timeout=JOB_WAIT)
-            study = page.get_by_role("status", name="Study progress")
-            expect(study).to_have_text(some)
-            expect(page).not_to_have_url(re.compile(r"[?&]record="))
-            page.unroute("**/api/v1/results", keep_results)
+            with changed_answers(page, "**/api/v1/results", keep_results):
+                run.click()
+                expect(page).to_have_url(re.compile(r"#/study"))
+                some = re.compile(r"^Stopped · [1-9]\d* of 60 runs finished")
+                header = page.locator("header").get_by_role("status", name="Progress")
+                expect(header).to_have_text(
+                    re.compile(r"^Running · [1-9]\d* of 60 runs finished"),
+                    timeout=JOB_WAIT,
+                )
+                ready = len(list(project.glob("results-*/*.run.json")))
+                assert ready
+                # More runs finish while the key is down, and the press still counts.
+                stop.focus()
+                page.keyboard.down("Space")
+                end = monotonic() + 1.5
+                while (
+                    len(list(project.glob("results-*/*.run.json"))) < ready + 2
+                    and monotonic() < end
+                ):
+                    page.wait_for_timeout(50)
+                page.keyboard.up("Space")
+                expect(run).to_be_enabled(timeout=JOB_WAIT)
+                study = page.get_by_role("status", name="Study progress")
+                expect(study).to_have_text(some)
+                expect(page).not_to_have_url(re.compile(r"[?&]record="))
             expect(page).to_have_url(re.compile(r"[?&]record="), timeout=JOB_WAIT)
             expect(study).to_have_text(some, timeout=JOB_WAIT)
             expect(study).not_to_contain_text("60 of 60")
@@ -10680,10 +10797,14 @@ def check_study_terminal_progress(
                 answer["run_status"].update(completed=0, timeout=0, missing=3)
             route.fulfill(response=reply, json=answer)
 
-        def prepare(page: Page) -> None:
-            page.route("**/api/v1/project", project_job)
-            page.route("**/api/v1/results", record_listing)
-            page.route("**/api/v1/screens/variants", read_record)
+        with (
+            workspace(
+                browser, entrypoint, root / f"study-{status}-{width}", project
+            ) as page,
+            changed_answers(page, "**/api/v1/project", project_job),
+            changed_answers(page, "**/api/v1/results", record_listing),
+            changed_answers(page, "**/api/v1/screens/variants", read_record),
+        ):
             if status == "cancelling":
                 page.route(
                     "**/api/v1/jobs/test-job/events",
@@ -10691,14 +10812,7 @@ def check_study_terminal_progress(
                         content_type="text/event-stream", body=""
                     ),
                 )
-
-        with workspace(
-            browser,
-            entrypoint,
-            root / f"study-{status}-{width}",
-            project,
-            prepare=prepare,
-        ) as page:
+            page.reload()
             page.set_viewport_size({"width": width, "height": 844})
             screen(page, "study?file=study.yaml")
             bar = page.get_by_role("status", name="Study progress")
@@ -10758,26 +10872,25 @@ def check_run_leads_to_results(
             run = button(page, "Run 20")
 
             # While the records wait, the page opens before it can read their count.
-            def none_yet(route) -> None:
+            def none_yet(route: Route) -> None:
                 answer = route.fetch()
                 found = answer.json()
                 files = [one for one in found["files"] if "run.json" not in one["name"]]
                 route.fulfill(response=answer, json={**found, "files": files})
 
-            page.route("**/api/v1/results", none_yet)
-            model_file(page, name)
-            run.click()
-            some = re.compile(r"^Running · \d+ of 20 runs finished$")
-            expect(study).to_have_text(some, timeout=JOB_WAIT)
-            expect(results).to_have_attribute("aria-current", "page")
-            expect(page.locator("footer")).not_to_contain_text("Loading")
-            link(page, "Model").click()
-            expect(results).not_to_have_attribute("aria-current", "page")
-            results.click()
-            expect(study).to_have_text(some)
-            expect(button(page, name)).to_be_visible()
-            fits(page)
-            page.unroute("**/api/v1/results")
+            with changed_answers(page, "**/api/v1/results", none_yet):
+                model_file(page, name)
+                run.click()
+                some = re.compile(r"^Running · \d+ of 20 runs finished$")
+                expect(study).to_have_text(some, timeout=JOB_WAIT)
+                expect(results).to_have_attribute("aria-current", "page")
+                expect(page.locator("footer")).not_to_contain_text("Loading")
+                link(page, "Model").click()
+                expect(results).not_to_have_attribute("aria-current", "page")
+                results.click()
+                expect(study).to_have_text(some)
+                expect(button(page, name)).to_be_visible()
+                fits(page)
             expect(page).to_have_url(re.compile(r"#/study\?record="), timeout=JOB_WAIT)
             expect(run).to_be_enabled(timeout=JOB_WAIT)
             expect(page.locator("div.notice")).to_be_hidden()
@@ -10849,6 +10962,12 @@ def check_single_results(
         expect(events).to_be_visible()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         page.go_back()
+        expect(page).not_to_have_url(re.compile(r"[?&]from="))
+        # Escape goes up from what is on the screen, so the whole run comes first. The
+        # mouse still lies where the link was, and Escape would close a tooltip there.
+        all_read(page)
+        page.mouse.move(0, 0)
+        expect(page.get_by_role("tooltip")).to_have_count(0)
         expect(events).to_be_visible()
         page.keyboard.press("Escape")
         expect(page).to_have_url(re.compile(r"#/results\?"))
@@ -11799,7 +11918,7 @@ def check_model_diagram_card(
                 frame = page.locator(".network .viewport")
                 card = page.locator(".model-card")
                 for keys in (False, True):
-                    rect.scroll_into_view_if_needed()
+                    scroll_to(rect)
                     expect(rect).to_be_in_viewport(ratio=0.999)
                     if keys:
                         node.focus()
@@ -12066,7 +12185,7 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 case.get_by_role("link", name="a – b", exact=True).click()
                 expect(drawing.locator(".wire.chosen.failed")).to_have_count(1)
                 # On a phone the map stands above the list. It shows the cross itself.
-                case.locator(".map-room .canvas").scroll_into_view_if_needed()
+                scroll_to(case.locator(".map-room .canvas"))
                 expect(cross).to_be_in_viewport()
                 assert drawing.evaluate(apart), f"{name}: nodes cover each other"
                 fits(page)
@@ -12460,6 +12579,7 @@ questions:
                 table(page, "Demands").locator('a[data-tip][href^="#/case?"]').first
             )
             tip = page.get_by_role("tooltip")
+            all_read(page)
             expect(number).to_be_visible()
             if touch:
                 # Sorting closes the explanation. The next tap starts the sequence again.
@@ -12482,6 +12602,7 @@ questions:
                 number.click()
             expect(page).to_have_url(re.compile(r"#/case\?"))
             screen(page, demands)
+            all_read(page)
             expect(number.locator("..")).not_to_contain_text("cases answered")
             number.tap() if touch else number.hover()
             expect(tip).to_contain_text("1 of 1 case answered")
