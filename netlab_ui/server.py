@@ -19,6 +19,7 @@ from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import PurePosixPath
 from select import select
+from socketserver import TCPServer
 from typing import Any, Protocol, cast
 
 from ._editor_reply import MAX_VIEW_BYTES, editor_json
@@ -659,6 +660,12 @@ class LocalServer(ThreadingHTTPServer):
         from netlab.views import screen_cache
 
         screen_cache.prune_summaries()
+
+    def server_bind(self) -> None:
+        # HTTPServer also asks DNS for the name of the address, which nothing here
+        # uses and which can take half a minute.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
     def process_request(
         self, request: _ServerRequest, client_address: tuple[str, int]

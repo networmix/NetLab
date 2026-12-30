@@ -179,7 +179,8 @@ def test_compare_study_rechecks_the_row_at_each_path(study):
     plan_path, digest = study
     folder = plan_path.parent
     paths = {
-        path.name.removesuffix(".run.json"): path for path in folder.glob("*.run.json")
+        path.name.removesuffix(".run.json"): path
+        for path in sorted(folder.glob("*.run.json"))
     }
     pinned = read_plan(plan_path, expected_sha256=digest)
     inventories = [

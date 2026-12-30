@@ -722,6 +722,8 @@ with `random_failures` over time and with a recipe that uses `sizing`.
 
 ### Fixed
 
+- **Start of `netlab ui`**: the workspace opens at once where DNS is slow. It asked for the
+  name of its own address and could wait half a minute for the answer.
 - **Lines in refusals of a recipe**: a step that changes or removes something ends what is
   known of its line. Before, a later `add` step that was refused could name the line of a
   value that was no longer in the model, or of another rule. The refusal names the step

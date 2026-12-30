@@ -632,6 +632,15 @@ def test_event_reconnect_cancel_and_stream_capacity(service):
     assert request(service, "GET", path)[0] == 200
 
 
+def test_the_server_starts_without_a_name_lookup(monkeypatch):
+    def lookup(*_):
+        raise AssertionError("the server asked for the name of its address")
+
+    monkeypatch.setattr("socket.getfqdn", lookup)
+    with server.LocalServer(Mock(), Mock()) as listener:
+        assert listener.server_port == listener.socket.getsockname()[1] > 0
+
+
 def test_connection_capacity_recovers_after_close_and_start_failure(monkeypatch):
     admitted = []
     closed = []
