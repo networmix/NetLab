@@ -132,6 +132,13 @@ def clean_error(error: Exception, token: str = "") -> str:
     return re.sub(r"https?://[^\s]+", "[URL]", message)[:3500]
 
 
+DRAFT_CHECKS = {
+    "/api/v1/preview/drawing",
+    "/api/v1/preview/row",
+    "/api/v1/preview/variants",
+}
+
+
 def cancelled_reading(path: str, body: str) -> bool:
     """The page left what it was reading, or foreground work stopped a background row."""
     return (
@@ -188,36 +195,48 @@ def browser_context(
             yield context
 
 
-@contextmanager
-def changed_answers(
-    page: Page, url: str, change: Callable[[Route], None]
-) -> Iterator[None]:
-    """Let `change` answer the requests to `url`, and at the end wait for its last answer.
+def give_to(
+    page: Page, url: str, handler: Callable[[Route], object]
+) -> Callable[[], None]:
+    """Give the requests to `url` to `handler` until the returned function is called.
 
-    When a route is taken away or its page closes, Playwright gives up the request that
-    the handler still works on, and the page waits for an answer that never comes.
+    That one waits for the handlers under way. When a route is taken away or its page
+    closes, Playwright gives up the request that a handler still works on, and the page
+    waits for an answer that never comes.
     """
-    changing, running = True, 0
+    given, running = True, 0
 
-    def answer(route: Route) -> None:
+    def take(route: Route) -> None:
         nonlocal running
-        if not changing:
+        if not given:
             route.fallback()
             return
         running += 1
         try:
-            change(route)
+            handler(route)
         finally:
             running -= 1
 
-    page.route(url, answer)
+    def end() -> None:
+        nonlocal given
+        given = False
+        deadline = monotonic() + WAIT / 1000
+        while running:
+            assert monotonic() < deadline, f"The answer of {url} did not come"
+            page.wait_for_timeout(20)
+
+    page.route(url, take)
+    return end
+
+
+@contextmanager
+def changed_answers(
+    page: Page, url: str, change: Callable[[Route], None]
+) -> Iterator[None]:
+    """Let `change` answer the requests to `url` up to the end of the block."""
+    end = give_to(page, url, change)
     yield
-    changing = False
-    deadline = monotonic() + WAIT / 1000
-    while running:
-        assert monotonic() < deadline, f"The answer of {url} did not come"
-        page.wait_for_timeout(20)
-    page.unroute(url, answer)
+    end()
 
 
 def keep_answer(page: Page, url: str) -> list[tuple[Route, APIResponse]]:
@@ -300,6 +319,9 @@ def workspace(
             errors: list[str] = []
             rejected: list[str] = []
             left: set[str] = set()
+            saves: list[Request] = []
+            checks: list[Request] = []
+            overtaken: set[Request] = set()
             with browser_context(browser, touch=touch) as context:
                 context.set_default_timeout(WAIT)
 
@@ -315,12 +337,28 @@ def workspace(
                 page = context.new_page()
 
                 def request_seen(request: Request) -> None:
-                    if urlsplit(request.url).path == "/api/v1/inspection/cancel":
+                    path = urlsplit(request.url).path
+                    if path == "/api/v1/inspection/cancel":
                         left.add(request.post_data_json["id"])
+                    if path != "/api/v1/save" and path not in DRAFT_CHECKS:
+                        return
+                    file = request.post_data_json.get("id")
+                    if path == "/api/v1/save":
+                        saves.append(request)
+                        overtaken.update(
+                            one for one in checks if one.post_data_json["id"] == file
+                        )
+                    elif file is not None:
+                        checks.append(request)
+                        if any(one.post_data_json.get("id") == file for one in saves):
+                            overtaken.add(request)
 
                 def response_seen(response: Response) -> None:
                     path = urlsplit(response.url).path
                     status = response.status
+                    for one in (saves, checks):
+                        if response.request in one:
+                            one.remove(response.request)
                     if status < 400 or (path, status) == ("/favicon.ico", 404):
                         return
                     detail = ""
@@ -358,6 +396,15 @@ def workspace(
                                 and error_code(body) == "cancelled"
                             ):
                                 cancelled_requests.remove(response.request)
+                                return
+                            # A check that was under way during a save names the
+                            # file as it was before, and the page asks again.
+                            if (
+                                status == 409
+                                and path not in refusals
+                                and response.request in overtaken
+                                and error_code(body) == "conflict"
+                            ):
                                 return
                             # Whoever leaves a model that is still being opened
                             # cancels exactly that opening.
@@ -1221,15 +1268,19 @@ def check_model_issue_sources(
         def unavailable(route: Route) -> None:
             response = route.fetch()
             answer = response.json()
-            answer["error"]["issues"][0]["places"][0]["source"] = str(
-                root / "closed.yaml"
-            )
+            # The check of the model that was open before can still come here.
+            if response.status == 400:
+                answer["error"]["issues"][0]["places"][0]["source"] = str(
+                    root / "closed.yaml"
+                )
             route.fulfill(response=response, json=answer)
 
-        page.route(preview, unavailable, times=1)
-        open_errors("m.yaml", "lib.yaml", ACTIONS_MODEL)
-        expect(strip.get_by_text("closed.yaml · Line 4", exact=True)).to_be_visible()
-        expect(strip.get_by_role("button")).to_have_count(0)
+        with changed_answers(page, preview, unavailable):
+            open_errors("m.yaml", "lib.yaml", ACTIONS_MODEL)
+            expect(
+                strip.get_by_text("closed.yaml · Line 4", exact=True)
+            ).to_be_visible()
+            expect(strip.get_by_role("button")).to_have_count(0)
 
     for width in WIDTHS:
         with workspace(
@@ -2325,13 +2376,13 @@ def check_model_early_choice(
 
             # A request that broke off is no answer. The choice waits for the next one.
             page = fresh("early", None)
-            page.route(drawing, lambda route: route.abort())
+            end = give_to(page, drawing, lambda route: route.abort())
             page.reload()
             expect(page.locator(".model .issues")).to_be_visible()
             routing(page).select_option(label="BGP")
             page.wait_for_timeout(500)
             expect(routing(page).locator("option:checked")).to_have_text("BGP")
-            page.unroute(drawing)
+            end()
             close(page)
             expect(system(page, 65000)).to_contain_text("2")
             assert model_text(page).count("asn: 65000") == 2, model_text(page)
@@ -3055,10 +3106,10 @@ def check_model_tooltips(
             expect(status).to_contain_text("No errors")
             checks: list[Route] = []
 
-            def later(route: Route, _request: Request, held=checks) -> None:
+            def later(route: Route, held=checks) -> None:
                 held.append(route)
 
-            page.route("**/api/v1/preview/row", later)
+            end = give_to(page, "**/api/v1/preview/row", later)
             show("file=variants.yaml&row=2")
             expect(status).to_contain_text("Checked 1 of 3 runs")
             changed = button(status, "Changes")
@@ -3075,7 +3126,7 @@ def check_model_tooltips(
                 expect(status).to_contain_text(said)
                 if not phone:
                     assert page.get_by_role("tooltip").count() == 1, said
-            page.unroute("**/api/v1/preview/row", later)
+            end()
             press_in_status(status, "Changes")
             explains(
                 sheet.get_by_text("Not in the saved file"),
@@ -3568,6 +3619,8 @@ rules:
                 "West deleted · Also changed: many, mix, pair and 1 more"
             )
             expect(notice.get_by_role("link")).to_have_count(3)
+            # The end of the check draws the page again.
+            expect(page.locator("footer.status")).not_to_contain_text("Checking")
             explains(notice.get_by_text("and 1 more"), "Rule 1", width == 390)
             link(notice, "many").click()
             expect(page.locator(".cm-activeLine")).to_contain_text("many: {source: [B]")
@@ -7153,7 +7206,7 @@ questions:
             page.get_by_role("checkbox", name="moving", exact=True).uncheck()
             page.get_by_role("button", name="Use", exact=True).click()
             jobs_url = "**/api/v1/jobs"
-            page.route(jobs_url, hold_job)
+            end = give_to(page, jobs_url, hold_job)
             start.click()
             for _ in range(WAIT // 50):
                 if pending:
@@ -7169,7 +7222,7 @@ questions:
                 "tables_at": [],
             }
             request.continue_(post_data=body)
-            page.unroute(jobs_url, hold_job)
+            end()
             banner = page.locator("div.notice")
             expect(banner).to_contain_text("solve · Refused", timeout=JOB_WAIT)
             banner.get_by_role("button", name="Open the results").click()
@@ -7495,7 +7548,7 @@ def check_study_comparison_labels(
             else:
                 route.continue_()
 
-        page.route(records, hold_map)
+        end = give_to(page, records, hold_map)
         page.get_by_role("combobox", name="Compare with").select_option(
             value="after/study.plan.json"
         )
@@ -7519,7 +7572,7 @@ def check_study_comparison_labels(
         for route in maps:
             route.continue_()
         expect(drawing).to_be_visible()
-        page.unroute(records, hold_map)
+        end()
         button(page, "More metrics").click()
         for label, explanation in (
             ("Worst loss share", "The greatest share of its offered traffic"),
@@ -9985,7 +10038,7 @@ def check_old_numbers(
         nonlocal held
         compare = "**/api/v1/screens/compare"
         held = []
-        page.route(compare, hold)
+        end = give_to(page, compare, hold)
         with page.expect_request(compare):
             screen(page, "results?record=old.run.json&versus=other.run.json")
         trigger = button(page, "One node fails (3)")
@@ -10016,7 +10069,7 @@ def check_old_numbers(
             route.continue_()
         expect(page.locator(".results details.compared summary")).to_be_visible()
         assert page.evaluate("window.warningPress") == [False, True, True]
-        page.unroute(compare, hold)
+        end()
 
     def later_then_loss(page: Page) -> None:
         """The time and the tab are two choices, and the second does not wait for the answer to the first."""
@@ -10050,7 +10103,7 @@ def check_old_numbers(
             }"""
         )
         held = []
-        page.route(record, hold)
+        end = give_to(page, record, hold)
         with page.expect_request(record):
             button(case, "Later").click()
         expect(when).not_to_have_text(before)
@@ -10075,7 +10128,7 @@ def check_old_numbers(
         # The same inputs are asked again at each step, and what is said of them keeps its place.
         expect(page.locator("footer.status")).not_to_contain_text("Loading")
         assert len(page.evaluate("tops")) == 1, page.evaluate("tops")
-        page.unroute(record, hold)
+        end()
 
     def the_model_of_the_run(page: Page) -> None:
         """A changed model is said in the status line, which is as high without it."""
@@ -10127,7 +10180,7 @@ def check_old_numbers(
             drawing = shown.locator(".map-room svg.drawing")
             expect(drawing).to_be_visible()
             expect(page.locator("footer.status")).not_to_contain_text("Loading")
-            page.route(record, hold)
+            end = give_to(page, record, hold)
             held = [] if waits else None
             with page.expect_request(record):
                 following.click()
@@ -10157,7 +10210,7 @@ def check_old_numbers(
             expect(chosen).to_have_count(1)
             expect(page.locator("footer.status")).not_to_contain_text("Loading")
             rows.append((chosen.inner_text(), page.evaluate("location.hash")))
-            page.unroute(record, hold)
+            end()
         assert rows[0] == rows[1] and "150" in rows[0][0], rows
 
     record, table = "**/api/v1/screens/record", "**/api/v1/screens/table"
@@ -10279,7 +10332,7 @@ def check_old_numbers(
                 for one in leaves:
                     expect(shown.locator(one).first).to_be_visible()
                 held = []
-                page.route(answer, hold)
+                end = give_to(page, answer, hold)
                 with page.expect_request(answer):
                     choose(page)
                 for one in leaves:
@@ -10301,7 +10354,7 @@ def check_old_numbers(
                         if one != "details.compared":
                             expect(shown.locator(one).first).to_be_visible()
                 expect(page.locator("[data-old]")).to_have_count(0)
-                page.unroute(answer, hold)
+                end()
             later_then_loss(page)
             back_to_run(page)
             the_model_of_the_run(page)
@@ -11063,6 +11116,8 @@ def check_workbench(
         expect(editor).to_contain_text("capacity: 10")
         draft = MODEL + "# local draft\n"
         replace_source(editor, draft)
+        # Only the save meets the other text of the file, not the check of the draft.
+        expect(page.locator("footer.status")).not_to_contain_text("Checking")
         changed = MODEL.replace("capacity: 10", "capacity: 20")
         source.write_text(changed, encoding="utf-8")
         with page.expect_response("**/api/v1/save") as response:
@@ -11127,7 +11182,7 @@ def copy_text(page: Page, card: Locator, field: Locator) -> None:
         else:
             route.continue_()
 
-    page.route("**/api/v1/preview/drawing", keep)
+    end = give_to(page, "**/api/v1/preview/drawing", keep)
     field.fill("8")
     page.keyboard.press("Enter")
     title = card.get_by_role("heading").bounding_box()
@@ -11151,7 +11206,7 @@ def copy_text(page: Page, card: Locator, field: Locator) -> None:
     expect(button(page, "Run")).to_be_enabled()
     expect(page.locator("footer.status")).not_to_contain_text("Checking")
     expect(page.locator(":focus")).to_have_count(0)
-    page.unroute("**/api/v1/preview/drawing", keep)
+    end()
     field.focus()
     page.keyboard.press("Control+s")
     expect(button(page, "Save")).to_be_disabled()
@@ -12710,7 +12765,7 @@ questions:
             else:
                 route.continue_()
 
-        page.route(endpoint, hold_search)
+        end = give_to(page, endpoint, hold_search)
         with page.expect_request(
             lambda request: request.url.endswith("/screens/table")
             and request.method == "POST"
@@ -12724,7 +12779,7 @@ questions:
         save = button(page.locator(".study-list"), "CSV")
         expect(save).to_be_disabled()
         held.pop().continue_()
-        page.unroute(endpoint, hold_search)
+        end()
         expect(rows).to_have_count(2)
         expect(cases.get_by_role("link", name=shown, exact=True)).to_have_count(2)
         expect(source_rows).to_have_attribute("href", re.compile(r"[?&]table=cases"))
