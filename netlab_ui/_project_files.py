@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -13,8 +14,6 @@ from pathlib import Path
 from secrets import token_hex
 from typing import BinaryIO
 
-from netlab._order import by_number
-
 from .errors import WorkspaceError
 
 Relative = tuple[str, ...]
@@ -22,6 +21,18 @@ MAX_SOURCE = 2 * 1024 * 1024
 MAX_ENTRIES = 2_000
 MAX_DEPTH = 8
 FileStamp = tuple[int, int, int, int, int]
+_NUMBER = re.compile(r"([0-9]+)")
+
+
+def _file_order(name: str) -> tuple[tuple[str | tuple[int, str], ...], str]:
+    parts: list[str | tuple[int, str]] = []
+    for index, part in enumerate(_NUMBER.split(name)):
+        if index % 2:
+            digits = part.lstrip("0")
+            parts.append((len(digits), digits))
+        else:
+            parts.append(part)
+    return tuple(parts), name
 
 
 def digest(data: bytes) -> str:
@@ -261,7 +272,7 @@ class ProjectFiles:
                 elif _regular(info) and (kind := file_kind(entry.name)) is not None:
                     found.append((entry.name, kind))
         return sorted(
-            found, key=lambda item: (item[1] != "folder", by_number(item[0]))
+            found, key=lambda item: (item[1] != "folder", _file_order(item[0]))
         ), depth_limited
 
     def read(
