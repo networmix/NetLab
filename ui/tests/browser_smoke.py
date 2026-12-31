@@ -139,6 +139,47 @@ DRAFT_CHECKS = {
 }
 
 
+class OvertakenChecks:
+    """Tell a draft check that a save of the same page overtook from any other conflict.
+
+    Such a check names the version of the model file that the save has replaced, and the
+    page asks again. The answer about the save can come after the refusal of the check,
+    so the refusals are judged at the end.
+    """
+
+    def __init__(self) -> None:
+        self._replaced: dict[tuple[object, str, str], str] = {}
+        self._refused: list[tuple[tuple[object, str, str], str, str]] = []
+
+    def saved(self, page: object, sent: dict, answer: dict) -> None:
+        """Note a save that gave the file another version."""
+        if sent.get("id") == answer["id"] and sent["revision"] != answer["revision"]:
+            self._replaced[page, sent["id"], sent["revision"]] = answer["source"]
+
+    def refused(self, page: object, sent: dict, body: str, said: str) -> None:
+        """Keep the conflict of a check, with the words to report it in."""
+        self._refused.append(((page, sent["id"], sent["revision"]), body, said))
+
+    def others(self) -> list[str]:
+        """The conflicts that no save of the same page explains."""
+        return [
+            said
+            for version, body, said in self._refused
+            if version not in self._replaced
+            or not self._about_the_file(body, self._replaced[version])
+        ]
+
+    @staticmethod
+    def _about_the_file(body: str, source: str) -> bool:
+        """Whether the server refused the model file itself. It names any other file."""
+        error = json.loads(body)["error"]
+        message = error["message"]
+        return not error["issues"] and (
+            message == "The source changed. Reopen it before continuing."
+            or message.startswith((f"{source}: ", f"The source {source} changed"))
+        )
+
+
 def cancelled_reading(path: str, body: str) -> bool:
     """The page left what it was reading, or foreground work stopped a background row."""
     return (
@@ -319,8 +360,7 @@ def workspace(
             errors: list[str] = []
             rejected: list[str] = []
             left: set[str] = set()
-            replaced: set[tuple[str, str]] = set()
-            conflicts: list[tuple[tuple[str, str], str]] = []
+            overtaken = OvertakenChecks()
             with browser_context(browser, touch=touch) as context:
                 context.set_default_timeout(WAIT)
 
@@ -339,16 +379,17 @@ def workspace(
                     if urlsplit(request.url).path == "/api/v1/inspection/cancel":
                         left.add(request.post_data_json["id"])
 
-                def file_version(request: Request) -> tuple[str, str] | None:
-                    sent = request.post_data_json
-                    return (sent["id"], sent["revision"]) if sent.get("id") else None
-
                 def response_seen(response: Response) -> None:
                     path = urlsplit(response.url).path
                     status = response.status
                     if path == "/api/v1/save" and response.ok:
-                        if version := file_version(response.request):
-                            replaced.add(version)
+                        # Without its answer a save explains no conflict.
+                        with suppress(Error):
+                            overtaken.saved(
+                                response.frame.page,
+                                response.request.post_data_json,
+                                response.json(),
+                            )
                     if status < 400 or (path, status) == ("/favicon.ico", 404):
                         return
                     detail = ""
@@ -387,9 +428,6 @@ def workspace(
                             ):
                                 cancelled_requests.remove(response.request)
                                 return
-                            # A check can name the version of the file that a save
-                            # of this page replaces, and the page then asks again.
-                            # The answer about the save may still be under way.
                             if (
                                 status == 409
                                 and path in DRAFT_CHECKS
@@ -398,10 +436,13 @@ def workspace(
                                 and not (
                                     allow_refusal and allow_refusal(path, status, body)
                                 )
-                                and (version := file_version(response.request))
+                                and response.request.post_data_json.get("id")
                             ):
-                                conflicts.append(
-                                    (version, f"HTTP {status} for {path}\n{body}")
+                                overtaken.refused(
+                                    response.frame.page,
+                                    response.request.post_data_json,
+                                    body,
+                                    f"HTTP {status} for {path}\n{body}",
                                 )
                                 return
                             # Whoever leaves a model that is still being opened
@@ -461,7 +502,7 @@ def workspace(
                     said = clean_error(error, token)
                     raise RuntimeError(f"{said}\n{page_state(page, errors)}") from error
             assert sorted(rejected) == sorted(refusals), f"Refused requests: {rejected}"
-            errors += [said for version, said in conflicts if version not in replaced]
+            errors += overtaken.others()
             assert not errors, "\n".join(errors)
             assert not cancelled_requests, "Expected cancellation did not arrive"
         except Exception as error:
@@ -13278,7 +13319,48 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     )
 
 
+def check_overtaken_checks(
+    _browser: Browser | BrowserType, _entrypoint: Path, _root: Path
+) -> None:
+    """Of the conflicts of a draft check only the one that the page's own save made is expected."""
+    source, changed = "/p/m.yaml", "The source changed. Reopen it before continuing."
+    check = {"id": "m", "revision": "r1"}
+    saved = {"id": "m", "revision": "r2", "source": source}
+    library = {"rule": "input-changed", "message": "The file 'lib.yaml' changed"}
+
+    def left(
+        *saves: tuple[str, dict, dict],
+        message: str = changed,
+        issues: tuple[dict, ...] = (),
+    ) -> list[str]:
+        checks = OvertakenChecks()
+        error = {"code": "conflict", "message": message, "issues": issues}
+        checks.refused("tab", check, json.dumps({"error": error}), "refused")
+        for save in saves:
+            checks.saved(*save)
+        return checks.others()
+
+    own = ("tab", check, saved)
+    assert left(own) == []
+    assert left(own, message=f"{source}: The source {source} changed.") == []
+    other = "/p/lib.yaml"
+    for what, conflicts in {
+        "no save": left(),
+        "a library": left(own, issues=(library,)),
+        "a library by its path": left(
+            own, message=f"{other}: The source {other} changed."
+        ),
+        "a save of another tab": left(("other tab", check, saved)),
+        "a save that changed nothing": left(("tab", check, {**saved, **check})),
+        "a save of another version": left(("tab", {**check, "revision": "r0"}, saved)),
+        "a new file": left(("tab", {"name": "n.yaml"}, saved)),
+    }.items():
+        assert conflicts == ["refused"], f"The conflict of {what} was not reported"
+    print("PASS only the page's own save explains a conflict of its check", flush=True)
+
+
 SECTIONS = {
+    "overtaken-checks": check_overtaken_checks,
     "model-actions": check_model_actions,
     "model-outline-draft": check_model_outline_draft,
     "model-words": check_model_words,

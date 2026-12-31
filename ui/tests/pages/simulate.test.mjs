@@ -284,6 +284,29 @@ test("a save that is refused after the dialog has closed leaves the draft as it 
   assert.deepEqual([one.app.draft.text, one.app.draft.changed, one.disk.a.text, one.said.at(-1)[0]], [plain, false, plain, "The source changed"]);
 });
 
+for (const [how, go] of Object.entries({
+  "the page is left": one => one.visit.end(),
+  "Cancel is pressed": one => one.sheet().querySelectorAll("button").find(button => button.textContent === "Cancel").send("click"),
+})) {
+  test(`the check of Simulate stops as soon as ${how}, before the panel has closed`, async () => {
+    const one = await page(plain.replace('"**"', '"**", spf_delay: 1'), { path: null }), { request } = one.app, asked = [];
+    one.app.request = (path, body, options) => path !== "/preview/over-time/check" ? request(path, body, options) : new Promise((done, stop) => { asked.push({ stop, signal: options.signal }); });
+    await one.follow();
+    const sheet = one.sheet(), close = sheet.close.bind(sheet);
+    let closed = false;
+    // A browser tells of the closing in a later task.
+    sheet.close = () => { closed = true; };
+    go(one);
+    assert.deepEqual([closed, asked.length, asked[0].signal.aborted], [true, 1, true]);
+    asked[0].stop(Object.assign(new Error("The operation was cancelled."), { code: "cancelled" }));
+    await turn();
+    mock.timers.tick(5000);
+    await turn();
+    assert.equal(asked.length, 1);
+    close();
+  });
+}
+
 const back = { file: "a.yaml", id: "a", revision: "a1" };
 test("an Undo waiting for a run ends when its project is left", async () => {
   const one = await page(filled, { path: null });

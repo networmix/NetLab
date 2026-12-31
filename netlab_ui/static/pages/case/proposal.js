@@ -7,6 +7,9 @@ import { byCheck, byFile } from "../../frame/send.js";
 /** All that the pages of a failure show. A study keeps what its file asks for. */
 export const readings = { delivery: true, loads: true, recovery: true, fullest: true };
 
+/** So many times the simulator is asked for the same check while other readings end it. */
+export const triesOfCheck = 10;
+
 /** The text with the times of `given`, the changes that NetLab names, and nothing else changed. */
 export function written(before, { changes = [], study }, given = null) {
   const draft = new Draft(before);
@@ -30,16 +33,21 @@ export function written(before, { changes = [], study }, given = null) {
  *   ready     it can be saved and run;
  *   refused   it cannot, because of `problem`. The code `times` means that the model lacks a time of the simulation.
  */
-export function createProposal({ body, first, disk, request, holds, place, onChange, onReady = () => {} }) {
+export function createProposal({ body, first, disk, request, holds, place, onChange, onReady = () => {}, pause = 400 }) {
   const { text, inputs, libraries, results } = body, seen = createSeen({ holds, place, changed: onReady });
   let work = null, state = null;
   const set = next => { state = next; onChange(state); };
-  /** A check gives way when the page reads anything else meanwhile, and then the same is checked again. */
+  /**
+   * A check gives way when a page reads anything else meanwhile, and then the same is checked again a moment later. When
+   * that goes on, the person is told and can ask again.
+   */
   async function check(asked, signal) {
-    while (true) {
+    for (let tries = 1; ; tries += 1) {
       try { return await request("/preview/over-time/check", asked, { signal }); } catch (error) {
-        if (error.code !== "cancelled" || signal.aborted) throw error;
+        if (error.code !== "cancelled" || signal.aborted || tries === triesOfCheck) throw error;
       }
+      await new Promise(done => { setTimeout(done, pause); });
+      signal.throwIfAborted();
     }
   }
   return {

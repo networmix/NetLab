@@ -21,7 +21,7 @@ import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPane
 import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
 import { namesOf } from "../../../netlab_ui/static/pages/case/names.js";
 import { cableCard, linkCard, nodesAt, readNodeGroup, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
-import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
+import { createProposal, triesOfCheck, written } from "../../../netlab_ui/static/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
 import { lossLegend } from "../../../netlab_ui/static/pages/run/chart.js";
 import { answerFacts } from "../../../netlab_ui/static/pages/results/answers.js";
@@ -474,7 +474,7 @@ function proposing(first, unsaved = false) {
     asked.push({ path, text: body.text, signal, ...reply });
     return reply.promise;
   };
-  const proposal = createProposal({ body: { text: file }, disk: unsaved ? `${file}# other\n` : file, first: { study: false, exists: false, missing: null, times: [], ...first }, request, holds: () => "", onChange: ({ step }) => steps.push(step) });
+  const proposal = createProposal({ body: { text: file }, disk: unsaved ? `${file}# other\n` : file, first: { study: false, exists: false, missing: null, times: [], ...first }, request, holds: () => "", pause: 0, onChange: ({ step }) => steps.push(step) });
   return { asked, steps, proposal, turn: () => new Promise(done => { setTimeout(done); }) };
 }
 
@@ -489,14 +489,37 @@ test("a proposal shows its changes at once, and is ready when the simulator has 
   assert.deepEqual(steps, ["checking", "ready"]);
 });
 
+const gaveWay = () => Object.assign(new Error("The operation was cancelled."), { code: "cancelled" });
 test("a check that gave way to another reading of the page is made again", async () => {
   const { asked, steps, proposal, turn } = proposing({ changes }), work = proposal.fill();
-  asked[0].reject(Object.assign(new Error("The operation was cancelled."), { code: "cancelled" }));
+  asked[0].reject(gaveWay());
+  await turn();
   await turn();
   assert.deepEqual([asked.length, asked[1].path, asked[1].text, steps], [2, "/preview/over-time/check", asked[0].text, ["checking"]]);
   asked[1].resolve({});
   await work;
   assert.deepEqual(steps, ["checking", "ready"]);
+});
+
+test("a check that always gives way ends, and the person can ask for it again", async () => {
+  const { asked, steps, proposal, turn } = proposing({ changes }), work = proposal.fill();
+  for (let i = 0; i < 100 && proposal.state.step === "checking"; i += 1) { asked.at(-1).reject(gaveWay()); await turn(); await turn(); }
+  await work;
+  assert.deepEqual([asked.length, steps, proposal.state.code, proposal.state.problem], [triesOfCheck, ["checking", "refused"], "cancelled", "The operation was cancelled."]);
+  const again = proposal.fill();
+  asked.at(-1).resolve({});
+  await again;
+  assert.deepEqual([asked.length, proposal.state.step], [triesOfCheck + 1, "ready"]);
+});
+
+test("a check that gave way is not made again after the end of the proposal", async () => {
+  const { asked, steps, proposal, turn } = proposing({ changes }), work = proposal.fill();
+  asked[0].reject(gaveWay());
+  await Promise.resolve();
+  proposal.end();
+  await work;
+  await turn();
+  assert.deepEqual([asked.length, steps], [1, ["checking"]]);
 });
 
 test("a refusal of the simulator is told, and a question of the file needs no check", async () => {

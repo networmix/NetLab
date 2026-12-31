@@ -158,13 +158,13 @@ export async function simulate(app, { ask, source, still, started = () => {}, eq
     sheet.querySelector("form").update();
   }
 
-  /** The panel closes a moment later, so what it may do ends here. */
-  function leave() { over.abort(); sheet.close(); }
+  /** The panel closes a moment later, so what it does ends here. */
+  function leave() { end(); sheet.close(); }
   function end() { over.abort(); clearTimeout(typing); clearInterval(clock); proposal.end(); }
   function refuse({ problem, code }) {
     refusal = { problem, code };
     status.replaceChildren(problem, " ", code === "conflict" ? button(words.again, () => again(), { class: "quiet" }) : passing.includes(code) ? button(words.again, fill, { class: "quiet" })
-      : button(words.model, () => { sheet.close(); app.open("model", { file }); }, { class: "quiet" }));
+      : button(words.model, () => { leave(); app.open("model", { file }); }, { class: "quiet" }));
     status.classList.add("problem");
   }
   function onChange(state) {
